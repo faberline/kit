@@ -259,7 +259,7 @@ impl RetryConfig {
 pub enum BackoffStrategy {
     /// Constant delay between retries
     Constant,
-    /// Linear increase (delay * attempt)
+    /// Linear increase (delay * (attempt + 1))
     Linear,
     /// Exponential increase (delay * 2^attempt)
     Exponential,
@@ -270,7 +270,7 @@ impl BackoffStrategy {
     pub fn delay(&self, base: Duration, attempt: u32, max: Duration) -> Duration {
         let delay = match self {
             BackoffStrategy::Constant => base,
-            BackoffStrategy::Linear => base * attempt,
+            BackoffStrategy::Linear => base * attempt.saturating_add(1),
             BackoffStrategy::Exponential => base * 2u32.saturating_pow(attempt),
         };
         std::cmp::min(delay, max)
