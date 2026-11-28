@@ -301,8 +301,10 @@ fn axis_nice_ticks_step_ten() {
 #[test]
 fn axis_nice_ticks_zero_count_treated_as_one() {
     let info = nice_ticks(0.0, 10.0, 0);
-    assert!(!info.ticks.is_empty());
-    assert!(info.step > 0.0);
+    assert_eq!(info.step, 10.0);
+    assert_eq!(info.min, 0.0);
+    assert_eq!(info.max, 10.0);
+    assert_eq!(info.ticks, vec![0.0, 10.0]);
 }
 
 #[test]
@@ -384,7 +386,8 @@ fn chart_style_without_grid_draws_fewer_lines() {
     assert!(!grid_off.style.show_grid);
     let lines_on = grid_on.to_svg().unwrap().matches("<line").count();
     let lines_off = grid_off.to_svg().unwrap().matches("<line").count();
-    assert!(lines_off < lines_on);
+    assert_eq!(lines_on, 8);
+    assert_eq!(lines_off, 1);
 }
 
 #[test]
