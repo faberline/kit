@@ -1,0 +1,412 @@
+use kit_http::app::{App, Endpoint};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+fn errors_for(schema: &str, body: Value) -> Vec<String> {
+    let mut app = App::new(HashMap::new());
+    app.add_endpoint(Endpoint::new("POST", "/x").with_request_schema_json(schema));
+    let report: Value =
+        serde_json::from_str(&app.preflight_request_json("POST", "/x", body, HashMap::new()))
+            .expect("report should parse");
+    report["errors"]
+        .as_array()
+        .expect("errors array")
+        .iter()
+        .map(|e| e.as_str().expect("error text").to_string())
+        .collect()
+}
+
+fn ok(schema: &str, body: Value) {
+    let errors = errors_for(schema, body);
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+fn err1(schema: &str, body: Value, expected: &str) {
+    let errors = errors_for(schema, body);
+    assert_eq!(errors, [expected.to_string()]);
+}
+
+#[test]
+fn app_validation_any_of_empty_reports_error() {
+    err1(
+        r#"{"anyOf":[]}"#,
+        json!(1),
+        "$: anyOf requires at least one schema",
+    );
+}
+
+#[test]
+fn app_validation_any_of_second_branch_matches() {
+    ok(
+        r#"{"anyOf":[{"type":"string"},{"type":"integer"}]}"#,
+        json!(3),
+    );
+}
+
+#[test]
+fn app_validation_any_of_no_branch_matches() {
+    err1(
+        r#"{"anyOf":[{"type":"string"},{"type":"integer"}]}"#,
+        json!(true),
+        "$: did not match anyOf ($: expected string, got boolean; $: expected integer, got boolean)",
+    );
+}
+
+#[test]
+fn app_validation_object_wrong_type() {
+    err1(
+        r#"{"type":"object"}"#,
+        json!("x"),
+        "$: expected object, got string",
+    );
+}
+
+#[test]
+fn app_validation_object_missing_required_field() {
+    err1(
+        r#"{"type":"object","required":["a","b"]}"#,
+        json!({"a": 1}),
+        "$.b: missing required field",
+    );
+}
+
+#[test]
+fn app_validation_object_required_present() {
+    ok(r#"{"type":"object","required":["a"]}"#, json!({"a": 1}));
+}
+
+#[test]
+fn app_validation_object_without_properties_accepts_any_fields() {
+    ok(r#"{"type":"object"}"#, json!({"a": 1}));
+}
+
+#[test]
+fn app_validation_object_property_wrong_type() {
+    err1(
+        r#"{"type":"object","properties":{"a":{"type":"integer"}}}"#,
+        json!({"a": "s"}),
+        "$.a: expected integer, got string",
+    );
+}
+
+#[test]
+fn app_validation_object_absent_optional_property_is_skipped() {
+    ok(
+        r#"{"type":"object","properties":{"a":{"type":"integer"}}}"#,
+        json!({}),
+    );
+}
+
+#[test]
+fn app_validation_object_nested_array_item_path() {
+    err1(
+        r#"{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","required":["id"]}}}}"#,
+        json!({"a": [{"id": 1}, {}]}),
+        "$.a[1].id: missing required field",
+    );
+}
+
+#[test]
+fn app_validation_array_wrong_type() {
+    err1(
+        r#"{"type":"array"}"#,
+        json!({}),
+        "$: expected array, got object",
+    );
+}
+
+#[test]
+fn app_validation_array_min_items() {
+    err1(
+        r#"{"type":"array","minItems":2}"#,
+        json!([1]),
+        "$: expected at least 2 items",
+    );
+    ok(r#"{"type":"array","minItems":2}"#, json!([1, 2]));
+}
+
+#[test]
+fn app_validation_array_max_items() {
+    err1(
+        r#"{"type":"array","maxItems":1}"#,
+        json!([1, 2]),
+        "$: expected at most 1 items",
+    );
+    ok(r#"{"type":"array","maxItems":1}"#, json!([1]));
+}
+
+#[test]
+fn app_validation_array_unique_items_reports_once() {
+    err1(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([1, 1, 1]),
+        "$: expected unique items",
+    );
+    ok(r#"{"type":"array","uniqueItems":true}"#, json!([1, 2]));
+}
+
+#[test]
+fn app_validation_array_unique_items_false_allows_duplicates() {
+    ok(r#"{"type":"array","uniqueItems":false}"#, json!([1, 1]));
+}
+
+#[test]
+fn app_validation_array_item_wrong_type() {
+    err1(
+        r#"{"type":"array","items":{"type":"integer"}}"#,
+        json!([1, "a"]),
+        "$[1]: expected integer, got string",
+    );
+}
+
+#[test]
+fn app_validation_string_wrong_type() {
+    err1(
+        r#"{"type":"string"}"#,
+        json!(5),
+        "$: expected string, got integer",
+    );
+}
+
+#[test]
+fn app_validation_string_min_length_counts_chars() {
+    err1(
+        r#"{"type":"string","minLength":3}"#,
+        json!("ab"),
+        "$: expected at least 3 characters",
+    );
+    ok(r#"{"type":"string","minLength":3}"#, json!("abc"));
+    // Two multi-byte characters are two characters, not six bytes.
+    err1(
+        r#"{"type":"string","minLength":3}"#,
+        json!("日本"),
+        "$: expected at least 3 characters",
+    );
+}
+
+#[test]
+fn app_validation_string_max_length() {
+    err1(
+        r#"{"type":"string","maxLength":2}"#,
+        json!("abc"),
+        "$: expected at most 2 characters",
+    );
+    ok(r#"{"type":"string","maxLength":2}"#, json!("ab"));
+}
+
+#[test]
+fn app_validation_string_pattern_match_and_mismatch() {
+    err1(
+        r#"{"type":"string","pattern":"^[a-z]+$"}"#,
+        json!("A1"),
+        r#"$: expected to match pattern "^[a-z]+$""#,
+    );
+    ok(r#"{"type":"string","pattern":"^[a-z]+$"}"#, json!("abc"));
+}
+
+#[test]
+fn app_validation_string_invalid_pattern_reports_error() {
+    let errors = errors_for(r#"{"type":"string","pattern":"("}"#, json!("x"));
+    assert_eq!(errors.len(), 1);
+    assert!(
+        errors[0].starts_with(r#"$: invalid pattern "(": "#),
+        "got {errors:?}"
+    );
+}
+
+#[test]
+fn app_validation_integer_rejects_fraction_and_wrong_type() {
+    err1(
+        r#"{"type":"integer"}"#,
+        json!(1.5),
+        "$: expected integer, got number",
+    );
+    err1(
+        r#"{"type":"integer"}"#,
+        json!("x"),
+        "$: expected integer, got string",
+    );
+    ok(r#"{"type":"integer"}"#, json!(3));
+}
+
+#[test]
+fn app_validation_integer_above_i64_max_is_refused() {
+    // Today's behavior: a u64 above i64::MAX is refused with this text.
+    err1(
+        r#"{"type":"integer"}"#,
+        json!(u64::MAX),
+        "$: expected integer, got integer",
+    );
+}
+
+#[test]
+fn app_validation_number_wrong_type() {
+    err1(
+        r#"{"type":"number"}"#,
+        json!("x"),
+        "$: expected number, got string",
+    );
+    ok(r#"{"type":"number"}"#, json!(3));
+    ok(r#"{"type":"number"}"#, json!(1.5));
+}
+
+#[test]
+fn app_validation_integer_minimum() {
+    err1(
+        r#"{"type":"integer","minimum":2}"#,
+        json!(1),
+        "$: expected >= 2",
+    );
+}
+
+#[test]
+fn app_validation_number_minimum_fraction() {
+    err1(
+        r#"{"type":"number","minimum":0.5}"#,
+        json!(0.25),
+        "$: expected >= 0.5",
+    );
+}
+
+#[test]
+fn app_validation_number_maximum() {
+    err1(
+        r#"{"type":"number","maximum":5}"#,
+        json!(6),
+        "$: expected <= 5",
+    );
+    ok(r#"{"type":"number","maximum":5}"#, json!(5));
+}
+
+#[test]
+fn app_validation_number_exclusive_minimum_number() {
+    err1(
+        r#"{"type":"number","exclusiveMinimum":0}"#,
+        json!(0),
+        "$: expected > 0",
+    );
+    ok(r#"{"type":"number","exclusiveMinimum":0}"#, json!(1));
+}
+
+#[test]
+fn app_validation_number_exclusive_minimum_flag() {
+    err1(
+        r#"{"type":"number","minimum":3,"exclusiveMinimum":true}"#,
+        json!(3),
+        "$: expected > 3",
+    );
+    ok(
+        r#"{"type":"number","minimum":3,"exclusiveMinimum":true}"#,
+        json!(4),
+    );
+    ok(
+        r#"{"type":"number","minimum":3,"exclusiveMinimum":false}"#,
+        json!(3),
+    );
+    // The flag without a minimum has nothing to compare with.
+    ok(r#"{"type":"number","exclusiveMinimum":true}"#, json!(1));
+}
+
+#[test]
+fn app_validation_number_exclusive_maximum_number() {
+    err1(
+        r#"{"type":"number","exclusiveMaximum":10}"#,
+        json!(10),
+        "$: expected < 10",
+    );
+    ok(r#"{"type":"number","exclusiveMaximum":10}"#, json!(9));
+}
+
+#[test]
+fn app_validation_number_exclusive_maximum_flag() {
+    err1(
+        r#"{"type":"number","maximum":10,"exclusiveMaximum":true}"#,
+        json!(10),
+        "$: expected < 10",
+    );
+    ok(
+        r#"{"type":"number","maximum":10,"exclusiveMaximum":true}"#,
+        json!(9),
+    );
+    // The flag without a maximum has nothing to compare with.
+    ok(r#"{"type":"number","exclusiveMaximum":true}"#, json!(1));
+}
+
+#[test]
+fn app_validation_integer_multiple_of() {
+    err1(
+        r#"{"type":"integer","multipleOf":5}"#,
+        json!(7),
+        "$: expected multiple of 5",
+    );
+    ok(r#"{"type":"integer","multipleOf":5}"#, json!(10));
+}
+
+#[test]
+fn app_validation_multiple_of_zero_is_error() {
+    err1(
+        r#"{"type":"number","multipleOf":0}"#,
+        json!(5),
+        "$: expected multiple of 0",
+    );
+}
+
+#[test]
+fn app_validation_multiple_of_negative_is_error() {
+    err1(
+        r#"{"type":"number","multipleOf":-1}"#,
+        json!(5),
+        "$: expected multiple of -1",
+    );
+}
+
+#[test]
+fn app_validation_multiple_of_fraction_within_tolerance() {
+    ok(r#"{"type":"number","multipleOf":0.1}"#, json!(0.3));
+}
+
+#[test]
+fn app_validation_multiple_of_overflow_is_error() {
+    let errors = errors_for(r#"{"type":"number","multipleOf":1e-308}"#, json!(1e308));
+    assert_eq!(errors.len(), 1, "got {errors:?}");
+    assert!(
+        errors[0].starts_with("$: expected multiple of "),
+        "got {errors:?}"
+    );
+}
+
+#[test]
+fn app_validation_boolean_wrong_type() {
+    err1(
+        r#"{"type":"boolean"}"#,
+        json!(1),
+        "$: expected boolean, got integer",
+    );
+    ok(r#"{"type":"boolean"}"#, json!(true));
+}
+
+#[test]
+fn app_validation_null_wrong_type() {
+    err1(
+        r#"{"type":"null"}"#,
+        json!(1),
+        "$: expected null, got integer",
+    );
+    ok(r#"{"type":"null"}"#, json!(null));
+}
+
+#[test]
+fn app_validation_unknown_type_accepts_anything() {
+    ok(r#"{"type":"unknown-kind"}"#, json!(1));
+    ok(r#"{}"#, json!(1));
+}
+
+#[test]
+fn app_validation_json_type_names_in_errors() {
+    let schema = r#"{"type":"string"}"#;
+    err1(schema, json!(null), "$: expected string, got null");
+    err1(schema, json!(true), "$: expected string, got boolean");
+    err1(schema, json!(1.5), "$: expected string, got number");
+    err1(schema, json!([1]), "$: expected string, got array");
+    err1(schema, json!({"a": 1}), "$: expected string, got object");
+}

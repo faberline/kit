@@ -286,8 +286,7 @@ impl App {
     }
 
     pub fn openapi_json(&self) -> String {
-        serde_json::to_string(&self.openapi_value())
-            .unwrap_or_else(|_| "{\"openapi\":\"3.1.0\",\"paths\":{}}".to_string())
+        self.openapi_value().to_string()
     }
 
     pub fn preflight_request_json(
@@ -316,15 +315,8 @@ impl App {
         query: HashMap<String, String>,
         headers: HashMap<String, String>,
     ) -> String {
-        serde_json::to_string(&self.preflight_request_value(
-            method,
-            path,
-            body,
-            dependencies,
-            query,
-            headers,
-        ))
-        .unwrap_or_else(|_| "{\"matched\":false,\"status_code\":500}".to_string())
+        self.preflight_request_value(method, path, body, dependencies, query, headers)
+            .to_string()
     }
 
     fn preflight_request_value(
@@ -639,7 +631,7 @@ impl BackgroundTasks {
     }
 
     pub fn tasks_json(&self) -> String {
-        serde_json::to_string(&self.tasks_value()).unwrap_or_else(|_| "[]".to_string())
+        self.tasks_value().to_string()
     }
 }
 
