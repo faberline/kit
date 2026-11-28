@@ -222,9 +222,6 @@ fn schema_bool(schema: &Value, key: &str) -> bool {
 }
 
 fn is_multiple_of(number: f64, multiple: f64) -> bool {
-    if !number.is_finite() || !multiple.is_finite() {
-        return false;
-    }
     let quotient = number / multiple;
     (quotient - quotient.round()).abs() <= f64::EPSILON * quotient.abs().max(1.0) * 16.0
 }
