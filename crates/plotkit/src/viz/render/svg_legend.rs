@@ -83,13 +83,7 @@ impl SvgRenderer {
 /// Extract legend entries from series, using the series label and color.
 fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<LegendEntry> {
     let mut entries = Vec::new();
-    for (i, s) in series.iter().enumerate() {
-        let fallback_color = if palette.is_empty() {
-            Color::new(0, 0, 0)
-        } else {
-            palette[i % palette.len()]
-        };
-
+    for s in series {
         match s {
             DataSeries::Line {
                 label: Some(l),
@@ -193,23 +187,8 @@ fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<Legen
                     });
                 }
             }
-            _ => {
-                // No label or unsupported type -- use fallback if there's a label
-                let lbl = match s {
-                    DataSeries::Line { label, .. } => label.clone(),
-                    DataSeries::Bar { label, .. } => label.clone(),
-                    DataSeries::Scatter { label, .. } => label.clone(),
-                    DataSeries::Histogram { label, .. } => label.clone(),
-                    DataSeries::Area { label, .. } => label.clone(),
-                    _ => None,
-                };
-                if let Some(l) = lbl {
-                    entries.push(LegendEntry {
-                        label: l,
-                        color: fallback_color,
-                    });
-                }
-            }
+            // A series without a label, or a kind without a legend entry, adds nothing.
+            _ => {}
         }
     }
     entries
@@ -293,5 +272,61 @@ mod tests {
         let svg = r.build_svg();
         assert!(svg.contains("Series A"));
         assert!(svg.contains("Series B"));
+    }
+
+    #[test]
+    fn test_collect_stacked_bar_empty_palette() {
+        let series = vec![DataSeries::stacked_bar(
+            vec!["Q1".into()],
+            vec![("A".into(), vec![1.0]), ("B".into(), vec![2.0])],
+        )];
+        let entries = collect_legend_entries(&series, &[]);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.color == Color::new(0, 0, 0)));
+    }
+
+    #[test]
+    fn test_collect_violin_empty_palette() {
+        let series = vec![DataSeries::violin(
+            vec![vec![1.0, 2.0], vec![3.0, 4.0]],
+            vec!["G1".into(), "G2".into()],
+        )];
+        let entries = collect_legend_entries(&series, &[]);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.color == Color::new(0, 0, 0)));
+    }
+
+    #[test]
+    fn test_collect_polar_empty_palette() {
+        let series = vec![DataSeries::polar(
+            vec!["a".into(), "b".into()],
+            vec![("P1".into(), vec![1.0, 2.0]), ("P2".into(), vec![2.0, 1.0])],
+        )];
+        let entries = collect_legend_entries(&series, &[]);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.color == Color::new(0, 0, 0)));
+    }
+
+    #[test]
+    fn test_collect_donut_empty_palette() {
+        let series = vec![DataSeries::donut(
+            vec!["D1".into(), "D2".into()],
+            vec![1.0, 2.0],
+            0.5,
+        )];
+        let entries = collect_legend_entries(&series, &[]);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.color == Color::new(0, 0, 0)));
+    }
+
+    #[test]
+    fn test_collect_stacked_bar_palette_wraps() {
+        let series = vec![DataSeries::stacked_bar(
+            vec!["Q1".into()],
+            vec![("A".into(), vec![1.0]), ("B".into(), vec![2.0])],
+        )];
+        let entries = collect_legend_entries(&series, &[BLUE]);
+        assert_eq!(entries[0].color, BLUE);
+        assert_eq!(entries[1].color, BLUE);
     }
 }
