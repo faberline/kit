@@ -230,3 +230,37 @@ async fn context_summarization_error_falls_back_to_fifo() {
     assert_eq!(ctx.current_token_count(), 52);
     assert_eq!(mock.take().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_counts_system_prompt() {
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_system_prompt("abcdefgh");
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 7);
+
+    // The prompt (2 tokens) is counted in the recount: the summary (9) and four
+    // kept messages (52) remain, so the total is 2 + 9 + 52 = 63.
+    assert_eq!(ctx.message_count(), 5);
+    assert_eq!(ctx.current_token_count(), 63);
+    let messages = ctx.get_messages();
+    assert_eq!(messages.len(), 6);
+    assert_eq!(messages[0].role, Role::System);
+    assert_eq!(messages[0].content, "abcdefgh");
+    assert_eq!(messages[1].content, "[Context Summary]: S");
+
+    // The prompt text is exact: three user messages of 36 "x" each.
+    let requests = mock.take();
+    assert_eq!(requests.len(), 1);
+    let conversation = vec!["[User]: ".to_string() + &"x".repeat(36); 3].join("\n");
+    let expected = format!(
+        "Summarize this conversation concisely, preserving:\n\
+         - Key decisions made\n\
+         - Important variables/values mentioned\n\
+         - Goals and current state\n\
+         - Tool call results (outcomes only, not full output)\n\n\
+         Conversation:\n{conversation}\n\n\
+         Provide a concise summary:"
+    );
+    assert_eq!(requests[0].messages[0].content, expected);
+}

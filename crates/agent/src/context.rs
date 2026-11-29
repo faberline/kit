@@ -160,9 +160,7 @@ impl ContextManager {
             let remove_count = self.paired_remove_count(0);
             let mut removed_tokens = 0u32;
             for i in 0..remove_count {
-                if i < self.messages.len() {
-                    removed_tokens += self.estimate_message_tokens(&self.messages[i]);
-                }
+                removed_tokens += self.estimate_message_tokens(&self.messages[i]);
             }
             for _ in 0..remove_count.min(self.messages.len()) {
                 self.messages.remove(0);
@@ -227,13 +225,15 @@ impl ContextManager {
             .join("\n");
 
         let summary_prompt = format!(
-            "Summarize this conversation concisely, preserving:\n\
-             - Key decisions made\n\
-             - Important variables/values mentioned\n\
-             - Goals and current state\n\
-             - Tool call results (outcomes only, not full output)\n\n\
-             Conversation:\n{}\n\n\
-             Provide a concise summary:",
+            concat!(
+                "Summarize this conversation concisely, preserving:\n",
+                "- Key decisions made\n",
+                "- Important variables/values mentioned\n",
+                "- Goals and current state\n",
+                "- Tool call results (outcomes only, not full output)\n\n",
+                "Conversation:\n{}\n\n",
+                "Provide a concise summary:"
+            ),
             conversation_text
         );
 
@@ -482,5 +482,15 @@ mod tests {
 
         // The tool result cannot be matched, so the chunk is only the assistant message.
         assert_eq!(ctx.paired_remove_count(0), 1);
+    }
+
+    #[test]
+    fn paired_remove_count_orphan_tool_result_at_front_is_removed_alone() {
+        let mut ctx = ContextManager::new(10000);
+        ctx.messages.push(Message::tool("c9", "r"));
+
+        // A tool result at the front has no assistant message to pair with: one message.
+        assert_eq!(ctx.paired_remove_count(0), 1);
+        assert_eq!(ctx.messages[0].role, Role::Tool);
     }
 }
