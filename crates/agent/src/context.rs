@@ -218,9 +218,6 @@ impl ContextManager {
 
         // Collect messages to summarize
         let to_summarize: Vec<&Message> = self.messages[..compress_end].iter().collect();
-        if to_summarize.is_empty() {
-            return Ok(());
-        }
 
         // Build summarization prompt
         let conversation_text: String = to_summarize
@@ -448,5 +445,25 @@ mod tests {
         assert_eq!(test_ctx.paired_remove_count(1), 2);
         // At idx 0 (plain user message), should remove 1
         assert_eq!(test_ctx.paired_remove_count(0), 1);
+    }
+
+    #[test]
+    fn paired_remove_count_out_of_range_and_unmatched_tool_result() {
+        let mut ctx = ContextManager::new(10000);
+        ctx.add_user_message("u");
+
+        // Index past the end removes nothing.
+        assert_eq!(ctx.paired_remove_count(5), 0);
+
+        // The tool result has another call id, so the chunk stops at the assistant.
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls = Some(vec![crate::types::ToolCall {
+            id: "c1".to_string(),
+            name: "t".to_string(),
+            arguments: serde_json::json!({}),
+        }]);
+        ctx.messages.push(assistant);
+        ctx.messages.push(Message::tool("other", "r"));
+        assert_eq!(ctx.paired_remove_count(1), 1);
     }
 }

@@ -1,0 +1,232 @@
+//! Exact-output tests for `ContextManager`: budgets, FIFO compaction with
+//! tool-call pairing, and LLM summarization with its FIFO fallback.
+//! The mock provider makes no network call.
+
+use std::sync::{Arc, Mutex};
+
+use agent::{
+    AgentError, AgentResult, CompletionRequest, CompletionResponse, ContextManager, LLMProvider,
+    Role, StreamResponse, TokenUsage, ToolCall,
+};
+use async_trait::async_trait;
+use serde_json::json;
+
+/// Replies with a fixed result and records every request it receives.
+struct Mock {
+    reply: Result<String, String>,
+    seen: Mutex<Vec<CompletionRequest>>,
+}
+
+impl Mock {
+    fn with(reply: Result<&str, &str>) -> Arc<Self> {
+        Arc::new(Self {
+            reply: reply.map(str::to_string).map_err(str::to_string),
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn take(&self) -> Vec<CompletionRequest> {
+        std::mem::take(&mut *self.seen.lock().unwrap())
+    }
+}
+
+#[async_trait]
+impl LLMProvider for Mock {
+    fn provider_name(&self) -> &str {
+        "mock"
+    }
+    fn supported_models(&self) -> Vec<String> {
+        vec![]
+    }
+    async fn complete(&self, request: CompletionRequest) -> AgentResult<CompletionResponse> {
+        self.seen.lock().unwrap().push(request);
+        match &self.reply {
+            Ok(content) => Ok(CompletionResponse {
+                content: content.clone(),
+                tool_calls: None,
+                finish_reason: "stop".into(),
+                usage: TokenUsage::default(),
+                model: "m".into(),
+                metadata: Default::default(),
+            }),
+            Err(msg) => Err(AgentError::LLMError(msg.clone())),
+        }
+    }
+    async fn complete_stream(&self, _request: CompletionRequest) -> AgentResult<StreamResponse> {
+        Err(AgentError::NotSupported("stream".into()))
+    }
+}
+
+/// Adds `n` user messages of 36 `x` each. Each one costs 13 tokens.
+fn fill(ctx: &mut ContextManager, n: usize) {
+    for _ in 0..n {
+        ctx.add_user_message("x".repeat(36));
+    }
+}
+
+#[test]
+fn context_constructors_and_metadata() {
+    assert_eq!(ContextManager::default_128k().stats().max_tokens, 128_000);
+    assert_eq!(ContextManager::default_32k().stats().max_tokens, 32_000);
+    assert_eq!(
+        ContextManager::for_model("claude-3", 1000).model,
+        "claude-3"
+    );
+    assert_eq!(ContextManager::for_model("gpt-4o", 1000).model, "gpt-4o");
+
+    let mut ctx = ContextManager::new(10000);
+    ctx.set_metadata("k", json!(1));
+    assert_eq!(ctx.get_metadata("k"), Some(&json!(1)));
+    assert_eq!(ctx.get_metadata("none"), None);
+}
+
+#[test]
+fn context_stats_and_available_tokens() {
+    let mut ctx = ContextManager::new(10000);
+    ctx.add_user_message("x".repeat(36));
+
+    let stats = ctx.stats();
+    assert_eq!(stats.message_count, 1);
+    assert_eq!(stats.estimated_tokens, 13);
+    assert_eq!(stats.max_tokens, 10000);
+    assert_eq!(stats.available_tokens, 10000 - 13 - 4096);
+    assert!(!stats.compression_triggered);
+
+    // The reserve is larger than the limit: the budget saturates at zero.
+    assert_eq!(ContextManager::new(100).available_tokens(), 0);
+}
+
+#[test]
+fn context_system_prompt_tokens_and_clear() {
+    let mut ctx = ContextManager::new(10000);
+    ctx.set_system_prompt("abcdefgh");
+    assert_eq!(ctx.current_token_count(), 2);
+
+    ctx.set_system_prompt("abcdefghijkl");
+    assert_eq!(ctx.current_token_count(), 3);
+
+    ctx.add_assistant_message("x".repeat(36));
+    assert_eq!(ctx.current_token_count(), 16);
+
+    ctx.clear();
+    assert_eq!(ctx.message_count(), 0);
+    assert_eq!(ctx.current_token_count(), 3);
+    let messages = ctx.get_messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].role, Role::System);
+    assert_eq!(messages[0].content, "abcdefghijkl");
+}
+
+#[test]
+fn context_add_tool_result_message() {
+    let mut ctx = ContextManager::new(10000);
+    ctx.add_tool_result("c1", "out");
+
+    let messages = ctx.get_messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].role, Role::Tool);
+    assert_eq!(messages[0].tool_call_id.as_deref(), Some("c1"));
+    assert_eq!(messages[0].content, "out");
+}
+
+#[test]
+fn context_fifo_compaction_without_provider() {
+    let mut ctx = ContextManager::new(100);
+    fill(&mut ctx, 7);
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+}
+
+#[test]
+fn context_fifo_removes_tool_call_pair_together() {
+    // Assistant with a tool call (15 tokens), its tool result (13 tokens),
+    // then five user messages. The seventh message compacts.
+    let mut ctx = ContextManager::new(100);
+    let mut assistant = agent::Message::assistant("x".repeat(36));
+    assistant.tool_calls = Some(vec![ToolCall {
+        id: "c1".into(),
+        name: "t".into(),
+        arguments: json!({}),
+    }]);
+    ctx.add_message(assistant);
+    ctx.add_tool_result("c1", "y".repeat(36));
+    fill(&mut ctx, 5);
+
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+    assert!(ctx.get_messages().iter().all(|m| m.role == Role::User));
+
+    // A tool result whose call id matches no assistant message is removed alone.
+    let mut ctx = ContextManager::new(100);
+    ctx.add_tool_result("zz", "y".repeat(36));
+    fill(&mut ctx, 6);
+
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+    assert!(ctx.get_messages().iter().all(|m| m.role == Role::User));
+}
+
+#[test]
+fn context_compaction_keeps_short_history() {
+    // 100 `x` cost 29 tokens: over the 16-token threshold of a 20-token budget.
+    // With 1 message (<= keep_recent) nothing is removed and no summary is asked.
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(20);
+    ctx.set_compact_provider(mock.clone());
+    ctx.add_user_message("x".repeat(100));
+
+    assert_eq!(ctx.message_count(), 1);
+    assert_eq!(ctx.current_token_count(), 29);
+    assert!(mock.take().is_empty());
+
+    let mut ctx = ContextManager::new(20);
+    ctx.add_user_message("x".repeat(100));
+    assert_eq!(ctx.message_count(), 1);
+    assert_eq!(ctx.current_token_count(), 29);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_replaces_old_messages() {
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 7);
+
+    // Three oldest messages become one summary (9 tokens), four remain (52).
+    assert_eq!(ctx.message_count(), 5);
+    let messages = ctx.get_messages();
+    assert_eq!(messages[0].role, Role::System);
+    assert_eq!(messages[0].content, "[Context Summary]: S");
+    assert_eq!(ctx.current_token_count(), 61);
+
+    let requests = mock.take();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.model, "claude-3-haiku-20240307");
+    assert_eq!(request.max_tokens, Some(1024));
+    assert_eq!(request.messages.len(), 1);
+    let prompt = &request.messages[0].content;
+    assert!(prompt.contains("Summarize this conversation concisely"));
+    assert!(prompt.contains("[User]: xxxxxxxxxx"));
+
+    let other = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(other.clone());
+    ctx.set_compact_model("other");
+    fill(&mut ctx, 7);
+    let requests = other.take();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].model, "other");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_error_falls_back_to_fifo() {
+    let mock = Mock::with(Err("down"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 7);
+
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+    assert_eq!(mock.take().len(), 1);
+}
