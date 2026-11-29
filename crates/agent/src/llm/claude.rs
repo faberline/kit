@@ -942,6 +942,15 @@ mod tests {
         );
         assert_eq!(redact("abc", ""), "abc");
     }
+
+    #[test]
+    fn convert_message_rejects_system_role() {
+        let p = ClaudeProvider::new("k").unwrap();
+        let err = p.convert_message(&Message::system("s")).unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidRequest(ref m) if m == "System messages should be passed as system parameter")
+        );
+    }
 }
 
 #[cfg(test)]
