@@ -334,7 +334,9 @@ where
 
             match self.finalize(&content) {
                 Ok(out) => break Ok(out),
-                Err(err) if is_validation_error(&err) => {
+                // `finalize` fails only with a validation error (ValidationFailed or
+                // MalformedLLMResponse), so every error here goes to the retry loop.
+                Err(err) => {
                     // max_revisions = 0 means "no retry budget" — surface the
                     // original error instead of a synthetic budget-exceeded.
                     if self.max_revisions == 0 {
@@ -358,7 +360,6 @@ where
                     messages.push(Message::assistant(content));
                     messages.push(Message::user(feedback));
                 }
-                Err(err) => break Err(err),
             }
         };
 
@@ -601,16 +602,6 @@ where
     }
 }
 
-/// Errors that the validator-retry loop (#2033) should bounce back to the
-/// LLM rather than surface immediately. Everything else — tool error,
-/// LLM-provider error, etc. — fails fast.
-fn is_validation_error(err: &AgentError) -> bool {
-    matches!(
-        err,
-        AgentError::ValidationFailed(_) | AgentError::MalformedLLMResponse(_)
-    )
-}
-
 // HANDWRITE-END
 
 #[cfg(test)]
@@ -790,10 +781,7 @@ mod tests {
             .unwrap();
 
         let err = agent.run("?").await.unwrap_err();
-        assert!(
-            matches!(err, AgentError::ValidationFailed(_)),
-            "expected ValidationFailed, got {err:?}"
-        );
+        assert!(format!("{err:?}").starts_with("ValidationFailed("));
     }
 
     #[tokio::test]
@@ -842,6 +830,15 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role, crate::types::Role::System);
         assert_eq!(msgs[0].content, "You are assisting user u42.");
+
+        assert_eq!(recorder.provider_name(), "recorder");
+        assert_eq!(recorder.supported_models(), vec!["m".to_string()]);
+        let err = recorder
+            .complete_stream(CompletionRequest::new(vec![], "m"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(format!("{err:?}"), "NotSupported(\"stream\")");
     }
 
     #[tokio::test]
@@ -887,10 +884,7 @@ mod tests {
             .unwrap();
 
         let err = agent.run("?").await.unwrap_err();
-        assert!(
-            matches!(err, AgentError::MaxRevisionsExceeded(2)),
-            "expected MaxRevisionsExceeded(2), got {err:?}"
-        );
+        assert_eq!(format!("{err:?}"), "MaxRevisionsExceeded(2)");
     }
 
     #[tokio::test]
@@ -918,7 +912,7 @@ mod tests {
             .unwrap();
 
         let err = agent.run("loop").await.unwrap_err();
-        assert!(matches!(err, AgentError::MaxTurnsReached(2)));
+        assert_eq!(format!("{err:?}"), "MaxTurnsReached(2)");
     }
 
     /// Provider that answers only after a long sleep, so a timeout or a
@@ -1049,10 +1043,67 @@ mod tests {
         .await
         .expect("run must stop at the agent timeout, not wait for the provider");
         let err = result.unwrap_err();
-        assert!(
-            matches!(err, AgentError::Timeout(_)),
-            "expected Timeout, got {err:?}"
+        assert_eq!(format!("{err:?}"), "Timeout(1)");
+    }
+
+    #[tokio::test]
+    async fn run_that_finishes_inside_timeout_returns_output() {
+        let provider = Arc::new(ScriptedProvider::new(vec![reply(
+            r#"{"city":"Taipei","temp_c":24}"#,
+        )]));
+        let agent: Agent<(), WeatherReport> = Agent::builder()
+            .provider(provider)
+            .model("test-model")
+            .deps(())
+            .output_schema(weather_schema())
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap();
+
+        let out = agent.run("how's Taipei?").await.unwrap();
+        assert_eq!(
+            out,
+            WeatherReport {
+                city: "Taipei".into(),
+                temp_c: 24
+            }
         );
+    }
+
+    #[tokio::test]
+    async fn llm_error_ends_run_with_the_same_error() {
+        // An empty script makes ScriptedProvider fail at the first LLM call.
+        let agent = weather_agent(Arc::new(ScriptedProvider::new(vec![])), None);
+        let err = agent.run("how's Taipei?").await.unwrap_err();
+        assert_eq!(format!("{err:?}"), "LLMError(\"no scripted reply left\")");
+    }
+
+    #[tokio::test]
+    async fn scripted_provider_metadata_and_stream_are_reported() {
+        let provider = ScriptedProvider::new(vec![]);
+        assert_eq!(provider.provider_name(), "scripted");
+        assert_eq!(provider.supported_models(), vec!["test-model".to_string()]);
+        assert!(provider.validate_model("test-model").is_ok());
+        let err = provider
+            .complete_stream(CompletionRequest::new(vec![], "test-model"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(format!("{err:?}"), "NotSupported(\"stream\")");
+    }
+
+    #[tokio::test]
+    async fn slow_provider_metadata_and_stream_are_reported() {
+        let provider = SlowProvider;
+        assert_eq!(provider.provider_name(), "slow");
+        assert_eq!(provider.supported_models(), vec!["test-model".to_string()]);
+        assert!(provider.validate_model("test-model").is_ok());
+        let err = provider
+            .complete_stream(CompletionRequest::new(vec![], "test-model"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(format!("{err:?}"), "NotSupported(\"stream\")");
     }
 
     #[tokio::test]
@@ -1073,10 +1124,7 @@ mod tests {
             .unwrap();
 
         let err = agent.run("how's Taipei?").await.unwrap_err();
-        assert!(
-            matches!(err, AgentError::Cancelled),
-            "expected Cancelled, got {err:?}"
-        );
+        assert_eq!(format!("{err:?}"), "Cancelled");
     }
 
     #[tokio::test]
@@ -1107,10 +1155,7 @@ mod tests {
         .await
         .expect("cancel must stop the in-flight LLM call");
         let err = result.unwrap_err();
-        assert!(
-            matches!(err, AgentError::Cancelled),
-            "expected Cancelled, got {err:?}"
-        );
+        assert_eq!(format!("{err:?}"), "Cancelled");
     }
 
     // Tracing-span emission is verified in `tests/tracing_spans.rs`
