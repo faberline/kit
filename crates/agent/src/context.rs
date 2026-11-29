@@ -407,11 +407,8 @@ mod tests {
         }
 
         // After compression, should have fewer than 130 messages
-        assert!(
-            ctx.message_count() < 130,
-            "expected <130 but got {}",
-            ctx.message_count()
-        );
+        let count = ctx.message_count();
+        assert!(count < 130, "expected <130 but got {}", count);
         // Should keep at least keep_recent messages
         assert!(ctx.message_count() >= ctx.keep_recent);
     }
@@ -465,5 +462,25 @@ mod tests {
         ctx.messages.push(assistant);
         ctx.messages.push(Message::tool("other", "r"));
         assert_eq!(ctx.paired_remove_count(1), 1);
+    }
+
+    #[test]
+    fn paired_remove_count_stops_at_tool_result_without_id() {
+        let mut ctx = ContextManager::new(10000);
+
+        // An assistant message with a tool call, followed by a tool result with no tool_call_id.
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls = Some(vec![crate::types::ToolCall {
+            id: "c1".to_string(),
+            name: "t".to_string(),
+            arguments: serde_json::json!({}),
+        }]);
+        let mut orphan = Message::tool("c1", "r");
+        orphan.tool_call_id = None;
+        ctx.messages.push(assistant);
+        ctx.messages.push(orphan);
+
+        // The tool result cannot be matched, so the chunk is only the assistant message.
+        assert_eq!(ctx.paired_remove_count(0), 1);
     }
 }
