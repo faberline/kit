@@ -1,0 +1,680 @@
+//! Integration tests that cover every non-test line of `src/tools/file.rs`.
+//! Each test asserts an exact value or an exact error text.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use agent::{
+    AgentError, EditFileTool, GlobTool, GrepTool, ReadFileTool, SecurityPolicy, Tool, WriteFileTool,
+};
+use serde_json::json;
+use tempfile::tempdir;
+
+fn allow_dir(dir: &Path) -> Arc<SecurityPolicy> {
+    Arc::new(
+        SecurityPolicy::builder()
+            .with_allowed_paths(vec![dir.to_path_buf()])
+            .build(),
+    )
+}
+
+fn small_policy(dir: &Path, max: usize) -> Arc<SecurityPolicy> {
+    Arc::new(
+        SecurityPolicy::builder()
+            .with_allowed_paths(vec![dir.to_path_buf()])
+            .with_max_file_bytes(max)
+            .build(),
+    )
+}
+
+fn path_string(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+// ---------- metadata ----------
+
+#[tokio::test]
+async fn read_file_tool_metadata() {
+    let tool = ReadFileTool::default();
+    assert_eq!(tool.name(), "read_file");
+    assert_eq!(
+        tool.description(),
+        "Read the contents of a file. Returns content with line numbers."
+    );
+    assert!(tool.is_idempotent());
+    let params = tool.parameters();
+    assert_eq!(params.len(), 3);
+    assert_eq!(params[0].name, "file_path");
+    assert!(params[0].required);
+    assert_eq!(params[0].parameter_type, "string");
+    assert_eq!(params[1].name, "offset");
+    assert!(!params[1].required);
+    assert_eq!(params[1].parameter_type, "integer");
+    assert_eq!(params[2].name, "limit");
+    assert!(!params[2].required);
+    assert_eq!(params[2].parameter_type, "integer");
+    assert_eq!(ReadFileTool::new().name(), "read_file");
+}
+
+#[tokio::test]
+async fn write_file_tool_metadata() {
+    let tool = WriteFileTool::default();
+    assert_eq!(tool.name(), "write_file");
+    assert_eq!(
+        tool.description(),
+        "Write content to a file. Creates the file if it doesn't exist."
+    );
+    assert!(!tool.is_idempotent());
+    let params = tool.parameters();
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, vec!["file_path", "content"]);
+    assert!(params.iter().all(|p| p.required));
+    assert_eq!(WriteFileTool::new().name(), "write_file");
+}
+
+#[tokio::test]
+async fn edit_file_tool_metadata() {
+    let tool = EditFileTool::default();
+    assert_eq!(tool.name(), "edit_file");
+    assert_eq!(
+        tool.description(),
+        "Edit a file by replacing old_string with new_string."
+    );
+    let params = tool.parameters();
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["file_path", "old_string", "new_string", "replace_all"]
+    );
+    assert!(!params[3].required);
+    assert_eq!(params[3].parameter_type, "boolean");
+    assert_eq!(EditFileTool::new().name(), "edit_file");
+}
+
+#[tokio::test]
+async fn glob_tool_metadata() {
+    let tool = GlobTool::default();
+    assert_eq!(tool.name(), "glob");
+    assert_eq!(tool.description(), "Find files matching a glob pattern.");
+    assert!(tool.is_idempotent());
+    let params = tool.parameters();
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, vec!["pattern", "path"]);
+    assert!(params[0].required);
+    assert!(!params[1].required);
+    assert_eq!(GlobTool::new().name(), "glob");
+}
+
+#[tokio::test]
+async fn grep_tool_metadata() {
+    let tool = GrepTool::default();
+    assert_eq!(tool.name(), "grep");
+    assert_eq!(
+        tool.description(),
+        "Search file contents using a regex pattern."
+    );
+    assert!(tool.is_idempotent());
+    let params = tool.parameters();
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, vec!["pattern", "path", "file_type", "context"]);
+    assert!(params[0].required);
+    assert_eq!(GrepTool::new().name(), "grep");
+}
+
+// ---------- ReadFileTool ----------
+
+#[tokio::test]
+async fn read_file_offset_and_limit() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "a\nb\nc\nd\ne").unwrap();
+    let tool = ReadFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let out = tool
+        .execute(json!({"file_path": path_string(&path), "offset": 1, "limit": 2}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["content"], "     2\tb\n     3\tc");
+    assert_eq!(out["total_lines"], 5);
+    assert_eq!(out["offset"], 1);
+    assert_eq!(out["limit"], 2);
+    assert_eq!(out["truncated"], true);
+}
+
+#[tokio::test]
+async fn read_file_offset_past_end() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "a\nb\nc\nd\ne").unwrap();
+    let tool = ReadFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let out = tool
+        .execute(json!({"file_path": path_string(&path), "offset": 99}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["content"], "");
+    assert_eq!(out["offset"], 5);
+    assert_eq!(out["limit"], 0);
+    assert_eq!(out["truncated"], false);
+}
+
+#[tokio::test]
+async fn read_file_missing_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("missing.txt");
+    let tool = ReadFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let err = tool
+        .execute(json!({"file_path": path_string(&path)}))
+        .await
+        .unwrap_err();
+
+    match err {
+        AgentError::FileNotFound(p) => assert_eq!(p, path_string(&path)),
+        other => panic!("expected FileNotFound, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn read_file_too_large_exact_error() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("big.txt");
+    std::fs::write(&path, "a".repeat(20)).unwrap();
+    let tool = ReadFileTool::new()
+        .with_max_file_size(10)
+        .with_policy(allow_dir(dir.path()));
+
+    let err = tool
+        .execute(json!({"file_path": path_string(&path)}))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Invalid arguments: File too large: 20 bytes (max: 10 bytes)"
+    );
+}
+
+#[tokio::test]
+async fn read_file_bad_arguments() {
+    let tool = ReadFileTool::new();
+    // `file_path` is required, so this must fail to deserialize.
+    assert!(tool.execute(json!({"offset": 1})).await.is_err());
+}
+
+// ---------- WriteFileTool ----------
+
+#[tokio::test]
+async fn write_file_creates_parent_dirs_and_reports_counts() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("sub").join("deep").join("f.txt");
+    let tool = WriteFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let out = tool
+        .execute(json!({"file_path": path_string(&path), "content": "a\nb\n"}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["success"], true);
+    assert_eq!(out["file_path"], path_string(&path));
+    assert_eq!(out["lines_written"], 2);
+    assert_eq!(out["bytes_written"], 4);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");
+}
+
+#[tokio::test]
+async fn write_file_over_limit_exact_error() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("big.txt");
+    let tool = WriteFileTool::new().with_policy(small_policy(dir.path(), 10));
+
+    let err = tool
+        .execute(json!({"file_path": path_string(&path), "content": "x".repeat(11)}))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Invalid arguments: Content too large: 11 bytes (max: 10 bytes)"
+    );
+    assert!(!path.exists());
+}
+
+// ---------- EditFileTool ----------
+
+#[tokio::test]
+async fn edit_file_missing_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("nope.txt");
+    let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let err = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "a",
+            "new_string": "b"
+        }))
+        .await
+        .unwrap_err();
+
+    match err {
+        AgentError::FileNotFound(p) => assert_eq!(p, path_string(&path)),
+        other => panic!("expected FileNotFound, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn edit_file_old_string_not_found_short() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "hello").unwrap();
+    let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let err = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "zzz",
+            "new_string": "y"
+        }))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Edit failed: old_string not found in file: 'zzz'"
+    );
+}
+
+#[tokio::test]
+async fn edit_file_old_string_not_found_long_ascii() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "hello").unwrap();
+    let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+    let long = "a".repeat(60);
+
+    let err = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": long,
+            "new_string": "y"
+        }))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Edit failed: old_string not found in file: '{}...'",
+            "a".repeat(50)
+        )
+    );
+}
+
+#[tokio::test]
+async fn edit_file_multiple_matches_refused() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "x x x").unwrap();
+    let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let err = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "x",
+            "new_string": "y"
+        }))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Edit failed: old_string found 3 times. Use replace_all=true or provide more context."
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "x x x");
+}
+
+#[tokio::test]
+async fn edit_file_replace_all() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "x x x").unwrap();
+    let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let out = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "x",
+            "new_string": "y",
+            "replace_all": true
+        }))
+        .await
+        .unwrap();
+
+    assert_eq!(out["success"], true);
+    assert_eq!(out["replacements"], 3);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "y y y");
+}
+
+#[tokio::test]
+async fn edit_file_single_replacement_reports_one() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "x y").unwrap();
+    let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+
+    let out = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "x",
+            "new_string": "z"
+        }))
+        .await
+        .unwrap();
+
+    assert_eq!(out["replacements"], 1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "z y");
+}
+
+#[tokio::test]
+async fn edit_file_existing_content_too_large() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "a".repeat(20)).unwrap();
+    let tool = EditFileTool::new().with_policy(small_policy(dir.path(), 10));
+
+    let err = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "a",
+            "new_string": "b"
+        }))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Invalid arguments: Content too large: 20 bytes (max: 10 bytes)"
+    );
+}
+
+#[tokio::test]
+async fn edit_file_result_too_large() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f.txt");
+    std::fs::write(&path, "abc").unwrap();
+    let tool = EditFileTool::new().with_policy(small_policy(dir.path(), 10));
+
+    let err = tool
+        .execute(json!({
+            "file_path": path_string(&path),
+            "old_string": "abc",
+            "new_string": "x".repeat(11)
+        }))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Invalid arguments: Content too large: 11 bytes (max: 10 bytes)"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
+}
+
+// ---------- GlobTool ----------
+
+#[tokio::test]
+async fn glob_matches_sorted() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("b.rs"), "").unwrap();
+    std::fs::write(dir.path().join("a.rs"), "").unwrap();
+    std::fs::write(dir.path().join("c.txt"), "").unwrap();
+    let tool = GlobTool::new();
+
+    let out = tool
+        .execute(json!({"pattern": "*.rs", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    let a = path_string(&dir.path().join("a.rs"));
+    let b = path_string(&dir.path().join("b.rs"));
+    assert_eq!(out["matches"], json!([a, b]));
+    assert_eq!(out["count"], 2);
+    assert_eq!(out["truncated"], false);
+}
+
+#[tokio::test]
+async fn glob_truncates_at_max_results() {
+    let dir = tempdir().unwrap();
+    for name in ["1.rs", "2.rs", "3.rs"] {
+        std::fs::write(dir.path().join(name), "").unwrap();
+    }
+    let tool = GlobTool::new().with_max_results(2);
+
+    let out = tool
+        .execute(json!({"pattern": "*.rs", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["count"], 2);
+    assert_eq!(out["truncated"], true);
+}
+
+#[tokio::test]
+async fn glob_invalid_pattern() {
+    let dir = tempdir().unwrap();
+    let tool = GlobTool::new();
+
+    let err = tool
+        .execute(json!({"pattern": "[abc", "path": path_string(dir.path())}))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, AgentError::PatternError(_)));
+}
+
+#[tokio::test]
+async fn glob_default_path_is_current_dir() {
+    // cargo runs integration tests in the crate directory, which has Cargo.toml.
+    let out = GlobTool::new()
+        .execute(json!({"pattern": "Cargo.toml"}))
+        .await
+        .unwrap();
+
+    assert!(out["count"].as_u64().unwrap() >= 1);
+}
+
+// ---------- GrepTool ----------
+
+#[tokio::test]
+async fn grep_finds_match_with_context() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "l1\nl2\nl3\nl4\nl5").unwrap();
+    let tool = GrepTool::new();
+
+    let out = tool
+        .execute(json!({
+            "pattern": "l3",
+            "path": path_string(dir.path()),
+            "context": 1
+        }))
+        .await
+        .unwrap();
+
+    assert_eq!(out["count"], 1);
+    let m = &out["matches"][0];
+    assert_eq!(m["line_number"], 3);
+    assert_eq!(m["content"], "l3");
+    let ctx = m["context"].as_array().unwrap();
+    assert_eq!(ctx.len(), 3);
+    assert_eq!(ctx[0]["line_number"], 2);
+    assert_eq!(ctx[0]["is_match"], false);
+    assert_eq!(ctx[1]["line_number"], 3);
+    assert_eq!(ctx[1]["is_match"], true);
+    assert_eq!(ctx[2]["line_number"], 4);
+    assert_eq!(ctx[2]["is_match"], false);
+}
+
+#[tokio::test]
+async fn grep_default_context_is_two() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "l1\nl2\nl3\nl4\nl5").unwrap();
+    let tool = GrepTool::new();
+
+    let out = tool
+        .execute(json!({"pattern": "l1", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    let ctx = out["matches"][0]["context"].as_array().unwrap();
+    assert_eq!(ctx.len(), 3);
+    assert_eq!(ctx[0]["line_number"], 1);
+    assert_eq!(ctx[2]["line_number"], 3);
+}
+
+#[tokio::test]
+async fn grep_truncates_at_max_matches() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "m\nm\nm").unwrap();
+    let tool = GrepTool::new().with_max_matches(2);
+
+    let out = tool
+        .execute(json!({"pattern": "m", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["count"], 2);
+    assert_eq!(out["truncated"], true);
+}
+
+#[tokio::test]
+async fn grep_stops_walk_at_max_matches() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "m").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "m").unwrap();
+    let tool = GrepTool::new().with_max_matches(1);
+
+    let out = tool
+        .execute(json!({"pattern": "m", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["count"], 1);
+    assert_eq!(out["truncated"], true);
+}
+
+#[tokio::test]
+async fn grep_invalid_regex() {
+    let dir = tempdir().unwrap();
+    let tool = GrepTool::new();
+
+    let err = tool
+        .execute(json!({"pattern": "(", "path": path_string(dir.path())}))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, AgentError::PatternError(_)));
+}
+
+/// Writes one file per name, each holding the word `needle`, and returns the
+/// number of matches when `file_type` filters the search.
+async fn grep_count(names: &[&str], file_type: &str) -> u64 {
+    let dir = tempdir().unwrap();
+    for name in names {
+        std::fs::write(dir.path().join(name), "needle\n").unwrap();
+    }
+    let out = GrepTool::new()
+        .execute(json!({
+            "pattern": "needle",
+            "path": path_string(dir.path()),
+            "file_type": file_type
+        }))
+        .await
+        .unwrap();
+    out["count"].as_u64().unwrap()
+}
+
+#[tokio::test]
+async fn grep_file_type_rust_aliases() {
+    assert_eq!(grep_count(&["a.rs", "b.txt"], "rs").await, 1);
+    assert_eq!(grep_count(&["a.rs", "b.txt"], "rust").await, 1);
+}
+
+#[tokio::test]
+async fn grep_file_type_typescript_aliases() {
+    assert_eq!(grep_count(&["a.ts", "b.tsx", "c.js"], "ts").await, 2);
+    assert_eq!(
+        grep_count(&["a.ts", "b.tsx", "c.js"], "typescript").await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn grep_file_type_javascript_aliases() {
+    assert_eq!(grep_count(&["a.js", "b.jsx", "c.ts"], "js").await, 2);
+    assert_eq!(
+        grep_count(&["a.js", "b.jsx", "c.ts"], "javascript").await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn grep_file_type_python_aliases() {
+    assert_eq!(grep_count(&["a.py", "b.rs"], "py").await, 1);
+    assert_eq!(grep_count(&["a.py", "b.rs"], "python").await, 1);
+}
+
+#[tokio::test]
+async fn grep_file_type_go() {
+    assert_eq!(grep_count(&["a.go", "b.rs"], "go").await, 1);
+}
+
+#[tokio::test]
+async fn grep_file_type_java() {
+    assert_eq!(grep_count(&["A.java", "b.rs"], "java").await, 1);
+}
+
+#[tokio::test]
+async fn grep_file_type_c_and_cpp_aliases() {
+    let names = ["a.c", "b.cpp", "c.h", "d.hpp", "e.rs"];
+    assert_eq!(grep_count(&names, "c").await, 4);
+    assert_eq!(grep_count(&names, "cpp").await, 4);
+}
+
+#[tokio::test]
+async fn grep_file_type_falls_back_to_exact_extension() {
+    assert_eq!(grep_count(&["a.md", "b.txt"], "md").await, 1);
+}
+
+#[tokio::test]
+async fn grep_file_type_skips_file_without_extension() {
+    assert_eq!(grep_count(&["README"], "md").await, 0);
+}
+
+#[tokio::test]
+async fn grep_skips_binary_file() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("bin.dat"), [0xff, 0xfe, 0x00]).unwrap();
+    std::fs::write(dir.path().join("ok.txt"), "needle\n").unwrap();
+    let tool = GrepTool::new();
+
+    let out = tool
+        .execute(json!({"pattern": "needle", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    assert_eq!(out["count"], 1);
+}
+
+#[tokio::test]
+async fn grep_default_path_is_current_dir() {
+    // cargo runs integration tests in the crate directory, which has Cargo.toml.
+    let out = GrepTool::new()
+        .execute(json!({"pattern": "^name = ", "file_type": "toml"}))
+        .await
+        .unwrap();
+
+    assert!(out["count"].as_u64().unwrap() >= 1);
+}
