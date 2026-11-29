@@ -536,6 +536,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_map_y_zero_range_returns_plot_middle() {
+        let r = SvgRenderer::new(400.0, 300.0);
+        let middle = r.margin.top + r.plot_height() / 2.0;
+        assert_eq!(r.map_y(5.0, 2.0, 2.0), middle);
+        // A range under 1e-15 counts as zero.
+        assert_eq!(r.map_y(1.0, 3.0, 3.0 + 1e-16), middle);
+    }
+
+    #[test]
     fn test_escape_xml_happy() {
         assert_eq!(escape_xml("hello world"), "hello world");
     }
