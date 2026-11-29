@@ -25,6 +25,16 @@ fn svg_with(series: DataSeries, style: ChartStyle) -> String {
         .unwrap()
 }
 
+/// Several series in one chart. A finite series sets the shared axes, so the
+/// renderer of an empty or all-non-finite series is reached.
+fn svg_of_all(series: Vec<DataSeries>) -> String {
+    let mut chart = Chart::new().size(400.0, 300.0);
+    for s in series {
+        chart = chart.add_series(s);
+    }
+    chart.to_svg().unwrap()
+}
+
 fn no_grid() -> ChartStyle {
     ChartStyle {
         show_grid: false,
@@ -56,8 +66,13 @@ fn first_path_d(svg: &str) -> &str {
 
 #[test]
 fn svg_series_render_line_empty_x_draws_no_path() {
-    let svg = svg_of(DataSeries::line(vec![], vec![]));
+    let svg = svg_of_all(vec![
+        DataSeries::line(vec![], vec![]),
+        DataSeries::scatter(vec![0.0, 1.0], vec![0.0, 1.0]),
+    ]);
     assert_eq!(count(&svg, "<path d=\"M"), 0);
+    // The scatter series sets the axes; its two points prove they were drawn.
+    assert_eq!(count(&svg, "<circle"), 2);
 }
 
 #[test]
@@ -74,8 +89,10 @@ fn svg_series_render_line_nan_breaks_path_into_two_moves() {
 
 #[test]
 fn svg_series_render_line_all_nonfinite_draws_no_path() {
-    let svg = svg_of(DataSeries::line(vec![NAN], vec![NAN]));
+    // Each pair has one NaN, so no point is finite, but x and y each have a finite value.
+    let svg = svg_of(DataSeries::line(vec![NAN, 1.0], vec![1.0, NAN]));
     assert_eq!(count(&svg, "<path d=\"M"), 0);
+    assert!(!svg.contains("NaN"));
 }
 
 #[test]
@@ -116,8 +133,13 @@ fn svg_series_render_bar_grid_on_and_off() {
 
 #[test]
 fn svg_series_render_scatter_empty_x_draws_no_circle() {
-    let svg = svg_of(DataSeries::scatter(vec![], vec![]));
+    let svg = svg_of_all(vec![
+        DataSeries::scatter(vec![], vec![]),
+        DataSeries::line(vec![0.0, 1.0], vec![0.0, 1.0]),
+    ]);
     assert_eq!(count(&svg, "<circle"), 0);
+    // The line series sets the axes; its path proves they were drawn.
+    assert_eq!(count(&svg, "<path d=\"M"), 1);
 }
 
 #[test]
@@ -241,14 +263,21 @@ fn svg_series_render_heatmap_no_labels_draws_no_label_text() {
 
 #[test]
 fn svg_series_render_area_empty_x_draws_no_area() {
-    let svg = svg_of(DataSeries::area(vec![], vec![]));
+    let svg = svg_of_all(vec![
+        DataSeries::area(vec![], vec![]),
+        DataSeries::scatter(vec![0.0, 1.0], vec![0.0, 1.0]),
+    ]);
     assert_eq!(count(&svg, "opacity=\"0.3\""), 0);
+    // The scatter series sets the axes; its two points prove they were drawn.
+    assert_eq!(count(&svg, "<circle"), 2);
 }
 
 #[test]
 fn svg_series_render_area_all_nonfinite_draws_no_area() {
-    let svg = svg_of(DataSeries::area(vec![NAN], vec![NAN]));
+    // Each pair has one NaN, so no point is finite, but x and y each have a finite value.
+    let svg = svg_of(DataSeries::area(vec![NAN, 1.0], vec![1.0, NAN]));
     assert_eq!(count(&svg, "opacity=\"0.3\""), 0);
+    assert!(!svg.contains("NaN"));
 }
 
 #[test]
