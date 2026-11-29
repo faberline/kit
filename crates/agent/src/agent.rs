@@ -327,10 +327,7 @@ where
                             serde_json::json!({ "error": e.to_string() })
                         }
                     };
-                    let serialized = match serde_json::to_string(&output) {
-                        Ok(s) => s,
-                        Err(e) => break 'outer Err(AgentError::SerializationError(e)),
-                    };
+                    let serialized = output.to_string();
                     messages.push(Message::tool(call.id.clone(), serialized));
                 }
             };
