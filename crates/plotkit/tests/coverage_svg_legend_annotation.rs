@@ -6,7 +6,7 @@ use plotkit::viz::annotation::{
     TextAnchor, TextAnnotation,
 };
 use plotkit::viz::render::SvgRenderer;
-use plotkit::viz::{ChartStyle, Color, DataSeries};
+use plotkit::viz::{Chart, ChartStyle, Color, DataSeries, VizError};
 
 fn svg(series: Vec<DataSeries>) -> String {
     let style = ChartStyle::default();
@@ -307,4 +307,10 @@ fn svg_annotation_render_full_axis_labels_without_annotations() {
     assert!(svg.contains(">X axis</text>"));
     assert!(svg.contains(">Y axis</text>"));
     assert!(svg.contains("rotate(-90,"));
+}
+
+#[test]
+fn svg_legend_chart_without_series_is_empty_data_error() {
+    let err = Chart::new().to_svg();
+    assert!(matches!(err, Err(VizError::EmptyData(ref m)) if m == "no data series added"));
 }
