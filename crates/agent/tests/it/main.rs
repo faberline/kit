@@ -5,6 +5,7 @@ mod agent_tool_system;
 mod coverage_context;
 mod coverage_integrations_jira;
 mod coverage_integrations_jira_post;
+mod coverage_llm_gemini;
 mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_tools_file;
