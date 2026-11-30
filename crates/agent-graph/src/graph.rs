@@ -348,13 +348,15 @@ where
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|err| {
-                AgentError::ConfigError(format!("failed to create graph runtime: {err}"))
-            })?;
+            .map_err(runtime_build_error)?;
         runtime.block_on(future)
     })
     .join()
     .map_err(|_| AgentError::ConfigError("graph blocking runner panicked".to_string()))?
+}
+
+fn runtime_build_error(err: std::io::Error) -> AgentError {
+    AgentError::ConfigError(format!("failed to create graph runtime: {err}"))
 }
 
 // HANDWRITE-END
@@ -607,5 +609,14 @@ mod tests {
         g.add_fn("a", |s| async move { Ok(s) }).unwrap();
         let err = g.add_edge("a", "ghost").unwrap_err();
         assert!(matches!(err, GraphError::UnknownNode(_)));
+    }
+
+    #[test]
+    fn runtime_build_error_formats_config_error() {
+        let err = runtime_build_error(std::io::Error::other("no threads"));
+        assert_eq!(
+            err.to_string(),
+            "Configuration error: failed to create graph runtime: no threads"
+        );
     }
 }
