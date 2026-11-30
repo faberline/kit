@@ -1,0 +1,5 @@
+error: AgentOutput: `#[tool(...)]` does not apply to output types (did you mean #[derive(AgentTool)]?)
+ --> tests/compile_fail/output_tool_attr.rs:7:3
+  |
+7 | #[tool(name = "n", description = "d")]
+  |   ^^^^
