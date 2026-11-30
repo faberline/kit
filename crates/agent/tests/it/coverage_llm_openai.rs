@@ -424,7 +424,7 @@ async fn openai_complete_stream_error_status_redacts_key() {
         .await
     {
         Err(AgentError::ApiError(m)) => {
-            assert!(m.starts_with("OpenAI API error (403): "), "message: {m}");
+            assert_eq!(m, "OpenAI API error (403): denied [redacted]");
             assert!(!m.contains("test-key"), "key leaked: {m}");
         }
         Err(e) => panic!("unexpected error: {e}"),
