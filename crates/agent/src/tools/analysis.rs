@@ -249,10 +249,13 @@ impl Tool for RecordFindingTool {
     }
 }
 
+const DEFAULT_SEARCH_URL: &str = "https://html.duckduckgo.com/html/";
+
 /// Tool for searching the web.
 pub struct WebSearchTool {
     http_client: kit_http::client::HttpClient,
     max_results: usize,
+    search_url: String,
 }
 
 impl WebSearchTool {
@@ -264,6 +267,7 @@ impl WebSearchTool {
         Ok(Self {
             http_client,
             max_results: 10,
+            search_url: DEFAULT_SEARCH_URL.to_string(),
         })
     }
 
@@ -322,10 +326,7 @@ impl Tool for WebSearchTool {
         let max_results = args.max_results.unwrap_or(self.max_results);
 
         // Use DuckDuckGo HTML search (no API key required)
-        let url = format!(
-            "https://html.duckduckgo.com/html/?q={}",
-            urlencoding::encode(&args.query)
-        );
+        let url = format!("{}?q={}", self.search_url, urlencoding::encode(&args.query));
 
         let response = self
             .http_client
@@ -960,5 +961,302 @@ mod web_fetch_tests {
         assert_eq!(result["truncated"], true);
         assert_eq!(result["content"], "éé... [truncated, 20 bytes total]");
         assert_eq!(result["length"], "éé... [truncated, 20 bytes total]".len());
+    }
+}
+
+#[cfg(test)]
+mod coverage_web_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const SEARCH_BODY: &str = r#"<a class="result__a" href="https://a.example/1">Alpha &amp; One</a><a class="result__snippet" href="x">Snip one</a><a class="result__a" href="https://b.example/2">Beta</a>"#;
+
+    /// Serve every connection with `response`; return the port and the count.
+    fn serve(response: String) -> (u16, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, count)
+    }
+
+    fn allow_loopback() -> Arc<SecurityPolicy> {
+        Arc::new(
+            SecurityPolicy::builder()
+                .with_allowed_hosts(vec!["127.0.0.1".into()])
+                .build(),
+        )
+    }
+
+    fn http_ok(content_type: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn web_search_metadata() {
+        let tool = WebSearchTool::new().unwrap();
+        assert_eq!(tool.name(), "web_search");
+        assert_eq!(
+            tool.description(),
+            "Search the web for information. Returns a list of relevant results."
+        );
+        assert!(tool.is_idempotent());
+        let params = tool.parameters();
+        assert_eq!(
+            params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["query", "max_results"]
+        );
+        assert_eq!(
+            params.iter().map(|p| p.required).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(WebSearchTool::default().max_results, 10);
+        assert_eq!(
+            WebSearchTool::new()
+                .unwrap()
+                .with_max_results(1)
+                .max_results,
+            1
+        );
+        assert_eq!(
+            WebSearchTool::new().unwrap().search_url,
+            "https://html.duckduckgo.com/html/"
+        );
+    }
+
+    #[tokio::test]
+    async fn web_search_returns_parsed_results() {
+        let (port, count) = serve(http_ok("text/html", SEARCH_BODY));
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "query": "rust lang" }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["query"], "rust lang");
+        assert_eq!(result["count"], 2);
+        assert_eq!(
+            result["results"][0],
+            serde_json::json!({
+                "title": "Alpha & One",
+                "url": "https://a.example/1",
+                "snippet": "Snip one"
+            })
+        );
+        assert_eq!(result["results"][1]["snippet"], "");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn web_search_max_results_argument_wins() {
+        let (port, _count) = serve(http_ok("text/html", SEARCH_BODY));
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "query": "q", "max_results": 1 }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["count"], 1);
+    }
+
+    #[tokio::test]
+    async fn web_search_bad_arguments() {
+        let tool = WebSearchTool::new().unwrap();
+        assert!(tool.execute(serde_json::json!({})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn web_search_http_error() {
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = "http://127.0.0.1:1/".into();
+
+        let result = tool.execute(serde_json::json!({ "query": "q" })).await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Search request failed:"));
+    }
+
+    #[test]
+    fn parse_empty_html_gives_no_results() {
+        assert!(parse_duckduckgo_results("<p>nothing</p>", 10).is_empty());
+    }
+
+    #[test]
+    fn parse_respects_max_results_zero() {
+        assert!(parse_duckduckgo_results(SEARCH_BODY, 0).is_empty());
+    }
+
+    #[test]
+    fn parse_missing_snippet_gives_empty_snippet() {
+        let html = r#"<a class="result__a" href="https://c.example/3">Gamma</a>"#;
+        let results = parse_duckduckgo_results(html, 10);
+        assert_eq!(
+            results,
+            vec![serde_json::json!({
+                "title": "Gamma",
+                "url": "https://c.example/3",
+                "snippet": ""
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn web_fetch_metadata() {
+        let tool = WebFetchTool::default();
+        assert_eq!(tool.name(), "web_fetch");
+        assert_eq!(
+            tool.description(),
+            "Fetch content from a URL. Can extract text from HTML pages."
+        );
+        assert!(tool.is_idempotent());
+        let params = tool.parameters();
+        assert_eq!(
+            params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["url", "extract_text"]
+        );
+        assert_eq!(
+            params.iter().map(|p| p.required).collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+
+    #[tokio::test]
+    async fn web_fetch_truncates_with_content_limit() {
+        let (port, _count) = serve(http_ok("text/plain", "abcdef"));
+        let tool = WebFetchTool::new()
+            .unwrap()
+            .with_policy(allow_loopback())
+            .with_max_content_length(3);
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["content"], "abc... [truncated, 6 bytes total]");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_html_extracts_text() {
+        let html = "<html><script>x</script><p>Hi &amp; bye</p></html>";
+        let (port, _count) = serve(http_ok("text/html", html));
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+        let url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "url": url.clone() }))
+            .await
+            .unwrap();
+        assert_eq!(result["content"], "Hi & bye");
+        assert_eq!(result["content_type"], "text/html");
+        assert_eq!(result["status"], 200);
+
+        let raw = tool
+            .execute(serde_json::json!({ "url": url, "extract_text": false }))
+            .await
+            .unwrap();
+        assert_eq!(raw["content"], html);
+    }
+
+    #[tokio::test]
+    async fn web_fetch_redirect_without_location_returns_response() {
+        let (port, _count) =
+            serve("HTTP/1.1 302 Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno".into());
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["status"], 302);
+        assert_eq!(result["content"], "no");
+        assert!(result.get("redirect_to").is_none());
+    }
+
+    #[tokio::test]
+    async fn web_fetch_too_many_redirects() {
+        let (port, count) =
+            serve("HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["status"], 302);
+        assert_eq!(result["content"], "");
+        assert_eq!(result["length"], 0);
+        assert_eq!(
+            result["redirect_to"],
+            format!("http://127.0.0.1:{port}/next")
+        );
+        assert_eq!(count.load(Ordering::SeqCst), MAX_REDIRECTS + 1);
+    }
+
+    #[tokio::test]
+    async fn web_fetch_invalid_redirect_target() {
+        let (port, _count) = serve(
+            "HTTP/1.1 302 Found\r\nLocation: http://[::bad\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .into(),
+        );
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Invalid redirect target:"));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_connection_error() {
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": "http://127.0.0.1:1/" }))
+            .await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Fetch request failed:"));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_bad_arguments() {
+        let tool = WebFetchTool::new().unwrap();
+        assert!(tool.execute(serde_json::json!({})).await.is_err());
+    }
+
+    #[test]
+    fn extract_text_strips_script_style_and_tags() {
+        let html = "<style>p{}</style><div>a</div>\n\n<span>  b </span><script>y</script>";
+        assert_eq!(extract_text_from_html(html), "a b");
     }
 }
