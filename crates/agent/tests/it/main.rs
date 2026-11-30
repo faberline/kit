@@ -6,6 +6,7 @@ mod coverage_context;
 mod coverage_integrations_gitlab_get;
 mod coverage_integrations_jira;
 mod coverage_integrations_jira_post;
+mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_tools_file;
 mod gemini_key_header;

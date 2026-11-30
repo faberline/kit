@@ -630,6 +630,69 @@ mod tests {
     }
 
     #[test]
+    fn strictify_handles_any_of() {
+        let input = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "v": {
+                    "anyOf": [
+                        {"type": "null"},
+                        {
+                            "type": "object",
+                            "properties": {"a": {"type": "string"}},
+                            "required": ["a"]
+                        }
+                    ]
+                }
+            },
+            "required": ["v"]
+        });
+        let out = strictify_schema(&input).expect("schema must be strict-compatible");
+        assert_eq!(
+            out["properties"]["v"]["anyOf"][0],
+            serde_json::json!({"type": "null"})
+        );
+        assert_eq!(
+            out["properties"]["v"]["anyOf"][1]["additionalProperties"],
+            serde_json::Value::Bool(false)
+        );
+    }
+
+    #[test]
+    fn strictify_any_of_with_optional_variant_is_none() {
+        let input = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "v": {
+                    "anyOf": [
+                        {"type": "null"},
+                        {
+                            "type": "object",
+                            "properties": {"a": {"type": "string"}},
+                            "required": []
+                        }
+                    ]
+                }
+            },
+            "required": ["v"]
+        });
+        assert!(strictify_schema(&input).is_none());
+    }
+
+    #[test]
+    fn strictify_object_without_required() {
+        let input = serde_json::json!({"type": "object", "properties": {}});
+        assert_eq!(
+            strictify_schema(&input),
+            Some(serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }))
+        );
+    }
+
+    #[test]
     fn strictify_returns_none_for_optional_property() {
         assert!(strictify_schema(&optional_property_schema()).is_none());
         assert!(strictify_schema(&serde_json::json!({"type": "object"})).is_none());
