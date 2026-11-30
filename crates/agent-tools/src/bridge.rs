@@ -354,6 +354,7 @@ mod tests {
         });
         let client = client_for(server);
         client.initialize().await.unwrap();
+        let direct = Arc::clone(&client);
         let tool = McpBridgeTool::from_client(client)
             .await
             .unwrap()
@@ -385,5 +386,47 @@ mod tests {
             0,
             "the server must not see a call without its required argument"
         );
+
+        // A direct client call has no argument check, so the handler runs once.
+        let result = direct.call_tool("echo", json!({})).await.unwrap();
+        assert_eq!(result.content.len(), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn loopback_recv_without_reply_is_a_config_error() {
+        let t = LoopbackTransport {
+            server: Arc::new(McpServer::new("agentkit", "1.0.0")),
+            pending: StdMutex::new(None),
+        };
+        assert_eq!(
+            t.recv().await.unwrap_err().to_string(),
+            "Configuration error: no pending response"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn scripted_provider_reports_name_models_and_validates() {
+        let p = ScriptedProvider::new(vec![]);
+        assert_eq!(p.provider_name(), "scripted");
+        assert_eq!(p.supported_models(), vec!["test-model".to_string()]);
+        assert!(p.validate_model("any").is_ok());
+
+        let req = CompletionRequest {
+            messages: vec![],
+            model: "test-model".into(),
+            temperature: None,
+            max_tokens: None,
+            top_p: None,
+            stop: None,
+            stream: false,
+            tools: None,
+            response_schema: None,
+            extras: Default::default(),
+        };
+        assert!(matches!(
+            p.complete_stream(req).await,
+            Err(AgentError::NotSupported(m)) if m == "stream"
+        ));
     }
 }

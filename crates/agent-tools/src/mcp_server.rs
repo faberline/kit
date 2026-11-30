@@ -221,6 +221,13 @@ mod tests {
         json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "method": method, "params": params })
     }
 
+    async fn empty_ok(_args: Value) -> AgentResult<McpToolCallResult> {
+        Ok(McpToolCallResult {
+            content: vec![],
+            is_error: false,
+        })
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn initialize_returns_protocol_and_server_info() {
         let server = McpServer::new("agentkit", "1.2.3");
@@ -284,6 +291,15 @@ mod tests {
         let tools = resp["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["name"], "echo");
+
+        let call = server
+            .handle_request(req(
+                9,
+                "tools/call",
+                json!({ "name": "echo", "arguments": { "x": 1 } }),
+            ))
+            .await;
+        assert_eq!(call["result"]["content"][0]["text"], "{\"x\":1}");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -361,28 +377,45 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tools_call_validation_failed_yields_invalid_params() {
+        let mut server = McpServer::new("agentkit", "0.1.0");
+        server.register_fn(echo_tool(), |_args| async move {
+            Err(AgentError::ValidationFailed("bad shape".into()))
+        });
+        let resp = server
+            .handle_request(req(
+                11,
+                "tools/call",
+                json!({ "name": "echo", "arguments": {} }),
+            ))
+            .await;
+        assert_eq!(resp["error"]["code"], ERR_INVALID_PARAMS);
+        assert_eq!(resp["error"]["message"], "bad shape");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn register_replaces_existing_tool() {
         let mut server = McpServer::new("agentkit", "0.1.0");
-        let prev = server.register_fn(echo_tool(), |_| async move {
-            Ok(McpToolCallResult {
-                content: vec![],
-                is_error: false,
-            })
-        });
+        let prev = server.register_fn(echo_tool(), empty_ok);
         assert!(prev.is_none());
 
         let mut updated = echo_tool();
         updated.description = Some("v2".into());
-        let prev = server.register_fn(updated, |_| async move {
-            Ok(McpToolCallResult {
-                content: vec![],
-                is_error: false,
-            })
-        });
+        let prev = server.register_fn(updated, empty_ok);
         assert_eq!(
             prev.unwrap().description.as_deref(),
             Some("echo args verbatim")
         );
+
+        let resp = server
+            .handle_request(req(
+                10,
+                "tools/call",
+                json!({ "name": "echo", "arguments": {} }),
+            ))
+            .await;
+        assert_eq!(resp["result"]["content"], json!([]));
+        assert_eq!(resp["result"]["isError"], false);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -423,6 +456,15 @@ mod tests {
                 is_error: false,
             })
         });
+
+        let empty = LoopbackTransport {
+            server: Arc::new(McpServer::new("agentkit", "1.0.0")),
+            pending: StdMutex::new(None),
+        };
+        assert_eq!(
+            empty.recv().await.unwrap_err().to_string(),
+            "Configuration error: no pending response"
+        );
 
         let transport = LoopbackTransport {
             server: Arc::new(server),
