@@ -2,6 +2,8 @@ mod agent_error_is_public;
 mod agent_events;
 mod agent_tool_errors;
 mod agent_tool_system;
+mod coverage_agent_run;
+mod coverage_agent_sync_jira;
 mod coverage_context;
 mod coverage_observability;
 mod coverage_tools_file;

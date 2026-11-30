@@ -36,6 +36,10 @@ impl JiraSyncAdapter {
     /// * `api_token` — Jira API token
     /// * `project_key` — Target project key (e.g. `"PROJ"`)
     /// * `issue_type` — Default issue type name (e.g. `"Story"`)
+    ///
+    /// The default HTTP client always builds, so a failure here is a panic
+    /// (`expect`), not an `AgentError`: the default config has no failure
+    /// path a caller can act on.
     pub fn new(
         base_url: impl Into<String>,
         email: impl AsRef<str>,
@@ -43,8 +47,7 @@ impl JiraSyncAdapter {
         project_key: impl Into<String>,
         issue_type: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let client = HttpClient::default_client().expect("default HTTP client builds");
 
         let credentials = format!("{}:{}", email.as_ref(), api_token.as_ref());
         let auth_header = format!("Basic {}", BASE64.encode(credentials));
