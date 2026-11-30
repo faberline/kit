@@ -1063,4 +1063,319 @@ mod coverage_tests {
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
         assert_eq!(lines[3], "GET /repos/o/r/issues HTTP/1.1");
     }
+
+    /// Parsed JSON body of logged request `i`.
+    fn body_of(log: &Log, i: usize) -> serde_json::Value {
+        let raw = log.lock().unwrap()[i].clone();
+        let (_, body) = raw.split_once("\r\n\r\n").expect("request has a body");
+        serde_json::from_str(body).expect("body is JSON")
+    }
+
+    /// Routes for the six requests of `create_commit` with one file.
+    fn commit_routes() -> Vec<(&'static str, u16, String)> {
+        vec![
+            (
+                "GET /repos/o/r/git/refs/heads/feat",
+                200,
+                json!({"object": {"sha": "p1"}}).to_string(),
+            ),
+            (
+                "GET /repos/o/r/git/commits/p1",
+                200,
+                json!({"tree": {"sha": "t0"}}).to_string(),
+            ),
+            (
+                "POST /repos/o/r/git/blobs",
+                201,
+                json!({"sha": "b1"}).to_string(),
+            ),
+            (
+                "POST /repos/o/r/git/trees",
+                201,
+                json!({"sha": "t1"}).to_string(),
+            ),
+            (
+                "POST /repos/o/r/git/commits",
+                201,
+                json!({"sha": "c9", "html_url": "http://127.0.0.1/c9"}).to_string(),
+            ),
+            (
+                "PATCH /repos/o/r/git/refs/heads/feat",
+                200,
+                "{}".to_string(),
+            ),
+        ]
+    }
+
+    /// `commit_routes` without the route `key`.
+    fn commit_routes_without(key: &str) -> Vec<(&'static str, u16, String)> {
+        commit_routes()
+            .into_iter()
+            .filter(|(k, _, _)| *k != key)
+            .collect()
+    }
+
+    /// `commit_routes` with the route `key` answering `status` and `body`.
+    fn commit_routes_with(key: &str, status: u16, body: &str) -> Vec<(&'static str, u16, String)> {
+        commit_routes()
+            .into_iter()
+            .map(|(k, s, b)| {
+                if k == key {
+                    (k, status, body.to_string())
+                } else {
+                    (k, s, b)
+                }
+            })
+            .collect()
+    }
+
+    fn one_file() -> Vec<CommitFile> {
+        vec![CommitFile {
+            path: "a.txt".into(),
+            content: "x".into(),
+        }]
+    }
+
+    /// The error that `create_commit` returns for these routes.
+    async fn commit_error(routes: Vec<(&'static str, u16, String)>) -> AgentError {
+        let (port, _log) = serve(routes);
+        match gh(port).create_commit("feat", "msg", &one_file()).await {
+            Err(e) => e,
+            Ok(c) => panic!("expected an error, got sha {}", c.sha),
+        }
+    }
+
+    #[tokio::test]
+    async fn post_comment_returns_id_and_url() {
+        let (port, log) = serve(vec![(
+            "POST /repos/o/r/issues/3/comments",
+            201,
+            r#"{"id":77,"html_url":"http://127.0.0.1/c/77"}"#.to_string(),
+        )]);
+
+        let posted = gh(port).post_comment("3", "hello").await.unwrap();
+
+        assert_eq!(posted.id, "77");
+        assert_eq!(posted.url, "http://127.0.0.1/c/77");
+        assert_eq!(body_of(&log, 0), json!({"body": "hello"}));
+        let raw = log.lock().unwrap()[0].to_ascii_lowercase();
+        assert!(raw.contains("authorization: bearer tok"), "request: {raw}");
+    }
+
+    #[tokio::test]
+    async fn post_comment_error_and_bad_json() {
+        let (port, _log) = serve(vec![(
+            "POST /repos/o/r/issues/3/comments",
+            422,
+            "bad".to_string(),
+        )]);
+        match gh(port).post_comment("3", "x").await {
+            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 422: bad"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+
+        let (port, _log) = serve(vec![(
+            "POST /repos/o/r/issues/3/comments",
+            201,
+            "[]".to_string(),
+        )]);
+        match gh(port).post_comment("3", "x").await {
+            Err(AgentError::ApiError(m)) => {
+                assert!(m.starts_with("Failed to parse GitHub response:"), "{m}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+
+        match gh(1).post_comment("3", "x").await {
+            Err(AgentError::HttpError(m)) => {
+                assert!(m.starts_with("GitHub API request failed:"), "{m}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_branch_resolves_branch_name() {
+        let (port, log) = serve(vec![
+            (
+                "GET /repos/o/r/git/refs/heads/main",
+                200,
+                json!({"object": {"sha": "abc"}}).to_string(),
+            ),
+            ("POST /repos/o/r/git/refs", 201, "{}".to_string()),
+        ]);
+
+        let created = gh(port).create_branch("feat", "main").await.unwrap();
+
+        assert_eq!(created.name, "feat");
+        assert_eq!(created.sha, "abc");
+        assert_eq!(
+            body_of(&log, 1),
+            json!({"ref": "refs/heads/feat", "sha": "abc"})
+        );
+        assert_eq!(log.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn create_branch_sha_ref_skips_lookup() {
+        let sha = "a".repeat(40);
+        let (port, log) = serve(vec![("POST /repos/o/r/git/refs", 201, "{}".to_string())]);
+
+        let created = gh(port).create_branch("feat", &sha).await.unwrap();
+
+        assert_eq!(created.sha, sha);
+        assert_eq!(
+            request_lines(&log),
+            vec!["POST /repos/o/r/git/refs HTTP/1.1".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn create_branch_non_hex_ref_does_lookup() {
+        let name = "g".repeat(40);
+        let (port, log) = serve(vec![]);
+
+        match gh(port).create_branch("feat", &name).await {
+            Err(AgentError::ApiError(m)) => {
+                assert!(m.starts_with("GitHub API error 404:"), "{m}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(
+            request_lines(&log),
+            vec![format!("GET /repos/o/r/git/refs/heads/{name} HTTP/1.1")]
+        );
+    }
+
+    #[tokio::test]
+    async fn create_commit_runs_all_six_steps() {
+        let (port, log) = serve(commit_routes());
+
+        let created = gh(port)
+            .create_commit("feat", "msg", &one_file())
+            .await
+            .unwrap();
+
+        assert_eq!(created.sha, "c9");
+        assert_eq!(created.url, "http://127.0.0.1/c9");
+        assert_eq!(
+            request_lines(&log),
+            vec![
+                "GET /repos/o/r/git/refs/heads/feat HTTP/1.1",
+                "GET /repos/o/r/git/commits/p1 HTTP/1.1",
+                "POST /repos/o/r/git/blobs HTTP/1.1",
+                "POST /repos/o/r/git/trees HTTP/1.1",
+                "POST /repos/o/r/git/commits HTTP/1.1",
+                "PATCH /repos/o/r/git/refs/heads/feat HTTP/1.1",
+            ]
+        );
+        assert_eq!(
+            body_of(&log, 2),
+            json!({"content": "x", "encoding": "utf-8"})
+        );
+        assert_eq!(
+            body_of(&log, 3),
+            json!({
+                "base_tree": "t0",
+                "tree": [{"path": "a.txt", "mode": "100644", "type": "blob", "sha": "b1"}]
+            })
+        );
+        assert_eq!(
+            body_of(&log, 4),
+            json!({"message": "msg", "tree": "t1", "parents": ["p1"]})
+        );
+        assert_eq!(body_of(&log, 5), json!({"sha": "c9"}));
+    }
+
+    #[tokio::test]
+    async fn create_commit_no_html_url_defaults_empty() {
+        let mut routes = commit_routes();
+        routes[4].2 = json!({"sha": "c9"}).to_string();
+        let (port, log) = serve(routes);
+
+        let created = gh(port).create_commit("feat", "msg", &[]).await.unwrap();
+
+        assert_eq!(created.sha, "c9");
+        assert_eq!(created.url, "");
+        assert_eq!(log.lock().unwrap().len(), 5);
+        // With no files there is no blob request: the tree request is index 2.
+        assert_eq!(body_of(&log, 2), json!({"base_tree": "t0", "tree": []}));
+    }
+
+    #[tokio::test]
+    async fn create_commit_step_errors() {
+        match commit_error(commit_routes_without("GET /repos/o/r/git/refs/heads/feat")).await {
+            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+        match commit_error(commit_routes_without("GET /repos/o/r/git/commits/p1")).await {
+            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+        match commit_error(commit_routes_with("POST /repos/o/r/git/blobs", 500, "blob")).await {
+            AgentError::ApiError(m) => assert_eq!(m, "GitHub API error 500: blob"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+        match commit_error(commit_routes_without("POST /repos/o/r/git/trees")).await {
+            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+        match commit_error(commit_routes_without("POST /repos/o/r/git/commits")).await {
+            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+        match commit_error(commit_routes_with(
+            "PATCH /repos/o/r/git/refs/heads/feat",
+            500,
+            "p",
+        ))
+        .await
+        {
+            AgentError::ApiError(m) => assert_eq!(m, "GitHub API error 500: p"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn patch_bad_json() {
+        // `patch` parses into a JSON value, so only text that is not JSON fails.
+        let routes = commit_routes_with("PATCH /repos/o/r/git/refs/heads/feat", 200, "not json");
+        match commit_error(routes).await {
+            AgentError::ApiError(m) => {
+                assert!(m.starts_with("Failed to parse GitHub response:"), "{m}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_pull_request_returns_ids() {
+        let (port, log) = serve(vec![(
+            "POST /repos/o/r/pulls",
+            201,
+            r#"{"id":5,"number":12,"html_url":"http://127.0.0.1/pr/12"}"#.to_string(),
+        )]);
+        let params = PullRequestParams {
+            title: "T".into(),
+            body: "B".into(),
+            head: "feat".into(),
+            base: "main".into(),
+        };
+
+        let pr = gh(port).create_pull_request(&params).await.unwrap();
+
+        assert_eq!(pr.id, "5");
+        assert_eq!(pr.number, 12);
+        assert_eq!(pr.url, "http://127.0.0.1/pr/12");
+        assert_eq!(
+            body_of(&log, 0),
+            json!({"title": "T", "body": "B", "head": "feat", "base": "main"})
+        );
+
+        let (port, _log) = serve(vec![("POST /repos/o/r/pulls", 422, "nope".to_string())]);
+        match gh(port).create_pull_request(&params).await {
+            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 422: nope"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
 }
