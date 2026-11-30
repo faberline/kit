@@ -4,6 +4,7 @@ mod agent_tool_errors;
 mod agent_tool_system;
 mod coverage_context;
 mod coverage_integrations_jira;
+mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_tools_file;
 mod gemini_key_header;
