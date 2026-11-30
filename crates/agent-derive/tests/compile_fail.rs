@@ -13,6 +13,8 @@ fn compile_fail_diagnostics() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/compile_fail/tuple_field.rs");
     t.compile_fail("tests/compile_fail/reference_field.rs");
+    t.compile_fail("tests/compile_fail/tool_missing_attr.rs");
+    t.compile_fail("tests/compile_fail/output_tool_attr.rs");
 }
 
 // HANDWRITE-END

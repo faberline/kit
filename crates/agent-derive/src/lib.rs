@@ -552,3 +552,494 @@ fn expand_agent_output(input: DeriveInput) -> syn::Result<TokenStream2> {
 }
 
 // HANDWRITE-END
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quote::quote;
+    use syn::parse_quote;
+
+    fn out(input: DeriveInput) -> String {
+        expand(input).unwrap().to_string().replace(' ', "")
+    }
+
+    fn err(input: DeriveInput) -> String {
+        expand(input).unwrap_err().to_string()
+    }
+
+    fn tool_out(input: DeriveInput) -> String {
+        expand_agent_tool(input)
+            .unwrap()
+            .to_string()
+            .replace(' ', "")
+    }
+
+    fn tool_err(input: DeriveInput) -> String {
+        expand_agent_tool(input).unwrap_err().to_string()
+    }
+
+    fn output_out(input: DeriveInput) -> String {
+        expand_agent_output(input)
+            .unwrap()
+            .to_string()
+            .replace(' ', "")
+    }
+
+    fn output_err(input: DeriveInput) -> String {
+        expand_agent_output(input).unwrap_err().to_string()
+    }
+
+    // --- AgentSchema, `expand` ---
+
+    #[test]
+    fn schema_primitives_map() {
+        let input: DeriveInput = parse_quote! {
+            struct S {
+                a: String, b: bool, c: f32, d: f64, e: i8, f: i16, g: i32, h: i64,
+                i: isize, j: u8, k: u16, l: u32, m: u64, n: usize,
+            }
+        };
+        let s = out(input);
+        assert!(s.contains(".field(\"a\",::agent::Schema::string())"), "{s}");
+        assert!(
+            s.contains(".field(\"b\",::agent::Schema::boolean())"),
+            "{s}"
+        );
+        assert!(s.contains(".field(\"c\",::agent::Schema::number())"), "{s}");
+        assert!(
+            s.contains(".field(\"e\",::agent::Schema::integer())"),
+            "{s}"
+        );
+        assert!(
+            s.contains(".required(&[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\"])"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn schema_vec_and_option() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: Vec<String>, b: Option<i32>, c: Vec<Option<Vec<u8>>> }
+        };
+        let s = out(input);
+        assert!(
+            s.contains("::agent::Schema::array(::agent::Schema::string())"),
+            "{s}"
+        );
+        assert!(
+            s.contains(".field(\"b\",::agent::Schema::optional(::agent::Schema::integer()))"),
+            "{s}"
+        );
+        assert!(
+            s.contains("::agent::Schema::array(::agent::Schema::optional(::agent::Schema::array(::agent::Schema::integer())))"),
+            "{s}"
+        );
+        assert!(s.contains(".required(&[\"a\",\"c\"])"), "{s}");
+    }
+
+    #[test]
+    fn schema_std_option_path() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: std::option::Option<String> }
+        };
+        let s = out(input);
+        assert!(
+            s.contains("::agent::Schema::optional(::agent::Schema::string())"),
+            "{s}"
+        );
+        assert!(s.contains(".required(&[])"), "{s}");
+    }
+
+    #[test]
+    fn schema_bare_path_calls_schema_method() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: Address }
+        };
+        let s = out(input);
+        assert!(s.contains("<Address>::schema()"), "{s}");
+        assert!(s.contains(".required(&[\"a\"])"), "{s}");
+    }
+
+    #[test]
+    fn schema_attrs_emit_calls() {
+        let input: DeriveInput = parse_quote! {
+            struct S {
+                #[schema(description = "hi", min_length = 2, max_length = 9, ge = 1, le = 10)]
+                a: String
+            }
+        };
+        let s = out(input);
+        assert!(s.contains(".description(\"hi\")"), "{s}");
+        assert!(s.contains(".min_length(2usize)"), "{s}");
+        assert!(s.contains(".max_length(9usize)"), "{s}");
+        assert!(s.contains(".minimum(1.0)"), "{s}");
+        assert!(s.contains(".maximum(10.0)"), "{s}");
+    }
+
+    #[test]
+    fn schema_attrs_minimum_maximum_float_keys() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(minimum = 0.5, maximum = 2.5)] a: f64 }
+        };
+        let s = out(input);
+        assert!(s.contains(".minimum(0.5)"), "{s}");
+        assert!(s.contains(".maximum(2.5)"), "{s}");
+    }
+
+    #[test]
+    fn schema_unrelated_attribute_is_skipped() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[doc = "x"] #[schema(description = "d")] a: String }
+        };
+        let s = out(input);
+        assert!(s.contains(".description(\"d\")"), "{s}");
+    }
+
+    #[test]
+    fn schema_rejects_tuple_struct() {
+        let input: DeriveInput = parse_quote! { struct S(i32); };
+        assert_eq!(
+            err(input),
+            "AgentSchema can only be derived for structs with named fields (tuple structs are not supported)"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_unit_struct() {
+        let input: DeriveInput = parse_quote! { struct S; };
+        assert_eq!(
+            err(input),
+            "AgentSchema can only be derived for structs with named fields (unit structs are not supported)"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_enum() {
+        let input: DeriveInput = parse_quote! { enum E { A } };
+        assert_eq!(
+            err(input),
+            "AgentSchema can only be derived for structs (enums are not supported in this slice — tracked under the P-track follow-ups)"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_union() {
+        let input: DeriveInput = parse_quote! { union U { a: u32 } };
+        assert_eq!(
+            err(input),
+            "AgentSchema can only be derived for structs (unions are not supported)"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_unknown_key() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(foo = 1)] a: String }
+        };
+        assert_eq!(
+            err(input),
+            "unsupported #[schema(...)] key `foo` — expected `description`, `min_length`, `max_length`, `minimum`/`ge`, or `maximum`/`le`"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_string_description() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(description = 5)] a: String }
+        };
+        assert_eq!(
+            err(input),
+            "#[schema(...)] `description` must be a string literal"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_int_length() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(min_length = "x")] a: String }
+        };
+        assert_eq!(
+            err(input),
+            "#[schema(...)] length constraints must be unsigned integer literals"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_numeric_minimum() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(ge = "x")] a: i32 }
+        };
+        assert_eq!(
+            err(input),
+            "#[schema(...)] numeric constraints must be numeric literals"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_generic_non_vec_option() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: HashMap<String, i32> }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema: generic field types other than `Vec<T>` / `Option<T>` are not supported in this slice (HashMap / BTreeMap / custom generics are tracked under P6+)."
+        );
+    }
+
+    #[test]
+    fn schema_rejects_tuple_field() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: (i32, i32) }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
+        );
+    }
+
+    #[test]
+    fn schema_rejects_reference_field() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: &'static str }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
+        );
+    }
+
+    #[test]
+    fn schema_rejects_path_with_qself() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: <T as Tr>::X }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_ident_attr_key() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(a::b = 1)] a: String }
+        };
+        assert_eq!(
+            err(input),
+            "unsupported #[schema(...)] key `` — expected `description`, `min_length`, `max_length`, `minimum`/`ge`, or `maximum`/`le`"
+        );
+    }
+
+    #[test]
+    fn schema_attr_without_arguments_errors() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema] a: String }
+        };
+        assert_eq!(
+            err(input),
+            "expected attribute arguments in parentheses: #[schema(...)]"
+        );
+    }
+
+    #[test]
+    fn extract_generic_inner_cases() {
+        let lifetime_only: Type = parse_quote!(Option<'a>);
+        assert!(extract_generic_inner(&lifetime_only, "Option").is_none());
+
+        let wrong_wrapper: Type = parse_quote!(Vec<i32>);
+        assert!(extract_generic_inner(&wrong_wrapper, "Option").is_none());
+
+        let reference: Type = parse_quote!(&'static str);
+        assert!(extract_generic_inner(&reference, "Option").is_none());
+
+        let bare: Type = parse_quote!(Option);
+        assert!(extract_generic_inner(&bare, "Option").is_none());
+
+        let wrapped: Type = parse_quote!(Option<String>);
+        let inner =
+            extract_generic_inner(&wrapped, "Option").expect("Option<String> has an inner type");
+        assert_eq!(quote!(#inner).to_string(), "String");
+    }
+
+    #[test]
+    fn primitive_for_cases() {
+        assert_eq!(primitive_for(&parse_quote!(String)), Some("string"));
+        assert_eq!(primitive_for(&parse_quote!(bool)), Some("boolean"));
+        assert_eq!(primitive_for(&parse_quote!(f64)), Some("number"));
+        assert_eq!(primitive_for(&parse_quote!(usize)), Some("integer"));
+        assert_eq!(primitive_for(&parse_quote!(String<T>)), None);
+        assert_eq!(primitive_for(&parse_quote!(Foo)), None);
+        assert_eq!(primitive_for(&parse_quote!(&str)), None);
+    }
+
+    // --- AgentTool, `expand_agent_tool` ---
+
+    #[test]
+    fn tool_ok_emits_constants() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = "n", description = "d")]
+            struct S { a: String }
+        };
+        let s = tool_out(input);
+        assert!(s.contains("pubconstTOOL_NAME:&'staticstr=\"n\";"), "{s}");
+        assert!(
+            s.contains("pubconstTOOL_DESCRIPTION:&'staticstr=\"d\";"),
+            "{s}"
+        );
+        assert!(s.contains("pubfntool_parameters_json()"), "{s}");
+    }
+
+    #[test]
+    fn tool_ok_attributes_in_either_order_and_other_attrs_skipped() {
+        let input: DeriveInput = parse_quote! {
+            #[derive(Debug)]
+            #[tool(description = "d", name = "n")]
+            struct S { a: i32 }
+        };
+        let s = tool_out(input);
+        assert!(s.contains("pubconstTOOL_NAME:&'staticstr=\"n\";"), "{s}");
+        assert!(
+            s.contains("pubconstTOOL_DESCRIPTION:&'staticstr=\"d\";"),
+            "{s}"
+        );
+        assert!(s.contains("pubfntool_parameters_json()"), "{s}");
+    }
+
+    #[test]
+    fn tool_rejects_tuple_struct() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = "n", description = "d")]
+            struct S(i32);
+        };
+        assert_eq!(
+            tool_err(input),
+            "AgentTool can only be derived for structs with named fields"
+        );
+    }
+
+    #[test]
+    fn tool_rejects_enum() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = "n", description = "d")]
+            enum E { A }
+        };
+        assert_eq!(
+            tool_err(input),
+            "AgentTool can only be derived for structs with named fields"
+        );
+    }
+
+    #[test]
+    fn tool_missing_attribute() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: i32 }
+        };
+        assert_eq!(
+            tool_err(input),
+            "AgentTool: missing `#[tool(name = \"...\", description = \"...\")]` attribute on the struct"
+        );
+    }
+
+    #[test]
+    fn tool_missing_description() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = "n")]
+            struct S { a: i32 }
+        };
+        assert_eq!(
+            tool_err(input),
+            "AgentTool: missing `description = \"...\"` in `#[tool(...)]`"
+        );
+    }
+
+    #[test]
+    fn tool_missing_name_only_description_given() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(description = "d")]
+            struct S { a: i32 }
+        };
+        assert_eq!(
+            tool_err(input),
+            "AgentTool: missing `#[tool(name = \"...\", description = \"...\")]` attribute on the struct"
+        );
+    }
+
+    #[test]
+    fn tool_rejects_non_string_value() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = 5, description = "d")]
+            struct S { a: i32 }
+        };
+        assert_eq!(
+            tool_err(input),
+            "#[tool(...)] arguments must be string literals (name = \"...\", description = \"...\")"
+        );
+    }
+
+    #[test]
+    fn tool_rejects_unknown_key() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = "n", description = "d", extra = "x")]
+            struct S { a: i32 }
+        };
+        assert_eq!(
+            tool_err(input),
+            "unsupported #[tool(...)] key `extra` — expected `name` or `description`"
+        );
+    }
+
+    // --- AgentOutput, `expand_agent_output` ---
+
+    #[test]
+    fn output_ok_emits_parse_response() {
+        let input: DeriveInput = parse_quote! {
+            struct S { a: String }
+        };
+        let s = output_out(input);
+        assert!(s.contains("pubfnoutput_schema()->::agent::Schema"), "{s}");
+        assert!(
+            s.contains("pubfnparse_response(raw:&str)->::agent::AgentResult<Self>"),
+            "{s}"
+        );
+        assert!(s.contains("emptyfinalreply"), "{s}");
+    }
+
+    #[test]
+    fn output_rejects_tuple_struct() {
+        let input: DeriveInput = parse_quote! { struct S(i32); };
+        assert_eq!(
+            output_err(input),
+            "AgentOutput can only be derived for structs with named fields"
+        );
+    }
+
+    #[test]
+    fn output_rejects_enum() {
+        let input: DeriveInput = parse_quote! { enum E { A } };
+        assert_eq!(
+            output_err(input),
+            "AgentOutput can only be derived for structs with named fields"
+        );
+    }
+
+    #[test]
+    fn output_rejects_tool_attribute() {
+        let input: DeriveInput = parse_quote! {
+            #[tool(name = "n", description = "d")]
+            struct S { a: i32 }
+        };
+        assert_eq!(
+            output_err(input),
+            "AgentOutput: `#[tool(...)]` does not apply to output types (did you mean #[derive(AgentTool)]?)"
+        );
+    }
+
+    #[test]
+    fn output_ignores_other_attributes() {
+        let input: DeriveInput = parse_quote! {
+            #[derive(Debug)]
+            struct S { a: i32 }
+        };
+        assert!(expand_agent_output(input).is_ok());
+    }
+}
