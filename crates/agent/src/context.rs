@@ -160,9 +160,7 @@ impl ContextManager {
             let remove_count = self.paired_remove_count(0);
             let mut removed_tokens = 0u32;
             for i in 0..remove_count {
-                if i < self.messages.len() {
-                    removed_tokens += self.estimate_message_tokens(&self.messages[i]);
-                }
+                removed_tokens += self.estimate_message_tokens(&self.messages[i]);
             }
             for _ in 0..remove_count.min(self.messages.len()) {
                 self.messages.remove(0);
@@ -218,9 +216,6 @@ impl ContextManager {
 
         // Collect messages to summarize
         let to_summarize: Vec<&Message> = self.messages[..compress_end].iter().collect();
-        if to_summarize.is_empty() {
-            return Ok(());
-        }
 
         // Build summarization prompt
         let conversation_text: String = to_summarize
@@ -230,13 +225,15 @@ impl ContextManager {
             .join("\n");
 
         let summary_prompt = format!(
-            "Summarize this conversation concisely, preserving:\n\
-             - Key decisions made\n\
-             - Important variables/values mentioned\n\
-             - Goals and current state\n\
-             - Tool call results (outcomes only, not full output)\n\n\
-             Conversation:\n{}\n\n\
-             Provide a concise summary:",
+            concat!(
+                "Summarize this conversation concisely, preserving:\n",
+                "- Key decisions made\n",
+                "- Important variables/values mentioned\n",
+                "- Goals and current state\n",
+                "- Tool call results (outcomes only, not full output)\n\n",
+                "Conversation:\n{}\n\n",
+                "Provide a concise summary:"
+            ),
             conversation_text
         );
 
@@ -410,11 +407,8 @@ mod tests {
         }
 
         // After compression, should have fewer than 130 messages
-        assert!(
-            ctx.message_count() < 130,
-            "expected <130 but got {}",
-            ctx.message_count()
-        );
+        let count = ctx.message_count();
+        assert!(count < 130, "expected <130 but got {}", count);
         // Should keep at least keep_recent messages
         assert!(ctx.message_count() >= ctx.keep_recent);
     }
@@ -448,5 +442,55 @@ mod tests {
         assert_eq!(test_ctx.paired_remove_count(1), 2);
         // At idx 0 (plain user message), should remove 1
         assert_eq!(test_ctx.paired_remove_count(0), 1);
+    }
+
+    #[test]
+    fn paired_remove_count_out_of_range_and_unmatched_tool_result() {
+        let mut ctx = ContextManager::new(10000);
+        ctx.add_user_message("u");
+
+        // Index past the end removes nothing.
+        assert_eq!(ctx.paired_remove_count(5), 0);
+
+        // The tool result has another call id, so the chunk stops at the assistant.
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls = Some(vec![crate::types::ToolCall {
+            id: "c1".to_string(),
+            name: "t".to_string(),
+            arguments: serde_json::json!({}),
+        }]);
+        ctx.messages.push(assistant);
+        ctx.messages.push(Message::tool("other", "r"));
+        assert_eq!(ctx.paired_remove_count(1), 1);
+    }
+
+    #[test]
+    fn paired_remove_count_stops_at_tool_result_without_id() {
+        let mut ctx = ContextManager::new(10000);
+
+        // An assistant message with a tool call, followed by a tool result with no tool_call_id.
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls = Some(vec![crate::types::ToolCall {
+            id: "c1".to_string(),
+            name: "t".to_string(),
+            arguments: serde_json::json!({}),
+        }]);
+        let mut orphan = Message::tool("c1", "r");
+        orphan.tool_call_id = None;
+        ctx.messages.push(assistant);
+        ctx.messages.push(orphan);
+
+        // The tool result cannot be matched, so the chunk is only the assistant message.
+        assert_eq!(ctx.paired_remove_count(0), 1);
+    }
+
+    #[test]
+    fn paired_remove_count_orphan_tool_result_at_front_is_removed_alone() {
+        let mut ctx = ContextManager::new(10000);
+        ctx.messages.push(Message::tool("c9", "r"));
+
+        // A tool result at the front has no assistant message to pair with: one message.
+        assert_eq!(ctx.paired_remove_count(0), 1);
+        assert_eq!(ctx.messages[0].role, Role::Tool);
     }
 }
