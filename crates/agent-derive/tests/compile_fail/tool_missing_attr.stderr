@@ -1,0 +1,5 @@
+error: AgentTool: missing `#[tool(name = "...", description = "...")]` attribute on the struct
+ --> tests/compile_fail/tool_missing_attr.rs:5:8
+  |
+5 | struct NoAttr {
+  |        ^^^^^^
