@@ -20,6 +20,7 @@ pub struct GitHubIntegration {
     token: String,
     owner: String,
     repo: String,
+    api_base: String,
 }
 
 impl GitHubIntegration {
@@ -37,14 +38,15 @@ impl GitHubIntegration {
             token: token.into(),
             owner: owner.into(),
             repo: repo.into(),
+            api_base: "https://api.github.com".to_string(),
         })
     }
 
     /// Get the API base URL.
     fn api_url(&self, path: &str) -> String {
         format!(
-            "https://api.github.com/repos/{}/{}/{}",
-            self.owner, self.repo, path
+            "{}/repos/{}/{}/{}",
+            self.api_base, self.owner, self.repo, path
         )
     }
 
@@ -624,5 +626,441 @@ mod tests {
         let integration = GitHubIntegration::new("token", "owner", "repo").unwrap();
         let url = integration.api_url("issues/1");
         assert_eq!(url, "https://api.github.com/repos/owner/repo/issues/1");
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Mutex;
+
+    type Log = Arc<Mutex<Vec<String>>>;
+
+    /// Index of the blank line that ends the request headers.
+    fn header_end(data: &[u8]) -> Option<usize> {
+        data.windows(4).position(|w| w == b"\r\n\r\n")
+    }
+
+    /// Read one request: its headers, then the body that `Content-Length` announces.
+    fn read_request(stream: &mut TcpStream) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            data.extend_from_slice(&buf[..n]);
+            if let Some(end) = header_end(&data) {
+                let headers = String::from_utf8_lossy(&data[..end]).to_lowercase();
+                let len = headers
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if data.len() >= end + 4 + len {
+                    break;
+                }
+            }
+        }
+        data
+    }
+
+    /// `"<METHOD> <path>"` of a raw request, with the query string cut off.
+    fn request_key(request: &str) -> String {
+        let first = request.lines().next().unwrap_or("");
+        let line = first.strip_suffix(" HTTP/1.1").unwrap_or(first);
+        line.split('?').next().unwrap_or(line).to_string()
+    }
+
+    /// Serve one request per connection. A route matches when its key equals the
+    /// request key exactly; no match gives 404 with `{}`. Each raw request is
+    /// logged before its response is sent.
+    fn serve(routes: Vec<(&'static str, u16, String)>) -> (u16, Log) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let log_thread = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let request = String::from_utf8_lossy(&read_request(&mut stream)).to_string();
+                let key = request_key(&request);
+                log_thread.lock().unwrap().push(request);
+                let (status, body) = routes
+                    .iter()
+                    .find(|(k, _, _)| *k == key)
+                    .map(|(_, status, body)| (*status, body.clone()))
+                    .unwrap_or((404, "{}".to_string()));
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, log)
+    }
+
+    /// The first line of each logged request, as sent.
+    fn request_lines(log: &Log) -> Vec<String> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.lines().next().unwrap_or("").to_string())
+            .collect()
+    }
+
+    fn gh(port: u16) -> GitHubIntegration {
+        let mut g = GitHubIntegration::new("tok", "o", "r").unwrap();
+        g.api_base = format!("http://127.0.0.1:{port}");
+        g
+    }
+
+    fn issue_json(number: u64, state: &str) -> serde_json::Value {
+        json!({
+            "id": 11,
+            "node_id": "N1",
+            "number": number,
+            "title": "T",
+            "body": "B",
+            "state": state,
+            "user": {"login": "u1"},
+            "labels": [{"name": "l1"}, {"name": "l2"}],
+            "assignees": [{"login": "a1"}],
+            "milestone": {"title": "M1"},
+            "created_at": "2024-01-02T03:04:05Z",
+            "updated_at": "2024-01-03T03:04:05Z",
+            "html_url": format!("http://127.0.0.1/o/r/issues/{number}")
+        })
+    }
+
+    fn comments_json() -> serde_json::Value {
+        json!([{
+            "id": 5,
+            "user": {"login": "c1"},
+            "body": "hi",
+            "created_at": "2024-02-01T00:00:00Z"
+        }])
+    }
+
+    // PlatformIntegration
+
+    #[tokio::test]
+    async fn get_issue_maps_all_fields() {
+        let (port, log) = serve(vec![
+            (
+                "GET /repos/o/r/issues/1",
+                200,
+                issue_json(1, "open").to_string(),
+            ),
+            (
+                "GET /repos/o/r/issues/1/comments",
+                200,
+                comments_json().to_string(),
+            ),
+        ]);
+
+        let issue = gh(port).get_issue("1").await.unwrap();
+
+        assert_eq!(issue.id, "1");
+        assert_eq!(issue.title, "T");
+        assert_eq!(issue.body, "B");
+        assert_eq!(issue.state, IssueState::Open);
+        assert_eq!(issue.author, "u1");
+        assert_eq!(issue.labels, vec!["l1", "l2"]);
+        assert_eq!(issue.assignees, vec!["a1"]);
+        assert_eq!(issue.url, "http://127.0.0.1/o/r/issues/1");
+        assert_eq!(issue.comments.len(), 1);
+        assert_eq!(issue.comments[0].id, "5");
+        assert_eq!(issue.comments[0].author, "c1");
+        assert_eq!(issue.comments[0].body, "hi");
+        assert_eq!(
+            issue.metadata,
+            json!({"github": {"id": 11, "node_id": "N1", "milestone": "M1"}})
+        );
+
+        let raw = log.lock().unwrap();
+        assert!(raw[0].to_lowercase().contains("authorization: bearer tok"));
+        assert!(raw[0].to_lowercase().contains("user-agent: kit-agent"));
+    }
+
+    #[tokio::test]
+    async fn get_issue_closed_unknown_state_and_nulls() {
+        let (port, _log) = serve(vec![
+            (
+                "GET /repos/o/r/issues/1",
+                200,
+                issue_json(1, "closed").to_string(),
+            ),
+            ("GET /repos/o/r/issues/1/comments", 200, "[]".to_string()),
+        ]);
+        let closed = gh(port).get_issue("1").await.unwrap();
+        assert_eq!(closed.state, IssueState::Closed);
+
+        let mut weird = issue_json(1, "weird");
+        weird["body"] = json!(null);
+        weird["milestone"] = json!(null);
+        let (port, _log) = serve(vec![
+            ("GET /repos/o/r/issues/1", 200, weird.to_string()),
+            ("GET /repos/o/r/issues/1/comments", 200, "[]".to_string()),
+        ]);
+        let issue = gh(port).get_issue("1").await.unwrap();
+        assert_eq!(issue.state, IssueState::Open);
+        assert_eq!(issue.body, "");
+        assert!(issue.metadata["github"]["milestone"].is_null());
+    }
+
+    #[tokio::test]
+    async fn get_issue_http_error_exact() {
+        let (port, _log) = serve(vec![(
+            "GET /repos/o/r/issues/9",
+            404,
+            "{\"message\":\"Not Found\"}".to_string(),
+        )]);
+
+        match gh(port).get_issue("9").await {
+            Err(AgentError::ApiError(m)) => {
+                assert_eq!(m, "GitHub API error 404: {\"message\":\"Not Found\"}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn get_issue_bad_json() {
+        let (port, _log) = serve(vec![("GET /repos/o/r/issues/1", 200, "[]".to_string())]);
+
+        match gh(port).get_issue("1").await {
+            Err(AgentError::ApiError(m)) => {
+                assert!(m.starts_with("Failed to parse GitHub response:"), "{m}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn get_issue_connection_refused() {
+        match gh(1).get_issue("1").await {
+            Err(AgentError::HttpError(m)) => {
+                assert!(m.starts_with("GitHub API request failed:"), "{m}")
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn get_issue_comments_error_propagates() {
+        let (port, _log) = serve(vec![
+            (
+                "GET /repos/o/r/issues/1",
+                200,
+                issue_json(1, "open").to_string(),
+            ),
+            ("GET /repos/o/r/issues/1/comments", 500, "boom".to_string()),
+        ]);
+
+        match gh(port).get_issue("1").await {
+            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 500: boom"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn get_comments_maps_fields() {
+        let (port, _log) = serve(vec![(
+            "GET /repos/o/r/issues/1/comments",
+            200,
+            comments_json().to_string(),
+        )]);
+
+        let comments = gh(port).get_comments("1").await.unwrap();
+
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].id, "5");
+        assert_eq!(comments[0].author, "c1");
+        assert_eq!(comments[0].body, "hi");
+        assert_eq!(
+            comments[0].created_at.to_rfc3339(),
+            "2024-02-01T00:00:00+00:00"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_issues_builds_query_from_every_filter() {
+        let (port, log) = serve(vec![(
+            "GET /repos/o/r/issues",
+            200,
+            json!([issue_json(2, "closed")]).to_string(),
+        )]);
+        let filter = IssueFilter::new()
+            .with_state(IssueState::Closed)
+            .with_labels(vec!["a".to_string(), "b".to_string()])
+            .with_assignee("zed")
+            .with_limit(500);
+
+        let issues = gh(port).list_issues(&filter).await.unwrap();
+
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].id, "2");
+        assert_eq!(issues[0].title, "T");
+        assert_eq!(issues[0].state, IssueState::Closed);
+        assert_eq!(issues[0].labels, vec!["l1", "l2"]);
+        assert_eq!(issues[0].url, "http://127.0.0.1/o/r/issues/2");
+
+        let lines = request_lines(&log);
+        assert!(
+            lines[0].contains("?state=closed&labels=a,b&assignee=zed&per_page=100"),
+            "{}",
+            lines[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_issues_state_all_and_no_params() {
+        let (port, log) = serve(vec![("GET /repos/o/r/issues", 200, "[]".to_string())]);
+        let client = gh(port);
+
+        let in_progress = client
+            .list_issues(
+                &IssueFilter::new()
+                    .with_state(IssueState::InProgress)
+                    .with_limit(5),
+            )
+            .await
+            .unwrap();
+        let none = client.list_issues(&IssueFilter::new()).await.unwrap();
+        let open = client
+            .list_issues(&IssueFilter::new().with_state(IssueState::Open))
+            .await
+            .unwrap();
+        assert!(in_progress.is_empty());
+        assert!(none.is_empty());
+        assert!(open.is_empty());
+
+        let lines = request_lines(&log);
+        assert!(lines[0].contains("?state=all&per_page=5"), "{}", lines[0]);
+        assert_eq!(lines[1], "GET /repos/o/r/issues HTTP/1.1");
+        assert!(lines[2].contains("?state=open"), "{}", lines[2]);
+
+        let (port, _log) = serve(vec![(
+            "GET /repos/o/r/issues",
+            200,
+            json!([issue_json(3, "weird")]).to_string(),
+        )]);
+        let weird = gh(port).list_issues(&IssueFilter::new()).await.unwrap();
+        assert_eq!(weird[0].state, IssueState::Open);
+    }
+
+    #[tokio::test]
+    async fn list_issues_error() {
+        let (port, _log) = serve(vec![("GET /repos/o/r/issues", 500, "x".to_string())]);
+
+        match gh(port).list_issues(&IssueFilter::new()).await {
+            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 500: x"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    // Tools
+
+    #[tokio::test]
+    async fn name_and_into_tools_metadata() {
+        assert_eq!(gh(1).name(), "github");
+
+        let tools = Box::new(gh(1)).into_tools();
+        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        assert_eq!(names, vec!["github_get_issue", "github_list_issues"]);
+        assert_eq!(
+            tools[0].description(),
+            "Get details of a GitHub issue including comments."
+        );
+        assert_eq!(
+            tools[1].description(),
+            "List GitHub issues with optional filters."
+        );
+        assert!(tools.iter().all(|t| t.is_idempotent()));
+
+        let get: Vec<(String, bool, String)> = tools[0]
+            .parameters()
+            .into_iter()
+            .map(|p| (p.name, p.required, p.parameter_type))
+            .collect();
+        assert_eq!(
+            get,
+            vec![("issue_number".to_string(), true, "string".to_string())]
+        );
+
+        let list: Vec<(String, bool, String)> = tools[1]
+            .parameters()
+            .into_iter()
+            .map(|p| (p.name, p.required, p.parameter_type))
+            .collect();
+        assert_eq!(
+            list,
+            vec![
+                ("state".to_string(), false, "string".to_string()),
+                ("labels".to_string(), false, "string".to_string()),
+                ("assignee".to_string(), false, "string".to_string()),
+                ("limit".to_string(), false, "integer".to_string()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_get_issue_executes() {
+        let (port, _log) = serve(vec![
+            (
+                "GET /repos/o/r/issues/1",
+                200,
+                issue_json(1, "open").to_string(),
+            ),
+            ("GET /repos/o/r/issues/1/comments", 200, "[]".to_string()),
+        ]);
+        let tools = Box::new(gh(port)).into_tools();
+
+        let value = tools[0]
+            .execute(json!({"issue_number": "1"}))
+            .await
+            .unwrap();
+        assert_eq!(value["id"], "1");
+        assert_eq!(value["title"], "T");
+
+        assert!(tools[0].execute(json!({})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn tool_list_issues_maps_arguments() {
+        let (port, log) = serve(vec![(
+            "GET /repos/o/r/issues",
+            200,
+            json!([issue_json(2, "closed")]).to_string(),
+        )]);
+        let tools = Box::new(gh(port)).into_tools();
+        let list = &tools[1];
+
+        let value = list
+            .execute(json!({"state": "closed", "labels": "a, b", "assignee": "zed", "limit": 7}))
+            .await
+            .unwrap();
+        assert_eq!(value["count"], 1);
+        assert_eq!(value["issues"][0]["id"], "2");
+
+        list.execute(json!({"state": "all"})).await.unwrap();
+        list.execute(json!({"state": "open"})).await.unwrap();
+        list.execute(json!({})).await.unwrap();
+
+        let lines = request_lines(&log);
+        assert!(
+            lines[0].contains("?state=closed&labels=a,b&assignee=zed&per_page=7"),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[1].contains("?state=open"), "{}", lines[1]);
+        assert!(lines[2].contains("?state=open"), "{}", lines[2]);
+        assert_eq!(lines[3], "GET /repos/o/r/issues HTTP/1.1");
     }
 }
