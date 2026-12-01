@@ -1260,3 +1260,334 @@ mod coverage_web_tests {
         assert_eq!(extract_text_from_html(html), "a b");
     }
 }
+
+#[cfg(test)]
+mod coverage_assistant_tests {
+    use super::*;
+    use crate::integrations::{PlatformIntegration, PostedComment};
+    use crate::storage::SessionStatus;
+
+    struct MockIntegration {
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl PlatformIntegration for MockIntegration {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn get_issue(&self, _id: &str) -> AgentResult<crate::integrations::Issue> {
+            Err(AgentError::NotSupported("unused".into()))
+        }
+
+        async fn list_issues(
+            &self,
+            _filter: &crate::integrations::IssueFilter,
+        ) -> AgentResult<Vec<crate::integrations::IssueSummary>> {
+            Err(AgentError::NotSupported("unused".into()))
+        }
+
+        async fn get_comments(
+            &self,
+            _issue_id: &str,
+        ) -> AgentResult<Vec<crate::integrations::IssueComment>> {
+            Err(AgentError::NotSupported("unused".into()))
+        }
+
+        async fn post_comment(&self, _issue_id: &str, _body: &str) -> AgentResult<PostedComment> {
+            if self.fail {
+                Err(AgentError::PlatformError("post failed".into()))
+            } else {
+                Ok(PostedComment {
+                    id: "c1".into(),
+                    url: "http://127.0.0.1/c1".into(),
+                })
+            }
+        }
+
+        fn into_tools(self: Box<Self>) -> Vec<Box<dyn Tool>> {
+            Vec::new()
+        }
+    }
+
+    fn names(tool: &dyn Tool) -> Vec<String> {
+        tool.parameters().iter().map(|p| p.name.clone()).collect()
+    }
+
+    fn required(tool: &dyn Tool) -> Vec<String> {
+        tool.parameters()
+            .iter()
+            .filter(|p| p.required)
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    fn s(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    fn new_session() -> Arc<RwLock<SessionState>> {
+        Arc::new(RwLock::new(SessionState::new("test")))
+    }
+
+    #[tokio::test]
+    #[allow(clippy::default_constructed_unit_structs)] // Calls Default on purpose: the impl must run for coverage
+    async fn ask_user_metadata_and_optional_fields() {
+        let tool = AskUserTool::default();
+        assert_eq!(tool.name(), "ask_user");
+        assert_eq!(
+            tool.description(),
+            "Ask the user a question. Use this when you need clarification or additional information."
+        );
+        assert_eq!(names(&tool), s(&["question", "context", "options"]));
+        assert_eq!(required(&tool), s(&["question"]));
+
+        let result = tool
+            .execute(serde_json::json!({"question": "Q", "options": ["a", "b"]}))
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "pending");
+        assert_eq!(result["type"], "user_input_required");
+        assert_eq!(result["question"], "Q");
+        assert!(result["context"].is_null());
+        assert_eq!(result["options"], serde_json::json!(["a", "b"]));
+
+        let err = tool.execute(serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+    }
+
+    #[tokio::test]
+    async fn take_note_metadata_and_no_category() {
+        let session = new_session();
+        let tool = TakeNoteTool::new(session.clone());
+        assert_eq!(tool.name(), "take_note");
+        assert_eq!(
+            tool.description(),
+            "Record a note or observation during analysis. Notes are saved to the session."
+        );
+        assert_eq!(names(&tool), s(&["content", "category"]));
+        assert_eq!(required(&tool), s(&["content"]));
+
+        let first = tool
+            .execute(serde_json::json!({"content": "one", "category": "risk"}))
+            .await
+            .unwrap();
+        assert_eq!(first["total_notes"], 1);
+
+        let second = tool
+            .execute(serde_json::json!({"content": "two"}))
+            .await
+            .unwrap();
+        assert_eq!(second["success"], true);
+        assert_eq!(second["content"], "two");
+        assert!(second["category"].is_null());
+        assert_eq!(second["total_notes"], 2);
+
+        {
+            let state = session.read().await;
+            assert_eq!(state.notes.len(), 2);
+            assert_eq!(state.notes[0].category, Some("risk".to_string()));
+            assert_eq!(state.notes[1].category, None);
+        }
+
+        let err = tool
+            .execute(serde_json::json!({"category": "x"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+    }
+
+    #[test]
+    fn record_finding_metadata() {
+        let tool = RecordFindingTool::new(new_session());
+        assert_eq!(tool.name(), "record_finding");
+        assert_eq!(
+            tool.description(),
+            "Record a finding or conclusion from the analysis."
+        );
+        assert_eq!(
+            names(&tool),
+            s(&["title", "description", "severity", "sources"])
+        );
+        assert_eq!(required(&tool), s(&["title", "description", "severity"]));
+    }
+
+    #[tokio::test]
+    async fn record_finding_each_severity() {
+        let cases = [
+            ("info", FindingSeverity::Info),
+            ("LOW", FindingSeverity::Low),
+            ("Medium", FindingSeverity::Medium),
+            ("high", FindingSeverity::High),
+            ("critical", FindingSeverity::Critical),
+        ];
+        let session = new_session();
+        let tool = RecordFindingTool::new(session.clone());
+        for (i, (input, _)) in cases.iter().enumerate() {
+            let result = tool
+                .execute(serde_json::json!({"title": "T", "description": "D", "severity": input}))
+                .await
+                .unwrap();
+            assert_eq!(result["success"], true);
+            assert_eq!(result["severity"], *input);
+            assert_eq!(result["title"], "T");
+            assert_eq!(result["total_findings"], i + 1);
+        }
+
+        let state = session.read().await;
+        for (i, (_, expected)) in cases.iter().enumerate() {
+            assert_eq!(state.findings[i].severity, *expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn record_finding_invalid_severity_exact_error() {
+        let session = new_session();
+        let tool = RecordFindingTool::new(session.clone());
+        let err = tool
+            .execute(serde_json::json!({"title": "T", "description": "D", "severity": "nope"}))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid arguments: Invalid severity: nope. Must be one of: info, low, medium, high, critical"
+        );
+        assert!(session.read().await.findings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn record_finding_with_and_without_sources() {
+        let session = new_session();
+        let tool = RecordFindingTool::new(session.clone());
+        tool.execute(serde_json::json!({
+            "title": "A", "description": "D", "severity": "low", "sources": ["a", "b"]
+        }))
+        .await
+        .unwrap();
+        tool.execute(serde_json::json!({"title": "B", "description": "D", "severity": "low"}))
+            .await
+            .unwrap();
+        let err = tool
+            .execute(serde_json::json!({"title": "T"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+
+        let state = session.read().await;
+        assert_eq!(state.findings.len(), 2);
+        assert_eq!(state.findings[0].sources, s(&["a", "b"]));
+        assert_eq!(state.findings[1].sources.len(), 0);
+    }
+
+    #[test]
+    fn post_comment_metadata() {
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), new_session());
+        assert_eq!(tool.name(), "post_comment");
+        assert_eq!(
+            tool.description(),
+            "Post a clarification question to an issue with checkbox options. The agent will pause until the user responds."
+        );
+        assert_eq!(
+            names(&tool),
+            s(&["issue_id", "question", "options", "multi_select"])
+        );
+        assert_eq!(required(&tool), s(&["issue_id", "question"]));
+    }
+
+    #[tokio::test]
+    async fn post_comment_with_options_pauses_session() {
+        let session = new_session();
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), session.clone());
+        let result = tool
+            .execute(serde_json::json!({
+                "issue_id": "7",
+                "question": "Which DB?",
+                "options": [{"label": "Pg", "recommended": true}, {"label": "My"}],
+                "multi_select": true
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "user_input_required");
+        assert_eq!(result["type"], "clarification_posted");
+        assert_eq!(result["platform"], "mock");
+        assert_eq!(result["issue_id"], "7");
+        assert_eq!(result["comment_id"], "c1");
+        assert_eq!(result["comment_url"], "http://127.0.0.1/c1");
+        assert_eq!(result["question"], "Which DB?");
+        assert_eq!(result["multi_select"], true);
+        assert_eq!(result["options"].as_array().unwrap().len(), 2);
+
+        let state = session.read().await;
+        assert_eq!(state.status, SessionStatus::Paused);
+        let p = state.pending_clarification.as_ref().unwrap();
+        assert_eq!(p.platform, "mock");
+        assert_eq!(p.issue_id, "7");
+        assert_eq!(p.comment_id, "c1");
+        assert_eq!(p.question, "Which DB?");
+        assert!(p.multi_select);
+        assert_eq!(p.options.len(), 2);
+        assert_eq!(p.options[0].label, "Pg");
+        assert!(p.options[0].recommended);
+        assert_eq!(p.options[1].label, "My");
+        assert!(!p.options[1].recommended);
+    }
+
+    #[tokio::test]
+    async fn post_comment_without_options_defaults() {
+        let session = new_session();
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), session.clone());
+        let result = tool
+            .execute(serde_json::json!({"issue_id": "8", "question": "Q"}))
+            .await
+            .unwrap();
+        assert_eq!(result["multi_select"], false);
+        assert!(result["options"].is_null());
+
+        let state = session.read().await;
+        assert_eq!(state.status, SessionStatus::Paused);
+        let p = state.pending_clarification.as_ref().unwrap();
+        assert!(p.options.is_empty());
+        assert!(!p.multi_select);
+    }
+
+    #[tokio::test]
+    async fn post_comment_platform_error_leaves_session_active() {
+        let session = new_session();
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: true }), session.clone());
+        let err = tool
+            .execute(serde_json::json!({"issue_id": "9", "question": "Q"}))
+            .await
+            .unwrap_err();
+        match err {
+            AgentError::PlatformError(m) => assert_eq!(m, "post failed"),
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        let state = session.read().await;
+        assert!(state.pending_clarification.is_none());
+        assert_eq!(state.status, SessionStatus::Active);
+    }
+
+    #[tokio::test]
+    async fn post_comment_bad_arguments() {
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), new_session());
+        let err = tool
+            .execute(serde_json::json!({"issue_id": "1"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+    }
+
+    #[test]
+    fn extract_text_strips_tags_and_collapses_space() {
+        assert_eq!(
+            extract_text_from_html("<div>a</div>\n\n<span>  b </span>"),
+            "a b"
+        );
+        assert_eq!(
+            extract_text_from_html("<p>x &amp; y</p><script>z</script><style>w</style>"),
+            "x & y"
+        );
+    }
+}
