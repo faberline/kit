@@ -14,6 +14,7 @@ mod coverage_integrations_jira;
 mod coverage_integrations_jira_post;
 mod coverage_llm_openai;
 mod coverage_observability;
+mod coverage_sync_docs;
 mod coverage_tools_bash;
 mod coverage_tools_core;
 mod coverage_tools_file;
