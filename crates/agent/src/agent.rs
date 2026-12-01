@@ -1069,6 +1069,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn run_finishes_inside_timeout() {
+        let provider = Arc::new(ScriptedProvider::new(vec![reply(
+            r#"{"city":"Taipei","temp_c":24}"#,
+        )]));
+        let deps = CounterDeps {
+            seen: Arc::new(Mutex::new(Vec::new())),
+        };
+        let agent: Agent<CounterDeps, WeatherReport> = Agent::builder()
+            .provider(provider)
+            .model("test-model")
+            .deps(deps)
+            .output_schema(weather_schema())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+
+        let out = agent.run("how's Taipei?").await.unwrap();
+        assert_eq!(
+            out,
+            WeatherReport {
+                city: "Taipei".into(),
+                temp_c: 24
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn cancelled_token_returns_cancelled() {
         let provider = Arc::new(ScriptedProvider::new(vec![reply(
             r#"{"city":"Taipei","temp_c":24}"#,

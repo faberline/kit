@@ -260,3 +260,60 @@ async fn static_system_prompt_and_event_bus_reach_a_string_run() {
     assert_eq!(first.role, Role::System);
     assert_eq!(first.content, "Be brief.");
 }
+
+#[tokio::test]
+async fn string_run_without_revision_budget_returns_original_error() {
+    let provider = Scripted::new(vec![reply("")]);
+    let agent: Agent<(), String> = Agent::builder()
+        .provider(Arc::new(provider.clone()))
+        .model("test-model")
+        .deps(())
+        .max_revisions(0)
+        .system_prompt_fn(|_| "sys".into())
+        .build()
+        .unwrap();
+
+    let err = agent.run("hi").await.unwrap_err();
+    assert!(
+        matches!(&err, AgentError::MalformedLLMResponse(m) if m == "empty final reply"),
+        "expected the original MalformedLLMResponse, got {err:?}"
+    );
+
+    // The system prompt from the closure reaches the provider as the first message.
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let first = requests[0].messages.first().expect("a system message");
+    assert_eq!(first.role, Role::System);
+    assert_eq!(first.content, "sys");
+}
+
+#[tokio::test]
+async fn string_run_retries_then_exceeds_revision_budget() {
+    let provider = Scripted::new(vec![reply(""), reply("  ")]);
+    let agent: Agent<(), String> = Agent::builder()
+        .provider(Arc::new(provider.clone()))
+        .model("test-model")
+        .deps(())
+        .max_revisions(1)
+        .build()
+        .unwrap();
+
+    let err = agent.run("hi").await.unwrap_err();
+    assert!(
+        matches!(&err, AgentError::MaxRevisionsExceeded(1)),
+        "expected MaxRevisionsExceeded(1), got {err:?}"
+    );
+
+    // One first call, one retry; the retry carries the feedback message.
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let feedback = requests[1].messages.last().expect("a feedback message");
+    assert_eq!(feedback.role, Role::User);
+    let cause = AgentError::MalformedLLMResponse("empty final reply".into()).to_string();
+    assert_eq!(
+        feedback.content,
+        format!(
+            "Your previous reply could not be used: {cause}. Reply with JSON that matches the response schema exactly — no prose, no code fences."
+        )
+    );
+}
