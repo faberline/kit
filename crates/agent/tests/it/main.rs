@@ -4,6 +4,7 @@ mod agent_tool_errors;
 mod agent_tool_system;
 mod coverage_context;
 mod coverage_integrations_gitlab_get;
+mod coverage_integrations_gitlab_list;
 mod coverage_integrations_jira;
 mod coverage_integrations_jira_post;
 mod coverage_llm_openai;
