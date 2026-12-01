@@ -130,6 +130,25 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_tools_metadata_and_execute() {
+        let test_tool = TestTool;
+        assert_eq!(test_tool.description(), "Test tool");
+        assert!(test_tool.parameters().is_empty());
+        assert_eq!(
+            test_tool.execute(serde_json::json!({})).await.unwrap(),
+            serde_json::json!({})
+        );
+
+        let named = NamedTool { name: "x" };
+        assert_eq!(named.description(), "Named test tool");
+        assert!(named.parameters().is_empty());
+        assert_eq!(
+            named.execute(serde_json::json!({})).await.unwrap(),
+            serde_json::json!({})
+        );
+    }
+
     #[test]
     fn tools_are_sorted_by_name() {
         let registry = ToolRegistry::new();

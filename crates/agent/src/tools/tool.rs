@@ -295,6 +295,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn counting_tool_definition_metadata() {
+        let tool = CountingTool {
+            calls: Arc::new(AtomicUsize::new(0)),
+            idempotent: true,
+            fail_first_only: false,
+        };
+        let definition = tool.definition();
+        assert_eq!(definition.name, "counting");
+        assert_eq!(definition.description, "Count calls and fail");
+        assert!(definition.parameters.is_empty());
+    }
+
     fn counting_executor(tool: CountingTool) -> ToolExecutor {
         let registry = Arc::new(ToolRegistry::new());
         registry.register(Arc::new(tool)).unwrap();
