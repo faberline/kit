@@ -13,6 +13,7 @@ mod coverage_integrations_jira_post;
 mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_tools_bash;
+mod coverage_tools_core;
 mod coverage_tools_file;
 mod gemini_key_header;
 mod gemini_stream;
