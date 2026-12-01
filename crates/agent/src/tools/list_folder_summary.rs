@@ -339,4 +339,67 @@ mod tests {
         assert_eq!(result["file_count"], 1);
         assert_eq!(result["line_count"], 3);
     }
+
+    #[test]
+    fn count_lines_missing_file_is_zero() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
+    }
+
+    #[test]
+    fn build_tree_skips_hidden_entries() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join(".hidden.txt"), "x\n").unwrap();
+        fs::write(dir.path().join("a.txt"), "1\n2\n").unwrap();
+
+        let node = build_tree(dir.path(), 0, 1);
+        assert_eq!(node.file_count, 1);
+        assert_eq!(node.line_count, 2);
+        assert_eq!(node.children.len(), 1);
+        assert_eq!(node.children[0].name, "a.txt");
+    }
+
+    #[test]
+    fn count_recursive_skips_hidden_entries() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join(".hidden.txt"), "x\n").unwrap();
+        fs::write(dir.path().join("a.txt"), "1\n2\n").unwrap();
+
+        assert_eq!(count_recursive(dir.path()), (1, 2));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unreadable_dir_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn build_tree_unreadable_dir_is_empty() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("missing-target", &link).unwrap();
+
+        let node = build_tree(&link, 0, 1);
+        assert_eq!(node.file_count, 0);
+        assert_eq!(node.line_count, 0);
+        assert!(node.children.is_empty());
+    }
+
+    #[test]
+    fn build_tree_path_without_file_name_uses_full_path() {
+        // `x/..` has no file name, so the node name is the full path.
+        let node = build_tree(Path::new("does-not-exist/.."), 0, 1);
+        assert_eq!(node.name, "does-not-exist/..");
+        assert_eq!(node.file_count, 0);
+    }
+
+    #[test]
+    fn count_recursive_unreadable_dir_is_zero() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("missing-target", &link).unwrap();
+
+        assert_eq!(count_recursive(&link), (0, 0));
+    }
 }
