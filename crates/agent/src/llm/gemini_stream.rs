@@ -359,4 +359,182 @@ mod tests {
         }
         assert!(stream.next().await.is_none());
     }
+
+    fn text_json(t: &str) -> String {
+        serde_json::json!({"candidates":[{"content":{"parts":[{"text":t}]}}]}).to_string()
+    }
+
+    #[tokio::test]
+    async fn gemini_stream_transport_error_redacts_key() {
+        let items: Vec<Result<bytes::Bytes, kit_http::client::HttpError>> = vec![
+            Ok(bytes::Bytes::from(sse(&text_json("a")))),
+            Err(kit_http::client::HttpError::Connection(
+                "fail key123".to_string(),
+            )),
+        ];
+        let out: Vec<AgentResult<StreamChunk>> =
+            parse_gemini_sse_stream(Box::pin(futures::stream::iter(items)), "key123".to_string())
+                .collect()
+                .await;
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "a");
+        match &out[1] {
+            Err(AgentError::StreamingError(m)) => {
+                assert_eq!(m, "Connection error: fail [redacted]")
+            }
+            _ => panic!("expected a StreamingError"),
+        }
+
+        let items: Vec<Result<bytes::Bytes, kit_http::client::HttpError>> = vec![Err(
+            kit_http::client::HttpError::Connection("fail key123".to_string()),
+        )];
+        let out: Vec<AgentResult<StreamChunk>> =
+            parse_gemini_sse_stream(Box::pin(futures::stream::iter(items)), String::new())
+                .collect()
+                .await;
+        assert_eq!(out.len(), 1);
+        match &out[0] {
+            Err(AgentError::StreamingError(m)) => assert_eq!(m, "Connection error: fail key123"),
+            _ => panic!("expected a StreamingError"),
+        }
+    }
+
+    #[test]
+    fn gemini_stream_invalid_utf8_is_err() {
+        let mut parser = GeminiSseParser::new();
+        let out = parser.push(b"data: \xff\n\n");
+        assert_eq!(out.len(), 1);
+        match &out[0] {
+            Err(AgentError::StreamingError(m)) => assert_eq!(m, "invalid UTF-8 in stream"),
+            _ => panic!("expected a StreamingError"),
+        }
+    }
+
+    #[test]
+    fn gemini_stream_multiple_data_lines_are_joined() {
+        let mut parser = GeminiSseParser::new();
+        let input =
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\ndata: \"x\"}]}}]}\n\n";
+        let out = parser.push(input.as_bytes());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "x");
+    }
+
+    #[test]
+    fn gemini_stream_blank_or_comment_events_ignored() {
+        let mut parser = GeminiSseParser::new();
+        assert!(parser.push(b": ping\n\n").is_empty());
+        assert!(parser.push(b"data:   \n\n").is_empty());
+        assert!(parser.push(b"data:\n\n").is_empty());
+    }
+
+    #[test]
+    fn gemini_stream_candidate_without_content_gives_nothing() {
+        let mut parser = GeminiSseParser::new();
+        assert!(parser
+            .push(sse(r#"{"candidates":[{}]}"#).as_bytes())
+            .is_empty());
+    }
+
+    #[test]
+    fn gemini_stream_other_part_and_empty_text_skipped() {
+        let mut parser = GeminiSseParser::new();
+        let json = r#"{"candidates":[{"content":{"parts":[{"text":""},{"inlineData":{"mimeType":"a","data":"b"}}]}}]}"#;
+        assert!(parser.push(sse(json).as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn gemini_stream_no_candidates_and_empty_feedback() {
+        let mut parser = GeminiSseParser::new();
+        let out = parser.push(sse(r#"{"candidates":[],"promptFeedback":{}}"#).as_bytes());
+        assert!(out.is_empty());
+        let out = parser.push(sse(&text_json("z")).as_bytes());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "z");
+    }
+
+    #[test]
+    fn gemini_stream_finish_reason_mapping() {
+        for (reason, expected) in [
+            ("MAX_TOKENS", "length"),
+            ("OTHER", "unknown"),
+            ("STOP", "stop"),
+        ] {
+            let mut parser = GeminiSseParser::new();
+            let event = sse(&format!(
+                r#"{{"candidates":[{{"finishReason":"{reason}"}}]}}"#
+            ));
+            let out = parser.push(event.as_bytes());
+            assert_eq!(out.len(), 1);
+            let chunk = out[0].as_ref().expect("chunk is Ok");
+            assert_eq!(chunk.content, "");
+            assert!(chunk.is_final);
+            assert_eq!(chunk.finish_reason.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn gemini_stream_events_after_finish_are_ignored() {
+        let mut parser = GeminiSseParser::new();
+        let first = parser.push(sse(r#"{"candidates":[{"finishReason":"STOP"}]}"#).as_bytes());
+        assert_eq!(first.len(), 1);
+        assert!(first[0].as_ref().expect("chunk is Ok").is_final);
+        assert!(parser.push(sse(&text_json("late")).as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn gemini_stream_function_call_ids_are_unique() {
+        let mut parser = GeminiSseParser::new();
+        let call =
+            r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}"#;
+        let first = parser.push(sse(call).as_bytes());
+        let second = parser.push(sse(call).as_bytes());
+        let ids: Vec<String> = first
+            .iter()
+            .chain(second.iter())
+            .map(|c| {
+                let calls = c
+                    .as_ref()
+                    .expect("chunk is Ok")
+                    .tool_calls
+                    .as_ref()
+                    .expect("a tool call chunk");
+                calls[0].id.clone()
+            })
+            .collect();
+        assert_eq!(ids, vec!["call_0".to_string(), "call_1".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn gemini_idle_timeout_passes_items_and_ends_with_inner() {
+        fn chunk(content: &str) -> AgentResult<StreamChunk> {
+            Ok(StreamChunk {
+                content: content.to_string(),
+                tool_calls: None,
+                finish_reason: None,
+                is_final: false,
+            })
+        }
+        let inner = futures::stream::iter(vec![chunk("a"), chunk("b")]);
+        let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
+        assert_eq!(
+            stream
+                .next()
+                .await
+                .expect("item a")
+                .expect("chunk is Ok")
+                .content,
+            "a"
+        );
+        assert_eq!(
+            stream
+                .next()
+                .await
+                .expect("item b")
+                .expect("chunk is Ok")
+                .content,
+            "b"
+        );
+        assert!(stream.next().await.is_none());
+    }
 }
