@@ -1332,8 +1332,9 @@ mod coverage_assistant_tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::default_constructed_unit_structs)] // Calls Default on purpose: the impl must run for coverage
     async fn ask_user_metadata_and_optional_fields() {
-        let tool = AskUserTool::new();
+        let tool = AskUserTool::default();
         assert_eq!(tool.name(), "ask_user");
         assert_eq!(
             tool.description(),
@@ -1579,7 +1580,7 @@ mod coverage_assistant_tests {
     }
 
     #[test]
-    fn extract_text_tags_and_whitespace() {
+    fn extract_text_strips_tags_and_collapses_space() {
         assert_eq!(
             extract_text_from_html("<div>a</div>\n\n<span>  b </span>"),
             "a b"
