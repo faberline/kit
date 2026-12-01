@@ -6,6 +6,7 @@ mod coverage_agent_generic;
 mod coverage_agent_run;
 mod coverage_agent_sync_jira;
 mod coverage_context;
+mod coverage_integrations;
 mod coverage_integrations_gitlab_get;
 mod coverage_integrations_gitlab_list;
 mod coverage_integrations_gitlab_write;
