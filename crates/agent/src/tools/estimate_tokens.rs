@@ -216,4 +216,10 @@ mod tests {
         assert_eq!(result["line_count"], 2);
         assert_eq!(result["estimated_tokens"], 6);
     }
+
+    #[test]
+    fn count_lines_missing_file_is_zero() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
+    }
 }

@@ -339,4 +339,10 @@ mod tests {
         assert_eq!(result["file_count"], 1);
         assert_eq!(result["line_count"], 3);
     }
+
+    #[test]
+    fn count_lines_missing_file_is_zero() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
+    }
 }

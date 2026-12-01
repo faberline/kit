@@ -11,6 +11,7 @@ mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_tools_bash;
 mod coverage_tools_file;
+mod coverage_tools_fs_info;
 mod gemini_key_header;
 mod gemini_stream;
 mod openai_stream;
