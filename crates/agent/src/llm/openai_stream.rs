@@ -392,4 +392,162 @@ mod tests {
         assert_eq!(chunks.len(), 1);
         assert!(chunks[0].is_final);
     }
+
+    #[tokio::test]
+    async fn openai_stream_transport_error_and_data() {
+        let items: Vec<Result<bytes::Bytes, kit_http::client::HttpError>> = vec![
+            Ok(bytes::Bytes::from(ev(&text_event("a")))),
+            Err(kit_http::client::HttpError::Connection("boom".to_string())),
+        ];
+        let out: Vec<AgentResult<StreamChunk>> =
+            parse_openai_sse_stream(Box::pin(futures::stream::iter(items)))
+                .collect()
+                .await;
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "a");
+        match &out[1] {
+            Err(AgentError::StreamingError(m)) => assert_eq!(m, "Connection error: boom"),
+            _ => panic!("expected a StreamingError"),
+        }
+    }
+
+    #[test]
+    fn openai_stream_invalid_utf8_is_err_then_recovers() {
+        let mut p = OpenAiSseParser::new();
+        let items = p.push(b"data: \xff\xfe\n\n");
+        assert_eq!(items.len(), 1);
+        match &items[0] {
+            Err(AgentError::StreamingError(m)) => assert_eq!(m, "invalid UTF-8 in stream"),
+            _ => panic!("expected a StreamingError"),
+        }
+        let chunks = ok_chunks(p.push(&ev(&text_event("ok"))));
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].content, "ok");
+    }
+
+    #[test]
+    fn openai_stream_comment_and_non_data_lines_ignored() {
+        let mut p = OpenAiSseParser::new();
+        assert!(p.push(b": keep-alive\n\n").is_empty());
+        assert!(p.push(b"event: ping\n\n").is_empty());
+    }
+
+    #[test]
+    fn openai_stream_non_json_data_ignored() {
+        let mut p = OpenAiSseParser::new();
+        assert!(p.push(&ev("not json")).is_empty());
+    }
+
+    #[test]
+    fn openai_stream_error_without_message() {
+        let mut p = OpenAiSseParser::new();
+        let items = p.push(&ev(r#"{"error":{}}"#));
+        assert_eq!(items.len(), 1);
+        match &items[0] {
+            Err(AgentError::StreamingError(m)) => {
+                assert_eq!(m, "OpenAI stream error: unknown error")
+            }
+            _ => panic!("expected a StreamingError"),
+        }
+    }
+
+    #[test]
+    fn openai_stream_empty_text_delta_skipped() {
+        let mut p = OpenAiSseParser::new();
+        assert!(p.push(&ev(&text_event(""))).is_empty());
+    }
+
+    #[test]
+    fn openai_stream_tool_call_without_index_id_or_name() {
+        let mut p = OpenAiSseParser::new();
+        let first =
+            ev(r#"{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"{}"}}]}}]}"#);
+        let mut items = p.push(&first);
+        items.extend(p.push(&ev(&finish_event("tool_calls"))));
+        let chunks = ok_chunks(items);
+        assert_eq!(chunks.len(), 1);
+        let calls = chunks[0].tool_calls.as_ref().expect("a tool call chunk");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "");
+        assert_eq!(calls[0].name, "");
+        assert_eq!(calls[0].arguments, serde_json::json!({}));
+    }
+
+    #[test]
+    fn openai_stream_empty_arguments_become_empty_object() {
+        let mut p = OpenAiSseParser::new();
+        let events = vec![
+            ev(&tool_event(0, Some("c1"), Some("f"), "")),
+            ev(&finish_event("stop")),
+        ];
+        let chunks = ok_chunks(feed(&mut p, &events));
+        assert_eq!(chunks.len(), 1);
+        let calls = chunks[0].tool_calls.as_ref().expect("a tool call chunk");
+        assert_eq!(calls[0].id, "c1");
+        assert_eq!(calls[0].name, "f");
+        assert_eq!(calls[0].arguments, serde_json::json!({}));
+    }
+
+    #[test]
+    fn openai_stream_first_finish_reason_wins() {
+        let mut p = OpenAiSseParser::new();
+        let events = vec![
+            ev(&finish_event("stop")),
+            ev(&finish_event("length")),
+            ev("[DONE]"),
+        ];
+        let chunks = ok_chunks(feed(&mut p, &events));
+        assert_eq!(chunks.len(), 1);
+        assert!(chunks[0].is_final);
+        assert_eq!(chunks[0].finish_reason.as_deref(), Some("stop"));
+    }
+
+    #[test]
+    fn openai_stream_done_flushes_open_tool_call() {
+        let mut p = OpenAiSseParser::new();
+        let events = vec![
+            ev(&tool_event(0, Some("c1"), Some("f"), "{\"a\":1}")),
+            ev("[DONE]"),
+        ];
+        let chunks = ok_chunks(feed(&mut p, &events));
+        assert_eq!(chunks.len(), 2);
+        let calls = chunks[0].tool_calls.as_ref().expect("a tool call chunk");
+        assert_eq!(calls[0].id, "c1");
+        assert_eq!(calls[0].arguments, serde_json::json!({"a": 1}));
+        assert!(chunks[1].is_final);
+        assert_eq!(chunks[1].finish_reason.as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn openai_stream_mixed_separators_in_one_push() {
+        let mut p = OpenAiSseParser::new();
+        let raw = format!(
+            "data: {}\n\ndata: {}\r\n\r\n",
+            text_event("a"),
+            text_event("b")
+        );
+        let texts: Vec<String> = ok_chunks(p.push(raw.as_bytes()))
+            .into_iter()
+            .map(|c| c.content)
+            .collect();
+        assert_eq!(texts, vec!["a".to_string(), "b".to_string()]);
+
+        let mut p = OpenAiSseParser::new();
+        let raw = format!(
+            "data: {}\r\n\r\ndata: {}\n\n",
+            text_event("c"),
+            text_event("d")
+        );
+        let texts: Vec<String> = ok_chunks(p.push(raw.as_bytes()))
+            .into_iter()
+            .map(|c| c.content)
+            .collect();
+        assert_eq!(texts, vec!["c".to_string(), "d".to_string()]);
+    }
+
+    #[test]
+    fn openai_stream_find_bytes() {
+        assert_eq!(find_bytes(b"abc", b"c"), Some(2));
+        assert_eq!(find_bytes(b"ab", b"xyz"), None);
+    }
 }
