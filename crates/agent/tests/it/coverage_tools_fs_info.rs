@@ -497,6 +497,21 @@ async fn read_manifest_pyproject_tool_without_hatch() {
     assert_eq!(entry["workspace_members"], json!([]));
 }
 
+#[tokio::test]
+async fn read_manifest_pyproject_without_tool_table() {
+    let entry = first_entry("pyproject.toml", "[project]\nname = \"py\"\n").await;
+    assert_eq!(
+        entry,
+        json!({
+            "file": "pyproject.toml",
+            "type": "python",
+            "package_name": "py",
+            "workspace_members": [],
+            "is_workspace": false
+        })
+    );
+}
+
 // ---------- hidden entry below the depth limit ----------
 
 #[tokio::test]

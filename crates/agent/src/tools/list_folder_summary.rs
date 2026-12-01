@@ -345,6 +345,28 @@ mod tests {
         let dir = TempDir::new().unwrap();
         assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
     }
+
+    #[test]
+    fn build_tree_skips_hidden_entries() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join(".hidden.txt"), "x\n").unwrap();
+        fs::write(dir.path().join("a.txt"), "1\n2\n").unwrap();
+
+        let node = build_tree(dir.path(), 0, 1);
+        assert_eq!(node.file_count, 1);
+        assert_eq!(node.line_count, 2);
+        assert_eq!(node.children.len(), 1);
+        assert_eq!(node.children[0].name, "a.txt");
+    }
+
+    #[test]
+    fn count_recursive_skips_hidden_entries() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join(".hidden.txt"), "x\n").unwrap();
+        fs::write(dir.path().join("a.txt"), "1\n2\n").unwrap();
+
+        assert_eq!(count_recursive(dir.path()), (1, 2));
+    }
 }
 
 #[cfg(all(test, unix))]
