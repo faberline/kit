@@ -307,7 +307,6 @@ fn parse_response(response_text: &str, model: String) -> AgentResult<CompletionR
     let finish_reason = match candidate.finish_reason.as_deref() {
         Some("STOP") => "stop",
         Some("MAX_TOKENS") => "length",
-        Some("SAFETY") => "content_filter",
         _ => "unknown",
     }
     .to_string();
@@ -607,27 +606,31 @@ mod tests {
 
     #[test]
     fn blocked_candidate_returns_error_with_reason() {
-        match parse_response(r#"{"candidates":[{"finishReason":"SAFETY"}]}"#, "m".into()) {
-            Err(AgentError::ApiError(m)) => assert!(m.contains("SAFETY"), "message: {m}"),
-            _ => panic!("expected ApiError"),
-        }
+        let err = parse_response(r#"{"candidates":[{"finishReason":"SAFETY"}]}"#, "m".into())
+            .expect_err("a blocked candidate is an error");
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == "Gemini blocked the candidate: finishReason=SAFETY"),
+            "got: {err:?}"
+        );
     }
 
     #[test]
     fn blocked_prompt_returns_error_with_reason() {
-        match parse_response(
+        let err = parse_response(
             r#"{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}"#,
             "m".into(),
-        ) {
-            Err(AgentError::ApiError(m)) => {
-                assert!(m.contains("PROHIBITED_CONTENT"), "message: {m}")
-            }
-            _ => panic!("expected ApiError"),
-        }
-        match parse_response(r#"{"candidates":[]}"#, "m".into()) {
-            Err(AgentError::ApiError(m)) => assert!(m.contains("No candidates"), "message: {m}"),
-            _ => panic!("expected ApiError"),
-        }
+        )
+        .expect_err("a blocked prompt is an error");
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == "Gemini blocked the prompt: blockReason=PROHIBITED_CONTENT"),
+            "got: {err:?}"
+        );
+        let err = parse_response(r#"{"candidates":[]}"#, "m".into())
+            .expect_err("no candidates is an error");
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == "No candidates in response"),
+            "got: {err:?}"
+        );
     }
 
     #[test]

@@ -58,7 +58,8 @@ fn read_request(stream: &mut TcpStream) -> String {
 
 /// Serve every connection with the same status and body. Each raw request is
 /// logged before its response is sent.
-fn serve(status: u16, body: String) -> (u16, Log) {
+fn serve(status: u16, body: impl Into<Vec<u8>>) -> (u16, Log) {
+    let body: Vec<u8> = body.into();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let log: Log = Arc::new(Mutex::new(Vec::new()));
@@ -68,11 +69,12 @@ fn serve(status: u16, body: String) -> (u16, Log) {
             let Ok(mut stream) = stream else { continue };
             let request = read_request(&mut stream);
             log_thread.lock().unwrap().push(request);
-            let response = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            let head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
         }
     });
     (port, log)
@@ -462,4 +464,34 @@ async fn gemini_complete_stream_error_status_redacts_key() {
         }
         other => panic!("expected HttpError, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn gemini_complete_transport_error_is_http_error() {
+    // Bind and drop the listener, so the port refuses connections.
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let err = provider(port)
+        .complete(CompletionRequest::new(vec![Message::user("hi")], ""))
+        .await
+        .expect_err("a refused connection is an error");
+    assert!(
+        matches!(&err, AgentError::HttpError(m) if !m.contains("test-key")),
+        "got: {err:?}"
+    );
+}
+
+#[tokio::test]
+async fn gemini_complete_error_body_not_utf8_is_unknown_error() {
+    let (port, _log) = serve(400, vec![0xff_u8, 0xfe]);
+    let err = provider(port)
+        .complete(CompletionRequest::new(vec![Message::user("hi")], ""))
+        .await
+        .expect_err("a 400 status is an error");
+    assert!(
+        matches!(&err, AgentError::ApiError(m) if m == "Gemini API error (400): Unknown error"),
+        "got: {err:?}"
+    );
 }
