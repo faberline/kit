@@ -462,3 +462,62 @@ async fn estimate_tokens_empty_dir() {
     assert_eq!(r["line_count"], 0);
     assert_eq!(r["estimated_tokens"], 0);
 }
+
+// ---------- manifest branches without members ----------
+
+#[tokio::test]
+async fn read_manifest_cargo_workspace_without_members() {
+    let entry = first_entry(
+        "Cargo.toml",
+        "[package]\nname = \"p\"\n[workspace]\nresolver = \"2\"\n",
+    )
+    .await;
+    assert_eq!(entry["workspace_members"], json!([]));
+    assert_eq!(entry["is_workspace"], false);
+}
+
+#[tokio::test]
+async fn read_manifest_npm_workspaces_object_without_packages() {
+    let entry = first_entry(
+        "package.json",
+        r#"{"name": "n", "workspaces": {"nohoist": ["x"]}}"#,
+    )
+    .await;
+    assert_eq!(entry["workspace_members"], json!([]));
+    assert_eq!(entry["is_workspace"], false);
+}
+
+#[tokio::test]
+async fn read_manifest_pyproject_tool_without_hatch() {
+    let entry = first_entry(
+        "pyproject.toml",
+        "[project]\nname = \"py\"\n[tool.black]\nline-length = 88\n",
+    )
+    .await;
+    assert_eq!(entry["workspace_members"], json!([]));
+}
+
+// ---------- hidden entry below the depth limit ----------
+
+#[tokio::test]
+async fn list_folder_summary_hidden_entry_below_depth_is_skipped() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("d");
+    put(&root.join("sub").join(".hidden.txt"), "1\n2\n");
+    put(&root.join("sub").join("a.txt"), "1\n2\n3\n");
+
+    let r = ListFolderSummaryTool::new()
+        .execute(json!({ "path": p(&root), "depth": 0 }))
+        .await
+        .unwrap();
+    assert_eq!(r["total_file_count"], 1);
+    assert_eq!(r["total_line_count"], 3);
+}
+
+#[tokio::test]
+async fn read_manifest_npm_without_workspaces_key() {
+    let entry = first_entry("package.json", r#"{"name": "solo"}"#).await;
+    assert_eq!(entry["package_name"], "solo");
+    assert_eq!(entry["workspace_members"], json!([]));
+    assert_eq!(entry["is_workspace"], false);
+}

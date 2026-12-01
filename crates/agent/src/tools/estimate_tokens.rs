@@ -223,3 +223,18 @@ mod tests {
         assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
     }
 }
+
+#[cfg(all(test, unix))]
+mod unreadable_dir_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn count_recursive_unreadable_dir_is_zero() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("missing-target", &link).unwrap();
+
+        assert_eq!(count_recursive(&link), (0, 0));
+    }
+}
