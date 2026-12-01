@@ -494,4 +494,46 @@ mod tests {
 
         assert!(matches!(result, Err(AgentError::CommandNotAllowed(_))));
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_working_dir_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = StreamingBashTool {
+            inner: BashTool::new().with_working_dir(dir.path().to_string_lossy().into_owned()),
+        };
+        let mut lines = Vec::new();
+
+        let exit_code = tool
+            .execute_streaming("pwd", Some(5000), |output| lines.push(output))
+            .await
+            .unwrap();
+
+        assert_eq!(exit_code, 0);
+        assert_eq!(lines.len(), 1, "got {lines:?}");
+        match &lines[0] {
+            StreamOutput::Stdout(printed) => assert_eq!(
+                std::fs::canonicalize(printed).unwrap(),
+                std::fs::canonicalize(dir.path()).unwrap()
+            ),
+            other => panic!("expected Stdout, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_spawn_failure_with_missing_working_dir() {
+        let tool = StreamingBashTool {
+            inner: BashTool::new().with_working_dir("/nonexistent-aw-test-dir"),
+        };
+
+        let result = tool.execute_streaming("echo hi", Some(5000), |_| {}).await;
+
+        match result {
+            Err(AgentError::CommandFailed(m)) => {
+                assert!(m.starts_with("Failed to spawn command:"), "got {m:?}");
+            }
+            other => panic!("expected CommandFailed, got {other:?}"),
+        }
+    }
 }

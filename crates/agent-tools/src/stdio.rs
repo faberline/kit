@@ -49,8 +49,7 @@ const CLOSED: &str = "MCP stdio: closed";
 #[async_trait]
 impl McpTransport for StdioTransport {
     async fn send(&self, message: Value) -> AgentResult<()> {
-        let line = serde_json::to_string(&message)
-            .map_err(|e| AgentError::InvalidRequest(e.to_string()))?;
+        let line = message.to_string();
         let mut writer = self.writer.lock().await;
         writer.write_all(line.as_bytes()).await.map_err(io_err)?;
         writer.write_all(b"\n").await.map_err(io_err)?;
@@ -97,6 +96,11 @@ where
     }
 }
 
+/// Error for a child pipe that `Stdio::piped()` did not give.
+fn missing_pipe(which: &str) -> AgentError {
+    AgentError::ConfigError(format!("MCP stdio: no {which} pipe"))
+}
+
 /// Start `command` with piped stdin and stdout and return a client transport
 /// on those pipes, with the child process.
 pub fn spawn_stdio_client(
@@ -110,14 +114,8 @@ pub fn spawn_stdio_client(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| AgentError::ConfigError(format!("MCP stdio: cannot start {command}: {e}")))?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AgentError::ConfigError("MCP stdio: no stdin pipe".into()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::ConfigError("MCP stdio: no stdout pipe".into()))?;
+    let stdin = child.stdin.take().ok_or(missing_pipe("stdin"))?;
+    let stdout = child.stdout.take().ok_or(missing_pipe("stdout"))?;
     Ok((StdioTransport::new(stdout, stdin), child))
 }
 
@@ -241,6 +239,26 @@ mod tests {
         assert!(
             out.is_empty(),
             "a notification must get no reply, got {out:?}"
+        );
+    }
+
+    #[test]
+    fn io_err_prefixes_message() {
+        assert_eq!(
+            io_err(std::io::Error::other("boom")).to_string(),
+            "Configuration error: MCP stdio: boom"
+        );
+    }
+
+    #[test]
+    fn missing_pipe_names_the_pipe() {
+        assert_eq!(
+            missing_pipe("stdin").to_string(),
+            "Configuration error: MCP stdio: no stdin pipe"
+        );
+        assert_eq!(
+            missing_pipe("stdout").to_string(),
+            "Configuration error: MCP stdio: no stdout pipe"
         );
     }
 }

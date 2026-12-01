@@ -249,10 +249,13 @@ impl Tool for RecordFindingTool {
     }
 }
 
+const DEFAULT_SEARCH_URL: &str = "https://html.duckduckgo.com/html/";
+
 /// Tool for searching the web.
 pub struct WebSearchTool {
     http_client: kit_http::client::HttpClient,
     max_results: usize,
+    search_url: String,
 }
 
 impl WebSearchTool {
@@ -264,6 +267,7 @@ impl WebSearchTool {
         Ok(Self {
             http_client,
             max_results: 10,
+            search_url: DEFAULT_SEARCH_URL.to_string(),
         })
     }
 
@@ -322,10 +326,7 @@ impl Tool for WebSearchTool {
         let max_results = args.max_results.unwrap_or(self.max_results);
 
         // Use DuckDuckGo HTML search (no API key required)
-        let url = format!(
-            "https://html.duckduckgo.com/html/?q={}",
-            urlencoding::encode(&args.query)
-        );
+        let url = format!("{}?q={}", self.search_url, urlencoding::encode(&args.query));
 
         let response = self
             .http_client
@@ -960,5 +961,633 @@ mod web_fetch_tests {
         assert_eq!(result["truncated"], true);
         assert_eq!(result["content"], "éé... [truncated, 20 bytes total]");
         assert_eq!(result["length"], "éé... [truncated, 20 bytes total]".len());
+    }
+}
+
+#[cfg(test)]
+mod coverage_web_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const SEARCH_BODY: &str = r#"<a class="result__a" href="https://a.example/1">Alpha &amp; One</a><a class="result__snippet" href="x">Snip one</a><a class="result__a" href="https://b.example/2">Beta</a>"#;
+
+    /// Serve every connection with `response`; return the port and the count.
+    fn serve(response: String) -> (u16, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, count)
+    }
+
+    fn allow_loopback() -> Arc<SecurityPolicy> {
+        Arc::new(
+            SecurityPolicy::builder()
+                .with_allowed_hosts(vec!["127.0.0.1".into()])
+                .build(),
+        )
+    }
+
+    fn http_ok(content_type: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn web_search_metadata() {
+        let tool = WebSearchTool::new().unwrap();
+        assert_eq!(tool.name(), "web_search");
+        assert_eq!(
+            tool.description(),
+            "Search the web for information. Returns a list of relevant results."
+        );
+        assert!(tool.is_idempotent());
+        let params = tool.parameters();
+        assert_eq!(
+            params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["query", "max_results"]
+        );
+        assert_eq!(
+            params.iter().map(|p| p.required).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(WebSearchTool::default().max_results, 10);
+        assert_eq!(
+            WebSearchTool::new()
+                .unwrap()
+                .with_max_results(1)
+                .max_results,
+            1
+        );
+        assert_eq!(
+            WebSearchTool::new().unwrap().search_url,
+            "https://html.duckduckgo.com/html/"
+        );
+    }
+
+    #[tokio::test]
+    async fn web_search_returns_parsed_results() {
+        let (port, count) = serve(http_ok("text/html", SEARCH_BODY));
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "query": "rust lang" }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["query"], "rust lang");
+        assert_eq!(result["count"], 2);
+        assert_eq!(
+            result["results"][0],
+            serde_json::json!({
+                "title": "Alpha & One",
+                "url": "https://a.example/1",
+                "snippet": "Snip one"
+            })
+        );
+        assert_eq!(result["results"][1]["snippet"], "");
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn web_search_max_results_argument_wins() {
+        let (port, _count) = serve(http_ok("text/html", SEARCH_BODY));
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "query": "q", "max_results": 1 }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["count"], 1);
+    }
+
+    #[tokio::test]
+    async fn web_search_bad_arguments() {
+        let tool = WebSearchTool::new().unwrap();
+        assert!(tool.execute(serde_json::json!({})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn web_search_http_error() {
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = "http://127.0.0.1:1/".into();
+
+        let result = tool.execute(serde_json::json!({ "query": "q" })).await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Search request failed:"));
+    }
+
+    #[test]
+    fn parse_empty_html_gives_no_results() {
+        assert!(parse_duckduckgo_results("<p>nothing</p>", 10).is_empty());
+    }
+
+    #[test]
+    fn parse_respects_max_results_zero() {
+        assert!(parse_duckduckgo_results(SEARCH_BODY, 0).is_empty());
+    }
+
+    #[test]
+    fn parse_missing_snippet_gives_empty_snippet() {
+        let html = r#"<a class="result__a" href="https://c.example/3">Gamma</a>"#;
+        let results = parse_duckduckgo_results(html, 10);
+        assert_eq!(
+            results,
+            vec![serde_json::json!({
+                "title": "Gamma",
+                "url": "https://c.example/3",
+                "snippet": ""
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn web_fetch_metadata() {
+        let tool = WebFetchTool::default();
+        assert_eq!(tool.name(), "web_fetch");
+        assert_eq!(
+            tool.description(),
+            "Fetch content from a URL. Can extract text from HTML pages."
+        );
+        assert!(tool.is_idempotent());
+        let params = tool.parameters();
+        assert_eq!(
+            params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["url", "extract_text"]
+        );
+        assert_eq!(
+            params.iter().map(|p| p.required).collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+
+    #[tokio::test]
+    async fn web_fetch_truncates_with_content_limit() {
+        let (port, _count) = serve(http_ok("text/plain", "abcdef"));
+        let tool = WebFetchTool::new()
+            .unwrap()
+            .with_policy(allow_loopback())
+            .with_max_content_length(3);
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["content"], "abc... [truncated, 6 bytes total]");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_html_extracts_text() {
+        let html = "<html><script>x</script><p>Hi &amp; bye</p></html>";
+        let (port, _count) = serve(http_ok("text/html", html));
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+        let url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "url": url.clone() }))
+            .await
+            .unwrap();
+        assert_eq!(result["content"], "Hi & bye");
+        assert_eq!(result["content_type"], "text/html");
+        assert_eq!(result["status"], 200);
+
+        let raw = tool
+            .execute(serde_json::json!({ "url": url, "extract_text": false }))
+            .await
+            .unwrap();
+        assert_eq!(raw["content"], html);
+    }
+
+    #[tokio::test]
+    async fn web_fetch_redirect_without_location_returns_response() {
+        let (port, _count) =
+            serve("HTTP/1.1 302 Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno".into());
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["status"], 302);
+        assert_eq!(result["content"], "no");
+        assert!(result.get("redirect_to").is_none());
+    }
+
+    #[tokio::test]
+    async fn web_fetch_too_many_redirects() {
+        let (port, count) =
+            serve("HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["status"], 302);
+        assert_eq!(result["content"], "");
+        assert_eq!(result["length"], 0);
+        assert_eq!(
+            result["redirect_to"],
+            format!("http://127.0.0.1:{port}/next")
+        );
+        assert_eq!(count.load(Ordering::SeqCst), MAX_REDIRECTS + 1);
+    }
+
+    #[tokio::test]
+    async fn web_fetch_invalid_redirect_target() {
+        let (port, _count) = serve(
+            "HTTP/1.1 302 Found\r\nLocation: http://[::bad\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .into(),
+        );
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Invalid redirect target:"));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_connection_error() {
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": "http://127.0.0.1:1/" }))
+            .await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Fetch request failed:"));
+    }
+
+    #[tokio::test]
+    async fn web_fetch_bad_arguments() {
+        let tool = WebFetchTool::new().unwrap();
+        assert!(tool.execute(serde_json::json!({})).await.is_err());
+    }
+
+    #[test]
+    fn extract_text_strips_script_style_and_tags() {
+        let html = "<style>p{}</style><div>a</div>\n\n<span>  b </span><script>y</script>";
+        assert_eq!(extract_text_from_html(html), "a b");
+    }
+}
+
+#[cfg(test)]
+mod coverage_assistant_tests {
+    use super::*;
+    use crate::integrations::{PlatformIntegration, PostedComment};
+    use crate::storage::SessionStatus;
+
+    struct MockIntegration {
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl PlatformIntegration for MockIntegration {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn get_issue(&self, _id: &str) -> AgentResult<crate::integrations::Issue> {
+            Err(AgentError::NotSupported("unused".into()))
+        }
+
+        async fn list_issues(
+            &self,
+            _filter: &crate::integrations::IssueFilter,
+        ) -> AgentResult<Vec<crate::integrations::IssueSummary>> {
+            Err(AgentError::NotSupported("unused".into()))
+        }
+
+        async fn get_comments(
+            &self,
+            _issue_id: &str,
+        ) -> AgentResult<Vec<crate::integrations::IssueComment>> {
+            Err(AgentError::NotSupported("unused".into()))
+        }
+
+        async fn post_comment(&self, _issue_id: &str, _body: &str) -> AgentResult<PostedComment> {
+            if self.fail {
+                Err(AgentError::PlatformError("post failed".into()))
+            } else {
+                Ok(PostedComment {
+                    id: "c1".into(),
+                    url: "http://127.0.0.1/c1".into(),
+                })
+            }
+        }
+
+        fn into_tools(self: Box<Self>) -> Vec<Box<dyn Tool>> {
+            Vec::new()
+        }
+    }
+
+    fn names(tool: &dyn Tool) -> Vec<String> {
+        tool.parameters().iter().map(|p| p.name.clone()).collect()
+    }
+
+    fn required(tool: &dyn Tool) -> Vec<String> {
+        tool.parameters()
+            .iter()
+            .filter(|p| p.required)
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    fn s(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    fn new_session() -> Arc<RwLock<SessionState>> {
+        Arc::new(RwLock::new(SessionState::new("test")))
+    }
+
+    #[tokio::test]
+    #[allow(clippy::default_constructed_unit_structs)] // Calls Default on purpose: the impl must run for coverage
+    async fn ask_user_metadata_and_optional_fields() {
+        let tool = AskUserTool::default();
+        assert_eq!(tool.name(), "ask_user");
+        assert_eq!(
+            tool.description(),
+            "Ask the user a question. Use this when you need clarification or additional information."
+        );
+        assert_eq!(names(&tool), s(&["question", "context", "options"]));
+        assert_eq!(required(&tool), s(&["question"]));
+
+        let result = tool
+            .execute(serde_json::json!({"question": "Q", "options": ["a", "b"]}))
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "pending");
+        assert_eq!(result["type"], "user_input_required");
+        assert_eq!(result["question"], "Q");
+        assert!(result["context"].is_null());
+        assert_eq!(result["options"], serde_json::json!(["a", "b"]));
+
+        let err = tool.execute(serde_json::json!({})).await.unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+    }
+
+    #[tokio::test]
+    async fn take_note_metadata_and_no_category() {
+        let session = new_session();
+        let tool = TakeNoteTool::new(session.clone());
+        assert_eq!(tool.name(), "take_note");
+        assert_eq!(
+            tool.description(),
+            "Record a note or observation during analysis. Notes are saved to the session."
+        );
+        assert_eq!(names(&tool), s(&["content", "category"]));
+        assert_eq!(required(&tool), s(&["content"]));
+
+        let first = tool
+            .execute(serde_json::json!({"content": "one", "category": "risk"}))
+            .await
+            .unwrap();
+        assert_eq!(first["total_notes"], 1);
+
+        let second = tool
+            .execute(serde_json::json!({"content": "two"}))
+            .await
+            .unwrap();
+        assert_eq!(second["success"], true);
+        assert_eq!(second["content"], "two");
+        assert!(second["category"].is_null());
+        assert_eq!(second["total_notes"], 2);
+
+        {
+            let state = session.read().await;
+            assert_eq!(state.notes.len(), 2);
+            assert_eq!(state.notes[0].category, Some("risk".to_string()));
+            assert_eq!(state.notes[1].category, None);
+        }
+
+        let err = tool
+            .execute(serde_json::json!({"category": "x"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+    }
+
+    #[test]
+    fn record_finding_metadata() {
+        let tool = RecordFindingTool::new(new_session());
+        assert_eq!(tool.name(), "record_finding");
+        assert_eq!(
+            tool.description(),
+            "Record a finding or conclusion from the analysis."
+        );
+        assert_eq!(
+            names(&tool),
+            s(&["title", "description", "severity", "sources"])
+        );
+        assert_eq!(required(&tool), s(&["title", "description", "severity"]));
+    }
+
+    #[tokio::test]
+    async fn record_finding_each_severity() {
+        let cases = [
+            ("info", FindingSeverity::Info),
+            ("LOW", FindingSeverity::Low),
+            ("Medium", FindingSeverity::Medium),
+            ("high", FindingSeverity::High),
+            ("critical", FindingSeverity::Critical),
+        ];
+        let session = new_session();
+        let tool = RecordFindingTool::new(session.clone());
+        for (i, (input, _)) in cases.iter().enumerate() {
+            let result = tool
+                .execute(serde_json::json!({"title": "T", "description": "D", "severity": input}))
+                .await
+                .unwrap();
+            assert_eq!(result["success"], true);
+            assert_eq!(result["severity"], *input);
+            assert_eq!(result["title"], "T");
+            assert_eq!(result["total_findings"], i + 1);
+        }
+
+        let state = session.read().await;
+        for (i, (_, expected)) in cases.iter().enumerate() {
+            assert_eq!(state.findings[i].severity, *expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn record_finding_invalid_severity_exact_error() {
+        let session = new_session();
+        let tool = RecordFindingTool::new(session.clone());
+        let err = tool
+            .execute(serde_json::json!({"title": "T", "description": "D", "severity": "nope"}))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid arguments: Invalid severity: nope. Must be one of: info, low, medium, high, critical"
+        );
+        assert!(session.read().await.findings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn record_finding_with_and_without_sources() {
+        let session = new_session();
+        let tool = RecordFindingTool::new(session.clone());
+        tool.execute(serde_json::json!({
+            "title": "A", "description": "D", "severity": "low", "sources": ["a", "b"]
+        }))
+        .await
+        .unwrap();
+        tool.execute(serde_json::json!({"title": "B", "description": "D", "severity": "low"}))
+            .await
+            .unwrap();
+        let err = tool
+            .execute(serde_json::json!({"title": "T"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+
+        let state = session.read().await;
+        assert_eq!(state.findings.len(), 2);
+        assert_eq!(state.findings[0].sources, s(&["a", "b"]));
+        assert_eq!(state.findings[1].sources.len(), 0);
+    }
+
+    #[test]
+    fn post_comment_metadata() {
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), new_session());
+        assert_eq!(tool.name(), "post_comment");
+        assert_eq!(
+            tool.description(),
+            "Post a clarification question to an issue with checkbox options. The agent will pause until the user responds."
+        );
+        assert_eq!(
+            names(&tool),
+            s(&["issue_id", "question", "options", "multi_select"])
+        );
+        assert_eq!(required(&tool), s(&["issue_id", "question"]));
+    }
+
+    #[tokio::test]
+    async fn post_comment_with_options_pauses_session() {
+        let session = new_session();
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), session.clone());
+        let result = tool
+            .execute(serde_json::json!({
+                "issue_id": "7",
+                "question": "Which DB?",
+                "options": [{"label": "Pg", "recommended": true}, {"label": "My"}],
+                "multi_select": true
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result["status"], "user_input_required");
+        assert_eq!(result["type"], "clarification_posted");
+        assert_eq!(result["platform"], "mock");
+        assert_eq!(result["issue_id"], "7");
+        assert_eq!(result["comment_id"], "c1");
+        assert_eq!(result["comment_url"], "http://127.0.0.1/c1");
+        assert_eq!(result["question"], "Which DB?");
+        assert_eq!(result["multi_select"], true);
+        assert_eq!(result["options"].as_array().unwrap().len(), 2);
+
+        let state = session.read().await;
+        assert_eq!(state.status, SessionStatus::Paused);
+        let p = state.pending_clarification.as_ref().unwrap();
+        assert_eq!(p.platform, "mock");
+        assert_eq!(p.issue_id, "7");
+        assert_eq!(p.comment_id, "c1");
+        assert_eq!(p.question, "Which DB?");
+        assert!(p.multi_select);
+        assert_eq!(p.options.len(), 2);
+        assert_eq!(p.options[0].label, "Pg");
+        assert!(p.options[0].recommended);
+        assert_eq!(p.options[1].label, "My");
+        assert!(!p.options[1].recommended);
+    }
+
+    #[tokio::test]
+    async fn post_comment_without_options_defaults() {
+        let session = new_session();
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), session.clone());
+        let result = tool
+            .execute(serde_json::json!({"issue_id": "8", "question": "Q"}))
+            .await
+            .unwrap();
+        assert_eq!(result["multi_select"], false);
+        assert!(result["options"].is_null());
+
+        let state = session.read().await;
+        assert_eq!(state.status, SessionStatus::Paused);
+        let p = state.pending_clarification.as_ref().unwrap();
+        assert!(p.options.is_empty());
+        assert!(!p.multi_select);
+    }
+
+    #[tokio::test]
+    async fn post_comment_platform_error_leaves_session_active() {
+        let session = new_session();
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: true }), session.clone());
+        let err = tool
+            .execute(serde_json::json!({"issue_id": "9", "question": "Q"}))
+            .await
+            .unwrap_err();
+        match err {
+            AgentError::PlatformError(m) => assert_eq!(m, "post failed"),
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        let state = session.read().await;
+        assert!(state.pending_clarification.is_none());
+        assert_eq!(state.status, SessionStatus::Active);
+    }
+
+    #[tokio::test]
+    async fn post_comment_bad_arguments() {
+        let tool = PostCommentTool::new(Arc::new(MockIntegration { fail: false }), new_session());
+        let err = tool
+            .execute(serde_json::json!({"issue_id": "1"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::SerializationError(_)));
+    }
+
+    #[test]
+    fn extract_text_strips_tags_and_collapses_space() {
+        assert_eq!(
+            extract_text_from_html("<div>a</div>\n\n<span>  b </span>"),
+            "a b"
+        );
+        assert_eq!(
+            extract_text_from_html("<p>x &amp; y</p><script>z</script><style>w</style>"),
+            "x & y"
+        );
     }
 }
