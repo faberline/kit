@@ -15,8 +15,8 @@ async fn claude_complete_stream_yields_chunks_and_sends_stream_body() {
                event: message_stop\ndata: {}\n\n";
     let (port, log) = serve(200, "text/event-stream", sse);
     let request = CompletionRequest::new(vec![Message::system("s"), Message::user("u")], "")
-        .with_temperature(0.2)
-        .with_top_p(0.9)
+        .with_temperature(0.5)
+        .with_top_p(0.25)
         .with_stop(vec!["E".into()])
         .with_tools(vec![tool_def("f")]);
     let stream = claude(port).complete_stream(request).await.unwrap();
@@ -31,8 +31,8 @@ async fn claude_complete_stream_yields_chunks_and_sends_stream_body() {
     let body = sent_body(&log);
     assert_eq!(body["stream"], true);
     assert_eq!(body["system"], "s");
-    assert!(body["temperature"].is_number());
-    assert!(body["top_p"].is_number());
+    assert_eq!(body["temperature"], 0.5);
+    assert_eq!(body["top_p"], 0.25);
     assert_eq!(body["stop_sequences"], json!(["E"]));
     assert_eq!(body["tools"][0]["name"], "f");
     assert_eq!(body["model"], "claude-sonnet-4-20250514");
