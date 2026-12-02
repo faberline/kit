@@ -297,9 +297,8 @@ pub struct SchemaMetadata {
 
 fn apply_metadata(out: &mut Value, metadata: &SchemaMetadata) {
     // Every `to_json_schema` arm emits an object, so this always inserts.
-    if let Some(object) = out.as_object_mut() {
-        insert_metadata(object, metadata);
-    }
+    let object = out.as_object_mut().expect("to_json_schema emits an object");
+    insert_metadata(object, metadata);
 }
 
 fn insert_metadata(object: &mut Map<String, Value>, metadata: &SchemaMetadata) {
