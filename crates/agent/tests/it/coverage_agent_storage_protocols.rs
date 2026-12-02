@@ -59,6 +59,8 @@ fn protocols_issue_enum_serde_names() {
 #[test]
 fn protocols_platform_display_and_serde() {
     assert_eq!(Platform::Jira.to_string(), "jira");
+    assert_eq!(Platform::GitHub.to_string(), "github");
+    assert_eq!(Platform::GitLab.to_string(), "gitlab");
     assert_eq!(
         serde_json::to_value(Platform::GitLab).unwrap(),
         json!("gitlab")
