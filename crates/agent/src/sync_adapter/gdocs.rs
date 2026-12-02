@@ -22,6 +22,7 @@ pub struct GDocsSyncAdapter {
     client: HttpClient,
     token: String,
     folder_id: Option<String>,
+    base_url: String,
 }
 
 impl GDocsSyncAdapter {
@@ -38,6 +39,7 @@ impl GDocsSyncAdapter {
             client,
             token: token.into(),
             folder_id,
+            base_url: GDOCS_API_BASE.to_string(),
         })
     }
 
@@ -92,7 +94,7 @@ impl SyncAdapter for GDocsSyncAdapter {
             .replace(['-', '_'], " ");
 
         // Step 1: create the document via Docs API.
-        let create_url = format!("{}/documents", GDOCS_API_BASE);
+        let create_url = format!("{}/documents", self.base_url);
         let doc: GDocsDocument = self
             .post(&create_url, serde_json::json!({ "title": title }))
             .await?;
@@ -104,7 +106,7 @@ impl SyncAdapter for GDocsSyncAdapter {
         // Step 3: insert the spec content via batchUpdate.
         let batch_url = format!(
             "{}/documents/{}:batchUpdate",
-            GDOCS_API_BASE, doc.document_id
+            self.base_url, doc.document_id
         );
         let insert_body = serde_json::json!({
             "requests": [{
@@ -145,6 +147,70 @@ struct GDocsDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync_adapter::SyncAction;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    /// Connection n gets responses[min(n, len-1)] as (status, body). Returns the
+    /// port and a log of the raw requests received.
+    fn serve_seq(responses: Vec<(u16, String)>) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let log_thread = Arc::clone(&log);
+        std::thread::spawn(move || {
+            let mut n = 0usize;
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let request = read_request(&mut stream);
+                log_thread.lock().unwrap().push(request);
+                let (status, body) = &responses[n.min(responses.len() - 1)];
+                n += 1;
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, log)
+    }
+
+    /// Read one HTTP request: the headers, then `Content-Length` body bytes.
+    fn read_request(stream: &mut std::net::TcpStream) -> String {
+        let mut data: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = stream.read(&mut chunk) {
+            data.extend_from_slice(&chunk[..n]);
+            if let Some(head_end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&data[..head_end]).to_lowercase();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if data.len() >= head_end + 4 + len {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&data).into_owned()
+    }
+
+    fn spec() -> SpecProtocol {
+        SpecProtocol::new("docs/my-spec_name", "p.md", "hello")
+    }
+
+    fn adapter_at(port: u16, folder: Option<String>) -> GDocsSyncAdapter {
+        let mut a = GDocsSyncAdapter::new("oauth-token", folder).unwrap();
+        a.base_url = format!("http://127.0.0.1:{port}");
+        a
+    }
+
+    const DOC1: &str = r#"{"documentId":"doc1"}"#;
+    const PARSE_ERROR_TEXT: &str = "Google Docs parse error: JSON error: Failed to deserialize JSON: missing field `documentId` at line 1 column 7";
 
     #[test]
     fn test_gdocs_sync_adapter_new() {
@@ -186,5 +252,100 @@ mod tests {
         let adapter = GDocsSyncAdapter::new("oauth-token", None).unwrap();
         let result = adapter.pull_code_index("src/lib.rs").await;
         assert!(matches!(result, Err(AgentError::NotSupported(_))));
+    }
+
+    #[tokio::test]
+    async fn gdocs_push_spec_creates_doc_then_inserts_text() {
+        let (port, log) = serve_seq(vec![(200, DOC1.into()), (200, "{}".into())]);
+
+        let result = adapter_at(port, None).push_spec(&spec()).await.unwrap();
+
+        assert_eq!(result.external_id, "doc1");
+        assert_eq!(
+            result.url,
+            Some("https://docs.google.com/document/d/doc1".to_string())
+        );
+        assert_eq!(result.action, SyncAction::Created);
+        let requests = log.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        let create = requests[0].to_lowercase();
+        assert!(create.contains("post /documents http/1.1"));
+        assert!(create.contains("authorization: bearer oauth-token"));
+        assert!(requests[0].contains(r#""title":"my spec name""#));
+        let batch = requests[1].to_lowercase();
+        assert!(batch.contains("post /documents/doc1:batchupdate http/1.1"));
+        assert!(requests[1].contains(r#""insertText""#));
+        assert!(requests[1].contains(r#""index":1"#));
+        assert!(requests[1].contains(r#""text":"hello""#));
+    }
+
+    #[tokio::test]
+    async fn gdocs_push_spec_folder_id_changes_nothing() {
+        let (port, _log) = serve_seq(vec![(200, DOC1.into()), (200, "{}".into())]);
+
+        let result = adapter_at(port, Some("folder".into()))
+            .push_spec(&spec())
+            .await
+            .unwrap();
+
+        assert_eq!(result.external_id, "doc1");
+        assert_eq!(
+            result.url,
+            Some("https://docs.google.com/document/d/doc1".to_string())
+        );
+        assert_eq!(result.action, SyncAction::Created);
+    }
+
+    #[tokio::test]
+    async fn gdocs_push_spec_create_http_error_exact() {
+        let (port, _log) = serve_seq(vec![(401, "bad".into())]);
+
+        let err = adapter_at(port, None)
+            .push_spec(&spec())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == &format!("Google Docs API 401 http://127.0.0.1:{port}/documents: bad")),
+            "got: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gdocs_push_spec_batch_http_error_exact() {
+        let (port, _log) = serve_seq(vec![(200, DOC1.into()), (500, "oops".into())]);
+
+        let err = adapter_at(port, None)
+            .push_spec(&spec())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == &format!("Google Docs API 500 http://127.0.0.1:{port}/documents/doc1:batchUpdate: oops")),
+            "got: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gdocs_push_spec_parse_error() {
+        // The create response has no `documentId`: the parse fails.
+        let (port, _log) = serve_seq(vec![(200, r#"{"x":1}"#.into())]);
+
+        let err = adapter_at(port, None)
+            .push_spec(&spec())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == PARSE_ERROR_TEXT),
+            "got: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gdocs_push_spec_connection_refused() {
+        // Nothing listens on port 1: the connection is refused.
+        let err = adapter_at(1, None).push_spec(&spec()).await.err().unwrap();
+        assert!(matches!(err, AgentError::HttpError(_)), "got: {err:?}");
     }
 }
