@@ -186,7 +186,7 @@ impl ClaudeProvider {
         apply_sampling_options(&mut body, request);
 
         if !all_tools.is_empty() {
-            body["tools"] = serde_json::to_value(&all_tools)?;
+            body["tools"] = serde_json::json!(all_tools);
         }
 
         // Force the structured output tool when structured output is requested
@@ -239,9 +239,7 @@ impl LLMProvider for ClaudeProvider {
         let response = self.client.execute_builder(builder).await?;
 
         if !response.is_success() {
-            let error_text = response
-                .text()
-                .unwrap_or_else(|_| "Unknown error".to_string());
+            let error_text = error_body_text(response.text());
             let error_text = redact(&error_text, &self.api_key);
             return Err(AgentError::ApiError(format!(
                 "Claude API error ({}): {}",
@@ -274,7 +272,10 @@ impl LLMProvider for ClaudeProvider {
                 }
                 system_content.push_str(&msg.content);
             } else {
-                claude_messages.push(self.convert_message(msg)?);
+                claude_messages.push(
+                    self.convert_message(msg)
+                        .expect("system messages are filtered above"),
+                );
             }
         }
 
@@ -300,7 +301,7 @@ impl LLMProvider for ClaudeProvider {
         apply_sampling_options(&mut body, &request);
 
         if let Some(tools) = tools {
-            body["tools"] = serde_json::to_value(tools)?;
+            body["tools"] = serde_json::json!(tools);
         }
 
         let builder = self.build_request("/v1/messages", body);
@@ -377,6 +378,11 @@ fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> Complet
         },
         metadata: HashMap::new(),
     }
+}
+
+/// Text of an error body; an unreadable (non-UTF-8) body gives "Unknown error".
+fn error_body_text(result: kit_http::client::HttpResult<String>) -> String {
+    result.unwrap_or_else(|_| "Unknown error".to_string())
 }
 
 /// Replace every occurrence of `secret` in `text` (an empty secret changes nothing).
@@ -662,6 +668,49 @@ mod tests {
         let provider = ClaudeProvider::new("test-key").unwrap();
         let models = provider.supported_models();
         assert!(models.contains(&"claude-sonnet-4-20250514".to_string()));
+    }
+
+    #[test]
+    fn test_completion_body_tools_json() {
+        let provider = ClaudeProvider::new("test-key").unwrap();
+        let request = CompletionRequest {
+            messages: vec![Message::user("hi")],
+            model: "m".to_string(),
+            temperature: None,
+            max_tokens: None,
+            top_p: None,
+            stop: None,
+            stream: false,
+            tools: Some(vec![ToolDefinition {
+                name: "get_time".to_string(),
+                description: "Get the time".to_string(),
+                parameters: serde_json::json!({"type": "object"}),
+            }]),
+            response_schema: None,
+            extras: Default::default(),
+        };
+        let (body, is_structured) = provider.build_completion_body(&request, "m").unwrap();
+        assert_eq!(
+            body["tools"],
+            serde_json::json!([{
+                "name": "get_time",
+                "description": "Get the time",
+                "input_schema": {"type": "object"}
+            }])
+        );
+        assert!(!is_structured);
+        assert_eq!(body["messages"][0]["role"], "user");
+    }
+
+    #[test]
+    fn test_error_body_text_fallback() {
+        assert_eq!(
+            error_body_text(Ok("bad request".to_string())),
+            "bad request"
+        );
+        let unreadable =
+            kit_http::client::HttpError::ResponseError("Invalid UTF-8 in response".to_string());
+        assert_eq!(error_body_text(Err(unreadable)), "Unknown error");
     }
 
     /// One SSE event with a blank line after it.
