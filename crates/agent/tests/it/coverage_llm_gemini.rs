@@ -467,6 +467,7 @@ async fn gemini_complete_stream_error_status_redacts_key() {
 }
 
 #[tokio::test]
+// The transport error text depends on the OS, so the test checks only that the key is not in it.
 async fn gemini_complete_transport_error_is_http_error() {
     // Bind and drop the listener, so the port refuses connections.
     let port = {
@@ -494,4 +495,62 @@ async fn gemini_complete_error_body_not_utf8_is_unknown_error() {
         matches!(&err, AgentError::ApiError(m) if m == "Gemini API error (400): Unknown error"),
         "got: {err:?}"
     );
+}
+
+#[tokio::test]
+async fn gemini_complete_sends_top_p_and_stop_sequences() {
+    let (port, log) = serve(200, ok_body(json!([{"text": "ok"}]), "STOP"));
+    let request = CompletionRequest::new(vec![Message::user("hi")], "gemini-2.0-flash")
+        .with_top_p(0.5)
+        .with_stop(vec!["END".to_string()]);
+
+    provider(port)
+        .complete(request)
+        .await
+        .expect("must succeed");
+
+    let body = sent_body(&log);
+    assert_eq!(body["generationConfig"]["topP"], 0.5);
+    assert_eq!(body["generationConfig"]["stopSequences"], json!(["END"]));
+}
+
+#[tokio::test]
+async fn gemini_complete_blocked_finish_reason_is_api_error() {
+    let (port, _log) = serve(200, ok_body(json!([{"text": "x"}]), "SAFETY"));
+    match provider(port)
+        .complete(CompletionRequest::new(
+            vec![Message::user("hi")],
+            "gemini-2.0-flash",
+        ))
+        .await
+    {
+        Err(AgentError::ApiError(m)) => {
+            assert_eq!(m, "Gemini blocked the candidate: finishReason=SAFETY")
+        }
+        other => panic!("expected ApiError, got {:?}", other.is_ok()),
+    }
+}
+
+#[tokio::test]
+async fn gemini_complete_skips_parts_that_are_neither_text_nor_call() {
+    let (port, _log) = serve(
+        200,
+        ok_body(
+            json!([
+                {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
+                {"text": "hello"}
+            ]),
+            "STOP",
+        ),
+    );
+    let response = provider(port)
+        .complete(CompletionRequest::new(
+            vec![Message::user("hi")],
+            "gemini-2.0-flash",
+        ))
+        .await
+        .expect("must succeed");
+
+    assert_eq!(response.content, "hello");
+    assert!(response.tool_calls.is_none());
 }
