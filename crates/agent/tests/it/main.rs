@@ -4,6 +4,7 @@ mod agent_tool_errors;
 mod agent_tool_system;
 mod coverage_agent_generic;
 mod coverage_agent_run;
+mod coverage_agent_storage_protocols;
 mod coverage_agent_stream_types;
 mod coverage_agent_sync_jira;
 mod coverage_context;
