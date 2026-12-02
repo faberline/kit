@@ -496,6 +496,31 @@ mod tests {
         }
     }
 
+    /// The child closes its stdout before it writes to stderr, so the stdout
+    /// end-of-stream is ready first. An old loop that stopped at that point
+    /// lost the stderr line; it must reach the callback in every run. No sleep
+    /// and no retry: 300 runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_stderr_is_not_lost_when_stdout_ends_first() {
+        for _ in 0..300 {
+            let mut lines = Vec::new();
+            let exit_code = StreamingBashTool::new()
+                .execute_streaming("exec 1>&-; echo err >&2", Some(5000), |output| {
+                    lines.push(output);
+                })
+                .await
+                .unwrap();
+
+            assert_eq!(exit_code, 0);
+            assert_eq!(lines.len(), 1, "got {lines:?}");
+            assert!(
+                matches!(&lines[0], StreamOutput::Stderr(s) if s == "err"),
+                "got {lines:?}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn output_cut_inside_a_multibyte_char_does_not_panic() {
