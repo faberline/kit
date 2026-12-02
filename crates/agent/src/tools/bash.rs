@@ -231,24 +231,32 @@ impl StreamingBashTool {
         let mut stderr_reader = BufReader::new(stderr).lines();
 
         let read_task = async {
+            // The loop ends only when both streams are done. Stopping at the
+            // end of stdout could drop a stderr line that is still unread.
+            let mut stdout_done = false;
+            let mut stderr_done = false;
             loop {
+                if stdout_done && stderr_done {
+                    break;
+                }
                 tokio::select! {
-                    result = stdout_reader.next_line() => {
+                    result = stdout_reader.next_line(), if !stdout_done => {
                         match result {
                             Ok(Some(line)) => on_output(StreamOutput::Stdout(line)),
-                            Ok(None) => break,
+                            Ok(None) => stdout_done = true,
                             Err(e) => {
                                 warn!("Error reading stdout: {}", e);
-                                break;
+                                stdout_done = true;
                             }
                         }
                     }
-                    result = stderr_reader.next_line() => {
+                    result = stderr_reader.next_line(), if !stderr_done => {
                         match result {
                             Ok(Some(line)) => on_output(StreamOutput::Stderr(line)),
-                            Ok(None) => {}
+                            Ok(None) => stderr_done = true,
                             Err(e) => {
                                 warn!("Error reading stderr: {}", e);
+                                stderr_done = true;
                             }
                         }
                     }
@@ -452,6 +460,40 @@ mod tests {
             matches!(&lines[0], StreamOutput::Stdout(line) if line == "out"),
             "got {lines:?}"
         );
+    }
+
+    /// The child ends at once and writes one line to each stream. `select!`
+    /// picks a ready branch at random, so the stdout end-of-stream arm can run
+    /// first and break the loop while the stderr line is still unread. The
+    /// line must reach the callback in every run, so 300 runs are repeated
+    /// with no sleep and no retry.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_stderr_is_not_lost_when_the_child_ends_fast() {
+        for _ in 0..300 {
+            let mut lines = Vec::new();
+            let exit_code = StreamingBashTool::new()
+                .execute_streaming("echo out; echo err >&2", Some(5000), |output| {
+                    lines.push(output);
+                })
+                .await
+                .unwrap();
+
+            assert_eq!(exit_code, 0);
+            assert_eq!(lines.len(), 2, "got {lines:?}");
+            assert!(
+                lines
+                    .iter()
+                    .any(|o| matches!(o, StreamOutput::Stdout(s) if s == "out")),
+                "got {lines:?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .any(|o| matches!(o, StreamOutput::Stderr(s) if s == "err")),
+                "got {lines:?}"
+            );
+        }
     }
 
     #[cfg(unix)]
