@@ -15,6 +15,7 @@ mod coverage_integrations_gitlab_write;
 mod coverage_integrations_jira;
 mod coverage_integrations_jira_post;
 mod coverage_llm_claude_provider;
+mod coverage_llm_claude_stream;
 mod coverage_llm_claude_support;
 mod coverage_llm_gemini;
 mod coverage_llm_openai;
