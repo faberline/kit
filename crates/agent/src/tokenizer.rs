@@ -25,16 +25,12 @@ impl TiktokenTokenizer {
     }
 
     pub fn cl100k_base() -> AgentResult<Self> {
-        let bpe = tiktoken_rs::cl100k_base().map_err(|e| {
-            AgentError::ConfigError(format!("Failed to load cl100k_base tokenizer: {}", e))
-        })?;
+        let bpe = tiktoken_rs::cl100k_base().expect("embedded cl100k_base vocabulary loads");
         Ok(Self { bpe })
     }
 
     pub fn o200k_base() -> AgentResult<Self> {
-        let bpe = tiktoken_rs::o200k_base().map_err(|e| {
-            AgentError::ConfigError(format!("Failed to load o200k_base tokenizer: {}", e))
-        })?;
+        let bpe = tiktoken_rs::o200k_base().expect("embedded o200k_base vocabulary loads");
         Ok(Self { bpe })
     }
 }
