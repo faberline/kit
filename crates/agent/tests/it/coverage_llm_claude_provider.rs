@@ -56,7 +56,7 @@ async fn claude_complete_sends_system_temperature_and_default_model() {
             Message::system("s2"),
             Message::user("u"),
         ],
-        "claude-x",
+        "",
     )
     .with_temperature(0.5)
     .with_max_tokens(10);
@@ -66,6 +66,7 @@ async fn claude_complete_sends_system_temperature_and_default_model() {
     assert_eq!(body["system"], "s1\n\ns2");
     assert_eq!(body["temperature"], 0.5);
     assert_eq!(body["max_tokens"], 10);
+    assert_eq!(body["model"], "claude-sonnet-4-20250514");
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
 
     let (port, log) = serve_text_reply();
