@@ -16,6 +16,7 @@ mod coverage_llm_claude_provider;
 mod coverage_llm_claude_support;
 mod coverage_llm_openai;
 mod coverage_observability;
+mod coverage_sync_docs;
 mod coverage_tools_bash;
 mod coverage_tools_core;
 mod coverage_tools_file;
