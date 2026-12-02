@@ -179,6 +179,51 @@ async fn storage_default_session_exists() {
     assert!(storage.session_exists("x").await.unwrap());
 }
 
+/// A storage that does not override `session_exists`, so the trait default runs.
+struct ProbeStorage {
+    fail: bool,
+}
+
+#[async_trait::async_trait]
+impl Storage for ProbeStorage {
+    async fn save_session(&self, _state: &SessionState) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    async fn load_session(&self, id: &str) -> Result<Option<SessionState>, AgentError> {
+        if self.fail {
+            return Err(AgentError::ConfigError("x".into()));
+        }
+        if id == "yes" {
+            Ok(Some(SessionState::new(id)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn list_sessions(&self) -> Result<Vec<SessionInfo>, AgentError> {
+        Ok(Vec::new())
+    }
+
+    async fn delete_session(&self, _id: &str) -> Result<(), AgentError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn storage_trait_default_session_exists_maps_load_result() {
+    let storage = ProbeStorage { fail: false };
+    assert!(storage.session_exists("yes").await.unwrap());
+    assert!(!storage.session_exists("no").await.unwrap());
+}
+
+#[tokio::test]
+async fn storage_trait_default_session_exists_propagates_error() {
+    let storage = ProbeStorage { fail: true };
+    let err = storage.session_exists("yes").await.unwrap_err();
+    assert!(matches!(err, AgentError::ConfigError(m) if m == "x"));
+}
+
 // ---- File storage --------------------------------------------------------
 
 #[test]
