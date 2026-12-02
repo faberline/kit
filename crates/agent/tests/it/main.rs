@@ -12,6 +12,7 @@ mod coverage_integrations_gitlab_list;
 mod coverage_integrations_gitlab_write;
 mod coverage_integrations_jira;
 mod coverage_integrations_jira_post;
+mod coverage_llm_gemini;
 mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_sync_docs;
