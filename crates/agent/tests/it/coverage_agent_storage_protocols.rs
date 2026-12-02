@@ -71,6 +71,19 @@ fn protocols_platform_display_and_serde() {
 }
 
 #[test]
+fn protocols_platform_other_serializes_as_its_string() {
+    assert_eq!(
+        serde_json::to_value(Platform::Other("bitbucket".to_string())).unwrap(),
+        json!("bitbucket")
+    );
+    assert_eq!(
+        serde_json::from_value::<Platform>(json!("jira")).unwrap(),
+        Platform::Jira
+    );
+    assert!(serde_json::from_value::<Platform>(json!(1)).is_err());
+}
+
+#[test]
 fn protocols_project_serde() {
     let project = ProjectProtocol {
         id: "p".to_string(),
