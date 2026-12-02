@@ -677,13 +677,9 @@ mod tests {
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}"#,
         ));
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Ok(chunk) => {
-                assert_eq!(chunk.content, "Hello");
-                assert!(!chunk.is_final);
-            }
-            Err(e) => panic!("unexpected error: {e}"),
-        }
+        let chunk = out[0].as_ref().expect("unexpected error");
+        assert_eq!(chunk.content, "Hello");
+        assert!(!chunk.is_final);
     }
 
     #[test]
@@ -705,17 +701,13 @@ mod tests {
         let mut parser = SseParser::new();
         let out = parser.push(&bytes);
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Ok(chunk) => {
-                assert!(!chunk.is_final);
-                let calls = chunk.tool_calls.as_ref().expect("tool calls");
-                assert_eq!(calls.len(), 1);
-                assert_eq!(calls[0].id, "t1");
-                assert_eq!(calls[0].name, "get_weather");
-                assert_eq!(calls[0].arguments, serde_json::json!({"city": "Paris"}));
-            }
-            Err(e) => panic!("unexpected error: {e}"),
-        }
+        let chunk = out[0].as_ref().expect("unexpected error");
+        assert!(!chunk.is_final);
+        let calls = chunk.tool_calls.as_ref().expect("tool calls");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "t1");
+        assert_eq!(calls[0].name, "get_weather");
+        assert_eq!(calls[0].arguments, serde_json::json!({"city": "Paris"}));
     }
 
     #[test]
@@ -738,13 +730,9 @@ mod tests {
             .filter(|item| matches!(item, Ok(chunk) if chunk.is_final))
             .count();
         assert_eq!(finals, 1);
-        match &out[0] {
-            Ok(chunk) => {
-                assert!(chunk.is_final);
-                assert_eq!(chunk.finish_reason, Some("tool_calls".to_string()));
-            }
-            Err(e) => panic!("unexpected error: {e}"),
-        }
+        let chunk = out[0].as_ref().expect("unexpected error");
+        assert!(chunk.is_final);
+        assert_eq!(chunk.finish_reason, Some("tool_calls".to_string()));
     }
 
     #[test]
@@ -755,10 +743,8 @@ mod tests {
             r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
         ));
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Ok(_) => panic!("expected an error"),
-            Err(e) => assert!(e.to_string().contains("Overloaded")),
-        }
+        let e = out[0].as_ref().expect_err("expected an error");
+        assert!(e.to_string().contains("Overloaded"));
     }
 
     #[test]
@@ -774,10 +760,8 @@ mod tests {
         assert!(parser.push(&bytes[..cut]).is_empty());
         let out = parser.push(&bytes[cut..]);
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Ok(chunk) => assert_eq!(chunk.content, "héllo"),
-            Err(e) => panic!("unexpected error: {e}"),
-        }
+        let chunk = out[0].as_ref().expect("unexpected error");
+        assert_eq!(chunk.content, "héllo");
     }
 
     #[test]
@@ -786,10 +770,114 @@ mod tests {
         let mut parser = SseParser::new();
         let out = parser.push(raw.as_bytes());
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Ok(chunk) => assert_eq!(chunk.content, "Hi"),
-            Err(e) => panic!("unexpected error: {e}"),
-        }
+        let chunk = out[0].as_ref().expect("unexpected error");
+        assert_eq!(chunk.content, "Hi");
+    }
+
+    #[test]
+    fn sse_push_invalid_utf8_is_streaming_error() {
+        let mut parser = SseParser::new();
+        let out = parser.push(b"data: \xff\xfe\n\n");
+        assert_eq!(out.len(), 1);
+        let e = out[0].as_ref().expect_err("expected an error");
+        assert!(matches!(e, AgentError::StreamingError(m) if m == "invalid UTF-8 in stream"));
+    }
+
+    #[test]
+    fn sse_push_both_separators_in_order() {
+        const D1: &str = r#"{"index":0,"delta":{"type":"text_delta","text":"one"}}"#;
+        const D2: &str = r#"{"index":0,"delta":{"type":"text_delta","text":"two"}}"#;
+
+        // An LF event first, then a CRLF event: `\n\n` comes before `\r\n\r\n`.
+        let mut bytes = ev("content_block_delta", D1);
+        bytes.extend(b"event: content_block_delta\r\ndata: ".iter());
+        bytes.extend(format!("{D2}\r\n\r\n").bytes());
+        let out = SseParser::new().push(&bytes);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].as_ref().expect("unexpected error").content, "one");
+        assert_eq!(out[1].as_ref().expect("unexpected error").content, "two");
+
+        // The reverse order: `\r\n\r\n` comes before `\n\n`.
+        let mut reversed = format!("event: content_block_delta\r\ndata: {D2}\r\n\r\n").into_bytes();
+        reversed.extend(ev("content_block_delta", D1));
+        let out = SseParser::new().push(&reversed);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].as_ref().expect("unexpected error").content, "two");
+        assert_eq!(out[1].as_ref().expect("unexpected error").content, "one");
+    }
+
+    #[test]
+    fn sse_text_delta_without_text_gives_no_chunk() {
+        let out = SseParser::new().push(&ev(
+            "content_block_delta",
+            r#"{"index":0,"delta":{"type":"text_delta"}}"#,
+        ));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn sse_tool_stop_without_json_delta_gives_empty_object() {
+        let mut bytes = ev(
+            "content_block_start",
+            r#"{"index":2,"content_block":{"type":"tool_use","id":"t2","name":"f","input":{}}}"#,
+        );
+        bytes.extend(ev("content_block_stop", r#"{"index":2}"#));
+
+        let out = SseParser::new().push(&bytes);
+        assert_eq!(out.len(), 1);
+        let chunk = out[0].as_ref().expect("unexpected error");
+        assert_eq!(chunk.content, "");
+        let calls = chunk.tool_calls.as_ref().expect("tool calls");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "t2");
+        assert_eq!(calls[0].name, "f");
+        assert_eq!(calls[0].arguments, serde_json::json!({}));
+    }
+
+    #[test]
+    fn sse_tool_stop_with_invalid_json_is_streaming_error() {
+        let mut bytes = ev(
+            "content_block_start",
+            r#"{"index":3,"content_block":{"type":"tool_use","id":"t3","name":"f","input":{}}}"#,
+        );
+        bytes.extend(ev(
+            "content_block_delta",
+            r#"{"index":3,"delta":{"type":"input_json_delta","partial_json":"{\"a\":"}}"#,
+        ));
+        bytes.extend(ev("content_block_stop", r#"{"index":3}"#));
+
+        let out = SseParser::new().push(&bytes);
+        assert_eq!(out.len(), 1);
+        let e = out[0].as_ref().expect_err("expected an error");
+        assert!(
+            matches!(e, AgentError::StreamingError(m) if m.starts_with("invalid tool call arguments:"))
+        );
+    }
+
+    #[test]
+    fn sse_stop_for_unknown_index_gives_no_chunk() {
+        let out = SseParser::new().push(&ev("content_block_stop", r#"{"index":9}"#));
+        assert!(out.is_empty());
+    }
+
+    #[tokio::test]
+    async fn parse_claude_sse_stream_maps_byte_error() {
+        use futures::StreamExt;
+
+        let byte_stream: std::pin::Pin<
+            Box<
+                dyn futures::Stream<Item = Result<bytes::Bytes, kit_http::client::HttpError>>
+                    + Send,
+            >,
+        > = Box::pin(futures::stream::iter(vec![Err::<bytes::Bytes, _>(
+            kit_http::client::HttpError::Network("boom".to_string()),
+        )]));
+
+        let items: Vec<AgentResult<StreamChunk>> =
+            parse_claude_sse_stream(byte_stream).collect().await;
+        assert_eq!(items.len(), 1);
+        let e = items[0].as_ref().expect_err("expected an error");
+        assert!(matches!(e, AgentError::StreamingError(m) if m == "Network error: boom"));
     }
 
     const TEST_MODEL: &str = "claude-sonnet-4-20250514";
@@ -869,21 +957,18 @@ mod tests {
     async fn idle_timeout_ends_stream_with_error() {
         use futures::StreamExt;
 
-        let inner = Box::pin(futures::stream::unfold(0u8, |state| async move {
-            if state == 0 {
-                Some((Ok(text_chunk("a")), 1u8))
-            } else {
-                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-                None
-            }
-        }));
+        let inner = Box::pin(
+            futures::stream::once(async { Ok(text_chunk("a")) }).chain(futures::stream::pending()),
+        );
         let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
 
         assert!(matches!(stream.next().await, Some(Ok(_))));
-        match stream.next().await {
-            Some(Err(e)) => assert!(e.to_string().contains("idle")),
-            _ => panic!("expected an idle error"),
-        }
+        let e = stream
+            .next()
+            .await
+            .expect("expected an idle error")
+            .expect_err("expected an idle error");
+        assert!(e.to_string().contains("idle"));
         assert!(stream.next().await.is_none());
     }
 
@@ -941,6 +1026,15 @@ mod tests {
             "bad key [redacted] here"
         );
         assert_eq!(redact("abc", ""), "abc");
+    }
+
+    #[test]
+    fn convert_message_rejects_system_role() {
+        let p = ClaudeProvider::new("k").unwrap();
+        let err = p.convert_message(&Message::system("s")).unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidRequest(ref m) if m == "System messages should be passed as system parameter")
+        );
     }
 }
 
