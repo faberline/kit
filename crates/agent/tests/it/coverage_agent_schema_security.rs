@@ -160,6 +160,18 @@ fn schema_primitives_accept_matching_values() {
 }
 
 #[test]
+fn schema_array_all_items_valid() {
+    assert!(matches!(
+        Schema::array(Schema::integer()).validate(&json!([1, 2])),
+        Ok(())
+    ));
+    assert!(matches!(
+        Schema::array(Schema::integer()).validate(&json!([])),
+        Ok(())
+    ));
+}
+
+#[test]
 fn schema_array_error_path_has_index() {
     let err = Schema::array(Schema::integer())
         .validate(&json!([1, "x"]))
@@ -355,6 +367,25 @@ fn security_check_path_absolute_outside_working_directory() {
         .allow_absolute_paths(true)
         .build();
     assert!(absolute.check_path(&target).is_ok());
+}
+
+#[test]
+fn security_check_path_second_allowed_root_matches() {
+    let d1 = tempfile::tempdir().unwrap();
+    let d2 = tempfile::tempdir().unwrap();
+    let policy = SecurityPolicy::builder()
+        .with_allowed_paths(vec![d1.path().to_path_buf(), d2.path().to_path_buf()])
+        .with_working_directory(d2.path().to_path_buf())
+        .build();
+    // The first root does not contain the path, so the loop goes on to the second.
+    assert!(matches!(
+        policy.check_path(&d2.path().join("a.txt")),
+        Ok(())
+    ));
+    assert!(matches!(
+        policy.check_path(&d1.path().join("a.txt")),
+        Ok(())
+    ));
 }
 
 #[test]

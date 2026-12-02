@@ -296,9 +296,13 @@ pub struct SchemaMetadata {
 }
 
 fn apply_metadata(out: &mut Value, metadata: &SchemaMetadata) {
-    let Some(object) = out.as_object_mut() else {
-        return;
-    };
+    // Every `to_json_schema` arm emits an object, so this always inserts.
+    if let Some(object) = out.as_object_mut() {
+        insert_metadata(object, metadata);
+    }
+}
+
+fn insert_metadata(object: &mut Map<String, Value>, metadata: &SchemaMetadata) {
     if let Some(description) = &metadata.description {
         object.insert(
             "description".to_string(),
@@ -361,9 +365,9 @@ fn validate_numeric_metadata(
     let Value::Number(number) = value else {
         return Ok(());
     };
-    let Some(actual) = number.as_f64() else {
-        return Ok(());
-    };
+    // A JSON number always converts to f64. With NaN both bound checks below
+    // are false, so the result is the same as an early `Ok(())`.
+    let actual = number.as_f64().unwrap_or(f64::NAN);
     if let Some(minimum) = metadata.minimum {
         if actual < minimum {
             return Err(ValidationError::at(
