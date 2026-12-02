@@ -182,11 +182,8 @@ mod tests {
     fn read_request(stream: &mut std::net::TcpStream) -> String {
         let mut data: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 4096];
-        loop {
-            match stream.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => data.extend_from_slice(&chunk[..n]),
-            }
+        while let Ok(n @ 1..) = stream.read(&mut chunk) {
+            data.extend_from_slice(&chunk[..n]);
             if let Some(head_end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
                 let head = String::from_utf8_lossy(&data[..head_end]).to_lowercase();
                 let len = head
@@ -213,6 +210,7 @@ mod tests {
     }
 
     const DOC1: &str = r#"{"documentId":"doc1"}"#;
+    const PARSE_ERROR_TEXT: &str = "Google Docs parse error: JSON error: Failed to deserialize JSON: missing field `documentId` at line 1 column 7";
 
     #[test]
     fn test_gdocs_sync_adapter_new() {
@@ -302,38 +300,30 @@ mod tests {
     async fn gdocs_push_spec_create_http_error_exact() {
         let (port, _log) = serve_seq(vec![(401, "bad".into())]);
 
-        match adapter_at(port, None)
+        let err = adapter_at(port, None)
             .push_spec(&spec())
             .await
             .err()
-            .unwrap()
-        {
-            AgentError::ApiError(m) => assert_eq!(
-                m,
-                format!("Google Docs API 401 http://127.0.0.1:{port}/documents: bad")
-            ),
-            other => panic!("expected ApiError, got {other:?}"),
-        }
+            .unwrap();
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == &format!("Google Docs API 401 http://127.0.0.1:{port}/documents: bad")),
+            "got: {err:?}"
+        );
     }
 
     #[tokio::test]
     async fn gdocs_push_spec_batch_http_error_exact() {
         let (port, _log) = serve_seq(vec![(200, DOC1.into()), (500, "oops".into())]);
 
-        match adapter_at(port, None)
+        let err = adapter_at(port, None)
             .push_spec(&spec())
             .await
             .err()
-            .unwrap()
-        {
-            AgentError::ApiError(m) => assert_eq!(
-                m,
-                format!(
-                    "Google Docs API 500 http://127.0.0.1:{port}/documents/doc1:batchUpdate: oops"
-                )
-            ),
-            other => panic!("expected ApiError, got {other:?}"),
-        }
+            .unwrap();
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == &format!("Google Docs API 500 http://127.0.0.1:{port}/documents/doc1:batchUpdate: oops")),
+            "got: {err:?}"
+        );
     }
 
     #[tokio::test]
@@ -341,23 +331,21 @@ mod tests {
         // The create response has no `documentId`: the parse fails.
         let (port, _log) = serve_seq(vec![(200, r#"{"x":1}"#.into())]);
 
-        match adapter_at(port, None)
+        let err = adapter_at(port, None)
             .push_spec(&spec())
             .await
             .err()
-            .unwrap()
-        {
-            AgentError::ApiError(m) => assert!(m.starts_with("Google Docs parse error: "), "{m}"),
-            other => panic!("expected ApiError, got {other:?}"),
-        }
+            .unwrap();
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == PARSE_ERROR_TEXT),
+            "got: {err:?}"
+        );
     }
 
     #[tokio::test]
     async fn gdocs_push_spec_connection_refused() {
         // Nothing listens on port 1: the connection is refused.
-        match adapter_at(1, None).push_spec(&spec()).await.err().unwrap() {
-            AgentError::HttpError(_) => {}
-            other => panic!("expected HttpError, got {other:?}"),
-        }
+        let err = adapter_at(1, None).push_spec(&spec()).await.err().unwrap();
+        assert!(matches!(err, AgentError::HttpError(_)), "got: {err:?}");
     }
 }

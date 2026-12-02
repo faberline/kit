@@ -117,7 +117,10 @@ async fn confluence_push_spec_parse_error() {
     let (port, _log) = serve(200, r#"{"nope":1}"#);
 
     match confluence(port).push_spec(&spec("x")).await.err().unwrap() {
-        AgentError::ApiError(m) => assert!(m.starts_with("Confluence parse error: "), "{m}"),
+        AgentError::ApiError(m) => assert_eq!(
+            m,
+            "Confluence parse error: JSON error: Failed to deserialize JSON: missing field `id` at line 1 column 10"
+        ),
         other => panic!("expected ApiError, got {other:?}"),
     }
 }
