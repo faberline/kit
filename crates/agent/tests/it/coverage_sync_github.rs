@@ -181,6 +181,16 @@ async fn github_pull_issue_errors() {
 }
 
 #[tokio::test]
+async fn github_pull_issue_parse_error() {
+    let (p, _log) = serve(200, "[]");
+    let r = github(p).pull_issue("9").await;
+    let Err(AgentError::ApiError(m)) = r else {
+        panic!("expected ApiError");
+    };
+    assert!(m.starts_with("GitHub parse error: "));
+}
+
+#[tokio::test]
 async fn github_push_change_creates_pull_request() {
     let (p, log) = serve(200, r#"{"number":3,"html_url":"http://x/pull/3"}"#);
     let mut change = ChangeProtocol::new("c1", "proj", vec!["1".to_string(), "2".to_string()]);

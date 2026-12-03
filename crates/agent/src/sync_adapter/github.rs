@@ -38,13 +38,15 @@ impl GitHubSyncAdapter {
     /// * `token` — GitHub personal access token
     /// * `owner` — Repository owner (user or organisation)
     /// * `repo` — Repository name
+    ///
+    /// The default HTTP client always builds, so a failure here is a panic
+    /// (`expect`), not an `AgentError`.
     pub fn new(
         token: impl Into<String>,
         owner: impl Into<String>,
         repo: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let client = HttpClient::default_client().expect("default HTTP client builds");
 
         Ok(Self {
             client,
