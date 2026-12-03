@@ -5,13 +5,15 @@ use serde_json::Value;
 
 /// Validate a JSON value against a JSON Schema
 pub fn validate_json(value: &Value, schema: &Value) -> AgentResult<()> {
-    let validator = jsonschema::validator_for(schema)
-        .map_err(|e| AgentError::SchemaValidationError(format!("Invalid schema: {}", e)))?;
+    validate_message(value, schema).map_err(AgentError::SchemaValidationError)
+}
 
-    if let Err(err) = validator.validate(value) {
-        return Err(AgentError::SchemaValidationError(err.to_string()));
-    }
-    Ok(())
+/// The check of [`validate_json`], with the bare message: `complete_structured`
+/// sends it back to the model as it is.
+fn validate_message(value: &Value, schema: &Value) -> Result<(), String> {
+    let validator =
+        jsonschema::validator_for(schema).map_err(|e| format!("Invalid schema: {}", e))?;
+    validator.validate(value).map_err(|err| err.to_string())
 }
 
 /// Inject response_schema into a CompletionRequest based on provider type.
@@ -71,6 +73,14 @@ pub fn extract_structured_content(
     response: &CompletionResponse,
     use_tool_extraction: bool,
 ) -> AgentResult<Value> {
+    extract_message(response, use_tool_extraction).map_err(AgentError::SchemaValidationError)
+}
+
+/// The extraction of [`extract_structured_content`], with the bare message.
+fn extract_message(
+    response: &CompletionResponse,
+    use_tool_extraction: bool,
+) -> Result<Value, String> {
     if use_tool_extraction {
         // Claude: extract from tool_use block
         if let Some(tool_calls) = &response.tool_calls {
@@ -81,14 +91,12 @@ pub fn extract_structured_content(
             }
         }
         // Fallback: try parsing content as JSON
-        serde_json::from_str(&response.content).map_err(|e| {
-            AgentError::SchemaValidationError(format!("No structured output found: {}", e))
-        })
+        serde_json::from_str(&response.content)
+            .map_err(|e| format!("No structured output found: {}", e))
     } else {
         // OpenAI/Gemini: parse content directly
-        serde_json::from_str(&response.content).map_err(|e| {
-            AgentError::SchemaValidationError(format!("Invalid JSON in response: {}", e))
-        })
+        serde_json::from_str(&response.content)
+            .map_err(|e| format!("Invalid JSON in response: {}", e))
     }
 }
 
@@ -107,27 +115,17 @@ pub async fn complete_structured(
 
     for attempt in 0..=max_retries {
         let response = provider.complete(current_request.clone()).await?;
-        let extracted = extract_structured_content(&response, use_tool_extraction);
+        // Extract, then validate against the schema; either failure is sent back.
+        let checked = extract_message(&response, use_tool_extraction)
+            .and_then(|value| validate_message(&value, schema).map(|()| value));
 
-        match extracted {
+        match checked {
             Ok(value) => {
-                // Validate against schema
-                match validate_json(&value, schema) {
-                    Ok(()) => {
-                        let mut final_response = response;
-                        final_response.content = serde_json::to_string(&value).unwrap_or_default();
-                        return Ok((final_response, value));
-                    }
-                    Err(AgentError::SchemaValidationError(msg)) => {
-                        last_error = msg;
-                    }
-                    Err(e) => return Err(e),
-                }
+                let mut final_response = response;
+                final_response.content = serde_json::to_string(&value).unwrap_or_default();
+                return Ok((final_response, value));
             }
-            Err(AgentError::SchemaValidationError(msg)) => {
-                last_error = msg;
-            }
-            Err(e) => return Err(e),
+            Err(msg) => last_error = msg,
         }
 
         if attempt < max_retries {
