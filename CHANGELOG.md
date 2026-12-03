@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-http, agent-tools: HttpClient refuses a response body above HttpClientConfig::max_body_bytes (new public field, default 16 MiB) with HttpError::ResponseError; McpClient refuses a message above MAX_MCP_MESSAGE_BYTES (4 MiB) with a ToolError.
 - agent, agent-graph: FileStorage and FileCheckpoint save through a temporary file and a rename.
 - frame: new `Column` type (typed values with a null mask), re-exported from the crate root.
 - arraykit: `ArrayView::reshape` and `ArrayView::slice` return views without a copy.
