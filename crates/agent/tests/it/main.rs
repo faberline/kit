@@ -21,6 +21,7 @@ mod coverage_llm_gemini;
 mod coverage_llm_openai;
 mod coverage_observability;
 mod coverage_sync_docs;
+mod coverage_sync_github;
 mod coverage_tools_bash;
 mod coverage_tools_core;
 mod coverage_tools_file;
