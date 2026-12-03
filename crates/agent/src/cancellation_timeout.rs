@@ -20,19 +20,19 @@
 // `async-utilities` section type lands (planned alongside the
 // agentkit observability sweep), this will move into CODEGEN markers.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::error::{AgentError, AgentResult};
 
 #[derive(Debug)]
 struct Inner {
-    cancelled: AtomicBool,
-    notify: Notify,
+    /// `true` once cancelled. A watch channel keeps the flag and the wakeup
+    /// together, so `cancelled()` cannot miss a cancel that races with it.
+    cancelled: watch::Sender<bool>,
 }
 
 /// Cooperative cancellation handle.
@@ -56,8 +56,7 @@ impl CancellationToken {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
-                cancelled: AtomicBool::new(false),
-                notify: Notify::new(),
+                cancelled: watch::channel(false).0,
             }),
         }
     }
@@ -72,28 +71,20 @@ impl CancellationToken {
 
     /// Signal cancellation. Idempotent; later callers see no effect.
     pub fn cancel(&self) {
-        if !self.inner.cancelled.swap(true, Ordering::SeqCst) {
-            self.inner.notify.notify_waiters();
-        }
+        self.inner.cancelled.send_replace(true);
     }
 
     /// Snapshot the current state without awaiting.
     pub fn is_cancelled(&self) -> bool {
-        self.inner.cancelled.load(Ordering::SeqCst)
+        *self.inner.cancelled.borrow()
     }
 
     /// Future that resolves the next time the token is cancelled. If
     /// the token is already cancelled when awaited, resolves
     /// immediately on the next poll.
     pub async fn cancelled(&self) {
-        if self.is_cancelled() {
-            return;
-        }
-        let notified = self.inner.notify.notified();
-        if self.is_cancelled() {
-            return;
-        }
-        notified.await;
+        let mut cancelled = self.inner.cancelled.subscribe();
+        let _ = cancelled.wait_for(|is_cancelled| *is_cancelled).await;
     }
 
     /// Build a child token. Child tokens cancel themselves when the
@@ -266,29 +257,17 @@ mod tests {
             tokio::task::yield_now().await;
             cancel_handle.cancel();
         });
-        let err = run_until_cancelled(
-            async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                "should not arrive"
-            },
-            &token,
-        )
-        .await
-        .unwrap_err();
+        let err = run_until_cancelled(std::future::pending::<&str>(), &token)
+            .await
+            .unwrap_err();
         assert!(matches!(err, AgentError::Cancelled));
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn with_timeout_returns_typed_timeout_error() {
-        let err = with_timeout(
-            async {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                "never"
-            },
-            Duration::from_secs(2),
-        )
-        .await
-        .unwrap_err();
+        let err = with_timeout(std::future::pending::<&str>(), Duration::from_secs(2))
+            .await
+            .unwrap_err();
         assert!(matches!(err, AgentError::Timeout(s) if s == 2));
     }
 
@@ -309,10 +288,7 @@ mod tests {
             cancel_handle.cancel();
         });
         let err = run_with_deadline(
-            async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                "never"
-            },
+            std::future::pending::<&str>(),
             &token,
             Duration::from_secs(10),
         )
