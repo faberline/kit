@@ -66,6 +66,7 @@ mod tests {
     fn test_platform_display() {
         assert_eq!(Platform::GitHub.to_string(), "github");
         assert_eq!(Platform::GitLab.to_string(), "gitlab");
+        assert_eq!(Platform::Jira.to_string(), "jira");
         assert_eq!(
             Platform::Other("bitbucket".to_string()).to_string(),
             "bitbucket"
