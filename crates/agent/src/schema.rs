@@ -296,9 +296,9 @@ pub struct SchemaMetadata {
 }
 
 fn apply_metadata(out: &mut Value, metadata: &SchemaMetadata) {
-    let Some(object) = out.as_object_mut() else {
-        return;
-    };
+    let object = out
+        .as_object_mut()
+        .expect("to_json_schema emits an object for every annotated schema");
     if let Some(description) = &metadata.description {
         object.insert(
             "description".to_string(),
@@ -361,9 +361,9 @@ fn validate_numeric_metadata(
     let Value::Number(number) = value else {
         return Ok(());
     };
-    let Some(actual) = number.as_f64() else {
-        return Ok(());
-    };
+    // Without serde_json's arbitrary_precision, as_f64 is always Some.
+    // NaN fails both comparisons, so it passes the bounds as before.
+    let actual = number.as_f64().unwrap_or(f64::NAN);
     if let Some(minimum) = metadata.minimum {
         if actual < minimum {
             return Err(ValidationError::at(
