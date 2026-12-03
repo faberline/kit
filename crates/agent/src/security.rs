@@ -67,7 +67,7 @@ impl Default for SecurityPolicy {
             shell_timeout: Duration::from_secs(120),
             file_timeout: Duration::from_secs(30),
             allow_absolute_paths: false,
-            working_directory: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            working_directory: std::env::current_dir().unwrap_or(PathBuf::from(".")),
         }
     }
 }
@@ -88,7 +88,7 @@ impl SecurityPolicy {
             shell_timeout: Duration::from_secs(600),
             file_timeout: Duration::from_secs(60),
             allow_absolute_paths: true,
-            working_directory: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            working_directory: std::env::current_dir().unwrap_or(PathBuf::from(".")),
             allow_all_paths: true,
             allowed_commands: vec![],
             allow_all_commands: true,
