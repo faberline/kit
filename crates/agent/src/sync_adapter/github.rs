@@ -28,10 +28,14 @@ pub struct GitHubSyncAdapter {
     token: String,
     owner: String,
     repo: String,
+    api_base: String,
 }
 
 impl GitHubSyncAdapter {
     /// Create a new GitHub sync adapter.
+    ///
+    /// The default HTTP client always builds, so a failure here is a panic
+    /// (`expect`), not an `AgentError`.
     ///
     /// # Arguments
     /// * `token` — GitHub personal access token
@@ -42,21 +46,28 @@ impl GitHubSyncAdapter {
         owner: impl Into<String>,
         repo: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let client = HttpClient::default_client().expect("default HTTP client builds");
 
         Ok(Self {
             client,
             token: token.into(),
             owner: owner.into(),
             repo: repo.into(),
+            api_base: "https://api.github.com".to_string(),
         })
+    }
+
+    /// Point the adapter at another API host (for example a local test server).
+    /// A trailing `/` is removed; the default is `https://api.github.com`.
+    pub fn with_api_base(mut self, api_base: impl Into<String>) -> Self {
+        self.api_base = api_base.into().trim_end_matches('/').to_string();
+        self
     }
 
     fn api_url(&self, path: &str) -> String {
         format!(
-            "https://api.github.com/repos/{}/{}/{}",
-            self.owner, self.repo, path
+            "{}/repos/{}/{}/{}",
+            self.api_base, self.owner, self.repo, path
         )
     }
 
@@ -265,6 +276,17 @@ mod tests {
         let adapter = GitHubSyncAdapter::new("token", "myorg", "myrepo").unwrap();
         let url = adapter.api_url("issues");
         assert_eq!(url, "https://api.github.com/repos/myorg/myrepo/issues");
+    }
+
+    #[test]
+    fn github_with_api_base_replaces_host_and_trims_slash() {
+        let adapter = GitHubSyncAdapter::new("t", "o", "r")
+            .unwrap()
+            .with_api_base("http://127.0.0.1:9/");
+        assert_eq!(
+            adapter.api_url("issues"),
+            "http://127.0.0.1:9/repos/o/r/issues"
+        );
     }
 
     #[tokio::test]
