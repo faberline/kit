@@ -6,6 +6,7 @@ mod coverage_agent_generic;
 mod coverage_agent_run;
 mod coverage_agent_storage_protocols;
 mod coverage_agent_stream_types;
+mod coverage_agent_structured_cancel;
 mod coverage_agent_sync_jira;
 mod coverage_context;
 mod coverage_integrations;
