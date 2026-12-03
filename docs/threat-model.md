@@ -106,12 +106,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. `middleware.rs` applies it.
 - TLS uses `rustls` with the system roots. The workspace `Cargo.toml` enables `rustls-tls-native-roots` in `reqwest`. The crates do not use `native-tls`.
 - `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` in `crates/agent/src/llm/` each take a base URL with `with_base_url`. The default base URL is the provider's `https` endpoint.
+- `HttpClientConfig::max_body_bytes` (default 16 MiB) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
 
 ### Gaps
 
 - `follow_redirects` defaults to `true` in `HttpClientConfig`, so a provider client follows a redirect. Whether the key header is sent to the new host was not checked.
 - `with_base_url` accepts any URL. It does not refuse `http://`. The scheme check exists only in `check_url`, which the providers do not call.
-- The `max_body_bytes` field in `crates/kit-http/src/protocol.rs` (16 MiB by default) has no reader in the crates. No response size limit was found in the HTTP client.
+- The limit does not apply to `execute_stream` (streamed responses), nor to the error text that `execute_stream` reads for a non-2xx status. `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server; it is only the source of the default.
 - No issue yet.
 
 ## 5. MCP client and server
@@ -132,12 +133,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - `McpClient` in `crates/agent-tools/src/mcp_client.rs` checks the `jsonrpc` version of each reply. An error reply becomes a `ToolError`.
 - The client stops after 100 unrelated messages (`too many unrelated messages`) and after too many result pages (`too many pages`).
+- `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error. A notification gets no reply.
 - `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
 
 ### Gaps
 
-- The client has no size limit on one message.
+- The size check runs after the transport has read the message. The stdio transport (`crates/agent-tools/src/stdio.rs`, `read_line`) still reads a line of any size into memory. No issue yet.
 - The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.

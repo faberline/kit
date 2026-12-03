@@ -49,6 +49,10 @@ pub struct HttpClientConfig {
 
     /// Retry policy for 429 and 5xx responses. `None` means no retry.
     pub retry: Option<RetryConfig>,
+
+    /// Largest response body (after decompression) that the client buffers.
+    /// A larger body gives `HttpError::ResponseError`.
+    pub max_body_bytes: usize,
 }
 
 impl Default for HttpClientConfig {
@@ -69,6 +73,7 @@ impl Default for HttpClientConfig {
             brotli: true,
             protocol_policy: HttpProtocolPolicy::Auto,
             retry: None,
+            max_body_bytes: crate::protocol::ProtocolLimits::default().max_body_bytes,
         }
     }
 }
@@ -136,6 +141,12 @@ impl HttpClientConfig {
     /// Set maximum redirects
     pub fn max_redirects(mut self, max: usize) -> Self {
         self.max_redirects = max;
+        self
+    }
+
+    /// Set the largest response body that the client buffers
+    pub fn max_body_bytes(mut self, max: usize) -> Self {
+        self.max_body_bytes = max;
         self
     }
 
@@ -287,6 +298,7 @@ mod tests {
         assert_eq!(config.timeout, Duration::from_secs(30));
         assert!(config.follow_redirects);
         assert_eq!(config.max_redirects, 10);
+        assert_eq!(config.max_body_bytes, 16 * 1024 * 1024);
         assert_eq!(config.protocol_policy, HttpProtocolPolicy::Auto);
     }
 

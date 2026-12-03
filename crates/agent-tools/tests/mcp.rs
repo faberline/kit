@@ -285,6 +285,24 @@ async fn client_handshake_list_and_call() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn oversize_message_gives_tool_error() {
+    let big = "a".repeat(agentkit_tools::MAX_MCP_MESSAGE_BYTES + 1);
+    let reply = ok(
+        1,
+        json!({"protocolVersion": MCP_PROTOCOL_VERSION, "x": big}),
+    );
+    let (transport, _sent) = fake(vec![Ok(reply)], false);
+    let client = McpClient::new(transport);
+
+    match client.initialize().await {
+        Err(AgentError::ToolError(message)) => {
+            assert!(message.contains("exceeds"), "message was: {message}");
+        }
+        other => panic!("expected ToolError, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn client_returns_err_when_transport_recv_fails() {
     let (transport, _sent) = fake(vec![], false);
     let client = McpClient::new(transport);

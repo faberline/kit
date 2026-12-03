@@ -7,7 +7,7 @@
 use super::config::{HttpClientConfig, HttpProtocolPolicy};
 use super::error::{HttpError, HttpResult};
 use super::request::ExtractedRequest;
-use super::response::from_reqwest;
+use super::response::from_reqwest_limited;
 use crate::http::{HttpMethod, Request, Response};
 use bytes::Bytes;
 use futures::Stream;
@@ -81,7 +81,9 @@ impl HttpClient {
 
             let response = self.send_reqwest(reqwest_builder).await?;
             let latency_ms = start.elapsed().as_millis() as u64;
-            let response = from_reqwest(response, latency_ms).await?;
+            let response =
+                from_reqwest_limited(response, latency_ms, self.inner.config.max_body_bytes)
+                    .await?;
 
             if let Some(cfg) = &self.inner.config.retry {
                 if cfg.retry_on_status.contains(&response.status_code)
