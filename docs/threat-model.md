@@ -106,11 +106,11 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. `middleware.rs` applies it.
 - TLS uses `rustls` with the system roots. The workspace `Cargo.toml` enables `rustls-tls-native-roots` in `reqwest`. The crates do not use `native-tls`.
 - `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` in `crates/agent/src/llm/` each take a base URL with `with_base_url`. The default base URL is the provider's `https` endpoint.
+- The three providers call `check_base_url` (`crates/agent/src/llm/base_url.rs`) in `with_base_url` and refuse a non-`https` base URL, except for the loopback hosts `localhost`, `127.0.0.1` and `::1`.
+- The provider clients are built with `follow_redirects(false)`, so a redirect response is returned as an error and the key header is not sent to another host.
 
 ### Gaps
 
-- `follow_redirects` defaults to `true` in `HttpClientConfig`, so a provider client follows a redirect. Whether the key header is sent to the new host was not checked.
-- `with_base_url` accepts any URL. It does not refuse `http://`. The scheme check exists only in `check_url`, which the providers do not call.
 - The `max_body_bytes` field in `crates/kit-http/src/protocol.rs` (16 MiB by default) has no reader in the crates. No response size limit was found in the HTTP client.
 - No issue yet.
 
