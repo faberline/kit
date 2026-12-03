@@ -54,7 +54,11 @@ impl Storage for FileStorage {
         let path = self.session_path(&state.id);
         let json = serde_json::to_string_pretty(state)?;
 
-        fs::write(&path, json).await?;
+        let mut tmp_name = path.clone().into_os_string();
+        tmp_name.push(".tmp");
+        let tmp_path = PathBuf::from(tmp_name);
+        fs::write(&tmp_path, json).await?;
+        fs::rename(&tmp_path, &path).await?;
         debug!("Saved session {} to {:?}", state.id, path);
 
         Ok(())
@@ -237,5 +241,42 @@ mod tests {
         let (storage, _temp) = create_temp_storage().await;
         let sessions = storage.list_sessions().await.unwrap();
         assert!(sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_file_storage_failed_save_keeps_old_file() {
+        let (storage, temp) = create_temp_storage().await;
+        storage
+            .save_session(&SessionState::with_title("s1", "Old"))
+            .await
+            .unwrap();
+        let before = std::fs::read_to_string(temp.path().join("s1.json")).unwrap();
+
+        // A directory where the temporary file must go makes the save fail.
+        std::fs::create_dir(temp.path().join("s1.json.tmp")).unwrap();
+        let result = storage
+            .save_session(&SessionState::with_title("s1", "New"))
+            .await;
+
+        assert!(result.is_err());
+        let after = std::fs::read_to_string(temp.path().join("s1.json")).unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn test_file_storage_save_leaves_no_temp_file() {
+        let (storage, temp) = create_temp_storage().await;
+        storage
+            .save_session(&SessionState::with_title("s1", "Title"))
+            .await
+            .unwrap();
+
+        for entry in std::fs::read_dir(temp.path()).unwrap() {
+            let name = entry.unwrap().file_name();
+            assert!(
+                name.to_string_lossy().ends_with(".json"),
+                "unexpected file {name:?}"
+            );
+        }
     }
 }

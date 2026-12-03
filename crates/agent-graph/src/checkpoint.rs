@@ -150,7 +150,13 @@ where
     async fn save(&self, key: &str, state: &State) -> AgentResult<()> {
         let bytes = serde_json::to_vec_pretty(state).map_err(AgentError::SerializationError)?;
         let path = self.path_for(key);
-        tokio::fs::write(&path, &bytes)
+        let mut tmp_name = path.clone().into_os_string();
+        tmp_name.push(".tmp");
+        let tmp_path = PathBuf::from(tmp_name);
+        tokio::fs::write(&tmp_path, &bytes)
+            .await
+            .map_err(AgentError::IoError)?;
+        tokio::fs::rename(&tmp_path, &path)
             .await
             .map_err(AgentError::IoError)?;
         Ok(())
@@ -311,5 +317,54 @@ mod tests {
         let entries: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
         assert_eq!(entries.len(), 1);
         assert!(cp.load("../escape").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn file_failed_save_keeps_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let old = DemoState {
+            n: 1,
+            label: "old".into(),
+        };
+        cp.save("k", &old).await.unwrap();
+
+        // A directory where the temporary file must go makes the save fail.
+        std::fs::create_dir(tmp.path().join("k.json.tmp")).unwrap();
+        let result = cp
+            .save(
+                "k",
+                &DemoState {
+                    n: 2,
+                    label: "new".into(),
+                },
+            )
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(cp.load("k").await.unwrap(), Some(old));
+    }
+
+    #[tokio::test]
+    async fn file_save_leaves_no_temp_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        cp.save(
+            "k",
+            &DemoState {
+                n: 1,
+                label: "".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+        for entry in std::fs::read_dir(tmp.path()).unwrap() {
+            let name = entry.unwrap().file_name();
+            assert!(
+                name.to_string_lossy().ends_with(".json"),
+                "unexpected file {name:?}"
+            );
+        }
     }
 }
