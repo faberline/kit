@@ -28,6 +28,7 @@ impl GeminiProvider {
     }
 
     /// Create with a custom base URL (e.g., internal gateway).
+    /// Returns an error when the URL scheme is not `https`, unless the host is `localhost`, `127.0.0.1` or `::1`. Redirects are not followed.
     ///
     /// ```
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -46,12 +47,17 @@ impl GeminiProvider {
         base_url: impl Into<String>,
     ) -> AgentResult<Self> {
         let base = base_url.into();
+        super::base_url::check_base_url(&base)?;
         let config = HttpClientConfig::new()
             .base_url(&base)
             .timeout_secs(60.0)
+            .follow_redirects(false)
             .retry(kit_http::client::config::RetryConfig::default());
 
-        let stream_config = HttpClientConfig::new().base_url(&base).timeout_secs(3600.0);
+        let stream_config = HttpClientConfig::new()
+            .base_url(&base)
+            .timeout_secs(3600.0)
+            .follow_redirects(false);
 
         let client = HttpClient::new(config)?;
         let stream_client = HttpClient::new(stream_config)?;

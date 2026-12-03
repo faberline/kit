@@ -27,18 +27,22 @@ impl ClaudeProvider {
     }
 
     /// Create with a custom base URL (e.g., internal gateway).
+    /// Returns an error when the URL scheme is not `https`, unless the host is `localhost`, `127.0.0.1` or `::1`. Redirects are not followed.
     pub fn with_base_url(
         api_key: impl Into<String>,
         base_url: impl Into<String>,
     ) -> AgentResult<Self> {
         let base_url: String = base_url.into();
+        super::base_url::check_base_url(&base_url)?;
         let config = HttpClientConfig::new()
             .base_url(base_url.clone())
             .timeout_secs(120.0)
+            .follow_redirects(false)
             .retry(kit_http::client::config::RetryConfig::default());
         let stream_config = HttpClientConfig::new()
             .base_url(base_url)
-            .timeout_secs(3600.0);
+            .timeout_secs(3600.0)
+            .follow_redirects(false);
 
         let client = HttpClient::new(config)?;
         let stream_client = HttpClient::new(stream_config)?;

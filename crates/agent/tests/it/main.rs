@@ -33,3 +33,4 @@ mod coverage_tools_fs_info;
 mod gemini_key_header;
 mod gemini_stream;
 mod openai_stream;
+mod provider_base_url;
