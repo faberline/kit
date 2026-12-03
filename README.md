@@ -36,6 +36,24 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md).
 | `kit-http` | HTTP client and server-side route model. `agent` uses it. |
 | `kit-core` | Small shared error, error-sanitizing and HTTP scalar types. |
 
+## Install
+
+The crates are not on crates.io yet. Use a git dependency in `Cargo.toml`:
+
+```toml
+[dependencies]
+kit-core = { git = "https://github.com/faberline/kit" }
+kit-http = { git = "https://github.com/faberline/kit" }
+arraykit = { git = "https://github.com/faberline/kit" }
+frame = { git = "https://github.com/faberline/kit" }
+scikit = { git = "https://github.com/faberline/kit" }
+plotkit = { git = "https://github.com/faberline/kit" }
+agent = { git = "https://github.com/faberline/kit" }
+agent-derive = { git = "https://github.com/faberline/kit" }
+```
+
+Pin a commit with `rev = "<commit>"` for a repeatable build. All crates are `0.x` and may break between minor versions (see docs/stability.md). The repository pins its Rust toolchain in `rust-toolchain.toml`.
+
 ## Not there yet
 
 - No autograd, neural network layers, optimizers, GPU support or model file formats.

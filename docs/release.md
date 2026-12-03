@@ -10,3 +10,7 @@
 A dry-run publish of a crate that depends on an unpublished sibling cannot pass. So only `kit-core` has a dry-run publish. Each later crate gets its dry-run when its dependencies are on crates.io. Sibling `path` dependencies need a `version` key before the real publish.
 
 This file does not publish anything.
+
+## Upgrade
+
+There is no upgrade test yet, because there is no earlier tag to upgrade from. The first tag adds one: build a consumer crate against the previous tag, then against the new one, and compare the public API test results.
