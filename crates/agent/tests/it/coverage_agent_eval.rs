@@ -9,14 +9,18 @@ use async_trait::async_trait;
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
-struct Flaky(bool);
+/// One type for every JsonEqScorer branch: `Fail` cannot serialize, `Num`
+/// serializes to its number. One instance then runs every line of `score`.
+enum Flaky {
+    Fail,
+    Num(u8),
+}
 
 impl Serialize for Flaky {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.0 {
-            Err(serde::ser::Error::custom("nope"))
-        } else {
-            serializer.serialize_u8(1)
+        match self {
+            Flaky::Fail => Err(serde::ser::Error::custom("nope")),
+            Flaky::Num(n) => serializer.serialize_u8(*n),
         }
     }
 }
@@ -30,20 +34,16 @@ impl Eval<String, serde_json::Value> for Fixed {
     }
 }
 
-struct Boom;
+/// One Eval type for every DatasetRunner branch: input "boom" fails, any
+/// other input is echoed back.
+struct EchoOrBoom;
 
 #[async_trait]
-impl Eval<String, String> for Boom {
-    async fn run(&self, _input: String) -> AgentResult<String> {
-        Err(AgentError::ConfigError("boom".into()))
-    }
-}
-
-struct Echo;
-
-#[async_trait]
-impl Eval<String, String> for Echo {
+impl Eval<String, String> for EchoOrBoom {
     async fn run(&self, input: String) -> AgentResult<String> {
+        if input == "boom" {
+            return Err(AgentError::ConfigError("boom".into()));
+        }
         Ok(input)
     }
 }
@@ -80,13 +80,19 @@ fn json_eq_scorer_mismatch_and_serialize_errors() {
         JsonEqScorer::<serde_json::Value>::new().score(&json!({"a": 1}), &json!({"a": 2})),
         Score::fail("json mismatch: expected={\"a\":1}, actual={\"a\":2}")
     );
+    let scorer = JsonEqScorer::<Flaky>::new();
     assert_eq!(
-        JsonEqScorer::<Flaky>::new().score(&Flaky(true), &Flaky(false)),
+        scorer.score(&Flaky::Fail, &Flaky::Num(1)),
         Score::fail("serialize expected: nope")
     );
     assert_eq!(
-        JsonEqScorer::<Flaky>::new().score(&Flaky(false), &Flaky(true)),
+        scorer.score(&Flaky::Num(1), &Flaky::Fail),
         Score::fail("serialize actual: nope")
+    );
+    assert_eq!(scorer.score(&Flaky::Num(1), &Flaky::Num(1)), Score::pass());
+    assert_eq!(
+        scorer.score(&Flaky::Num(1), &Flaky::Num(2)),
+        Score::fail("json mismatch: expected=1, actual=2")
     );
 }
 
@@ -137,33 +143,26 @@ async fn dataset_runner_with_json_scorer_scores_mismatch() {
 
 #[tokio::test]
 async fn dataset_runner_scores_ok_and_err_and_empty() {
-    // Ok result: scored by the scorer, no error text.
-    let ok_ds =
-        Dataset::new("ok").with_case(EvalCase::new("y", "same".to_string(), "same".to_string()));
-    let ok = DatasetRunner::new(ExactMatchScorer::<String>::new())
-        .run(&Echo, &ok_ds)
+    // Ok and Err cases in one run; one scorer and one Eval type throughout.
+    let ds = Dataset::new("ok-and-err")
+        .with_case(EvalCase::new("y", "same".to_string(), "same".to_string()))
+        .with_case(EvalCase::new("z", "boom".to_string(), "out".to_string()));
+    let report = DatasetRunner::new(ExactMatchScorer::<String>::new())
+        .run(&EchoOrBoom, &ds)
         .await
         .unwrap();
-    assert_eq!(ok.cases[0].score, Score::pass());
-    assert_eq!(ok.cases[0].error, None);
-
-    // Err result: stock reason and the exact error text.
-    let err_ds =
-        Dataset::new("err").with_case(EvalCase::new("z", "in".to_string(), "out".to_string()));
-    let err = DatasetRunner::new(ExactMatchScorer::<String>::new())
-        .run(&Boom, &err_ds)
-        .await
-        .unwrap();
-    assert_eq!(err.cases[0].score, Score::fail("eval returned Err"));
+    assert_eq!(report.cases[0].score, Score::pass());
+    assert_eq!(report.cases[0].error, None);
+    assert_eq!(report.cases[1].score, Score::fail("eval returned Err"));
     assert_eq!(
-        err.cases[0].error,
+        report.cases[1].error,
         Some("Configuration error: boom".to_string())
     );
 
     // Empty dataset: typed error with the exact text.
     let empty: Dataset<String, String> = Dataset::new("empty");
     let r = DatasetRunner::new(ExactMatchScorer::<String>::new())
-        .run(&Echo, &empty)
+        .run(&EchoOrBoom, &empty)
         .await;
     let Err(AgentError::ConfigError(m)) = r else {
         panic!("expected ConfigError");
