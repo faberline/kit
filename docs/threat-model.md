@@ -108,10 +108,11 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` in `crates/agent/src/llm/` each take a base URL with `with_base_url`. The default base URL is the provider's `https` endpoint.
 - The three providers call `check_base_url` (`crates/agent/src/llm/base_url.rs`) in `with_base_url` and refuse a non-`https` base URL, except for the loopback hosts `localhost`, `127.0.0.1` and `::1`.
 - The provider clients are built with `follow_redirects(false)`, so a redirect response is returned as an error and the key header is not sent to another host.
+- `HttpClientConfig::max_body_bytes` (16 MiB by default) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
 
 ### Gaps
 
-- The `max_body_bytes` field in `crates/kit-http/src/protocol.rs` (16 MiB by default) has no reader in the crates. No response size limit was found in the HTTP client.
+- The limit does not apply to `execute_stream` (SSE streams), nor to the error text that `execute_stream` reads for a non-2xx status. `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue yet.
 
 ## 5. MCP client and server
@@ -132,12 +133,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - `McpClient` in `crates/agent-tools/src/mcp_client.rs` checks the `jsonrpc` version of each reply. An error reply becomes a `ToolError`.
 - The client stops after 100 unrelated messages (`too many unrelated messages`) and after too many result pages (`too many pages`).
+- `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error. A notification gets no reply.
 - `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
 
 ### Gaps
 
-- The client has no size limit on one message.
+- The size check runs after the transport has read the message. The stdio transport (`crates/agent-tools/src/stdio.rs`, `read_line`) still reads a line of any size into memory. No issue yet.
 - The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.

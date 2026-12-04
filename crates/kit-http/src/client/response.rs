@@ -6,7 +6,7 @@
 
 pub use crate::http::Response;
 
-use super::error::HttpResult;
+use super::error::{HttpError, HttpResult};
 use std::collections::HashMap;
 
 /// Back-compat alias. `kit_http::http::Response` is the canonical name; older
@@ -14,8 +14,21 @@ use std::collections::HashMap;
 pub type HttpResponse = Response;
 
 /// Convert a reqwest `Response` into the unified `Response`, attaching the
-/// client-measured latency.
+/// client-measured latency. No size limit; `HttpClient` uses `from_reqwest_limited`.
 pub async fn from_reqwest(response: reqwest::Response, latency_ms: u64) -> HttpResult<Response> {
+    from_reqwest_limited(response, latency_ms, usize::MAX).await
+}
+
+/// Convert a reqwest `Response` and buffer its body up to `max_body_bytes`.
+///
+/// A `Content-Length` above the limit fails before any byte is read. Otherwise
+/// the body is read chunk by chunk, and the read stops at the first chunk that
+/// would pass the limit. A body of exactly `max_body_bytes` passes.
+pub async fn from_reqwest_limited(
+    mut response: reqwest::Response,
+    latency_ms: u64,
+    max_body_bytes: usize,
+) -> HttpResult<Response> {
     let status_code = response.status().as_u16();
     let final_url = response.url().to_string();
     let version = stable_http_version(response.version());
@@ -27,7 +40,24 @@ pub async fn from_reqwest(response: reqwest::Response, latency_ms: u64) -> HttpR
         }
     }
 
-    let body = response.bytes().await?.to_vec();
+    let too_large = || {
+        HttpError::ResponseError(format!(
+            "response body exceeds limit of {max_body_bytes} bytes"
+        ))
+    };
+    if response
+        .content_length()
+        .is_some_and(|n| n > max_body_bytes as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > max_body_bytes {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
 
     Ok(Response {
         status_code,

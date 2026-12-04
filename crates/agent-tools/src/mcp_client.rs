@@ -40,6 +40,9 @@ pub const JSONRPC_VERSION: &str = "2.0";
 /// version, which we accept verbatim on the `initialize` response.
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
+/// Largest JSON-RPC message (serialized, in bytes) that McpClient accepts from a server.
+pub const MAX_MCP_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
 /// Transport for an MCP session.
 ///
 /// Implementations move framed JSON-RPC envelopes between the client
@@ -128,6 +131,15 @@ impl McpClient {
         let mut skipped = 0usize;
         let response = loop {
             let msg = self.transport.recv().await?;
+            if serde_json::to_vec(&msg)
+                .map(|v| v.len())
+                .unwrap_or(usize::MAX)
+                > MAX_MCP_MESSAGE_BYTES
+            {
+                return Err(AgentError::ToolError(format!(
+                    "MCP message from server exceeds {MAX_MCP_MESSAGE_BYTES} bytes"
+                )));
+            }
             let unrelated =
                 msg.get("method").is_some() || msg.get("id").and_then(Value::as_u64) != Some(id);
             if !unrelated {
