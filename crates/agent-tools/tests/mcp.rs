@@ -6,7 +6,8 @@
 use agent::{AgentError, AgentResult};
 use agentkit_tools::{
     McpClient, McpServer, McpTool, McpToolCallResult, McpTransport, ERR_INTERNAL,
-    ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, JSONRPC_VERSION, MCP_PROTOCOL_VERSION,
+    ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, JSONRPC_VERSION, MAX_MCP_MESSAGE_BYTES,
+    MCP_PROTOCOL_VERSION,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -401,6 +402,18 @@ async fn client_and_server_round_trip() {
         Err(AgentError::ToolError(message)) => {
             assert!(message.contains("-32601"), "message was: {message}");
         }
+        other => panic!("expected ToolError, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn oversize_message_gives_tool_error() {
+    let big = "a".repeat(MAX_MCP_MESSAGE_BYTES + 1);
+    let (transport, _sent) = fake(vec![Ok(ok(1, json!({ "x": big })))], false);
+    let client = McpClient::new(transport);
+
+    match client.initialize().await {
+        Err(AgentError::ToolError(message)) => assert!(message.contains("exceeds"), "{message}"),
         other => panic!("expected ToolError, got {other:?}"),
     }
 }

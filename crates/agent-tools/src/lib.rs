@@ -18,7 +18,8 @@ pub use bridge::McpBridgeTool;
 pub use stdio::{serve_stdio, spawn_stdio_client, StdioTransport};
 
 pub use mcp_client::{
-    McpClient, McpTool, McpToolCallResult, McpTransport, JSONRPC_VERSION, MCP_PROTOCOL_VERSION,
+    McpClient, McpTool, McpToolCallResult, McpTransport, JSONRPC_VERSION, MAX_MCP_MESSAGE_BYTES,
+    MCP_PROTOCOL_VERSION,
 };
 pub use mcp_server::{
     FnHandler, McpHandlerFuture, McpServer, McpToolHandler, ERR_INTERNAL, ERR_INVALID_PARAMS,
