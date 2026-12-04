@@ -29,6 +29,9 @@ pub struct HttpClientConfig {
     /// Maximum number of redirects to follow
     pub max_redirects: usize,
 
+    /// Largest response body (after decompression) that the client buffers. A larger body gives `HttpError::ResponseError`.
+    pub max_body_bytes: usize,
+
     /// User-Agent header value
     pub user_agent: String,
 
@@ -62,6 +65,7 @@ impl Default for HttpClientConfig {
             pool_idle_timeout: Duration::from_secs(90),
             follow_redirects: true,
             max_redirects: 10,
+            max_body_bytes: crate::protocol::ProtocolLimits::default().max_body_bytes,
             user_agent: format!("kit-http/{}", env!("CARGO_PKG_VERSION")),
             danger_accept_invalid_certs: false,
             danger_accept_invalid_hostnames: false,
@@ -136,6 +140,12 @@ impl HttpClientConfig {
     /// Set maximum redirects
     pub fn max_redirects(mut self, max: usize) -> Self {
         self.max_redirects = max;
+        self
+    }
+
+    /// Set the largest response body the client buffers
+    pub fn max_body_bytes(mut self, max: usize) -> Self {
+        self.max_body_bytes = max;
         self
     }
 
@@ -287,6 +297,7 @@ mod tests {
         assert_eq!(config.timeout, Duration::from_secs(30));
         assert!(config.follow_redirects);
         assert_eq!(config.max_redirects, 10);
+        assert_eq!(config.max_body_bytes, 16 * 1024 * 1024);
         assert_eq!(config.protocol_policy, HttpProtocolPolicy::Auto);
     }
 
