@@ -35,6 +35,6 @@ agent-derive -> agent (dev only, for tests)
 
 ## Exceptions
 
-- Only `arraykit`, `frame` and `kit-core` have a `tests/public_api.rs` (three standalone tests). The other crates have none.
+- Only `arraykit`, `frame`, `kit-core`, `agent-graph` and `agent-tools` have a `tests/public_api.rs`. The other crates have none.
 - The package names `agentkit-graph` and `agentkit-tools` do not match their directories `agent-graph` and `agent-tools`.
 - `ddd.toml` is not added until the `rust-arch` checker is ported.
