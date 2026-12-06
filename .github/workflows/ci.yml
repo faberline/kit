@@ -89,11 +89,77 @@ jobs:
         with:
           toolchain: 1.99.1
           components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # Probe for faberline/aw issue 826: no build cache in this job. Not for merge.
       - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
         with:
           tool: cargo-llvm-cov@0.9.1
       - run: cargo llvm-cov --workspace --locked --json --summary-only --output-path target/coverage.json
+      # Probe for faberline/aw issue 826: the same profile data, read with the
+      # test binaries in different orders and one binary at a time.
+      - name: Probe the order of the test binaries
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, random, subprocess
+          root = os.getcwd() + "/"
+          host = [l.split()[1] for l in subprocess.check_output(["rustc", "-vV"], text=True).splitlines() if l.startswith("host:")][0]
+          sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
+          cov = f"{sysroot}/lib/rustlib/{host}/bin/llvm-cov"
+          base = os.environ.get("PROBE_BASE", "target/llvm-cov-target")
+          prof = [os.path.join(base, f) for f in os.listdir(base) if f.endswith(".profdata")][0]
+          deps = os.path.join(base, "debug", "deps")
+          objs = sorted(os.path.join(deps, f) for f in os.listdir(deps)
+                        if "." not in f and os.path.isfile(os.path.join(deps, f)) and os.access(os.path.join(deps, f), os.X_OK))
+          out = os.environ.get("PROBE_OUT", "target/probe")
+          os.makedirs(out + "/one", exist_ok=True)
+          ignore = "-ignore-filename-regex=(/\\.cargo/|/rustc/|/tests/|/examples/|/benches/|/target/)"
+          def run(args, objects):
+              cmd = [cov, "export", f"-instr-profile={prof}", ignore] + args
+              for o in objects:
+                  cmd += ["-object", o]
+              return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+          def summary(label, objects):
+              r = run(["-summary-only"], objects)
+              data = json.loads(r.stdout)["data"][0]
+              files = {f["filename"].replace(root, ""): [f["summary"]["lines"]["count"], f["summary"]["lines"]["covered"],
+                       f["summary"]["functions"]["count"], f["summary"]["functions"]["covered"]] for f in data["files"]}
+              json.dump({"objects": [os.path.basename(o) for o in objects], "files": files,
+                         "stderr": r.stderr.decode()[-2000:]}, open(f"{out}/{label}.json", "w"), indent=0, sort_keys=True)
+              n = sum(v[0] for v in files.values()); c = sum(v[1] for v in files.values())
+              print(f"{label}: {len(objects)} objects, {len(files)} files, {c} of {n} lines, {c * 100 / n:.4f}", flush=True)
+          print("profile:", prof, "objects:", len(objs), flush=True)
+          summary("sorted", objs)
+          summary("reversed", objs[::-1])
+          for seed in range(1, 7):
+              o = objs[:]
+              random.Random(seed).shuffle(o)
+              summary(f"shuffle{seed}", o)
+          for o in objs:
+              name = os.path.basename(o)
+              r = run(["-format=lcov"], [o])
+              open(f"{out}/one/{name}.lcov", "wb").write(r.stdout)
+              r = run([], [o])
+              data = json.loads(r.stdout)["data"][0] if r.stdout else {"functions": []}
+              fns = [{"name": f["name"], "count": f["count"], "files": [x.replace(root, "") for x in f["filenames"]],
+                      "regions": len(f["regions"]), "first": f["regions"][0][:2] if f["regions"] else None}
+                     for f in data.get("functions", [])]
+              json.dump(fns, open(f"{out}/one/{name}.functions.json", "w"))
+          r = run([], objs)
+          data = json.loads(r.stdout)["data"][0]
+          fns = [{"name": f["name"], "count": f["count"], "files": [x.replace(root, "") for x in f["filenames"]],
+                  "regions": len(f["regions"]), "first": f["regions"][0][:2] if f["regions"] else None}
+                 for f in data.get("functions", [])]
+          json.dump(fns, open(f"{out}/sorted.functions.json", "w"))
+          PY
+          tar -C target -czf "$RUNNER_TEMP/probe.tar.gz" probe
+          ls -la "$RUNNER_TEMP/probe.tar.gz"
+      - name: Keep the probe data
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-probe
+          path: ${{ runner.temp }}/probe.tar.gz
+          retention-days: 7
       - uses: faberline/aw/.github/actions/coverage@6a276259484b2473c5a4ac9f46aa5d2fe1093e53 # S8
         with:
           summary: target/coverage.json
