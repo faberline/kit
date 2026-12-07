@@ -29,7 +29,7 @@ tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
 base64.workspace = true
-kit-core = { path = "../kit-core" }
+kit-core = { path = "../kit-core", version = "0.1.0" }
 
 [dev-dependencies]
 tokio-test.workspace = true
