@@ -17,7 +17,7 @@ quote = "1"
 proc-macro2 = "1"
 
 [dev-dependencies]
-agent = { path = "../agent", version = "0.1.0" }
+agent = { path = "../agent" }
 serde_json.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
