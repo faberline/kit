@@ -42,13 +42,13 @@ The crates are not on crates.io yet. Use a git dependency in `Cargo.toml`:
 
 ```toml
 [dependencies]
-kit-core = { git = "https://github.com/faberline/kit" }
+kit-core = { package = "faberline-kit-core", git = "https://github.com/faberline/kit" }
 kit-http = { git = "https://github.com/faberline/kit" }
 arraykit = { git = "https://github.com/faberline/kit" }
-frame = { git = "https://github.com/faberline/kit" }
+frame = { package = "faberline-frame", git = "https://github.com/faberline/kit" }
 scikit = { git = "https://github.com/faberline/kit" }
-plotkit = { git = "https://github.com/faberline/kit" }
-agent = { git = "https://github.com/faberline/kit" }
+plotkit = { package = "faberline-plotkit", git = "https://github.com/faberline/kit" }
+agent = { package = "faberline-agent", git = "https://github.com/faberline/kit" }
 agent-derive = { git = "https://github.com/faberline/kit" }
 ```
 
