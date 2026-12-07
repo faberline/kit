@@ -1,5 +1,5 @@
 [package]
-name = "kit-core"
+name = "faberline-kit-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,6 +7,9 @@ license.workspace = true
 description = "Small shared error, error-sanitizing and HTTP scalar types."
 repository.workspace = true
 readme = "README.md"
+
+[lib]
+name = "kit_core"
 
 [dependencies]
 tokio.workspace = true

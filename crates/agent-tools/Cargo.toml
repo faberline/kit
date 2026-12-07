@@ -11,7 +11,7 @@ name = "agentkit_tools"
 crate-type = ["rlib"]
 
 [dependencies]
-agent = { path = "../agent" }
+agent = { package = "faberline-agent", path = "../agent" }
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

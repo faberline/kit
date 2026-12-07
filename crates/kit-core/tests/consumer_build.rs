@@ -68,8 +68,8 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-kit-core = {{ path = '{}' }}
-frame = {{ path = '{}' }}
+kit-core = {{ package = "faberline-kit-core", path = '{}' }}
+frame = {{ package = "faberline-frame", path = '{}' }}
 arraykit = {{ path = '{}' }}
 
 [workspace]

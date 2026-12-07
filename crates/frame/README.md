@@ -21,5 +21,5 @@ assert_eq!(df.shape(), (3, 1));
 ## Test
 
 ```bash
-cargo test -p frame
+cargo test -p faberline-frame
 ```

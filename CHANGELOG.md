@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Renamed four packages for crates.io: kit-core to faberline-kit-core, frame to faberline-frame, plotkit to faberline-plotkit, agent to faberline-agent. The library names did not change.
+
 ## 0.1.0 - 2026-12-06
 
 - kit-http, agent-tools: HttpClient refuses a response body above HttpClientConfig::max_body_bytes (new public field, default 16 MiB) with HttpError::ResponseError; McpClient refuses a message above MAX_MCP_MESSAGE_BYTES (4 MiB) with a ToolError.

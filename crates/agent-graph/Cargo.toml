@@ -11,7 +11,7 @@ name = "agentkit_graph"
 crate-type = ["rlib"]
 
 [dependencies]
-agent = { path = "../agent" }
+agent = { package = "faberline-agent", path = "../agent" }
 async-trait.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros", "fs", "io-util"] }
 futures.workspace = true

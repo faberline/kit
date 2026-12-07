@@ -1,5 +1,5 @@
 [package]
-name = "plotkit"
+name = "faberline-plotkit"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

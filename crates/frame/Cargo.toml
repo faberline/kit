@@ -1,5 +1,5 @@
 [package]
-name = "frame"
+name = "faberline-frame"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -9,6 +9,7 @@ repository.workspace = true
 readme = "README.md"
 
 [lib]
+name = "frame"
 crate-type = ["rlib"]
 bench = false
 
