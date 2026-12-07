@@ -18,5 +18,5 @@ let _method = HttpMethod::Get;
 ## Test
 
 ```bash
-cargo test -p kit-core
+cargo test -p faberline-kit-core
 ```

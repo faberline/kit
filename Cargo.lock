@@ -9,46 +9,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent"
-version = "0.1.0"
-dependencies = [
- "agent-derive",
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "dashmap",
- "futures",
- "glob",
- "html-escape",
- "jsonschema",
- "kit-http",
- "once_cell",
- "proptest",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tiktoken-rs",
- "tokio",
- "tokio-test",
- "toml 0.8.23",
- "tracing",
- "tracing-subscriber",
- "url",
- "urlencoding",
- "uuid",
- "walkdir",
-]
-
-[[package]]
 name = "agent-derive"
 version = "0.1.0"
 dependencies = [
- "agent",
  "async-trait",
+ "faberline-agent",
  "proc-macro2",
  "quote",
  "serde",
@@ -62,8 +27,8 @@ dependencies = [
 name = "agentkit-graph"
 version = "0.1.0"
 dependencies = [
- "agent",
  "async-trait",
+ "faberline-agent",
  "futures",
  "serde",
  "serde_json",
@@ -78,8 +43,8 @@ dependencies = [
 name = "agentkit-tools"
 version = "0.1.0"
 dependencies = [
- "agent",
  "async-trait",
+ "faberline-agent",
  "serde",
  "serde_json",
  "tokio",
@@ -787,6 +752,78 @@ dependencies = [
 ]
 
 [[package]]
+name = "faberline-agent"
+version = "0.1.0"
+dependencies = [
+ "agent-derive",
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "dashmap",
+ "futures",
+ "glob",
+ "html-escape",
+ "jsonschema",
+ "kit-http",
+ "once_cell",
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tiktoken-rs",
+ "tokio",
+ "tokio-test",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "urlencoding",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
+name = "faberline-frame"
+version = "0.1.0"
+dependencies = [
+ "arraykit",
+ "criterion",
+ "proptest",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "faberline-kit-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "faberline-plotkit"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "fancy-regex"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -871,20 +908,6 @@ checksum = "e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872"
 dependencies = [
  "lazy_static",
  "num",
-]
-
-[[package]]
-name = "frame"
-version = "0.1.0"
-dependencies = [
- "arraykit",
- "criterion",
- "proptest",
- "rayon",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
 ]
 
 [[package]]
@@ -1472,20 +1495,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kit-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "kit-http"
 version = "0.1.0"
 dependencies = [
@@ -1493,12 +1502,12 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
+ "faberline-kit-core",
  "futures",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
- "kit-core",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -1787,15 +1796,6 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
-
-[[package]]
-name = "plotkit"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tempfile",
- "thiserror",
-]
 
 [[package]]
 name = "plotters"
@@ -2363,7 +2363,7 @@ version = "0.1.0"
 dependencies = [
  "arraykit",
  "criterion",
- "frame",
+ "faberline-frame",
  "rayon",
  "serde",
  "tempfile",

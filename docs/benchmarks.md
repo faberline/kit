@@ -6,7 +6,7 @@ Each crate with a hot path has a Criterion benchmark:
 
 ```sh
 cargo bench -p arraykit
-cargo bench -p frame
+cargo bench -p faberline-frame
 cargo bench -p scikit
 ```
 

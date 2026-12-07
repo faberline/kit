@@ -1,5 +1,5 @@
 [package]
-name = "agent"
+name = "faberline-agent"
 version.workspace = true
 edition.workspace = true
 description = "High-performance LLM agent framework with Rust core"
