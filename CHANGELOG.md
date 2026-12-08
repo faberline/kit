@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-http: `sanitize_error_message` redacts a whole `10.x.y.z` address. Before, the last octet stayed in the text (#535).
+
 ## 0.2.0 - 2026-12-08
 
 - agent: new `SecurityPolicy::checked_path` returns the path to open. The file tools (`read_file`, `write_file`, `edit_file`, `glob`, `grep`) open a relative path under `working_directory`, where the policy checked it. Before, they opened it under the process current directory, so a relative path could reach a file outside the allowed roots when the two directories differ (#528).
