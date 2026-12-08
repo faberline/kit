@@ -212,4 +212,33 @@ mod tests {
         let values = vec![1.0, 2.0];
         assert!(interp2d(&x_grid, &y_grid, &values, 0.0, 0.5).is_err());
     }
+
+    #[test]
+    fn interp2d_uses_first_row_when_x_cells_are_degenerate() {
+        // x_grid has zero width, so tx = 0 and the x = 1 row is used:
+        // row 0 is [0, 10] at y = [0, 1]; at y = 0.25 the value is 2.5.
+        let values = [0.0, 10.0, 20.0, 30.0];
+        let z = interp2d(&[1.0, 1.0], &[0.0, 1.0], &values, 1.0, 0.25).unwrap();
+        assert!((z - 2.5).abs() < 1e-12, "got {z}");
+    }
+
+    #[test]
+    fn interp2d_uses_first_column_when_y_cells_are_degenerate() {
+        // y_grid has zero width, so ty = 0 and column 0 is used:
+        // column 0 is [1, 3] at x = [0, 1]; at x = 0.5 the value is 2.
+        let values = [1.0, 2.0, 3.0, 4.0];
+        let z = interp2d(&[0.0, 1.0], &[2.0, 2.0], &values, 0.5, 2.0).unwrap();
+        assert!((z - 2.0).abs() < 1e-12, "got {z}");
+    }
+
+    #[test]
+    fn interp2d_error_messages_name_the_sizes() {
+        let err = interp2d(&[0.0], &[0.0, 1.0], &[1.0, 2.0], 0.0, 0.5).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "grid too small: nx=1, ny=2 (need >= 2 each)"
+        );
+        let err = interp2d(&[0.0, 1.0], &[0.0, 1.0], &[1.0, 2.0, 3.0], 0.5, 0.5).unwrap_err();
+        assert_eq!(err.to_string(), "values length mismatch: expected 4, got 3");
+    }
 }

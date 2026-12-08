@@ -193,4 +193,49 @@ mod tests {
         let root = bisect(|x| x * x * x - 8.0, 0.0, 5.0, 1e-10, 100).unwrap();
         assert!((root - 2.0).abs() < 1e-8);
     }
+
+    #[test]
+    fn test_brentq_returns_when_bracket_is_narrower_than_tolerance() {
+        // Root at 1 + 5e-13. The bracket width 1e-12 is below tol, but |f| is not.
+        let root = brentq(|x| 1e6 * (x - 1.0 - 5e-13), 1.0, 1.0 + 1e-12, 1e-10, 100).unwrap();
+        assert!((root - (1.0 + 5e-13)).abs() <= 1e-12);
+    }
+
+    #[test]
+    fn test_brentq_reports_convergence_failure_when_iterations_run_out() {
+        let err = brentq(|x| x * x - 4.0, 0.0, 5.0, 1e-12, 1).unwrap_err();
+        assert!(matches!(err, OptimizeError::ConvergenceFailed(1)));
+    }
+
+    #[test]
+    fn test_newton_rejects_zero_derivative() {
+        // f(x) = x^2 - 1 has f'(0) = 0, and f(0) = -1 is not a root.
+        let err = newton(|x| x * x - 1.0, |x| 2.0 * x, 0.0, 1e-10, 100).unwrap_err();
+        match err {
+            OptimizeError::InvalidInput(m) => {
+                assert_eq!(m, "derivative near zero at x=0, iteration 0");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_newton_reports_convergence_failure_when_iterations_run_out() {
+        // One step from 1.0 gives 1.5, and |1.5^2 - 2| = 0.25 is above tol.
+        let err = newton(|x| x * x - 2.0, |x| 2.0 * x, 1.0, 1e-10, 1).unwrap_err();
+        assert!(matches!(err, OptimizeError::ConvergenceFailed(1)));
+    }
+
+    #[test]
+    fn test_bisect_rejects_interval_without_sign_change() {
+        let err = bisect(|x| x * x + 1.0, 0.0, 5.0, 1e-10, 100).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidBounds(_)));
+    }
+
+    #[test]
+    fn test_bisect_returns_midpoint_of_last_bracket_when_iterations_run_out() {
+        // x^3 - 8 on [0, 5]: the brackets are [0, 2.5], [1.25, 2.5], [1.875, 2.5].
+        let root = bisect(|x| x * x * x - 8.0, 0.0, 5.0, 1e-12, 3).unwrap();
+        assert!((root - 2.1875).abs() < 1e-12);
+    }
 }

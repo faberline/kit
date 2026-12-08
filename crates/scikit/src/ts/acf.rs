@@ -313,4 +313,38 @@ mod tests {
         assert!(acf(&[1.0], 1).is_err());
         assert!(ljung_box(&[1.0, 2.0], 5).is_err());
     }
+
+    #[test]
+    fn pacf_from_acf_with_only_lag_zero_is_empty() {
+        assert!(pacf_from_acf(&[1.0]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pacf_from_acf_fills_zero_when_recursion_is_degenerate() {
+        // r(1) = 1 gives 1 - phi(1,1) * r(1) = 0 at lag 2, so the recursion
+        // stops and the remaining lags are 0, as the code documents.
+        let got = pacf_from_acf(&[1.0, 1.0, 1.0]).unwrap();
+        assert_eq!(got, vec![1.0, 0.0]);
+    }
+
+    #[test]
+    fn ljung_box_of_constant_series_has_zero_statistic_and_p_one() {
+        // A constant series has ACF [1, 0, 0, ...], so Q = 0 and p = 1.
+        let result = ljung_box(&[3.0; 12], 3).unwrap();
+        assert_eq!(result.statistic, 0.0);
+        assert_eq!(result.p_value, 1.0);
+        assert_eq!(result.lags, 3);
+    }
+
+    #[test]
+    fn chi2_survival_is_one_for_non_positive_x() {
+        assert_eq!(chi2_survival(0.0, 3.0), 1.0);
+        assert_eq!(chi2_survival(-2.0, 3.0), 1.0);
+    }
+
+    #[test]
+    fn regularized_lower_gamma_is_zero_for_non_positive_x() {
+        assert_eq!(regularized_lower_gamma(1.0, -1.0), 0.0);
+        assert_eq!(regularized_lower_gamma(1.0, 0.0), 0.0);
+    }
 }

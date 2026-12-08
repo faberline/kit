@@ -192,4 +192,18 @@ mod tests {
         assert!((sq[1] - 1.0).abs() < 1e-10); // (0,1)
         assert!((sq[3] - 1.0).abs() < 1e-10); // (1,0) symmetric
     }
+
+    #[test]
+    fn test_minkowski_infinite_order_equals_chebyshev() {
+        // max(|1-4|, |2-0|, |3-3|) = 3
+        let d = minkowski(&[1.0, 2.0, 3.0], &[4.0, 0.0, 3.0], f64::INFINITY);
+        assert_eq!(d, 3.0);
+    }
+
+    #[test]
+    fn test_cosine_distance_with_zero_vector_is_one() {
+        // A zero vector has no direction. The function defines the distance as 1.
+        assert_eq!(cosine_distance(&[0.0, 0.0], &[1.0, 2.0]), 1.0);
+        assert_eq!(cosine_distance(&[1.0, 2.0], &[0.0, 0.0]), 1.0);
+    }
 }

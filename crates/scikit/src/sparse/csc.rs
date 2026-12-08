@@ -260,4 +260,22 @@ mod tests {
         let m = CscMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
         assert!((m.density() - 0.5).abs() < 1e-10);
     }
+
+    #[test]
+    fn test_get_returns_zero_for_entry_not_stored() {
+        // [[1, 0], [0, 2]]
+        let m = CscMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
+        assert_eq!(m.get(0, 0), 1.0);
+        assert_eq!(m.get(1, 0), 0.0);
+        assert_eq!(m.get(0, 1), 0.0);
+        assert_eq!(m.get(1, 1), 2.0);
+    }
+
+    #[test]
+    fn test_density_of_matrix_without_rows_is_zero() {
+        let m = CscMatrix::new(0, 3, vec![0, 0, 0, 0], vec![], vec![]);
+        assert_eq!(m.density(), 0.0);
+        let m = CscMatrix::new(3, 0, vec![0], vec![], vec![]);
+        assert_eq!(m.density(), 0.0);
+    }
 }

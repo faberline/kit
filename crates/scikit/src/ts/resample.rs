@@ -275,4 +275,46 @@ mod tests {
         assert!((result[0] - 2.0).abs() < 1e-10); // median of [1,3,2]
         assert!((result[1] - 7.0).abs() < 1e-10); // median of [8,5,7]
     }
+
+    #[test]
+    fn upsample_by_one_returns_input_for_every_method() {
+        let data = [1.0, 5.0, 2.0];
+        for method in [
+            InterpMethod::Linear,
+            InterpMethod::ForwardFill,
+            InterpMethod::BackwardFill,
+            InterpMethod::Nearest,
+        ] {
+            assert_eq!(upsample(&data, 1, method).unwrap(), data.to_vec());
+        }
+    }
+
+    #[test]
+    fn upsample_single_point_linear_and_nearest_return_that_point() {
+        assert_eq!(
+            upsample(&[7.0], 3, InterpMethod::Linear).unwrap(),
+            vec![7.0]
+        );
+        assert_eq!(
+            upsample(&[7.0], 3, InterpMethod::Nearest).unwrap(),
+            vec![7.0]
+        );
+    }
+
+    #[test]
+    fn resample_to_len_rejects_zero_target() {
+        let err = resample_to_len(&[1.0, 2.0], 0).unwrap_err();
+        assert!(matches!(err, TsError::InvalidParameter(_)));
+    }
+
+    #[test]
+    fn resample_to_len_of_empty_data_is_empty() {
+        assert!(resample_to_len(&[], 4).unwrap().is_empty());
+    }
+
+    #[test]
+    fn resample_to_len_single_point_or_single_target_returns_first_value() {
+        assert_eq!(resample_to_len(&[4.0], 3).unwrap(), vec![4.0]);
+        assert_eq!(resample_to_len(&[4.0, 5.0, 6.0], 1).unwrap(), vec![4.0]);
+    }
 }

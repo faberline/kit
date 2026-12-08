@@ -1254,6 +1254,58 @@ mod coverage_web_tests {
         assert!(tool.execute(serde_json::json!({})).await.is_err());
     }
 
+    /// Serve one fixed byte reply on every connection; return the port.
+    fn serve_bytes(response: Vec<u8>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(&response);
+            }
+        });
+        port
+    }
+
+    fn invalid_utf8_reply() -> Vec<u8> {
+        let mut reply = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\n".to_vec();
+        reply.extend_from_slice(&[0xFF, 0xFE]);
+        reply
+    }
+
+    #[tokio::test]
+    async fn web_search_body_with_invalid_utf8_is_http_error() {
+        let port = serve_bytes(invalid_utf8_reply());
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool.execute(serde_json::json!({ "query": "q" })).await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Failed to read response:"), "{m}");
+        assert!(m.contains("Invalid UTF-8 in response"), "{m}");
+    }
+
+    #[tokio::test]
+    async fn web_fetch_body_with_invalid_utf8_is_http_error() {
+        let port = serve_bytes(invalid_utf8_reply());
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await;
+
+        let Err(AgentError::HttpError(m)) = result else {
+            panic!("expected HttpError");
+        };
+        assert!(m.starts_with("Failed to read response:"), "{m}");
+        assert!(m.contains("Invalid UTF-8 in response"), "{m}");
+    }
+
     #[test]
     fn extract_text_strips_script_style_and_tags() {
         let html = "<style>p{}</style><div>a</div>\n\n<span>  b </span><script>y</script>";

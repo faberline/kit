@@ -306,4 +306,25 @@ mod tests {
         assert!((trapezoid(&[], 1.0) - 0.0).abs() < 1e-10);
         assert!((trapezoid(&[5.0], 1.0) - 0.0).abs() < 1e-10);
     }
+
+    #[test]
+    fn test_cumulative_trapezoid_of_fewer_than_two_points_is_empty() {
+        assert!(cumulative_trapezoid(&[], 1.0).is_empty());
+        assert!(cumulative_trapezoid(&[5.0], 1.0).is_empty());
+    }
+
+    #[test]
+    fn test_simps_of_two_points_is_the_trapezoid_area() {
+        // One interval of width 2 between heights 1 and 3: (1 + 3) / 2 * 2 = 4.
+        assert!((simps(&[1.0, 3.0], 2.0) - 4.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn test_simps_with_odd_interval_count_uses_trapezoid_for_last_interval() {
+        // y = x^2 at x = 0, 1, 2, 3 and dx = 1. Three intervals.
+        // Simpson on [0, 2]: (0 + 4 * 1 + 4) / 3 = 8/3.
+        // Trapezoid on [2, 3]: (4 + 9) / 2 = 6.5.
+        let expected = 8.0 / 3.0 + 6.5;
+        assert!((simps(&[0.0, 1.0, 4.0, 9.0], 1.0) - expected).abs() < 1e-12);
+    }
 }

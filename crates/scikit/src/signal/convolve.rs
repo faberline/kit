@@ -96,4 +96,18 @@ mod tests {
         let max_val = result.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         assert!((max_val - result[2]).abs() < 1e-10);
     }
+
+    #[test]
+    fn convolve_with_empty_input_is_empty() {
+        assert!(convolve(&[], &[1.0], ConvolveMode::Full).is_empty());
+        assert!(convolve(&[1.0], &[], ConvolveMode::Same).is_empty());
+        assert!(correlate(&[], &[1.0], ConvolveMode::Valid).is_empty());
+    }
+
+    #[test]
+    fn convolve_valid_with_longer_kernel_swaps_inputs() {
+        // numpy.convolve([1, 2], [1, 1, 1], 'valid') = [3, 3].
+        let result = convolve(&[1.0, 2.0], &[1.0, 1.0, 1.0], ConvolveMode::Valid);
+        assert_eq!(result, vec![3.0, 3.0]);
+    }
 }

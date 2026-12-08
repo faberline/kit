@@ -547,4 +547,72 @@ mod tests {
             assert!((o - e).abs() < 1e-6, "got {o}, expected {e}");
         }
     }
+
+    fn ma1_model(ma: f64, mean: f64) -> ArimaModel {
+        ArimaModel {
+            p: 0,
+            d: 0,
+            q: 1,
+            ar_coeffs: Vec::new(),
+            ma_coeffs: vec![ma],
+            intercept: mean,
+            diff_mean: mean,
+        }
+    }
+
+    #[test]
+    fn fitted_values_apply_ma_term_to_previous_residual() {
+        // Model: pred[t] = mean + 0.5 * resid[t-1]; resid[t] = x[t] - pred[t].
+        // The first start = max(p, q) = 1 predictions are the mean.
+        let data = [1.0, 2.0, 3.0];
+
+        // mean 0: pred = [0, 0 + 0.5 * 0, 0 + 0.5 * 2] = [0, 0, 1].
+        let got = ma1_model(0.5, 0.0).fitted_values(&data);
+        assert_eq!(got, vec![0.0, 0.0, 1.0]);
+
+        // mean 1: pred = [1, 1 + 0.5 * 0, 1 + 0.5 * (2 - 1)] = [1, 1, 1.5].
+        let got = ma1_model(0.5, 1.0).fitted_values(&data);
+        assert_eq!(got, vec![1.0, 1.0, 1.5]);
+    }
+
+    #[test]
+    fn aic_uses_residuals_of_ma_model() {
+        // With mean 0 and ma 0.5 the residuals at t = 1, 2 are 2 and 2.
+        // RSS = 8, effective n = 2, k = 2: AIC = 2 * ln(8 / 2) + 2 * 2.
+        let data = [1.0, 2.0, 3.0];
+        let want = 2.0 * 4.0_f64.ln() + 4.0;
+        let got = ma1_model(0.5, 0.0).aic(&data);
+        assert!((got - want).abs() < 1e-12, "got {got}, expected {want}");
+    }
+
+    #[test]
+    fn aic_is_infinite_without_effective_observations() {
+        // One observation and p = 1 leave no residual, so AIC is infinite.
+        let model = ArimaModel {
+            p: 1,
+            d: 0,
+            q: 0,
+            ar_coeffs: vec![0.5],
+            ma_coeffs: Vec::new(),
+            intercept: 0.0,
+            diff_mean: 0.0,
+        };
+        assert_eq!(model.aic(&[1.0]), f64::INFINITY);
+    }
+
+    #[test]
+    fn yule_walker_rejects_series_shorter_than_order_plus_one() {
+        let err = yule_walker(&[1.0, 2.0], 2).unwrap_err();
+        assert!(
+            matches!(err, TsError::InsufficientData { need: 3, got: 2 }),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn estimate_ma_css_returns_zeros_when_series_is_not_longer_than_start() {
+        // n = 2 <= start = max(0, 2): no residual can be computed.
+        let ma = estimate_ma_css(&[1.0, 2.0], &[], 2).unwrap();
+        assert_eq!(ma, vec![0.0, 0.0]);
+    }
 }

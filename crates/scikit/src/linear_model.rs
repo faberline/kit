@@ -404,4 +404,31 @@ mod tests {
             Err(LinearModelError::ShapeMismatch(_))
         ));
     }
+
+    #[test]
+    fn fit_rejects_non_finite_values() {
+        let y = arr(vec![1.0, 2.0], vec![2]);
+        let x_nan = arr(vec![0.0, f64::NAN], vec![2, 1]);
+        let err = LinearRegression::new().fit(&x_nan, &y).unwrap_err();
+        assert_eq!(
+            err,
+            LinearModelError::InvalidInput("x and y must be finite".to_string())
+        );
+        let x = arr(vec![0.0, 1.0], vec![2, 1]);
+        let y_inf = arr(vec![1.0, f64::INFINITY], vec![2]);
+        let err = Ridge::new(1.0).fit(&x, &y_inf).unwrap_err();
+        assert_eq!(
+            err,
+            LinearModelError::InvalidInput("x and y must be finite".to_string())
+        );
+    }
+
+    #[test]
+    fn ridge_without_penalty_reports_linalg_error_for_duplicate_columns() {
+        // Both columns are equal, so XᵀX is singular and alpha = 0 adds nothing.
+        let x = arr(vec![1.0, 1.0, 2.0, 2.0, 3.0, 3.0], vec![3, 2]);
+        let y = arr(vec![1.0, 2.0, 3.0], vec![3]);
+        let err = Ridge::new(0.0).fit(&x, &y).unwrap_err();
+        assert!(matches!(err, LinearModelError::Linalg(_)), "{err:?}");
+    }
 }
