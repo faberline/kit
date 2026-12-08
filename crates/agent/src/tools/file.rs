@@ -35,8 +35,7 @@ impl ReadFileTool {
     }
 
     async fn read_file_impl(&self, args: ReadFileArgs) -> AgentResult<serde_json::Value> {
-        let path = PathBuf::from(&args.file_path);
-        self.policy.check_path(&path)?;
+        let path = self.policy.checked_path(Path::new(&args.file_path))?;
 
         if !path.exists() {
             return Err(AgentError::FileNotFound(args.file_path));
@@ -156,8 +155,7 @@ impl WriteFileTool {
     }
 
     async fn write_file_impl(&self, args: WriteFileArgs) -> AgentResult<serde_json::Value> {
-        let path = PathBuf::from(&args.file_path);
-        self.policy.check_path(&path)?;
+        let path = self.policy.checked_path(Path::new(&args.file_path))?;
 
         if args.content.len() > self.policy.max_file_bytes {
             return Err(AgentError::InvalidArguments(format!(
@@ -248,8 +246,7 @@ impl EditFileTool {
     }
 
     async fn edit_file_impl(&self, args: EditFileArgs) -> AgentResult<serde_json::Value> {
-        let path = PathBuf::from(&args.file_path);
-        self.policy.check_path(&path)?;
+        let path = self.policy.checked_path(Path::new(&args.file_path))?;
 
         if !path.exists() {
             return Err(AgentError::FileNotFound(args.file_path));
@@ -367,6 +364,19 @@ impl Tool for EditFileTool {
     }
 }
 
+/// The path of a walked `entry` in the form the caller gave: `base` joined
+/// with the part of `entry` below `root`, the checked form of `base`.
+fn shown_path(base: &str, root: &Path, entry: &Path) -> PathBuf {
+    // `join` with an absolute path gives that path, so an entry outside
+    // `root` is shown as it is.
+    let rest = entry.strip_prefix(root).unwrap_or(entry);
+    if rest.as_os_str().is_empty() {
+        PathBuf::from(base)
+    } else {
+        Path::new(base).join(rest)
+    }
+}
+
 /// Tool for finding files matching a glob pattern.
 ///
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
@@ -402,10 +412,10 @@ impl GlobTool {
         let glob_pattern =
             glob::Pattern::new(pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
-        self.policy.check_path(Path::new(base_path))?;
+        let root = self.policy.checked_path(Path::new(base_path))?;
 
         let mut matches = Vec::new();
-        let walker = WalkDir::new(base_path)
+        let walker = WalkDir::new(&root)
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| self.policy.check_path(e.path()).is_ok());
@@ -415,7 +425,7 @@ impl GlobTool {
                 break;
             }
 
-            let path = entry.path();
+            let path = shown_path(base_path, &root, entry.path());
             if let Some(path_str) = path.to_str() {
                 let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if glob_pattern.matches(file_name) || glob_pattern.matches(path_str) {
@@ -518,12 +528,12 @@ impl GrepTool {
         let regex =
             Regex::new(&args.pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
-        self.policy.check_path(Path::new(base_path))?;
+        let root = self.policy.checked_path(Path::new(base_path))?;
 
         let context = args.context.unwrap_or(self.default_context);
         let mut matches = Vec::new();
 
-        let walker = WalkDir::new(base_path)
+        let walker = WalkDir::new(&root)
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| self.policy.check_path(e.path()).is_ok())
@@ -569,7 +579,7 @@ impl GrepTool {
                             .collect();
 
                         matches.push(serde_json::json!({
-                            "file": path.to_string_lossy(),
+                            "file": shown_path(base_path, &root, path).to_string_lossy(),
                             "line_number": i + 1,
                             "content": line,
                             "context": context_lines

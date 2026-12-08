@@ -133,6 +133,23 @@ impl SecurityPolicy {
         )))
     }
 
+    /// Check `path` as [`check_path`](Self::check_path) does, and return the
+    /// path to open.
+    ///
+    /// A relative path is joined to `working_directory`, because `check_path`
+    /// checks it there. Open the returned path, not the given one: the process
+    /// current directory can be another directory (issue #528). An absolute
+    /// path is returned as given. `.` components are removed.
+    pub fn checked_path(&self, path: &Path) -> AgentResult<PathBuf> {
+        self.check_path(path)?;
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.working_directory.join(path)
+        };
+        Ok(full.components().collect())
+    }
+
     /// Check if a path is allowed for file operations.
     ///
     /// Deny by default: a path is allowed only when it is under one of

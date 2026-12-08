@@ -817,6 +817,96 @@ async fn grep_skips_entries_the_policy_refuses() {
     );
 }
 
+// ---------- relative paths and working_directory (issue #528) ----------
+
+/// Allows `dir` and makes it the working directory. The process current
+/// directory stays the crate directory, which holds `Cargo.toml`.
+fn work_in(dir: &Path) -> Arc<SecurityPolicy> {
+    Arc::new(
+        SecurityPolicy::builder()
+            .with_allowed_paths(vec![dir.to_path_buf()])
+            .with_working_directory(dir.to_path_buf())
+            .build(),
+    )
+}
+
+#[tokio::test]
+async fn read_and_edit_open_a_relative_path_under_working_directory() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("f.txt"), "inside").unwrap();
+    let policy = work_in(dir.path());
+
+    let out = ReadFileTool::new()
+        .with_policy(policy.clone())
+        .execute(json!({"file_path": "f.txt"}))
+        .await
+        .unwrap();
+    assert_eq!(out["content"], "     1\tinside");
+
+    // Before issue #528, the check passed for <dir>/Cargo.toml, and the tool
+    // then read Cargo.toml of the process current directory.
+    let err = ReadFileTool::new()
+        .with_policy(policy.clone())
+        .execute(json!({"file_path": "Cargo.toml"}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AgentError::FileNotFound(p) if p == "Cargo.toml"),
+        "{err:?}"
+    );
+
+    EditFileTool::new()
+        .with_policy(policy)
+        .execute(json!({"file_path": "./f.txt", "old_string": "inside", "new_string": "edited"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("f.txt")).unwrap(),
+        "edited"
+    );
+}
+
+#[tokio::test]
+async fn write_creates_a_relative_path_under_working_directory() {
+    let dir = tempdir().unwrap();
+    let name = format!("kit-528-{}.txt", std::process::id());
+
+    WriteFileTool::new()
+        .with_policy(work_in(dir.path()))
+        .execute(json!({"file_path": name, "content": "x"}))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(&name)).unwrap(),
+        "x"
+    );
+    assert!(!Path::new(&name).exists());
+}
+
+#[tokio::test]
+async fn glob_and_grep_walk_the_working_directory() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("f.toml"), "needle = 1\n").unwrap();
+    let policy = work_in(dir.path());
+
+    // Before issue #528, both walked the process current directory.
+    let out = GlobTool::new()
+        .with_policy(policy.clone())
+        .execute(json!({"pattern": "*.toml"}))
+        .await
+        .unwrap();
+    assert_eq!(out["matches"], json!(["./f.toml"]));
+
+    let out = GrepTool::new()
+        .with_policy(policy)
+        .execute(json!({"pattern": "^needle", "path": "."}))
+        .await
+        .unwrap();
+    assert_eq!(out["count"], 1);
+    assert_eq!(out["matches"][0]["file"], "./f.toml");
+}
+
 /// A temporary directory outside the default `blocked_paths`. On macOS the
 /// system temp directory is under `/var` (real path `/private/var`), which the
 /// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.

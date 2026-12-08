@@ -54,13 +54,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The policy allows a path only under `allowed_paths`, unless `allow_all_paths` is set. `blocked_paths` refuses a listed directory in every case.
 - `check_path` resolves symlinks in the path and in each allowed and blocked root before it compares them. For a path that does not exist yet, it resolves the nearest existing ancestor (issue #516). A blocked directory given through a symlink therefore blocks its real path, and a new file under a symlinked directory is checked against its real target. On macOS `/var` is `/private/var`, so the default policy blocks the system temp directory (`/var/folders/...`).
 - An absolute path outside the working directory is refused unless `allow_absolute_paths` is set.
+- The file tools open the path that `SecurityPolicy::checked_path` returns: a relative path joined to `working_directory`, where `check_path` checked it. The process current directory does not change which file is opened (issue #528).
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
 - `write_file` requires approval by default.
 
 ### Gaps
 
 - A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open. No issue: a fix needs `openat`-style access, which is out of scope for kit 1.0.
-- `check_path` checks a relative path under `working_directory`, but the tools open it under the process current directory. Issue #528 covers this.
 
 ## 3. web_fetch tool
 
