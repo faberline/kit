@@ -51,7 +51,7 @@ impl CsrMatrix {
         for i in 0..nrows {
             for j in 0..ncols {
                 let val = dense[i * ncols + j];
-                if val.abs() > 1e-15 {
+                if val != 0.0 {
                     indices.push(j);
                     data.push(val);
                 }
@@ -69,6 +69,9 @@ impl CsrMatrix {
     }
 
     /// Create a CSR matrix from coordinate (COO) triplets.
+    ///
+    /// The values of a duplicate `(row, col)` are summed, as in SciPy. An
+    /// entry whose value is exactly `0.0` is not stored; NaN is stored.
     pub fn from_coo(
         nrows: usize,
         ncols: usize,
@@ -92,8 +95,17 @@ impl CsrMatrix {
         let mut indices = Vec::with_capacity(entries.len());
         let mut data = Vec::with_capacity(entries.len());
 
+        // Sum the values of duplicate positions, as SciPy does (issue #549).
+        let mut merged: Vec<(usize, usize, f64)> = Vec::with_capacity(entries.len());
         for (r, c, v) in entries {
-            if v.abs() > 1e-15 {
+            match merged.last_mut() {
+                Some(last) if last.0 == r && last.1 == c => last.2 += v,
+                _ => merged.push((r, c, v)),
+            }
+        }
+
+        for (r, c, v) in merged {
+            if v != 0.0 {
                 indices.push(c);
                 data.push(v);
                 indptr[r + 1] += 1;
@@ -174,7 +186,7 @@ impl CsrMatrix {
             }
 
             for (col, val) in row_entries {
-                if val.abs() > 1e-15 {
+                if val != 0.0 {
                     indices.push(col);
                     data.push(val);
                 }
@@ -253,6 +265,35 @@ impl CsrMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn from_coo_sums_duplicates() {
+        let m = super::CsrMatrix::from_coo(2, 2, &[0, 1, 0], &[1, 0, 1], &[2.0, 5.0, 3.0]);
+        assert_eq!(m.nnz(), 2);
+        assert_eq!(m.get(0, 1), 5.0);
+        assert_eq!(m.to_dense(), vec![0.0, 5.0, 5.0, 0.0]);
+    }
+
+    #[test]
+    fn small_values_and_nan_are_kept() {
+        let m = super::CsrMatrix::from_dense(&[1e-20, 0.0, f64::NAN, -0.0], 2, 2);
+        assert_eq!(m.nnz(), 2);
+        assert_eq!(m.get(0, 0), 1e-20);
+        assert!(m.get(1, 0).is_nan());
+
+        let c = super::CsrMatrix::from_coo(1, 2, &[0, 0], &[0, 1], &[1e-300, f64::NAN]);
+        assert_eq!(c.get(0, 0), 1e-300);
+        assert!(c.get(0, 1).is_nan());
+    }
+
+    #[test]
+    fn add_drops_only_exact_zeros() {
+        let a = super::CsrMatrix::from_dense(&[1.0, 1e-20], 1, 2);
+        let b = super::CsrMatrix::from_dense(&[-1.0, 1e-20], 1, 2);
+        let sum = a.add(&b);
+        assert_eq!(sum.nnz(), 1);
+        assert_eq!(sum.get(0, 1), 2e-20);
+    }
+
     use super::*;
 
     #[test]

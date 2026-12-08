@@ -53,7 +53,7 @@ impl CscMatrix {
         for j in 0..ncols {
             for i in 0..nrows {
                 let val = dense[i * ncols + j]; // row-major input
-                if val.abs() > 1e-15 {
+                if val != 0.0 {
                     indices.push(i);
                     data.push(val);
                 }
@@ -160,7 +160,7 @@ impl CscMatrix {
             }
 
             for (row, val) in col_entries {
-                if val.abs() > 1e-15 {
+                if val != 0.0 {
                     indices.push(row);
                     data.push(val);
                 }
@@ -203,6 +203,23 @@ mod tests {
         assert_eq!(m.get(1, 0), 0.0);
         assert_eq!(m.get(1, 2), 4.0);
         assert_eq!(m.to_dense(), vec![1.0, 2.0, 0.0, 0.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn small_values_and_nan_are_kept() {
+        let m = super::CscMatrix::from_dense(&[1e-20, 0.0, f64::NAN, -0.0], 2, 2);
+        assert_eq!(m.nnz(), 2);
+        assert_eq!(m.get(0, 0), 1e-20);
+        assert!(m.get(1, 0).is_nan());
+    }
+
+    #[test]
+    fn add_drops_only_exact_zeros() {
+        let a = super::CscMatrix::from_dense(&[1.0, 1e-20], 1, 2);
+        let b = super::CscMatrix::from_dense(&[-1.0, 1e-20], 1, 2);
+        let sum = a.add(&b);
+        assert_eq!(sum.nnz(), 1);
+        assert_eq!(sum.get(0, 1), 2e-20);
     }
 
     use super::*;
