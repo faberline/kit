@@ -72,10 +72,9 @@ pub fn pacf_from_acf(acf_vals: &[f64]) -> Result<Vec<f64>> {
         let den = 1.0 - (1..k).map(|j| phi[k - 1][j] * acf_vals[j]).sum::<f64>();
 
         if den.abs() < 1e-15 {
-            // Degenerate — fill remaining with 0
-            if pacf_result.len() < max_lag {
-                pacf_result.resize(max_lag, 0.0);
-            }
+            // Degenerate: the division by zero has no value. statsmodels
+            // gives NaN here and for every later lag (issue #542).
+            pacf_result.resize(max_lag, f64::NAN);
             return Ok(pacf_result);
         }
 
@@ -320,11 +319,14 @@ mod tests {
     }
 
     #[test]
-    fn pacf_from_acf_fills_zero_when_recursion_is_degenerate() {
-        // r(1) = 1 gives 1 - phi(1,1) * r(1) = 0 at lag 2, so the recursion
-        // stops and the remaining lags are 0, as the code documents.
-        let got = pacf_from_acf(&[1.0, 1.0, 1.0]).unwrap();
-        assert_eq!(got, vec![1.0, 0.0]);
+    fn pacf_from_acf_gives_nan_when_recursion_is_degenerate() {
+        // r(1) = 1 gives 1 - phi(1,1) * r(1) = 0 at lag 2. The division has no
+        // value, so lag 2 and every later lag is NaN, as in statsmodels.
+        let got = pacf_from_acf(&[1.0, 1.0, 1.0, 1.0]).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0], 1.0);
+        assert!(got[1].is_nan());
+        assert!(got[2].is_nan());
     }
 
     #[test]
