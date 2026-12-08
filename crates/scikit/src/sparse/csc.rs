@@ -41,7 +41,9 @@ impl CscMatrix {
         }
     }
 
-    /// Create a CSC matrix from dense column-major data.
+    /// Create a CSC matrix from dense row-major data: the value at row `i`
+    /// and column `j` is `dense[i * ncols + j]`, as in a flattened NumPy
+    /// array of shape `(nrows, ncols)`.
     pub fn from_dense(dense: &[f64], nrows: usize, ncols: usize) -> Self {
         assert_eq!(dense.len(), nrows * ncols, "dense data size mismatch");
         let mut indptr = vec![0usize];
@@ -192,6 +194,17 @@ impl CscMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn from_dense_reads_row_major_input() {
+        // [[1, 2, 0],
+        //  [0, 3, 4]]
+        let m = super::CscMatrix::from_dense(&[1.0, 2.0, 0.0, 0.0, 3.0, 4.0], 2, 3);
+        assert_eq!(m.get(0, 1), 2.0);
+        assert_eq!(m.get(1, 0), 0.0);
+        assert_eq!(m.get(1, 2), 4.0);
+        assert_eq!(m.to_dense(), vec![1.0, 2.0, 0.0, 0.0, 3.0, 4.0]);
+    }
+
     use super::*;
 
     #[test]
