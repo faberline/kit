@@ -679,6 +679,8 @@ mod coverage_tests {
     /// Serve one request per connection. A route matches when its key equals the
     /// request key exactly; no match gives 404 with `{}`. Each raw request is
     /// logged before its response is sent.
+    /// Serve `routes` on 127.0.0.1. A route with status 0 closes the
+    /// connection without a reply.
     fn serve(routes: Vec<(&'static str, u16, String)>) -> (u16, Log) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -695,6 +697,9 @@ mod coverage_tests {
                     .find(|(k, _, _)| *k == key)
                     .map(|(_, status, body)| (*status, body.clone()))
                     .unwrap_or((404, "{}".to_string()));
+                if status == 0 {
+                    continue;
+                }
                 let response = format!(
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -822,34 +827,31 @@ mod coverage_tests {
             "{\"message\":\"Not Found\"}".to_string(),
         )]);
 
-        match gh(port).get_issue("9").await {
-            Err(AgentError::ApiError(m)) => {
-                assert_eq!(m, "GitHub API error 404: {\"message\":\"Not Found\"}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).get_issue("9").await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m == "GitHub API error 404: {\"message\":\"Not Found\"}"),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
     async fn get_issue_bad_json() {
         let (port, _log) = serve(vec![("GET /repos/o/r/issues/1", 200, "[]".to_string())]);
 
-        match gh(port).get_issue("1").await {
-            Err(AgentError::ApiError(m)) => {
-                assert!(m.starts_with("Failed to parse GitHub response:"), "{m}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).get_issue("1").await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m.starts_with("Failed to parse GitHub response:")),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
     async fn get_issue_connection_refused() {
-        match gh(1).get_issue("1").await {
-            Err(AgentError::HttpError(m)) => {
-                assert!(m.starts_with("GitHub API request failed:"), "{m}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(1).get_issue("1").await;
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("GitHub API request failed:")),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -863,10 +865,11 @@ mod coverage_tests {
             ("GET /repos/o/r/issues/1/comments", 500, "boom".to_string()),
         ]);
 
-        match gh(port).get_issue("1").await {
-            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 500: boom"),
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).get_issue("1").await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m == "GitHub API error 500: boom"),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -912,10 +915,10 @@ mod coverage_tests {
         assert_eq!(issues[0].url, "http://127.0.0.1/o/r/issues/2");
 
         let lines = request_lines(&log);
+        let first = &lines[0];
         assert!(
-            lines[0].contains("?state=closed&labels=a,b&assignee=zed&per_page=100"),
-            "{}",
-            lines[0]
+            first.contains("?state=closed&labels=a,b&assignee=zed&per_page=100"),
+            "{first}"
         );
     }
 
@@ -959,10 +962,11 @@ mod coverage_tests {
     async fn list_issues_error() {
         let (port, _log) = serve(vec![("GET /repos/o/r/issues", 500, "x".to_string())]);
 
-        match gh(port).list_issues(&IssueFilter::new()).await {
-            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 500: x"),
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).list_issues(&IssueFilter::new()).await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m == "GitHub API error 500: x"),
+            "unexpected result: {result:?}"
+        );
     }
 
     // Tools
@@ -1054,10 +1058,10 @@ mod coverage_tests {
         list.execute(json!({})).await.unwrap();
 
         let lines = request_lines(&log);
+        let first = &lines[0];
         assert!(
-            lines[0].contains("?state=closed&labels=a,b&assignee=zed&per_page=7"),
-            "{}",
-            lines[0]
+            first.contains("?state=closed&labels=a,b&assignee=zed&per_page=7"),
+            "{first}"
         );
         assert!(lines[1].contains("?state=open"), "{}", lines[1]);
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
@@ -1139,10 +1143,10 @@ mod coverage_tests {
     /// The error that `create_commit` returns for these routes.
     async fn commit_error(routes: Vec<(&'static str, u16, String)>) -> AgentError {
         let (port, _log) = serve(routes);
-        match gh(port).create_commit("feat", "msg", &one_file()).await {
-            Err(e) => e,
-            Ok(c) => panic!("expected an error, got sha {}", c.sha),
-        }
+        gh(port)
+            .create_commit("feat", "msg", &one_file())
+            .await
+            .expect_err("expected an error")
     }
 
     #[tokio::test]
@@ -1169,29 +1173,28 @@ mod coverage_tests {
             422,
             "bad".to_string(),
         )]);
-        match gh(port).post_comment("3", "x").await {
-            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 422: bad"),
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).post_comment("3", "x").await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m == "GitHub API error 422: bad"),
+            "unexpected result: {result:?}"
+        );
 
         let (port, _log) = serve(vec![(
             "POST /repos/o/r/issues/3/comments",
             201,
             "[]".to_string(),
         )]);
-        match gh(port).post_comment("3", "x").await {
-            Err(AgentError::ApiError(m)) => {
-                assert!(m.starts_with("Failed to parse GitHub response:"), "{m}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).post_comment("3", "x").await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m.starts_with("Failed to parse GitHub response:")),
+            "unexpected result: {result:?}"
+        );
 
-        match gh(1).post_comment("3", "x").await {
-            Err(AgentError::HttpError(m)) => {
-                assert!(m.starts_with("GitHub API request failed:"), "{m}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(1).post_comment("3", "x").await;
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("GitHub API request failed:")),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -1235,12 +1238,11 @@ mod coverage_tests {
         let name = "g".repeat(40);
         let (port, log) = serve(vec![]);
 
-        match gh(port).create_branch("feat", &name).await {
-            Err(AgentError::ApiError(m)) => {
-                assert!(m.starts_with("GitHub API error 404:"), "{m}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).create_branch("feat", &name).await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m.starts_with("GitHub API error 404:")),
+            "unexpected result: {result:?}"
+        );
         assert_eq!(
             request_lines(&log),
             vec![format!("GET /repos/o/r/git/refs/heads/{name} HTTP/1.1")]
@@ -1303,49 +1305,86 @@ mod coverage_tests {
     }
 
     #[tokio::test]
+    async fn create_commit_ref_update_connection_error() {
+        let result = commit_error(commit_routes_with(
+            "PATCH /repos/o/r/git/refs/heads/feat",
+            0,
+            "",
+        ))
+        .await;
+        assert!(
+            matches!(&result, AgentError::HttpError(m) if m.starts_with("GitHub API request failed:")),
+            "unexpected result: {result:?}"
+        );
+    }
+
+    /// The test server reads a request that arrives in parts, and it stops
+    /// at the end of the input when the request is not complete.
+    #[test]
+    fn serve_reads_a_partial_request_to_the_end() {
+        let (port, log) = serve(vec![]);
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(b"GET /partial HTTP/1.1\r\n").unwrap();
+        stream.flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        stream.write_all(b"Content-Length: 10\r\n\r\nabc").unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 404 X\r\n"), "{reply}");
+        assert_eq!(request_lines(&log), ["GET /partial HTTP/1.1"]);
+    }
+
+    #[tokio::test]
     async fn create_commit_step_errors() {
-        match commit_error(commit_routes_without("GET /repos/o/r/git/refs/heads/feat")).await {
-            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
-            other => panic!("unexpected result: {other:?}"),
-        }
-        match commit_error(commit_routes_without("GET /repos/o/r/git/commits/p1")).await {
-            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
-            other => panic!("unexpected result: {other:?}"),
-        }
-        match commit_error(commit_routes_with("POST /repos/o/r/git/blobs", 500, "blob")).await {
-            AgentError::ApiError(m) => assert_eq!(m, "GitHub API error 500: blob"),
-            other => panic!("unexpected result: {other:?}"),
-        }
-        match commit_error(commit_routes_without("POST /repos/o/r/git/trees")).await {
-            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
-            other => panic!("unexpected result: {other:?}"),
-        }
-        match commit_error(commit_routes_without("POST /repos/o/r/git/commits")).await {
-            AgentError::ApiError(m) => assert!(m.starts_with("GitHub API error 404:"), "{m}"),
-            other => panic!("unexpected result: {other:?}"),
-        }
-        match commit_error(commit_routes_with(
+        let result =
+            commit_error(commit_routes_without("GET /repos/o/r/git/refs/heads/feat")).await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m.starts_with("GitHub API error 404:")),
+            "unexpected result: {result:?}"
+        );
+        let result = commit_error(commit_routes_without("GET /repos/o/r/git/commits/p1")).await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m.starts_with("GitHub API error 404:")),
+            "unexpected result: {result:?}"
+        );
+        let result =
+            commit_error(commit_routes_with("POST /repos/o/r/git/blobs", 500, "blob")).await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m == "GitHub API error 500: blob"),
+            "unexpected result: {result:?}"
+        );
+        let result = commit_error(commit_routes_without("POST /repos/o/r/git/trees")).await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m.starts_with("GitHub API error 404:")),
+            "unexpected result: {result:?}"
+        );
+        let result = commit_error(commit_routes_without("POST /repos/o/r/git/commits")).await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m.starts_with("GitHub API error 404:")),
+            "unexpected result: {result:?}"
+        );
+        let result = commit_error(commit_routes_with(
             "PATCH /repos/o/r/git/refs/heads/feat",
             500,
             "p",
         ))
-        .await
-        {
-            AgentError::ApiError(m) => assert_eq!(m, "GitHub API error 500: p"),
-            other => panic!("unexpected result: {other:?}"),
-        }
+        .await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m == "GitHub API error 500: p"),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
     async fn patch_bad_json() {
         // `patch` parses into a JSON value, so only text that is not JSON fails.
         let routes = commit_routes_with("PATCH /repos/o/r/git/refs/heads/feat", 200, "not json");
-        match commit_error(routes).await {
-            AgentError::ApiError(m) => {
-                assert!(m.starts_with("Failed to parse GitHub response:"), "{m}")
-            }
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = commit_error(routes).await;
+        assert!(
+            matches!(&result, AgentError::ApiError(m) if m.starts_with("Failed to parse GitHub response:")),
+            "unexpected result: {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -1373,9 +1412,10 @@ mod coverage_tests {
         );
 
         let (port, _log) = serve(vec![("POST /repos/o/r/pulls", 422, "nope".to_string())]);
-        match gh(port).create_pull_request(&params).await {
-            Err(AgentError::ApiError(m)) => assert_eq!(m, "GitHub API error 422: nope"),
-            other => panic!("unexpected result: {other:?}"),
-        }
+        let result = gh(port).create_pull_request(&params).await;
+        assert!(
+            matches!(&result, Err(AgentError::ApiError(m)) if m == "GitHub API error 422: nope"),
+            "unexpected result: {result:?}"
+        );
     }
 }

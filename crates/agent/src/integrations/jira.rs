@@ -635,6 +635,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adf_node_without_type_adds_no_line_break() {
+        let adf = serde_json::json!({
+            "content": [
+                {"text": "a"},
+                {"type": "paragraph", "content": [{"type": "text", "text": "b"}]}
+            ]
+        });
+        assert_eq!(JiraIntegration::extract_text_from_adf(&adf), "ab");
+    }
+
+    #[test]
     fn test_jira_integration_creation() {
         let integration = JiraIntegration::new(
             "https://company.atlassian.net",

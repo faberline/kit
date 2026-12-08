@@ -149,6 +149,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inject_schema_for_unknown_provider_keeps_request() {
+        let request = CompletionRequest::new(vec![], "m");
+        let schema = serde_json::json!({"type": "object"});
+        let (out, extract) = inject_schema_for_provider(request, &schema, "other");
+        assert!(!extract);
+        assert!(out.extras.is_empty(), "{:?}", out.extras);
+        assert!(out.tools.is_none(), "{:?}", out.tools);
+    }
+
+    #[test]
     fn test_validate_json_pass() {
         let schema = serde_json::json!({
             "type": "object",

@@ -1090,10 +1090,10 @@ mod coverage_web_tests {
 
         let result = tool.execute(serde_json::json!({ "query": "q" })).await;
 
-        let Err(AgentError::HttpError(m)) = result else {
-            panic!("expected HttpError");
-        };
-        assert!(m.starts_with("Search request failed:"));
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Search request failed:")),
+            "expected HttpError, got {result:?}"
+        );
     }
 
     #[test]
@@ -1228,10 +1228,10 @@ mod coverage_web_tests {
             .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
             .await;
 
-        let Err(AgentError::HttpError(m)) = result else {
-            panic!("expected HttpError");
-        };
-        assert!(m.starts_with("Invalid redirect target:"));
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Invalid redirect target:")),
+            "expected HttpError, got {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -1242,10 +1242,10 @@ mod coverage_web_tests {
             .execute(serde_json::json!({ "url": "http://127.0.0.1:1/" }))
             .await;
 
-        let Err(AgentError::HttpError(m)) = result else {
-            panic!("expected HttpError");
-        };
-        assert!(m.starts_with("Fetch request failed:"));
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Fetch request failed:")),
+            "expected HttpError, got {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -1283,11 +1283,10 @@ mod coverage_web_tests {
 
         let result = tool.execute(serde_json::json!({ "query": "q" })).await;
 
-        let Err(AgentError::HttpError(m)) = result else {
-            panic!("expected HttpError");
-        };
-        assert!(m.starts_with("Failed to read response:"), "{m}");
-        assert!(m.contains("Invalid UTF-8 in response"), "{m}");
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Failed to read response:") && m.contains("Invalid UTF-8 in response")),
+            "expected HttpError, got {result:?}"
+        );
     }
 
     #[tokio::test]
@@ -1299,11 +1298,10 @@ mod coverage_web_tests {
             .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
             .await;
 
-        let Err(AgentError::HttpError(m)) = result else {
-            panic!("expected HttpError");
-        };
-        assert!(m.starts_with("Failed to read response:"), "{m}");
-        assert!(m.contains("Invalid UTF-8 in response"), "{m}");
+        assert!(
+            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Failed to read response:") && m.contains("Invalid UTF-8 in response")),
+            "expected HttpError, got {result:?}"
+        );
     }
 
     #[test]
@@ -1361,6 +1359,20 @@ mod coverage_assistant_tests {
         fn into_tools(self: Box<Self>) -> Vec<Box<dyn Tool>> {
             Vec::new()
         }
+    }
+
+    #[tokio::test]
+    async fn mock_read_methods_are_not_supported() {
+        let mock = MockIntegration { fail: false };
+        let r = mock.get_issue("1").await;
+        assert!(matches!(r, Err(AgentError::NotSupported(_))), "{r:?}");
+        let r = mock
+            .list_issues(&crate::integrations::IssueFilter::new())
+            .await;
+        assert!(matches!(r, Err(AgentError::NotSupported(_))), "{r:?}");
+        let r = mock.get_comments("1").await;
+        assert!(matches!(r, Err(AgentError::NotSupported(_))), "{r:?}");
+        assert!(Box::new(mock).into_tools().is_empty());
     }
 
     fn names(tool: &dyn Tool) -> Vec<String> {
@@ -1611,10 +1623,10 @@ mod coverage_assistant_tests {
             .execute(serde_json::json!({"issue_id": "9", "question": "Q"}))
             .await
             .unwrap_err();
-        match err {
-            AgentError::PlatformError(m) => assert_eq!(m, "post failed"),
-            other => panic!("unexpected error: {other:?}"),
-        }
+        assert!(
+            matches!(&err, AgentError::PlatformError(m) if m == "post failed"),
+            "unexpected error: {err:?}"
+        );
 
         let state = session.read().await;
         assert!(state.pending_clarification.is_none());

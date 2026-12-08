@@ -683,12 +683,15 @@ mod tests {
     /// A temporary directory outside the default `blocked_paths`. On macOS the
     /// system temp directory is under `/var` (real path `/private/var`), which the
     /// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.
+    #[cfg(unix)]
     fn tempdir() -> std::io::Result<tempfile::TempDir> {
-        if cfg!(unix) {
-            tempfile::tempdir_in("/tmp")
-        } else {
-            tempfile::tempdir()
-        }
+        tempfile::tempdir_in("/tmp")
+    }
+
+    /// On other systems the system temp directory is not blocked.
+    #[cfg(not(unix))]
+    fn tempdir() -> std::io::Result<tempfile::TempDir> {
+        tempfile::tempdir()
     }
 
     fn allow_dir(dir: &std::path::Path) -> Arc<SecurityPolicy> {
@@ -775,6 +778,19 @@ mod tests {
             matches!(result, Err(AgentError::EditFailed(_))),
             "expected EditFailed, got {result:?}"
         );
+    }
+
+    /// The root has no parent, so the tool makes no directory. The write
+    /// fails because the root is a directory.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_file_to_the_root_is_io_error() {
+        let result = WriteFileTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .execute(serde_json::json!({ "file_path": "/", "content": "x" }))
+            .await;
+
+        assert!(matches!(result, Err(AgentError::IoError(_))), "{result:?}");
     }
 
     #[tokio::test]

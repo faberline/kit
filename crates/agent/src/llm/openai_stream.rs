@@ -303,10 +303,11 @@ mod tests {
         let mut p = OpenAiSseParser::new();
         let items = p.push(b"data: {\"error\":{\"message\":\"overloaded\"}}\n\n");
         assert_eq!(items.len(), 1);
-        match &items[0] {
-            Err(AgentError::StreamingError(m)) => assert!(m.contains("overloaded"), "{m}"),
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &items[0];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m)) if m.contains("overloaded")),
+            "expected a StreamingError, got {item:?}"
+        );
     }
 
     #[test]
@@ -376,10 +377,11 @@ mod tests {
                 .await;
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "a");
-        match &out[1] {
-            Err(AgentError::StreamingError(m)) => assert_eq!(m, "Connection error: boom"),
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &out[1];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m)) if m == "Connection error: boom"),
+            "expected a StreamingError, got {item:?}"
+        );
     }
 
     #[test]
@@ -387,10 +389,11 @@ mod tests {
         let mut p = OpenAiSseParser::new();
         let items = p.push(b"data: \xff\xfe\n\n");
         assert_eq!(items.len(), 1);
-        match &items[0] {
-            Err(AgentError::StreamingError(m)) => assert_eq!(m, "invalid UTF-8 in stream"),
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &items[0];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m)) if m == "invalid UTF-8 in stream"),
+            "expected a StreamingError, got {item:?}"
+        );
         let chunks = ok_chunks(p.push(&ev(&text_event("ok"))));
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].content, "ok");
@@ -414,12 +417,12 @@ mod tests {
         let mut p = OpenAiSseParser::new();
         let items = p.push(&ev(r#"{"error":{}}"#));
         assert_eq!(items.len(), 1);
-        match &items[0] {
-            Err(AgentError::StreamingError(m)) => {
-                assert_eq!(m, "OpenAI stream error: unknown error")
-            }
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &items[0];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m))
+                if m == "OpenAI stream error: unknown error"),
+            "expected a StreamingError, got {item:?}"
+        );
     }
 
     #[test]
