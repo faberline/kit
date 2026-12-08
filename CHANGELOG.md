@@ -9,6 +9,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - scikit: `solve_ivp` with `RK45` sets `success` only when it reaches the end time. Before, a `max_step` below `1e-15` stopped at once with `success == true` (#539).
 - scikit: `pacf_from_acf` gives NaN for each lag after a degenerate step (a zero denominator), as statsmodels does. Before, it gave 0 (#542).
 - scikit: the doc of `CscMatrix::from_dense` says that the input is row-major, as the code reads it. Before, it said column-major (#543).
+- scikit: `CsrMatrix` and `CscMatrix` drop only entries that are exactly `0.0`, and keep NaN and small values, as SciPy does. `CsrMatrix::from_coo` sums the values of a duplicate position. Before, NaN and values up to `1e-15` became 0, and a duplicate was stored twice (#549).
 - kit-http: `sanitize_error_message` redacts a whole `10.x.y.z` address. Before, the last octet stayed in the text (#535).
 
 ## 0.2.0 - 2026-12-08
