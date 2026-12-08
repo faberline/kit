@@ -154,7 +154,7 @@ impl Series {
 
     /// Sum of numeric values.
     pub fn sum(&self) -> Result<f64> {
-        Ok(self.non_null_f64()?.into_iter().sum())
+        Ok(crate::frame::value::sum_f64(&self.non_null_f64()?))
     }
 
     /// Mean of numeric values.
