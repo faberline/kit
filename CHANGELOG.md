@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `pdist` of no points gives an empty result, as SciPy does. Before, it panicked in a debug build (#538).
 - kit-http: `sanitize_error_message` redacts a whole `10.x.y.z` address. Before, the last octet stayed in the text (#535).
 
 ## 0.2.0 - 2026-12-08
