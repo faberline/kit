@@ -61,7 +61,7 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
 
     // Filter by distance (keep highest peaks first)
     if let Some(min_dist) = options.distance {
-        peaks.sort_by(|a, b| b.height.partial_cmp(&a.height).unwrap());
+        peaks.sort_by(|a, b| crate::cmp_nan_last(b.height, a.height));
         let mut keep = vec![true; peaks.len()];
         for i in 0..peaks.len() {
             if !keep[i] {

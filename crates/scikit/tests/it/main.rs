@@ -42,3 +42,5 @@ mod reference_filter_scipy;
 
 #[cfg(feature = "linear_model")]
 mod reference_linear_model;
+
+mod properties;

@@ -28,10 +28,10 @@ pub fn convex_hull(points: &[(f64, f64)]) -> Vec<usize> {
     indices[1..].sort_by(|&a, &b| {
         let angle_a = (points[a].1 - p0.1).atan2(points[a].0 - p0.0);
         let angle_b = (points[b].1 - p0.1).atan2(points[b].0 - p0.0);
-        angle_a.partial_cmp(&angle_b).unwrap().then_with(|| {
+        crate::cmp_nan_last(angle_a, angle_b).then_with(|| {
             let da = sq_dist_2d(p0, points[a]);
             let db = sq_dist_2d(p0, points[b]);
-            da.partial_cmp(&db).unwrap()
+            crate::cmp_nan_last(da, db)
         })
     });
 

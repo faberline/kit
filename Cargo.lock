@@ -2365,6 +2365,7 @@ dependencies = [
  "arraykit",
  "criterion",
  "faberline-frame",
+ "proptest",
  "rayon",
  "serde",
  "tempfile",

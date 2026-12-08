@@ -106,9 +106,13 @@ pub fn raw_moment(data: &[f64], n: i32) -> f64 {
 ///
 /// Returns the most frequent value. For continuous data, this may not be meaningful.
 /// For ties, returns the first mode encountered.
+/// A NaN in the data gives NaN, as `scipy.stats.mode` does by default.
 pub fn mode(data: &[f64]) -> Option<f64> {
     if data.is_empty() {
         return None;
+    }
+    if data.iter().any(|x| x.is_nan()) {
+        return Some(f64::NAN);
     }
 
     use std::collections::HashMap;
@@ -130,9 +134,13 @@ pub fn mode(data: &[f64]) -> Option<f64> {
 }
 
 /// Calculate the median of a dataset.
+/// A NaN in the data gives NaN, as `numpy.median` does (issue #521).
 pub fn median(data: &[f64]) -> Option<f64> {
     if data.is_empty() {
         return None;
+    }
+    if data.iter().any(|x| x.is_nan()) {
+        return Some(f64::NAN);
     }
 
     let mut sorted = data.to_vec();
@@ -156,9 +164,13 @@ pub fn iqr(data: &[f64]) -> Option<f64> {
 /// Calculate the percentile of a dataset.
 ///
 /// Uses linear interpolation between closest ranks.
+/// A NaN in the data gives NaN, as `numpy.percentile` does (issue #521).
 pub fn percentile(data: &[f64], p: f64) -> Option<f64> {
     if data.is_empty() || !(0.0..=100.0).contains(&p) {
         return None;
+    }
+    if data.iter().any(|x| x.is_nan()) {
+        return Some(f64::NAN);
     }
 
     let mut sorted = data.to_vec();
@@ -282,6 +294,9 @@ pub struct DescribeResult {
 }
 
 /// Calculate descriptive statistics for a dataset.
+///
+/// A NaN in the data gives NaN for every field except `count`, as
+/// `scipy.stats.describe` does by default.
 pub fn describe(data: &[f64]) -> DescribeResult {
     let n = data.len() as f64;
 
@@ -299,6 +314,10 @@ pub fn describe(data: &[f64]) -> DescribeResult {
 
     let mut sorted = data.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
+    // A NaN in the data gives NaN for min and max too (issue #521).
+    if data.iter().any(|x| x.is_nan()) {
+        sorted = vec![f64::NAN];
+    }
 
     DescribeResult {
         count: data.len(),

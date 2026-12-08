@@ -5,6 +5,9 @@
 use super::error::{Result, TsError};
 
 /// Aggregation method for downsampling.
+///
+/// `Mean`, `Sum` and `Median` give NaN for a group that has a NaN.
+/// `Min` and `Max` skip NaN, as `f64::min` and `f64::max` do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AggMethod {
     Mean,
@@ -82,8 +85,12 @@ fn aggregate(chunk: &[f64], method: AggMethod) -> f64 {
         AggMethod::First => chunk[0],
         AggMethod::Last => chunk[chunk.len() - 1],
         AggMethod::Median => {
+            // Like `numpy.median`, a NaN in the group gives NaN (issue #521).
+            if chunk.iter().any(|x| x.is_nan()) {
+                return f64::NAN;
+            }
             let mut sorted = chunk.to_vec();
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            sorted.sort_by(|a, b| a.total_cmp(b));
             let mid = sorted.len() / 2;
             if sorted.len().is_multiple_of(2) {
                 (sorted[mid - 1] + sorted[mid]) / 2.0

@@ -33,12 +33,23 @@ impl KdTree {
     /// Build a KD-tree from a set of points.
     ///
     /// Each point must have the same dimensionality.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `points` is empty, when the dimensions differ, or when a
+    /// coordinate is NaN or infinite, as `scipy.spatial.KDTree` refuses
+    /// non-finite data. A non-finite coordinate made queries drop points
+    /// (issue #521).
     pub fn new(points: &[Vec<f64>]) -> Self {
         assert!(!points.is_empty(), "points must not be empty");
         let dim = points[0].len();
         assert!(dim > 0, "point dimension must be > 0");
         for p in points {
             assert_eq!(p.len(), dim, "all points must have same dimension");
+            assert!(
+                p.iter().all(|x| x.is_finite()),
+                "point coordinates must be finite"
+            );
         }
 
         let stored = points.to_vec();
@@ -68,11 +79,7 @@ impl KdTree {
         let split_dim = depth % dim;
 
         // Sort by split dimension
-        indices.sort_by(|&a, &b| {
-            points[a][split_dim]
-                .partial_cmp(&points[b][split_dim])
-                .unwrap()
-        });
+        indices.sort_by(|&a, &b| crate::cmp_nan_last(points[a][split_dim], points[b][split_dim]));
 
         let mid = indices.len() / 2;
         let point_idx = indices[mid];
@@ -109,6 +116,10 @@ impl KdTree {
     /// Returns neighbors sorted by distance (closest first).
     pub fn query(&self, point: &[f64], k: usize) -> Vec<Neighbor> {
         assert_eq!(point.len(), self.dim, "query point dimension mismatch");
+        assert!(
+            point.iter().all(|x| !x.is_nan()),
+            "query point must not be NaN"
+        );
         assert!(k > 0, "k must be > 0");
 
         let mut best: Vec<Neighbor> = Vec::with_capacity(k + 1);
@@ -116,7 +127,7 @@ impl KdTree {
             self.query_recursive(0, point, k, &mut best);
         }
 
-        best.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap());
+        best.sort_by(|a, b| crate::cmp_nan_last(a.distance, b.distance));
         best.truncate(k);
         best
     }
@@ -143,7 +154,7 @@ impl KdTree {
             });
             // Keep sorted and trim to k
             if best.len() > k {
-                best.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap());
+                best.sort_by(|a, b| crate::cmp_nan_last(a.distance, b.distance));
                 best.truncate(k);
             }
         }
@@ -180,13 +191,17 @@ impl KdTree {
     /// Find all points within `radius` of the query point.
     pub fn query_ball(&self, point: &[f64], radius: f64) -> Vec<Neighbor> {
         assert_eq!(point.len(), self.dim, "query point dimension mismatch");
+        assert!(
+            point.iter().all(|x| !x.is_nan()),
+            "query point must not be NaN"
+        );
         assert!(radius >= 0.0, "radius must be >= 0");
 
         let mut results = Vec::new();
         if !self.nodes.is_empty() {
             self.ball_recursive(0, point, radius, &mut results);
         }
-        results.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap());
+        results.sort_by(|a, b| crate::cmp_nan_last(a.distance, b.distance));
         results
     }
 
