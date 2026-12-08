@@ -95,8 +95,12 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
     let mut basis: Vec<usize> = (n..n + m).collect();
 
     let max_iter = 1000;
+    // Dantzig's rule (most negative coefficient) can cycle on a degenerate
+    // problem. After the first degenerate pivot (a step of length 0), the
+    // solver uses Bland's rule, which cannot cycle (issue #540).
+    let mut bland = false;
     for iter in 0..max_iter {
-        // Find entering variable: most negative coefficient in objective row
+        // Find the entering variable.
         let mut pivot_col = None;
         let mut min_val = -1e-10;
         for j in 0..total_vars {
@@ -104,6 +108,10 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
             if val < min_val {
                 min_val = val;
                 pivot_col = Some(j);
+                if bland {
+                    // Bland: the first column with a negative coefficient.
+                    break;
+                }
             }
         }
 
@@ -135,8 +143,16 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
             let elem = tableau[idx(i, pivot_col)];
             if elem > 1e-10 {
                 let ratio = tableau[idx(i, total_vars)] / elem;
-                if ratio < min_ratio {
-                    min_ratio = ratio;
+                let better = match pivot_row {
+                    None => true,
+                    // Bland: on a tie, the basic variable with the lowest index leaves.
+                    Some(row) if bland && (ratio - min_ratio).abs() <= 1e-12 => {
+                        basis[i] < basis[row]
+                    }
+                    Some(_) => ratio < min_ratio,
+                };
+                if better {
+                    min_ratio = min_ratio.min(ratio);
                     pivot_row = Some(i);
                 }
             }
@@ -154,6 +170,10 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
                 });
             }
         };
+
+        if min_ratio <= 1e-12 {
+            bland = true;
+        }
 
         // Pivot operation
         let pivot_elem = tableau[idx(pivot_row, pivot_col)];
@@ -262,9 +282,9 @@ mod tests {
     }
 
     #[test]
-    fn test_linprog_cycling_problem_hits_iteration_limit() {
+    fn test_linprog_solves_a_problem_where_dantzig_cycles() {
         // Beale's example: the largest-coefficient rule cycles on it.
-        // Variables x4..x7; the true optimum is -1.25.
+        // The optimum is x = (1, 0, 1, 0) with fun = -1.25, as SciPy finds.
         let c = vec![-0.75, 20.0, -0.5, 6.0];
         let a_ub = vec![
             0.25, -8.0, -1.0, 9.0, //
@@ -273,13 +293,51 @@ mod tests {
         ];
         let b_ub = vec![0.0, 0.0, 1.0];
         let result = linprog(&c, &a_ub, &b_ub).unwrap();
+        assert!(result.success, "{}", result.message);
+        assert!((result.fun + 1.25).abs() < 1e-12);
+        let want = [1.0, 0.0, 1.0, 0.0];
+        for (got, want) in result.x.iter().zip(want) {
+            assert!((got - want).abs() < 1e-12, "{:?}", result.x);
+        }
+    }
+
+    /// Klee-Minty cube of dimension `n`: Dantzig's rule visits all 2^n
+    /// vertices. Maximize sum 2^(n-j) x_j subject to
+    /// sum_{j<i} 2^(i-j+1) x_j + x_i <= 5^i. The optimum is 5^n.
+    fn klee_minty(n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let c = (1..=n).map(|j| -(2f64.powi((n - j) as i32))).collect();
+        let mut a = vec![0.0; n * n];
+        for i in 1..=n {
+            for j in 1..i {
+                a[(i - 1) * n + (j - 1)] = 2f64.powi((i - j + 1) as i32);
+            }
+            a[(i - 1) * n + (i - 1)] = 1.0;
+        }
+        let b = (1..=n).map(|i| 5f64.powi(i as i32)).collect();
+        (c, a, b)
+    }
+
+    #[test]
+    fn test_linprog_klee_minty_needs_2_to_the_n_minus_1_pivots() {
+        let (c, a, b) = klee_minty(4);
+        let result = linprog(&c, &a, &b).unwrap();
+        assert!(result.success);
+        assert_eq!(result.nit, 15);
+        assert!((result.fun + 625.0).abs() < 1e-9);
+        assert!((result.x[3] - 625.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_linprog_reports_the_iteration_limit() {
+        // Dimension 10 needs 1023 pivots, more than the limit of 1000.
+        let (c, a, b) = klee_minty(10);
+        let result = linprog(&c, &a, &b).unwrap();
         assert!(!result.success);
         assert_eq!(result.nit, 1000);
         assert_eq!(result.message, "Iteration limit reached.");
-        // The reported point is a basic point of the problem: feasible, and
-        // fun equals c^T x.
+        // The reported point is a basic point: feasible, and fun = c^T x.
         let fun: f64 = c.iter().zip(&result.x).map(|(a, b)| a * b).sum();
-        assert!((result.fun - fun).abs() < 1e-12);
+        assert!((result.fun - fun).abs() < 1e-6);
         assert!(result.x.iter().all(|&v| v >= -1e-9));
     }
 
