@@ -37,7 +37,7 @@ regex.workspace = true
 tempfile.workspace = true
 
 # HTTP client (`kit-http` core)
-kit-http = { path = "../kit-http", version = "0.1.0" }
+kit-http = { path = "../kit-http", version = "0.2.0" }
 
 # URL encoding and parsing
 urlencoding = "2"
@@ -62,7 +62,7 @@ toml = "0.8"
 jsonschema = "0.45"
 
 # Proc-macro derive (companion crate)
-agent-derive = { path = "../agent-derive", version = "0.1.0" }
+agent-derive = { path = "../agent-derive", version = "0.2.0" }
 
 [dev-dependencies]
 tokio-test.workspace = true
