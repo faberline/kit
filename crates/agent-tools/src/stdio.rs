@@ -10,16 +10,25 @@ use std::process::Stdio;
 use agent::{AgentError, AgentResult};
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::Mutex;
 
-use crate::mcp_client::McpTransport;
+use crate::mcp_client::{McpTransport, MAX_MCP_MESSAGE_BYTES};
 use crate::mcp_server::McpServer;
 
 /// A line-based MCP transport over any async reader and writer.
+///
+/// [`McpTransport::recv`] reads at most `max_line_bytes` bytes of one line
+/// (default [`MAX_MCP_MESSAGE_BYTES`]), not counting the newline. A longer
+/// line is an error, and the transport then refuses every later `recv`,
+/// because the rest of that line is still unread.
 pub struct StdioTransport {
     reader: Mutex<BufReader<Box<dyn AsyncRead + Unpin + Send>>>,
     writer: Mutex<Box<dyn AsyncWrite + Unpin + Send>>,
+    max_line_bytes: usize,
+    overflowed: AtomicBool,
 }
 
 impl StdioTransport {
@@ -34,7 +43,22 @@ impl StdioTransport {
         Self {
             reader: Mutex::new(BufReader::new(reader)),
             writer: Mutex::new(writer),
+            max_line_bytes: MAX_MCP_MESSAGE_BYTES,
+            overflowed: AtomicBool::new(false),
         }
+    }
+
+    /// Set the largest line that `recv` accepts, in bytes, without the newline.
+    pub fn with_max_line_bytes(mut self, max: usize) -> Self {
+        self.max_line_bytes = max;
+        self
+    }
+
+    fn too_long(&self) -> AgentError {
+        AgentError::ConfigError(format!(
+            "MCP stdio: line exceeds {} bytes",
+            self.max_line_bytes
+        ))
     }
 }
 
@@ -60,11 +84,32 @@ impl McpTransport for StdioTransport {
     async fn recv(&self) -> AgentResult<Value> {
         let mut reader = self.reader.lock().await;
         loop {
-            let mut line = String::new();
-            let read = reader.read_line(&mut line).await.map_err(io_err)?;
+            if self.overflowed.load(Ordering::SeqCst) {
+                return Err(self.too_long());
+            }
+            // Read one byte more than the limit: a line of exactly the limit
+            // then still ends with its newline.
+            let mut bytes = Vec::new();
+            let read = (&mut *reader)
+                .take(self.max_line_bytes as u64 + 1)
+                .read_until(b'\n', &mut bytes)
+                .await
+                .map_err(io_err)?;
             if read == 0 {
                 return Err(AgentError::ConfigError(CLOSED.into()));
             }
+            if bytes.last() == Some(&b'\n') {
+                bytes.pop();
+            } else if bytes.len() > self.max_line_bytes {
+                self.overflowed.store(true, Ordering::SeqCst);
+                return Err(self.too_long());
+            }
+            let line = String::from_utf8(bytes).map_err(|_| {
+                io_err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                ))
+            })?;
             let text = line.trim();
             if text.is_empty() {
                 continue;
@@ -183,6 +228,58 @@ mod tests {
         let t = StdioTransport::new(r, sink_w);
         let v = t.recv().await.unwrap();
         assert_eq!(v, json!({ "a": 1 }));
+    }
+
+    /// A line above the limit is an error before the rest of the input is
+    /// read. Later calls give the same error.
+    #[tokio::test(flavor = "current_thread")]
+    async fn recv_refuses_a_line_above_the_limit() {
+        use tokio::io::AsyncWriteExt as _;
+        // The pipe holds 64 bytes. The writer can finish only if the reader
+        // reads the whole line.
+        let (mut w, r) = tokio::io::duplex(64);
+        let (sink_w, _sink_r) = tokio::io::duplex(64);
+        let writer = tokio::spawn(async move {
+            let _ = w.write_all(&[b'x'; 1 << 20]).await;
+        });
+        let t = StdioTransport::new(r, sink_w).with_max_line_bytes(16);
+        for _ in 0..2 {
+            match t.recv().await {
+                Err(AgentError::ConfigError(m)) => {
+                    assert_eq!(m, "MCP stdio: line exceeds 16 bytes")
+                }
+                other => panic!("expected the size error, got {other:?}"),
+            }
+        }
+        assert!(!writer.is_finished());
+        writer.abort();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn recv_accepts_a_line_of_exactly_the_limit() {
+        use tokio::io::AsyncWriteExt as _;
+        let (mut w, r) = tokio::io::duplex(4096);
+        let (sink_w, _sink_r) = tokio::io::duplex(4096);
+        // 9 bytes of JSON, then a second line.
+        w.write_all(b"{\"a\":123}\n{\"b\":2}\r\n").await.unwrap();
+        let t = StdioTransport::new(r, sink_w).with_max_line_bytes(9);
+        assert_eq!(t.recv().await.unwrap(), json!({ "a": 123 }));
+        assert_eq!(t.recv().await.unwrap(), json!({ "b": 2 }));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn recv_invalid_utf8_is_an_error() {
+        use tokio::io::AsyncWriteExt as _;
+        let (mut w, r) = tokio::io::duplex(4096);
+        let (sink_w, _sink_r) = tokio::io::duplex(4096);
+        w.write_all(b"\xff\n").await.unwrap();
+        let t = StdioTransport::new(r, sink_w);
+        match t.recv().await {
+            Err(AgentError::ConfigError(m)) => {
+                assert_eq!(m, "MCP stdio: stream did not contain valid UTF-8")
+            }
+            other => panic!("expected the UTF-8 error, got {other:?}"),
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

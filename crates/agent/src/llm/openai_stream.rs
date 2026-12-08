@@ -1,9 +1,10 @@
 //! Parser for the OpenAI chat completion SSE stream.
 
 use super::provider::StreamChunk;
+use super::sse::{parse_sse_stream, EventParser, SseFramer, MAX_SSE_EVENT_BYTES};
 use crate::error::{AgentError, AgentResult};
 use crate::types::ToolCall;
-use futures::{Stream, StreamExt};
+use futures::Stream;
 use std::collections::BTreeMap;
 use std::pin::Pin;
 
@@ -13,15 +14,8 @@ pub(super) fn parse_openai_sse_stream(
         Box<dyn Stream<Item = Result<bytes::Bytes, kit_http::client::HttpError>> + Send>,
     >,
 ) -> impl Stream<Item = AgentResult<StreamChunk>> + Send {
-    let mut parser = OpenAiSseParser::new();
-
-    byte_stream.flat_map(move |result| {
-        let chunks: Vec<AgentResult<StreamChunk>> = match result {
-            Ok(bytes_data) => parser.push(&bytes_data),
-            Err(e) => vec![Err(AgentError::StreamingError(e.to_string()))],
-        };
-
-        futures::stream::iter(chunks)
+    parse_sse_stream(byte_stream, OpenAiSseParser::new(), |e| {
+        AgentError::StreamingError(e.to_string())
     })
 }
 
@@ -30,8 +24,8 @@ pub(super) fn parse_openai_sse_stream(
 /// Network chunks can split an event, or a UTF-8 character, at any byte.
 /// The parser keeps the raw bytes until an event separator arrives.
 struct OpenAiSseParser {
-    /// Raw bytes that do not yet form a complete event.
-    buf: Vec<u8>,
+    /// Splits the bytes into events, up to the size limit.
+    sse: SseFramer,
     /// Streamed tool calls by index: (id, name, partial JSON arguments).
     tools: BTreeMap<usize, (String, String, String)>,
     /// The first finish reason; it arrives before `[DONE]`.
@@ -43,41 +37,14 @@ struct OpenAiSseParser {
 impl OpenAiSseParser {
     fn new() -> Self {
         Self {
-            buf: Vec::new(),
+            sse: SseFramer::new(MAX_SSE_EVENT_BYTES),
             tools: BTreeMap::new(),
             finish_reason: None,
             done: false,
         }
     }
 
-    /// Append `bytes` and return every chunk or error from the events that are now complete.
-    fn push(&mut self, bytes: &[u8]) -> Vec<AgentResult<StreamChunk>> {
-        self.buf.extend_from_slice(bytes);
-
-        let mut out = Vec::new();
-        while let Some((pos, sep_len)) = self.next_separator() {
-            let raw: Vec<u8> = self.buf.drain(..pos + sep_len).collect();
-            match std::str::from_utf8(&raw[..pos]) {
-                Ok(event) => out.extend(self.handle_event(event)),
-                Err(_) => out.push(Err(AgentError::StreamingError(
-                    "invalid UTF-8 in stream".to_string(),
-                ))),
-            }
-        }
-        out
-    }
-
-    /// The earliest event separator in the buffer: its start and its length.
-    fn next_separator(&self) -> Option<(usize, usize)> {
-        let crlf = find_bytes(&self.buf, b"\r\n\r\n").map(|pos| (pos, 4));
-        let lf = find_bytes(&self.buf, b"\n\n").map(|pos| (pos, 2));
-        match (crlf, lf) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (a, b) => a.or(b),
-        }
-    }
-
-    fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+    fn on_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
         if self.done {
             return Vec::new();
         }
@@ -196,16 +163,20 @@ impl OpenAiSseParser {
     }
 }
 
-/// Position of the first occurrence of `needle` in `haystack`.
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+impl EventParser for OpenAiSseParser {
+    fn framer(&mut self) -> &mut SseFramer {
+        &mut self.sse
+    }
+
+    fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+        self.on_event(event)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::StreamExt;
 
     fn ev(data: &str) -> Vec<u8> {
         format!("data: {data}\n\n").into_bytes()
@@ -546,8 +517,8 @@ mod tests {
     }
 
     #[test]
-    fn openai_stream_find_bytes() {
-        assert_eq!(find_bytes(b"abc", b"c"), Some(2));
-        assert_eq!(find_bytes(b"ab", b"xyz"), None);
+    fn openai_stream_keeps_a_partial_event() {
+        let mut p = OpenAiSseParser::new();
+        assert!(p.push(b"data: x").is_empty());
     }
 }

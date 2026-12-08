@@ -2,6 +2,7 @@
 
 use super::gemini::{redact_key, GeminiPart, GeminiResponse, BLOCKED_FINISH_REASONS};
 use super::provider::StreamChunk;
+use super::sse::{parse_sse_stream, EventParser, SseFramer, MAX_SSE_EVENT_BYTES};
 use crate::error::{AgentError, AgentResult};
 use crate::types::ToolCall;
 use futures::StreamExt;
@@ -38,18 +39,8 @@ pub(super) fn parse_gemini_sse_stream(
     >,
     api_key: String,
 ) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send {
-    let mut parser = GeminiSseParser::new();
-
-    byte_stream.flat_map(move |result| {
-        let chunks: Vec<AgentResult<StreamChunk>> = match result {
-            Ok(bytes_data) => parser.push(&bytes_data),
-            Err(e) => vec![Err(AgentError::StreamingError(redact_key(
-                &e.to_string(),
-                &api_key,
-            )))],
-        };
-
-        futures::stream::iter(chunks)
+    parse_sse_stream(byte_stream, GeminiSseParser::new(), move |e| {
+        AgentError::StreamingError(redact_key(&e.to_string(), &api_key))
     })
 }
 
@@ -58,8 +49,8 @@ pub(super) fn parse_gemini_sse_stream(
 /// Network chunks can split an event, or a UTF-8 character, at any byte.
 /// The parser keeps the raw bytes until an event separator arrives.
 struct GeminiSseParser {
-    /// Raw bytes that do not yet form a complete event.
-    buf: Vec<u8>,
+    /// Splits the bytes into events, up to the size limit.
+    sse: SseFramer,
     /// Number of function calls so far, for unique ids over the whole stream.
     call_count: usize,
     /// Set after the final chunk or a blocked candidate.
@@ -69,40 +60,13 @@ struct GeminiSseParser {
 impl GeminiSseParser {
     fn new() -> Self {
         Self {
-            buf: Vec::new(),
+            sse: SseFramer::new(MAX_SSE_EVENT_BYTES),
             call_count: 0,
             finished: false,
         }
     }
 
-    /// Append `bytes` and return every chunk or error from the events that are now complete.
-    fn push(&mut self, bytes: &[u8]) -> Vec<AgentResult<StreamChunk>> {
-        self.buf.extend_from_slice(bytes);
-
-        let mut out = Vec::new();
-        while let Some((pos, sep_len)) = self.next_separator() {
-            let raw: Vec<u8> = self.buf.drain(..pos + sep_len).collect();
-            match std::str::from_utf8(&raw[..pos]) {
-                Ok(event) => out.extend(self.handle_event(event)),
-                Err(_) => out.push(Err(AgentError::StreamingError(
-                    "invalid UTF-8 in stream".to_string(),
-                ))),
-            }
-        }
-        out
-    }
-
-    /// The earliest event separator in the buffer: its start and its length.
-    fn next_separator(&self) -> Option<(usize, usize)> {
-        let crlf = find_bytes(&self.buf, b"\r\n\r\n").map(|pos| (pos, 4));
-        let lf = find_bytes(&self.buf, b"\n\n").map(|pos| (pos, 2));
-        match (crlf, lf) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (a, b) => a.or(b),
-        }
-    }
-
-    fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+    fn on_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
         if self.finished {
             return Vec::new();
         }
@@ -215,11 +179,14 @@ impl GeminiSseParser {
     }
 }
 
-/// Position of the first occurrence of `needle` in `haystack`.
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+impl EventParser for GeminiSseParser {
+    fn framer(&mut self) -> &mut SseFramer {
+        &mut self.sse
+    }
+
+    fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+        self.on_event(event)
+    }
 }
 
 #[cfg(test)]

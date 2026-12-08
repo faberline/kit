@@ -119,6 +119,11 @@ impl HttpClient {
 
     /// Execute a streaming request and return a stream of bytes (SSE,
     /// chunked transfer, etc.).
+    ///
+    /// The stream itself has no size limit: the caller bounds what it keeps.
+    /// For a non-2xx status, the error body is read up to
+    /// `HttpClientConfig::max_body_bytes`. A longer body gives the message
+    /// `response body exceeds limit of N bytes` in `HttpError::Status`.
     pub async fn execute_stream(
         &self,
         request: ExtractedRequest,
@@ -130,10 +135,12 @@ impl HttpClient {
 
         if !response.status().is_success() {
             let status = response.status().as_u16();
-            let error_text = response
-                .text()
-                .await
-                .unwrap_or_else(|_| "Unknown error".to_string());
+            let error_text =
+                match from_reqwest_limited(response, 0, self.inner.config.max_body_bytes).await {
+                    Ok(body) => String::from_utf8_lossy(&body.body).into_owned(),
+                    Err(HttpError::ResponseError(limit)) => limit,
+                    Err(_) => "Unknown error".to_string(),
+                };
             return Err(HttpError::Status {
                 code: status,
                 message: error_text,

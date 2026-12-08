@@ -111,11 +111,14 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The three providers call `check_base_url` (`crates/agent/src/llm/base_url.rs`) in `with_base_url` and refuse a non-`https` base URL, except for the loopback hosts `localhost`, `127.0.0.1` and `::1`.
 - The provider clients are built with `follow_redirects(false)`, so a redirect response is returned as an error and the key header is not sent to another host.
 - `HttpClientConfig::max_body_bytes` (16 MiB by default) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
+- `execute_stream` reads the error body of a non-2xx status with the same limit (issue #519). A longer body gives `response body exceeds limit of N bytes` as the message of `HttpError::Status`.
+- The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes.
 
 ### Gaps
 
-- The limit does not apply to `execute_stream` (SSE streams), nor to the error text that `execute_stream` reads for a non-2xx status. `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
-- No issue yet.
+- The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
+- `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
+- No issue for these gaps: a stream is open-ended by design.
 
 ## 5. MCP client and server
 
@@ -136,12 +139,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `McpClient` in `crates/agent-tools/src/mcp_client.rs` checks the `jsonrpc` version of each reply. An error reply becomes a `ToolError`.
 - The client stops after 100 unrelated messages (`too many unrelated messages`) and after too many result pages (`too many pages`).
 - `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
+- The stdio transport (`crates/agent-tools/src/stdio.rs`) reads at most `MAX_MCP_MESSAGE_BYTES` of one line (`with_max_line_bytes` changes it). A longer line is an error before the rest is read, and every later `recv` gives the same error (issue #519).
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error. A notification gets no reply.
 - `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
 
 ### Gaps
 
-- The size check runs after the transport has read the message. The stdio transport (`crates/agent-tools/src/stdio.rs`, `read_line`) still reads a line of any size into memory. No issue yet.
+- A transport that the caller supplies must bound its own reads. `McpClient` checks the size only after `recv` returns.
 - The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.
