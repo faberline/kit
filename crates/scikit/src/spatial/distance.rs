@@ -55,19 +55,21 @@ pub fn cosine_distance(a: &[f64], b: &[f64]) -> f64 {
 ///
 /// Returns a condensed distance vector of length n*(n-1)/2,
 /// where n is the number of points.
+///
+/// The metric is `"euclidean"`, `"manhattan"` (or `"cityblock"`),
+/// `"chebyshev"` or `"cosine"`.
+///
+/// # Panics
+///
+/// Panics on another metric name, as `scipy.spatial.distance.pdist` raises
+/// `ValueError`.
 pub fn pdist(points: &[Vec<f64>], metric: &str) -> Vec<f64> {
+    let distance = metric_fn(metric);
     let n = points.len();
     let mut result = Vec::with_capacity(n * n.saturating_sub(1) / 2);
     for i in 0..n {
         for j in i + 1..n {
-            let d = match metric {
-                "euclidean" => euclidean(&points[i], &points[j]),
-                "manhattan" | "cityblock" => manhattan(&points[i], &points[j]),
-                "chebyshev" => chebyshev(&points[i], &points[j]),
-                "cosine" => cosine_distance(&points[i], &points[j]),
-                _ => euclidean(&points[i], &points[j]),
-            };
-            result.push(d);
+            result.push(distance(&points[i], &points[j]));
         }
     }
     result
@@ -75,24 +77,35 @@ pub fn pdist(points: &[Vec<f64>], metric: &str) -> Vec<f64> {
 
 /// Compute distance matrix between two sets of points.
 ///
-/// Returns a flattened row-major matrix of shape (m, n).
+/// Returns a flattened row-major matrix of shape (m, n). The metrics are
+/// the same as for [`pdist`].
+///
+/// # Panics
+///
+/// Panics on an unknown metric name, as `scipy.spatial.distance.cdist`
+/// raises `ValueError`.
 pub fn cdist(xa: &[Vec<f64>], xb: &[Vec<f64>], metric: &str) -> Vec<f64> {
+    let distance = metric_fn(metric);
     let m = xa.len();
     let n = xb.len();
     let mut result = Vec::with_capacity(m * n);
     for a in xa {
         for b in xb {
-            let d = match metric {
-                "euclidean" => euclidean(a, b),
-                "manhattan" | "cityblock" => manhattan(a, b),
-                "chebyshev" => chebyshev(a, b),
-                "cosine" => cosine_distance(a, b),
-                _ => euclidean(a, b),
-            };
-            result.push(d);
+            result.push(distance(a, b));
         }
     }
     result
+}
+
+/// The distance function for a metric name.
+fn metric_fn(metric: &str) -> fn(&[f64], &[f64]) -> f64 {
+    match metric {
+        "euclidean" => euclidean,
+        "manhattan" | "cityblock" => manhattan,
+        "chebyshev" => chebyshev,
+        "cosine" => cosine_distance,
+        _ => panic!("Unknown Distance Metric: {metric}"),
+    }
 }
 
 /// Convert condensed distance vector to full square distance matrix (flattened).
@@ -120,6 +133,31 @@ mod tests {
     fn pdist_of_no_points_or_one_point_is_empty() {
         assert!(super::pdist(&[], "euclidean").is_empty());
         assert!(super::pdist(&[vec![1.0, 2.0]], "euclidean").is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown Distance Metric: mahalanobis")]
+    fn pdist_refuses_an_unknown_metric() {
+        super::pdist(&[vec![0.0], vec![1.0]], "mahalanobis");
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown Distance Metric: foo")]
+    fn cdist_refuses_an_unknown_metric() {
+        super::cdist(&[vec![0.0]], &[vec![1.0]], "foo");
+    }
+
+    #[test]
+    fn an_unknown_metric_is_refused_also_for_no_points() {
+        let result = std::panic::catch_unwind(|| super::pdist(&[], "foo"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn cityblock_is_manhattan() {
+        let p = [vec![0.0, 0.0], vec![1.0, 2.0]];
+        assert_eq!(super::pdist(&p, "cityblock"), vec![3.0]);
+        assert_eq!(super::cdist(&p[..1], &p[1..], "manhattan"), vec![3.0]);
     }
 
     use super::*;
