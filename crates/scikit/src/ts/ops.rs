@@ -265,4 +265,76 @@ mod tests {
         let result = s.ewm(0.5);
         assert_eq!(result.len(), 4);
     }
+
+    #[test]
+    fn ewma_of_empty_slice_is_empty() {
+        assert!(ewma(&[], 0.5).is_empty());
+    }
+
+    fn series_values(s: Series) -> Vec<f64> {
+        s.to_f64().unwrap()
+    }
+
+    fn assert_close(got: &[f64], want: &[f64]) {
+        assert_eq!(got.len(), want.len());
+        for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+            assert!((g - w).abs() < 1e-12, "index {i}: got {g}, expected {w}");
+        }
+    }
+
+    #[test]
+    fn series_ewm_matches_recurrence() {
+        // ewm[t] = 0.5 * x[t] + 0.5 * ewm[t-1], ewm[0] = x[0].
+        let s = Series::new(vec![1.0, 2.0, 3.0, 4.0]);
+        assert_close(
+            &series_values(SeriesTimeSeriesExt::ewm(&s, 0.5)),
+            &[1.0, 1.5, 2.25, 3.125],
+        );
+    }
+
+    #[test]
+    fn series_ewm_span_uses_alpha_two_over_span_plus_one() {
+        // span = 3 gives alpha = 0.5, as pandas ewm(span=3, adjust=False).
+        let s = Series::new(vec![1.0, 2.0, 3.0, 4.0]);
+        assert_close(
+            &series_values(SeriesTimeSeriesExt::ewm_span(&s, 3.0)),
+            &[1.0, 1.5, 2.25, 3.125],
+        );
+    }
+
+    #[test]
+    fn series_expanding_mean_and_sum() {
+        let s = Series::new(vec![2.0, 4.0, 6.0, 8.0]);
+        assert_close(
+            &series_values(SeriesTimeSeriesExt::expanding_mean(&s)),
+            &[2.0, 3.0, 4.0, 5.0],
+        );
+        assert_close(
+            &series_values(SeriesTimeSeriesExt::expanding_sum(&s)),
+            &[2.0, 6.0, 12.0, 20.0],
+        );
+    }
+
+    #[test]
+    fn series_expanding_std_is_population_std_with_nan_first() {
+        // Population std of [1, 2, 3] is sqrt(2/3); of [1, 2] it is 0.5.
+        let s = Series::new(vec![1.0, 2.0, 3.0]);
+        let got = series_values(SeriesTimeSeriesExt::expanding_std(&s));
+        assert!(got[0].is_nan());
+        assert!((got[1] - 0.5).abs() < 1e-12);
+        assert!((got[2] - (2.0_f64 / 3.0).sqrt()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn series_expanding_min_and_max() {
+        let s = Series::new(vec![3.0, 1.0, 4.0, 1.0, 5.0]);
+        assert_close(
+            &series_values(SeriesTimeSeriesExt::expanding_min(&s)),
+            &[3.0, 1.0, 1.0, 1.0, 1.0],
+        );
+        assert_close(
+            &series_values(SeriesTimeSeriesExt::expanding_max(&s)),
+            &[3.0, 3.0, 4.0, 4.0, 5.0],
+        );
+    }
 }

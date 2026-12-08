@@ -341,4 +341,12 @@ mod tests {
         assert_eq!(neighbors.len(), 1);
         assert_eq!(neighbors[0].index, 0);
     }
+
+    #[test]
+    fn test_kdtree_len_and_is_empty_for_built_tree() {
+        let points = vec![vec![0.0, 0.0], vec![1.0, 0.0], vec![0.0, 1.0]];
+        let tree = KdTree::new(&points);
+        assert_eq!(tree.len(), 3);
+        assert!(!tree.is_empty());
+    }
 }

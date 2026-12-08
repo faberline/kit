@@ -81,3 +81,58 @@ impl HealthManager {
         Ok(Self { checks })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    #[test]
+    fn test_health_status_as_str_values() {
+        assert_eq!(HealthStatus::Healthy.as_str(), "healthy");
+        assert_eq!(HealthStatus::Degraded.as_str(), "degraded");
+        assert_eq!(HealthStatus::Unhealthy.as_str(), "unhealthy");
+    }
+
+    #[test]
+    fn test_health_status_from_str_roundtrip_and_error() {
+        for status in [
+            HealthStatus::Healthy,
+            HealthStatus::Degraded,
+            HealthStatus::Unhealthy,
+        ] {
+            assert_eq!(HealthStatus::from_str(status.as_str()), Ok(status));
+        }
+        assert_eq!(
+            HealthStatus::from_str("broken"),
+            Err("invalid HealthStatus: broken".to_string())
+        );
+    }
+
+    #[test]
+    fn test_health_status_serde_matches_as_str() {
+        let json = serde_json::to_string(&HealthStatus::Degraded).unwrap();
+        assert_eq!(json, "\"degraded\"");
+    }
+
+    #[test]
+    fn test_health_check_new_keeps_fields() {
+        let check = HealthCheck::new(
+            "db".to_string(),
+            HealthStatus::Degraded,
+            Some("slow".into()),
+        )
+        .unwrap();
+        assert_eq!(check.name, "db");
+        assert_eq!(check.status, HealthStatus::Degraded);
+        assert_eq!(check.description.as_deref(), Some("slow"));
+    }
+
+    #[test]
+    fn test_health_manager_new_keeps_checks_in_order() {
+        let a = HealthCheck::new("a".to_string(), HealthStatus::Healthy, None).unwrap();
+        let b = HealthCheck::new("b".to_string(), HealthStatus::Unhealthy, None).unwrap();
+        let manager = HealthManager::new(vec![a.clone(), b.clone()]).unwrap();
+        assert_eq!(manager.checks, vec![a, b]);
+    }
+}

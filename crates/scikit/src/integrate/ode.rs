@@ -461,4 +461,20 @@ mod tests {
         assert!(y_final[0].abs() < 1e-6, "y1 = {}", y_final[0]);
         assert!((y_final[1] - 1.0).abs() < 1e-6, "y2 = {}", y_final[1]);
     }
+
+    #[test]
+    fn test_rk45_constant_solution_has_zero_error_and_reaches_final_time() {
+        // dy/dt = 0: both Runge-Kutta estimates equal y0, so the error is 0.
+        let result = solve_ivp(
+            |_t, _y| vec![0.0],
+            (0.0, 1.0),
+            &[3.0],
+            OdeSolver::RK45,
+            0.1,
+            1e-8,
+        );
+        assert!(result.success);
+        assert!((result.t[result.t.len() - 1] - 1.0).abs() < 1e-12);
+        assert!(result.y.iter().all(|y| y[0] == 3.0));
+    }
 }

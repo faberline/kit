@@ -808,4 +808,35 @@ mod tests {
             _ => panic!("expected ApiError"),
         }
     }
+
+    #[tokio::test]
+    async fn error_body_with_invalid_utf8_gives_unknown_error_text() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                let mut reply =
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
+                        .to_vec();
+                reply.extend_from_slice(&[0xFF, 0xFE]);
+                let _ = stream.write_all(&reply);
+            }
+        });
+
+        let provider =
+            OpenAIProvider::with_base_url("test-key", format!("http://127.0.0.1:{port}")).unwrap();
+        let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
+        let err = provider.complete(request).await.unwrap_err();
+
+        match err {
+            AgentError::ApiError(m) => {
+                assert_eq!(m, "OpenAI API error (400): Unknown error");
+            }
+            other => panic!("expected ApiError, got {other:?}"),
+        }
+    }
 }

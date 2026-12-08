@@ -223,4 +223,20 @@ mod tests {
         let result = curve_fit(|_, _| 0.0, &[], &[], &[1.0], 10, 1e-8);
         assert!(result.is_err());
     }
+
+    #[test]
+    fn test_curve_fit_rejects_empty_input() {
+        let model = |x: f64, p: &[f64]| p[0] * x;
+        let err = curve_fit(model, &[], &[], &[1.0], 10, 1e-8).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty input"));
+        let err = curve_fit(model, &[1.0], &[2.0], &[], 10, 1e-8).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty input"));
+    }
+
+    #[test]
+    fn test_solve_linear_singular_system_sets_free_unknown_to_zero() {
+        // x + y = 2 twice. The free unknown y is 0, so x = 2.
+        let x = solve_linear(2, &[1.0, 1.0, 1.0, 1.0], &[2.0, 2.0]);
+        assert_eq!(x, vec![2.0, 0.0]);
+    }
 }

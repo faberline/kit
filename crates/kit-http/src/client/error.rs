@@ -137,6 +137,157 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_variant_has_its_message_and_category() {
+        use HttpErrorCategory as C;
+        let cases = [
+            (
+                HttpError::Connection("a".into()),
+                "Connection error: a",
+                C::Connection,
+            ),
+            (
+                HttpError::Network("b".into()),
+                "Network error: b",
+                C::Connection,
+            ),
+            (
+                HttpError::Timeout("c".into()),
+                "Request timeout: c",
+                C::Timeout,
+            ),
+            (
+                HttpError::InvalidRequest("d".into()),
+                "Invalid request: d",
+                C::Request,
+            ),
+            (
+                HttpError::InvalidUrl("e".into()),
+                "Invalid URL: e",
+                C::Request,
+            ),
+            (
+                HttpError::ResponseError("f".into()),
+                "Response error: f",
+                C::Response,
+            ),
+            (HttpError::Json("g".into()), "JSON error: g", C::Response),
+            (
+                HttpError::Status {
+                    code: 503,
+                    message: "busy".into(),
+                },
+                "HTTP status 503: busy",
+                C::Response,
+            ),
+            (
+                HttpError::Redirect("h".into()),
+                "Redirect error: h",
+                C::Redirect,
+            ),
+            (
+                HttpError::from(url::Url::parse("no scheme").unwrap_err()),
+                "URL parse error: relative URL without a base",
+                C::Request,
+            ),
+        ];
+        for (error, message, category) in cases {
+            assert_eq!(error.to_string(), message);
+            assert_eq!(error.category(), category, "{message}");
+        }
+    }
+
+    #[test]
+    fn sanitized_message_redacts_the_display_text() {
+        let error = HttpError::Connection("https://u:p@h.example/ at 10.0.0.7".into());
+        assert_eq!(
+            error.sanitized_message(),
+            "Connection error: https://[REDACTED]@h.example/ at [INTERNAL_IP]"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_is_a_connection_error() {
+        // Bind a port, then close it, so nothing listens there.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let error = reqwest::get(format!("http://127.0.0.1:{port}/"))
+            .await
+            .unwrap_err();
+        let error = HttpError::from(error);
+        assert!(error.to_string().starts_with("HTTP error: "));
+        assert_eq!(error.category(), HttpErrorCategory::Connection);
+    }
+
+    #[tokio::test]
+    async fn a_slow_server_is_a_timeout() {
+        // The listener accepts the connection but never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let error = client
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(
+            HttpError::from(error).category(),
+            HttpErrorCategory::Timeout
+        );
+    }
+
+    #[tokio::test]
+    async fn too_many_redirects_is_a_redirect_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::limited(1))
+            .build()
+            .unwrap();
+        let error = client
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(
+            HttpError::from(error).category(),
+            HttpErrorCategory::Redirect
+        );
+    }
+
+    #[test]
+    fn a_builder_error_is_unknown() {
+        let error = reqwest::Client::new()
+            .get("http://[::1")
+            .build()
+            .unwrap_err();
+        assert_eq!(
+            HttpError::from(error).category(),
+            HttpErrorCategory::Unknown
+        );
+    }
+
+    #[test]
     fn test_sanitize_credentials_in_url() {
         let msg = "Connection failed to https://user:password@api.example.com/path";
         let sanitized = sanitize_error_message(msg);

@@ -237,6 +237,53 @@ mod tests {
     }
 
     #[test]
+    fn test_linprog_empty_objective_is_invalid_input() {
+        let err = linprog(&[], &[], &[]).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty objective"));
+    }
+
+    #[test]
+    fn test_linprog_negative_bound_is_invalid_input() {
+        let err = linprog(&[1.0], &[1.0, 1.0], &[1.0, -2.0]).unwrap_err();
+        match err {
+            OptimizeError::InvalidInput(m) => assert!(m.contains("b_ub[1]"), "{m}"),
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_linprog_unbounded_problem_reports_failure() {
+        // Minimize -x - y, s.t. x - y <= 1. Raise x and y together without limit.
+        let result = linprog(&[-1.0, -1.0], &[1.0, -1.0], &[1.0]).unwrap();
+        assert!(!result.success);
+        assert_eq!(result.fun, f64::NEG_INFINITY);
+        assert_eq!(result.x, vec![0.0, 0.0]);
+        assert_eq!(result.message, "Problem is unbounded.");
+    }
+
+    #[test]
+    fn test_linprog_cycling_problem_hits_iteration_limit() {
+        // Beale's example: the largest-coefficient rule cycles on it.
+        // Variables x4..x7; the true optimum is -1.25.
+        let c = vec![-0.75, 20.0, -0.5, 6.0];
+        let a_ub = vec![
+            0.25, -8.0, -1.0, 9.0, //
+            0.5, -12.0, -0.5, 3.0, //
+            0.0, 0.0, 1.0, 0.0,
+        ];
+        let b_ub = vec![0.0, 0.0, 1.0];
+        let result = linprog(&c, &a_ub, &b_ub).unwrap();
+        assert!(!result.success);
+        assert_eq!(result.nit, 1000);
+        assert_eq!(result.message, "Iteration limit reached.");
+        // The reported point is a basic point of the problem: feasible, and
+        // fun equals c^T x.
+        let fun: f64 = c.iter().zip(&result.x).map(|(a, b)| a * b).sum();
+        assert!((result.fun - fun).abs() < 1e-12);
+        assert!(result.x.iter().all(|&v| v >= -1e-9));
+    }
+
+    #[test]
     fn test_linprog_invalid_dimensions() {
         let c = vec![1.0, 2.0];
         let a_ub = vec![1.0]; // wrong size

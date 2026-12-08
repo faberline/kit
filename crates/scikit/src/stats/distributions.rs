@@ -950,4 +950,12 @@ mod tests {
         let expected = 1.0 - (-x).exp();
         assert!((lower_incomplete_gamma(1.0, x) - expected).abs() < 1e-8);
     }
+
+    #[test]
+    fn ln_gamma_ratio_stirling_branch_matches_integer_products() {
+        // ln Γ(b + a) - ln Γ(b) = ln(b (b+1) ... (b+a-1)) for integer a.
+        assert!((ln_gamma_ratio(1.0, 1.0e4) - 9.210340371976184).abs() < 1e-11);
+        assert!((ln_gamma_ratio(2.0, 2000.0) - 15.202304794125816).abs() < 1e-11);
+        assert!((ln_gamma_ratio(3.0, 1.0e4) - 27.631321090931547).abs() < 1e-11);
+    }
 }

@@ -189,4 +189,50 @@ mod tests {
             .build();
         assert!(response.is_json());
     }
+
+    #[test]
+    fn test_stable_http_version_names() {
+        assert_eq!(stable_http_version(http::Version::HTTP_09), "HTTP/0.9");
+        assert_eq!(stable_http_version(http::Version::HTTP_10), "HTTP/1.0");
+        assert_eq!(stable_http_version(http::Version::HTTP_11), "HTTP/1.1");
+        assert_eq!(stable_http_version(http::Version::HTTP_2), "HTTP/2");
+        assert_eq!(stable_http_version(http::Version::HTTP_3), "HTTP/3");
+    }
+
+    #[test]
+    fn test_builder_sets_latency_and_url() {
+        let response = HttpResponseBuilder::new()
+            .latency_ms(42)
+            .url("http://example.test/path")
+            .build();
+        assert_eq!(response.latency_ms, 42);
+        assert_eq!(response.final_url, "http://example.test/path");
+        assert_eq!(response.status_code, 200);
+        assert_eq!(response.version, "HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn test_from_reqwest_reads_status_headers_body_and_latency() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).await;
+            let reply = "HTTP/1.1 201 Created\r\nContent-Length: 5\r\nX-Test: yes\r\nConnection: close\r\n\r\nhello";
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+
+        let url = format!("http://{addr}/thing");
+        let raw = reqwest::get(&url).await.unwrap();
+        let response = from_reqwest(raw, 7).await.unwrap();
+        assert_eq!(response.status_code, 201);
+        assert_eq!(response.body, b"hello".to_vec());
+        assert_eq!(response.latency_ms, 7);
+        assert_eq!(response.final_url, url);
+        assert_eq!(response.version, "HTTP/1.1");
+        assert_eq!(response.header("x-test"), Some("yes"));
+    }
 }

@@ -370,4 +370,40 @@ mod tests {
         };
         assert!(holt_winters(&[1.0; 10], &params).is_err());
     }
+
+    fn hw_params(period: usize, seasonal: HwSeasonal) -> HoltWintersParams {
+        HoltWintersParams {
+            alpha: 0.3,
+            beta: 0.1,
+            gamma: 0.3,
+            period,
+            seasonal,
+        }
+    }
+
+    #[test]
+    fn holt_winters_rejects_period_below_two() {
+        for period in [0, 1] {
+            let err =
+                holt_winters(&[1.0; 10], &hw_params(period, HwSeasonal::Additive)).unwrap_err();
+            assert!(
+                matches!(&err, TsError::InvalidParameter(m) if m == "period must be >= 2"),
+                "unexpected error: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn holt_winters_multiplicative_rejects_zero_and_negative_data() {
+        for bad in [0.0, -1.0] {
+            let mut data = vec![1.0; 8];
+            data[5] = bad;
+            let err = holt_winters(&data, &hw_params(4, HwSeasonal::Multiplicative)).unwrap_err();
+            assert!(
+                matches!(&err, TsError::InvalidParameter(m)
+                    if m == "multiplicative seasonality requires positive data"),
+                "unexpected error: {err:?}"
+            );
+        }
+    }
 }

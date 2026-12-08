@@ -345,4 +345,33 @@ mod tests {
     fn test_invalid_period() {
         assert!(seasonal_decompose(&[1.0; 20], 1, DecomposeModel::Additive).is_err());
     }
+
+    #[test]
+    fn multiplicative_decompose_of_zero_series_gives_nan_not_infinity() {
+        // The trend of an all-zero series is 0 where it exists (index 1 and 2
+        // for period 2), so detrending and the residual divide by zero. The
+        // functions return NaN there, and the seasonal pattern stays 0.
+        let result = seasonal_decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative).unwrap();
+        assert!(result.trend[0].is_nan());
+        assert_eq!(result.trend[1], 0.0);
+        assert_eq!(result.trend[2], 0.0);
+        assert!(result.trend[3].is_nan());
+        assert_eq!(result.seasonal, vec![0.0; 4]);
+        assert!(result.residual.iter().all(|r| r.is_nan()));
+    }
+
+    #[test]
+    fn strengths_are_zero_when_no_valid_residual_exists() {
+        let result = seasonal_decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative).unwrap();
+        assert_eq!(result.trend_strength(), 0.0);
+        assert_eq!(result.seasonal_strength(), 0.0);
+    }
+
+    #[test]
+    fn variance_of_fewer_than_two_values_is_zero() {
+        assert_eq!(variance(&[]), 0.0);
+        assert_eq!(variance(&[5.0]), 0.0);
+        // Population variance of [1, 3] is 1.
+        assert!((variance(&[1.0, 3.0]) - 1.0).abs() < 1e-12);
+    }
 }

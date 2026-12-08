@@ -281,4 +281,62 @@ mod tests {
         assert!((result.x[0] - 1.0).abs() < 0.05);
         assert!((result.x[1] - 1.0).abs() < 0.05);
     }
+
+    #[test]
+    fn test_nelder_mead_rejects_empty_start_point() {
+        let err = nelder_mead(|_| 0.0, &[], 10, 1e-8).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty x0"));
+    }
+
+    #[test]
+    fn test_nelder_mead_without_iterations_returns_start_point_unconverged() {
+        let result = nelder_mead(|x| (x[0] - 3.0).powi(2), &[0.0], 0, 1e-10).unwrap();
+        assert!(!result.success);
+        assert_eq!(result.nit, 0);
+        assert_eq!(result.x, vec![0.0]);
+        assert_eq!(result.fun, 9.0);
+    }
+
+    #[test]
+    fn test_nelder_mead_reports_failure_when_iterations_run_out() {
+        let f = |x: &[f64]| (1.0 - x[0]).powi(2) + 100.0 * (x[1] - x[0].powi(2)).powi(2);
+        let result = nelder_mead(f, &[-1.2, 1.0], 3, 1e-12).unwrap();
+        assert!(!result.success);
+        assert_eq!(result.nit, 3);
+        assert_eq!(result.fun, f(&result.x));
+        assert!(result.fun <= f(&[-1.2, 1.0]));
+    }
+
+    #[test]
+    fn test_bfgs_rejects_empty_start_point() {
+        let err = bfgs(|_| 0.0, |_| vec![], &[], 10, 1e-8).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty x0"));
+    }
+
+    #[test]
+    fn test_bfgs_without_iterations_returns_start_point_unconverged() {
+        let f = |x: &[f64]| x[0] * x[0] + x[1] * x[1];
+        let grad = |x: &[f64]| vec![2.0 * x[0], 2.0 * x[1]];
+        let result = bfgs(f, grad, &[5.0, 3.0], 0, 1e-8).unwrap();
+        assert!(!result.success);
+        assert_eq!(result.nit, 0);
+        assert_eq!(result.x, vec![5.0, 3.0]);
+        assert_eq!(result.fun, 34.0);
+    }
+
+    #[test]
+    fn test_bfgs_reports_failure_when_iterations_run_out() {
+        let f = |x: &[f64]| (1.0 - x[0]).powi(2) + 100.0 * (x[1] - x[0].powi(2)).powi(2);
+        let grad = |x: &[f64]| {
+            vec![
+                -2.0 * (1.0 - x[0]) - 400.0 * x[0] * (x[1] - x[0].powi(2)),
+                200.0 * (x[1] - x[0].powi(2)),
+            ]
+        };
+        let result = bfgs(f, grad, &[-1.2, 1.0], 3, 1e-12).unwrap();
+        assert!(!result.success);
+        assert_eq!(result.nit, 3);
+        assert_eq!(result.fun, f(&result.x));
+        assert!(result.fun < f(&[-1.2, 1.0]));
+    }
 }

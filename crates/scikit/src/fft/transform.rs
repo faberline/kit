@@ -293,4 +293,11 @@ mod tests {
         assert!(fft(&[]).is_empty());
         assert!(ifft(&[]).is_empty());
     }
+
+    #[test]
+    fn test_complex_scalar_multiplication_scales_both_parts() {
+        let z = Complex::new(1.5, -2.0) * 2.0;
+        assert_eq!(z.re, 3.0);
+        assert_eq!(z.im, -4.0);
+    }
 }

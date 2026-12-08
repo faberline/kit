@@ -343,4 +343,10 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    #[should_panic(expected = "signal length (3) must be >= window_size (4)")]
+    fn stft_panics_when_signal_is_shorter_than_window() {
+        let _ = stft(&[1.0, 2.0, 3.0], 4, 2, 1.0);
+    }
 }

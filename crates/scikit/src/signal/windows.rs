@@ -119,4 +119,21 @@ mod tests {
         let mid = w.len() / 2;
         assert!(w[mid] > 0.9);
     }
+
+    #[test]
+    fn empty_window_has_no_samples() {
+        assert!(hann(0).is_empty());
+        assert!(hamming(0).is_empty());
+        assert!(blackman(0).is_empty());
+        assert!(kaiser(0, 5.0).is_empty());
+    }
+
+    #[test]
+    fn one_sample_window_is_one() {
+        // numpy.hanning(1), hamming(1), blackman(1) and kaiser(1, beta) are [1.0].
+        assert_eq!(hann(1), vec![1.0]);
+        assert_eq!(hamming(1), vec![1.0]);
+        assert_eq!(blackman(1), vec![1.0]);
+        assert_eq!(kaiser(1, 5.0), vec![1.0]);
+    }
 }

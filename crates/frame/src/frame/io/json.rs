@@ -365,4 +365,93 @@ mod tests {
         let df = read_json_str(json).unwrap();
         assert_eq!(df.get("a.b.c").unwrap().iloc(0).unwrap(), &Value::Int(42));
     }
+
+    #[test]
+    fn test_read_bool_values() {
+        let df = read_json_str(r#"[{"flag": true}, {"flag": false}]"#).unwrap();
+        let col = df.get("flag").unwrap();
+        assert_eq!(col.iloc(0).unwrap(), &Value::Bool(true));
+        assert_eq!(col.iloc(1).unwrap(), &Value::Bool(false));
+    }
+
+    #[test]
+    fn test_read_nested_array_is_stringified() {
+        let df = read_json_str(r#"[{"tags": [1, 2]}]"#).unwrap();
+        assert_eq!(
+            df.get("tags").unwrap().iloc(0).unwrap(),
+            &Value::String("[1,2]".to_string())
+        );
+    }
+
+    #[test]
+    fn test_read_scalar_json_is_error() {
+        let err = read_json_str("42").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid operation: JSON must be an array or object"
+        );
+    }
+
+    #[test]
+    fn test_write_null_and_bool_records() {
+        let df = read_json_str(r#"[{"a": true, "b": null}, {"a": false, "b": 1}]"#).unwrap();
+        let json = write_json_str(&df, &JsonOptions::default()).unwrap();
+        assert_eq!(json, r#"[{"a":true,"b":null},{"a":false,"b":1}]"#);
+    }
+
+    #[test]
+    fn test_write_pretty_records() {
+        let df = DataFrame::from_columns(vec![("a", Series::new(vec![1]))]).unwrap();
+        let opts = JsonOptions {
+            orient: JsonOrient::Records,
+            pretty: true,
+        };
+        let json = write_json_str(&df, &opts).unwrap();
+        assert_eq!(json, "[\n  {\n    \"a\": 1\n  }\n]");
+    }
+
+    #[test]
+    fn test_save_and_read_json_file_roundtrip() {
+        let df = DataFrame::from_columns(vec![
+            ("a", Series::new(vec![1, 2])),
+            ("b", Series::new(vec!["x", "y"])),
+        ])
+        .unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        df.save_json(file.path(), &JsonOptions::default()).unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(text, r#"[{"a":1,"b":"x"},{"a":2,"b":"y"}]"#);
+        let back = DataFrame::read_json(file.path()).unwrap();
+        assert_eq!(back.nrows(), 2);
+        assert_eq!(back.get("a").unwrap().iloc(1).unwrap(), &Value::Int(2));
+        assert_eq!(
+            back.get("b").unwrap().iloc(0).unwrap(),
+            &Value::String("x".to_string())
+        );
+    }
+
+    #[test]
+    fn test_read_json_missing_file_is_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read_json(dir.path().join("missing.json")).unwrap_err();
+        assert!(matches!(err, FrameError::IoError(_)));
+    }
+
+    #[test]
+    fn test_save_json_unwritable_path_is_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let df = DataFrame::from_columns(vec![("a", Series::new(vec![1]))]).unwrap();
+        let err = save_json(&df, dir.path(), &JsonOptions::default()).unwrap_err();
+        assert!(matches!(err, FrameError::IoError(_)));
+    }
+
+    #[test]
+    fn test_from_json_and_to_json_wrappers() {
+        let df = DataFrame::from_json(r#"{"a": [1, 2]}"#).unwrap();
+        let opts = JsonOptions {
+            orient: JsonOrient::Columns,
+            pretty: false,
+        };
+        assert_eq!(df.to_json(&opts).unwrap(), r#"{"a":[1,2]}"#);
+    }
 }
