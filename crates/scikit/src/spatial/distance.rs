@@ -57,7 +57,7 @@ pub fn cosine_distance(a: &[f64], b: &[f64]) -> f64 {
 /// where n is the number of points.
 pub fn pdist(points: &[Vec<f64>], metric: &str) -> Vec<f64> {
     let n = points.len();
-    let mut result = Vec::with_capacity(n * (n - 1) / 2);
+    let mut result = Vec::with_capacity(n * n.saturating_sub(1) / 2);
     for i in 0..n {
         for j in i + 1..n {
             let d = match metric {
@@ -116,6 +116,12 @@ pub fn squareform(condensed: &[f64]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pdist_of_no_points_or_one_point_is_empty() {
+        assert!(super::pdist(&[], "euclidean").is_empty());
+        assert!(super::pdist(&[vec![1.0, 2.0]], "euclidean").is_empty());
+    }
+
     use super::*;
 
     #[test]
