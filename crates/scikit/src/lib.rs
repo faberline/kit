@@ -4,6 +4,20 @@
 //! interpolation, optimization, time-series analysis, spatial
 //! algorithms, sparse matrices, numerical integration, and linear models.
 
+/// A total order on `f64` that puts every NaN after every number, whatever
+/// the sign bit of the NaN. `partial_cmp(..).unwrap()` panics on NaN, and a
+/// comparator that is not a total order can make `sort_by` panic (issue #521).
+#[allow(dead_code)]
+pub(crate) fn cmp_nan_last(a: f64, b: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+    }
+}
+
 #[cfg(feature = "stats")]
 pub mod stats;
 

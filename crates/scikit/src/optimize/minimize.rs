@@ -51,7 +51,8 @@ where
     for iter in 0..max_iter {
         // Sort by function value
         let mut indices: Vec<usize> = (0..=n).collect();
-        indices.sort_by(|&a, &b| values[a].partial_cmp(&values[b]).unwrap());
+        // A NaN value ranks as the worst vertex.
+        indices.sort_by(|&a, &b| crate::cmp_nan_last(values[a], values[b]));
 
         let sorted_simplex: Vec<Vec<f64>> = indices.iter().map(|&i| simplex[i].clone()).collect();
         let sorted_values: Vec<f64> = indices.iter().map(|&i| values[i]).collect();

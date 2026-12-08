@@ -23,6 +23,7 @@ frame = { package = "faberline-frame", path = "../frame", version = "0.1.0", opt
 [dev-dependencies]
 tempfile.workspace = true
 criterion = "=0.5.1"
+proptest = "=1.12.0"
 
 [features]
 default = ["stats"]

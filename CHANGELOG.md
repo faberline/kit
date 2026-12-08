@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: property tests for numeric invariants (#521). Fixes found by them: `median`, `percentile`, `mode` and `describe` give NaN when the data has a NaN, as NumPy and SciPy do (before, the result depended on where the NaN sorted); `KdTree::new` panics on a NaN or infinite coordinate, and `query` and `query_ball` panic on a NaN query point, as `scipy.spatial.KDTree` refuses them (before, queries dropped points); the downsample `Median` gives NaN for a group with a NaN. Sorts in `nelder_mead`, `convex_hull`, `KdTree` and `find_peaks` no longer panic on NaN.
 - agent: `SecurityPolicy::check_path` resolves symlinks in the path and in the allowed and blocked roots, also for a new file. A blocked directory given through a symlink now blocks its real path. On macOS the default policy now blocks the system temp directory, because `/var` is `/private/var` (#516).
 - arraykit: property tests for numeric invariants (#520). Fixes found by them: `argsort` puts NaN last and no longer panics on NaN input; `argmin` and `argmax` return the index of the first NaN, as NumPy does; `norm(Some(0.0))` counts the non-zero entries, as `numpy.linalg.norm(x, 0)` does.
 
