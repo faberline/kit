@@ -127,7 +127,7 @@ async fn bash_execute_with_timeout_builder() {
 #[tokio::test]
 async fn bash_execute_stderr_only() {
     let result = BashTool::new()
-        .with_policy(allow(&["echo"]))
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
         .execute(json!({ "command": "echo oops >&2" }))
         .await
         .unwrap();
@@ -159,7 +159,7 @@ async fn bash_execute_nonzero_exit() {
 #[tokio::test]
 async fn bash_execute_truncates_stderr() {
     let result = BashTool::new()
-        .with_policy(allow(&["echo"]))
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
         .with_max_output_size(5)
         .execute(json!({ "command": "echo 1234567890 >&2" }))
         .await
