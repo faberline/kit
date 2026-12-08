@@ -456,10 +456,14 @@ impl<T: VarOps> NdArray<T> {
 }
 
 impl<T: StatOps> NdArray<T> {
-    /// Index of minimum element.
+    /// Index of minimum element. On equal minima the first index wins. A NaN
+    /// is the result when there is one: the index of the first NaN, as in NumPy.
     pub fn argmin(&self) -> Option<usize> {
         if self.data.is_empty() {
             return None;
+        }
+        if let Some(i) = self.first_nan() {
+            return Some(i);
         }
         self.data
             .iter()
@@ -469,9 +473,13 @@ impl<T: StatOps> NdArray<T> {
     }
 
     /// Index of maximum element. On equal maxima the first index wins, as in NumPy.
+    /// A NaN is the result when there is one: the index of the first NaN.
     pub fn argmax(&self) -> Option<usize> {
         if self.data.is_empty() {
             return None;
+        }
+        if let Some(i) = self.first_nan() {
+            return Some(i);
         }
         // `max_by` returns the last of equal elements, so scan from the end.
         self.data
@@ -480,6 +488,12 @@ impl<T: StatOps> NdArray<T> {
             .rev()
             .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(i, _)| i)
+    }
+
+    /// Index of the first NaN (a value that is not equal to itself).
+    #[allow(clippy::eq_op)]
+    fn first_nan(&self) -> Option<usize> {
+        self.data.iter().position(|x| x != x)
     }
 
     /// Cumulative sum along the flattened array.

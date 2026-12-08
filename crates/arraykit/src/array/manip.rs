@@ -353,16 +353,24 @@ impl<T: ArrayElement> NdArray<T> {
         }
     }
 
-    /// Get indices that would sort the array.
+    /// Get indices that would sort the array (stable, as
+    /// `numpy.argsort(kind="stable")`). NaN values sort last.
     pub fn argsort(&self) -> Vec<usize>
     where
         T: PartialOrd,
     {
         let mut indices: Vec<usize> = (0..self.size()).collect();
+        // A value that is not equal to itself is NaN. Putting NaN last makes
+        // the order total; without it `sort_by` can panic (issue #520).
         indices.sort_by(|&a, &b| {
-            self.data[a]
-                .partial_cmp(&self.data[b])
-                .unwrap_or(std::cmp::Ordering::Equal)
+            let (x, y) = (&self.data[a], &self.data[b]);
+            #[allow(clippy::eq_op)]
+            match (x != x, y != y) {
+                (true, true) => std::cmp::Ordering::Equal,
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                (false, false) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+            }
         });
         indices
     }
