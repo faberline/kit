@@ -407,6 +407,9 @@ impl NdArray<f64> {
             self.data.iter().fold(0.0_f64, |a, &b| a.max(b.abs()))
         } else if ord == f64::NEG_INFINITY {
             self.data.iter().fold(f64::INFINITY, |a, &b| a.min(b.abs()))
+        } else if ord == 0.0 {
+            // Number of non-zero entries, as `numpy.linalg.norm(x, 0)` (issue #520).
+            self.data.iter().filter(|&&x| x != 0.0).count() as f64
         } else if ord == 1.0 {
             self.data.iter().map(|&x| x.abs()).sum()
         } else if ord == 2.0 {
