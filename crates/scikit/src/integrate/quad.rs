@@ -117,8 +117,10 @@ pub fn cumulative_trapezoid(y: &[f64], dx: f64) -> Vec<f64> {
 
 /// Simpson's rule for evenly spaced data.
 ///
-/// Uses composite Simpson's rule. If the number of intervals is odd,
-/// falls back to the trapezoid rule for the last interval.
+/// Uses composite Simpson's rule. If the number of intervals is odd, the
+/// last interval uses the correction of Cartwright, as
+/// `scipy.integrate.simpson` does since SciPy 1.11. The result is exact for
+/// a quadratic. Two points give the trapezoid area.
 pub fn simps(y: &[f64], dx: f64) -> f64 {
     if y.len() < 2 {
         return 0.0;
@@ -138,9 +140,11 @@ pub fn simps(y: &[f64], dx: f64) -> f64 {
         i += 2;
     }
 
-    // Handle the last interval with trapezoid if n is odd
+    // For an odd interval count, the last interval fits a parabola through
+    // the last three points (Cartwright). With equal spacing h the weights
+    // are 5h/12, 2h/3 and -h/12 (issue #541).
     if !n.is_multiple_of(2) {
-        result += dx / 2.0 * (y[n - 1] + y[n]);
+        result += dx * (5.0 / 12.0 * y[n] + 2.0 / 3.0 * y[n - 1] - 1.0 / 12.0 * y[n - 2]);
     }
 
     result
@@ -320,11 +324,21 @@ mod tests {
     }
 
     #[test]
-    fn test_simps_with_odd_interval_count_uses_trapezoid_for_last_interval() {
+    fn test_simps_with_odd_interval_count_is_exact_for_a_quadratic() {
         // y = x^2 at x = 0, 1, 2, 3 and dx = 1. Three intervals.
         // Simpson on [0, 2]: (0 + 4 * 1 + 4) / 3 = 8/3.
-        // Trapezoid on [2, 3]: (4 + 9) / 2 = 6.5.
-        let expected = 8.0 / 3.0 + 6.5;
-        assert!((simps(&[0.0, 1.0, 4.0, 9.0], 1.0) - expected).abs() < 1e-12);
+        // Last interval: 5/12 * 9 + 2/3 * 4 - 1/12 * 1 = 19/3.
+        // The sum is 9, the exact integral; scipy.integrate.simpson gives 9.
+        assert!((simps(&[0.0, 1.0, 4.0, 9.0], 1.0) - 9.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_simps_with_odd_interval_count_matches_scipy_for_a_cubic() {
+        // y = x^3 at x = 0, 0.5, ..., 2.5 (five intervals). Simpson on [0, 2]
+        // is exact for a cubic: 4. The last interval: 0.5 * (5/12 * 15.625
+        // + 2/3 * 8 - 1/12 * 3.375) = 5.78125. The sum 9.78125 is what the
+        // SciPy weights give; the exact integral is 2.5^4 / 4 = 9.765625.
+        let y: Vec<f64> = (0..6).map(|i| (0.5 * i as f64).powi(3)).collect();
+        assert!((simps(&y, 0.5) - 9.78125).abs() < 1e-12);
     }
 }
