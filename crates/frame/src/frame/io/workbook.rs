@@ -332,6 +332,58 @@ mod tests {
     }
 
     #[test]
+    fn format_and_parse_cover_each_value_kind() {
+        use crate::frame::value::Value;
+
+        let mut wb = Workbook::new();
+        wb.add_sheet(
+            "s",
+            DataFrame::from_columns(vec![
+                ("n", Series::new(vec![Value::Int(1), Value::Null])),
+                (
+                    "b",
+                    Series::new(vec![Value::Bool(true), Value::Bool(false)]),
+                ),
+                ("f", Series::new(vec![Value::Float(1.5), Value::Float(2.5)])),
+                (
+                    "t",
+                    Series::new(vec![
+                        Value::String("x".into()),
+                        Value::String("a\"b".into()),
+                    ]),
+                ),
+            ])
+            .unwrap(),
+        );
+        let text = wb.to_string().unwrap();
+        assert_eq!(
+            text,
+            "---SHEET:s---\nn,b,f,t\n1,true,1.5,x\n,false,2.5,\"a\"\"b\"\n"
+        );
+
+        let back = Workbook::from_string("---SHEET:s---\nn,b\nnull,true\n").unwrap();
+        let df = back.get_sheet("s").unwrap();
+        assert_eq!(df.get("n").unwrap().values(), &[Value::Null]);
+        assert_eq!(df.get("b").unwrap().values(), &[Value::Bool(true)]);
+    }
+
+    #[test]
+    fn text_without_sheet_marker_has_no_sheets() {
+        let wb = Workbook::from_string("a,b\n1,2\n").unwrap();
+        assert_eq!(wb.nsheets(), 0);
+    }
+
+    #[test]
+    fn save_into_missing_directory_and_load_missing_file_are_io_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("no_dir").join("wb.csv");
+        let saved = Workbook::new().save(&path);
+        assert!(matches!(saved, Err(FrameError::IoError(_))), "{saved:?}");
+        let loaded = Workbook::load(&path);
+        assert!(matches!(loaded, Err(FrameError::IoError(_))), "{loaded:?}");
+    }
+
+    #[test]
     fn test_workbook_iter() {
         let mut wb = Workbook::new();
         wb.add_sheet(

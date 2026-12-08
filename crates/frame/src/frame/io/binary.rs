@@ -498,6 +498,62 @@ mod tests {
     }
 
     #[test]
+    fn roundtrip_keeps_each_type_tag_with_nulls() {
+        let df = DataFrame::from_columns(vec![
+            ("b", Series::new(vec![Value::Bool(true), Value::Null])),
+            ("i", Series::new(vec![Value::Int(7), Value::Null])),
+            ("f", Series::new(vec![Value::Float(1.5), Value::Null])),
+            (
+                "s",
+                Series::new(vec![Value::String("x".into()), Value::Null]),
+            ),
+            ("n", Series::new(vec![Value::Null, Value::Null])),
+        ])
+        .unwrap();
+
+        let bytes = df.to_columnar_bytes().unwrap();
+        let back = DataFrame::from_columnar_bytes(&bytes).unwrap();
+        assert_eq!(back.columns(), df.columns());
+        for name in ["b", "i", "f", "s", "n"] {
+            assert_eq!(
+                back.get(name).unwrap().values(),
+                df.get(name).unwrap().values(),
+                "column {name}"
+            );
+        }
+    }
+
+    /// Header for one column with one row, up to and including the name length.
+    fn one_column_header(name_len: u16) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        bytes.push(VERSION);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.extend_from_slice(&name_len.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn column_name_with_invalid_utf8_is_io_error() {
+        let mut bytes = one_column_header(1);
+        bytes.push(0xFF);
+        let result = DataFrame::from_columnar_bytes(&bytes);
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
+
+    #[test]
+    fn string_value_with_invalid_utf8_is_io_error() {
+        let mut bytes = one_column_header(1);
+        bytes.push(b's');
+        bytes.push(TYPE_STRING);
+        bytes.push(0b1); // null bitmap: row 0 is not null
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(0xFF);
+        let result = DataFrame::from_columnar_bytes(&bytes);
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
+
+    #[test]
     fn test_bad_magic() {
         let bytes = b"BAAD\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
         let result = DataFrame::from_columnar_bytes(bytes);

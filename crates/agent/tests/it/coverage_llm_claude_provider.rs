@@ -121,6 +121,25 @@ async fn claude_complete_converts_every_role() {
 }
 
 #[tokio::test]
+async fn claude_complete_skips_an_unknown_block() {
+    let reply = msg_json(
+        Some("end_turn"),
+        json!([
+            {"type": "thinking", "thinking": "hmm"},
+            {"type": "text", "text": "answer"}
+        ]),
+    );
+    let (port, _log) = serve(200, "application/json", &reply);
+    let res = claude(port)
+        .complete(CompletionRequest::new(vec![Message::user("u")], "claude-x"))
+        .await
+        .unwrap();
+    assert_eq!(res.content, "answer");
+    assert!(res.tool_calls.is_none(), "{:?}", res.tool_calls);
+    assert_eq!(res.finish_reason, "stop");
+}
+
+#[tokio::test]
 async fn claude_complete_maps_tool_use_and_finish_reasons() {
     let tool_reply = msg_json(
         Some("tool_use"),

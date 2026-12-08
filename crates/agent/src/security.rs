@@ -399,12 +399,21 @@ mod tests {
     /// A temporary directory outside the default `blocked_paths`. On macOS the
     /// system temp directory is under `/var` (real path `/private/var`), which the
     /// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.
+    #[cfg(unix)]
     fn tempdir() -> std::io::Result<tempfile::TempDir> {
-        if cfg!(unix) {
-            tempfile::tempdir_in("/tmp")
-        } else {
-            tempfile::tempdir()
-        }
+        tempfile::tempdir_in("/tmp")
+    }
+
+    /// On other systems the system temp directory is not blocked.
+    #[cfg(not(unix))]
+    fn tempdir() -> std::io::Result<tempfile::TempDir> {
+        tempfile::tempdir()
+    }
+
+    #[test]
+    fn resolve_keeps_a_relative_path_without_an_existing_ancestor() {
+        let path = Path::new("no-such-dir-555/x.txt");
+        assert_eq!(resolve(path), path.to_path_buf());
     }
 
     #[test]
@@ -487,10 +496,10 @@ mod tests {
             .build();
 
         for path in [secret.join("k.txt"), secret.join("new.txt")] {
+            let shown = path.display();
             assert!(
                 matches!(policy.check_path(&path), Err(AgentError::PathNotAllowed(_))),
-                "{} must be blocked",
-                path.display()
+                "{shown} must be blocked"
             );
         }
         assert!(policy.check_path(&real.path().join("ok.txt")).is_ok());

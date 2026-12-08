@@ -378,6 +378,69 @@ mod tests {
         }
     }
 
+    /// A node that returns its state unchanged.
+    async fn keep(s: Counter) -> AgentResult<Counter> {
+        Ok(s)
+    }
+
+    /// A node that panics.
+    async fn panic_node(_s: Counter) -> AgentResult<Counter> {
+        panic!("node panicked on purpose")
+    }
+
+    /// A picker that always ends the walk.
+    fn pick_none(_s: &Counter) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn add_edge_from_unknown_node_rejected() {
+        let mut g: Graph<Counter> = Graph::new();
+        g.add_fn("a", keep).unwrap();
+        let err = g.add_edge("ghost", "a").unwrap_err();
+        assert!(
+            matches!(&err, GraphError::UnknownNode(name) if name == "ghost"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn conditional_edge_checks_endpoints_and_blocking_run_ends_on_none() {
+        let mut g: Graph<Counter> = Graph::new();
+        g.add_fn("a", keep).unwrap();
+        g.add_fn("b", keep).unwrap();
+        g.add_edge("a", "b").unwrap();
+
+        let unknown = g.add_conditional_edge("ghost", pick_none).unwrap_err();
+        assert!(
+            matches!(&unknown, GraphError::UnknownNode(name) if name == "ghost"),
+            "{unknown:?}"
+        );
+        let second = g.add_conditional_edge("a", pick_none).unwrap_err();
+        assert!(
+            matches!(&second, GraphError::MultipleOutgoing(name) if name == "a"),
+            "{second:?}"
+        );
+        g.add_conditional_edge("b", pick_none).unwrap();
+        g.set_entry("a").unwrap();
+
+        let out = g.run_blocking(empty()).unwrap();
+        assert_eq!(out, empty());
+    }
+
+    #[test]
+    fn blocking_run_with_a_panicking_node_is_config_error() {
+        let mut g: Graph<Counter> = Graph::new();
+        g.add_fn("boom", panic_node).unwrap();
+        g.set_entry("boom").unwrap();
+
+        let err = g.run_blocking(empty()).unwrap_err();
+        assert!(
+            matches!(&err, AgentError::ConfigError(msg) if msg == "graph blocking runner panicked"),
+            "{err:?}"
+        );
+    }
+
     #[tokio::test]
     async fn linear_three_node_path_threads_state_in_order() {
         let mut g: Graph<Counter> = Graph::new();
@@ -448,7 +511,7 @@ mod tests {
     #[tokio::test]
     async fn missing_entry_returns_typed_error() {
         let mut g: Graph<Counter> = Graph::new();
-        g.add_fn("a", |s| async move { Ok(s) }).unwrap();
+        g.add_fn("a", keep).unwrap();
         let err = g.run(empty()).await.unwrap_err();
         assert!(format!("{err}").contains("no entry node"));
     }
@@ -456,9 +519,9 @@ mod tests {
     #[tokio::test]
     async fn add_edge_rejects_second_outgoing_from_same_node() {
         let mut g: Graph<Counter> = Graph::new();
-        g.add_fn("a", |s| async move { Ok(s) }).unwrap();
-        g.add_fn("b", |s| async move { Ok(s) }).unwrap();
-        g.add_fn("c", |s| async move { Ok(s) }).unwrap();
+        g.add_fn("a", keep).unwrap();
+        g.add_fn("b", keep).unwrap();
+        g.add_fn("c", keep).unwrap();
         g.add_edge("a", "b").unwrap();
         let err = g.add_edge("a", "c").unwrap_err();
         assert!(matches!(err, GraphError::MultipleOutgoing(_)));
@@ -566,7 +629,7 @@ mod tests {
     #[tokio::test]
     async fn conditional_picker_unknown_target_surfaces_typed_error() {
         let mut g: Graph<Counter> = Graph::new();
-        g.add_fn("start", |s| async move { Ok(s) }).unwrap();
+        g.add_fn("start", keep).unwrap();
         g.add_conditional_edge("start", |_| Some("nowhere".to_string()))
             .unwrap();
         g.set_entry("start").unwrap();
@@ -581,12 +644,12 @@ mod tests {
     #[tokio::test]
     async fn node_returning_err_aborts_walk() {
         let mut g: Graph<Counter> = Graph::new();
-        g.add_fn("a", |s| async move { Ok(s) }).unwrap();
+        g.add_fn("a", keep).unwrap();
         g.add_fn("b", |_s| async move {
             Err(agent::AgentError::ToolError("boom".into()))
         })
         .unwrap();
-        g.add_fn("c", |s| async move { Ok(s) }).unwrap();
+        g.add_fn("c", keep).unwrap();
         g.add_edge("a", "b").unwrap();
         g.add_edge("b", "c").unwrap();
         g.set_entry("a").unwrap();
@@ -598,15 +661,15 @@ mod tests {
     #[test]
     fn duplicate_node_rejected() {
         let mut g: Graph<Counter> = Graph::new();
-        g.add_fn("a", |s| async move { Ok(s) }).unwrap();
-        let err = g.add_fn("a", |s| async move { Ok(s) }).unwrap_err();
+        g.add_fn("a", keep).unwrap();
+        let err = g.add_fn("a", keep).unwrap_err();
         assert!(matches!(err, GraphError::DuplicateNode(_)));
     }
 
     #[test]
     fn edge_to_unknown_node_rejected() {
         let mut g: Graph<Counter> = Graph::new();
-        g.add_fn("a", |s| async move { Ok(s) }).unwrap();
+        g.add_fn("a", keep).unwrap();
         let err = g.add_edge("a", "ghost").unwrap_err();
         assert!(matches!(err, GraphError::UnknownNode(_)));
     }

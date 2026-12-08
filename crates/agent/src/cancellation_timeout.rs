@@ -198,6 +198,54 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// One future type for every check in the test below, so one
+    /// instance of each helper runs each branch.
+    async fn after(delay: Duration, value: i32) -> i32 {
+        tokio::time::sleep(delay).await;
+        value
+    }
+
+    /// Cancel `token` after one second.
+    fn cancel_later(token: &CancellationToken) {
+        let token = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            token.cancel();
+        });
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn each_helper_runs_each_branch_for_one_future_type() {
+        let long = Duration::from_secs(3600);
+        let limit = Duration::from_secs(5);
+
+        let pre = CancellationToken::cancelled_now();
+        let r = run_until_cancelled(after(Duration::ZERO, 1), &pre).await;
+        assert!(matches!(r, Err(AgentError::Cancelled)), "{r:?}");
+        let token = CancellationToken::new();
+        let r = run_until_cancelled(after(Duration::ZERO, 2), &token).await;
+        assert!(matches!(r, Ok(2)), "{r:?}");
+        cancel_later(&token);
+        let r = run_until_cancelled(after(long, 3), &token).await;
+        assert!(matches!(r, Err(AgentError::Cancelled)), "{r:?}");
+
+        let r = with_timeout(after(Duration::ZERO, 4), limit).await;
+        assert!(matches!(r, Ok(4)), "{r:?}");
+        let r = with_timeout(after(long, 5), limit).await;
+        assert!(matches!(r, Err(AgentError::Timeout(5))), "{r:?}");
+
+        let r = run_with_deadline(after(Duration::ZERO, 6), &pre, limit).await;
+        assert!(matches!(r, Err(AgentError::Cancelled)), "{r:?}");
+        let token = CancellationToken::new();
+        let r = run_with_deadline(after(Duration::ZERO, 7), &token, limit).await;
+        assert!(matches!(r, Ok(7)), "{r:?}");
+        let r = run_with_deadline(after(long, 8), &token, limit).await;
+        assert!(matches!(r, Err(AgentError::Timeout(5))), "{r:?}");
+        cancel_later(&token);
+        let r = run_with_deadline(after(long, 9), &token, limit).await;
+        assert!(matches!(r, Err(AgentError::Cancelled)), "{r:?}");
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn token_starts_uncancelled() {
         let token = CancellationToken::new();
@@ -245,7 +293,9 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn run_until_cancelled_returns_cancelled_when_pre_cancelled() {
         let token = CancellationToken::cancelled_now();
-        let err = run_until_cancelled(async { 1 }, &token).await.unwrap_err();
+        let err = run_until_cancelled(std::future::ready(1), &token)
+            .await
+            .unwrap_err();
         assert!(matches!(err, AgentError::Cancelled));
     }
 

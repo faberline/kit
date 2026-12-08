@@ -32,3 +32,21 @@ fn is_loopback(url: &url::Url) -> bool {
         None => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_loopback_checks_each_host_kind() {
+        let loopback = |s: &str| is_loopback(&url::Url::parse(s).unwrap());
+        assert!(loopback("http://LocalHost:1"));
+        assert!(!loopback("http://example.com"));
+        assert!(loopback("http://127.0.0.1"));
+        assert!(!loopback("http://10.0.0.1"));
+        assert!(loopback("http://[::1]"));
+        assert!(!loopback("http://[2001:db8::1]"));
+        // A URL without a host is not a loopback URL.
+        assert!(!loopback("unix:/run/x.sock"));
+    }
+}

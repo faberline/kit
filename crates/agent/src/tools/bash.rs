@@ -359,6 +359,11 @@ mod tests {
         assert_eq!(lines.len(), 3);
     }
 
+    /// A streaming callback that drops the output. The streaming tests share
+    /// it, so one instance of `execute_streaming` runs each branch.
+    #[cfg(unix)]
+    fn ignore_output(_output: StreamOutput) {}
+
     /// Wait up to 2 s for `pid` to disappear. Returns true when it is gone.
     #[cfg(unix)]
     async fn pid_gone_within_2s(pid: &str) -> bool {
@@ -391,20 +396,17 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timeout took {:?}",
-            started.elapsed()
-        );
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(5), "timeout took {elapsed:?}");
         assert!(
             matches!(err, AgentError::CommandTimeout(_)),
             "expected CommandTimeout, got {err:?}"
         );
         let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = pid.trim();
         assert!(
-            pid_gone_within_2s(pid.trim()).await,
-            "child {} is still running after the timeout",
-            pid.trim()
+            pid_gone_within_2s(pid).await,
+            "child {pid} is still running after the timeout"
         );
     }
 
@@ -417,24 +419,21 @@ mod tests {
 
         let started = std::time::Instant::now();
         let err = StreamingBashTool::new()
-            .execute_streaming(&command, Some(500), |_| {})
+            .execute_streaming(&command, Some(500), ignore_output)
             .await
             .unwrap_err();
 
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "timeout took {:?}",
-            started.elapsed()
-        );
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(5), "timeout took {elapsed:?}");
         assert!(
             matches!(err, AgentError::CommandTimeout(_)),
             "expected CommandTimeout, got {err:?}"
         );
         let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = pid.trim();
         assert!(
-            pid_gone_within_2s(pid.trim()).await,
-            "child {} is still running after the timeout",
-            pid.trim()
+            pid_gone_within_2s(pid).await,
+            "child {pid} is still running after the timeout"
         );
     }
 
@@ -579,13 +578,13 @@ mod tests {
 
         assert_eq!(exit_code, 0);
         assert_eq!(lines.len(), 1, "got {lines:?}");
-        match &lines[0] {
-            StreamOutput::Stdout(printed) => assert_eq!(
-                std::fs::canonicalize(printed).unwrap(),
-                std::fs::canonicalize(dir.path()).unwrap()
-            ),
-            other => panic!("expected Stdout, got {other:?}"),
-        }
+        let real_dir = std::fs::canonicalize(dir.path()).unwrap();
+        let line = &lines[0];
+        assert!(
+            matches!(line, StreamOutput::Stdout(printed)
+                if std::fs::canonicalize(printed).unwrap() == real_dir),
+            "expected Stdout with {real_dir:?}, got {line:?}"
+        );
     }
 
     #[cfg(unix)]
@@ -595,13 +594,38 @@ mod tests {
             inner: BashTool::new().with_working_dir("/nonexistent-aw-test-dir"),
         };
 
-        let result = tool.execute_streaming("echo hi", Some(5000), |_| {}).await;
+        let result = tool
+            .execute_streaming("echo hi", Some(5000), ignore_output)
+            .await;
 
-        match result {
-            Err(AgentError::CommandFailed(m)) => {
-                assert!(m.starts_with("Failed to spawn command:"), "got {m:?}");
-            }
-            other => panic!("expected CommandFailed, got {other:?}"),
-        }
+        assert!(
+            matches!(&result, Err(AgentError::CommandFailed(m))
+                if m.starts_with("Failed to spawn command:")),
+            "expected CommandFailed, got {result:?}"
+        );
+    }
+
+    /// A read error (a line that is not UTF-8) ends that stream. The command
+    /// still runs to its end.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_read_error_ends_the_stream_and_the_command_finishes() {
+        let tool = StreamingBashTool::new();
+
+        let exit_code = tool
+            .execute_streaming("echo out; echo err >&2", Some(5000), ignore_output)
+            .await
+            .unwrap();
+        assert_eq!(exit_code, 0);
+
+        let exit_code = tool
+            .execute_streaming(
+                "printf '\\377\\n'; printf '\\377\\n' >&2; exit 3",
+                Some(5000),
+                ignore_output,
+            )
+            .await
+            .unwrap();
+        assert_eq!(exit_code, 3);
     }
 }

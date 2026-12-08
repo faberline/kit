@@ -239,17 +239,15 @@ mod tests {
         // reads the whole line.
         let (mut w, r) = tokio::io::duplex(64);
         let (sink_w, _sink_r) = tokio::io::duplex(64);
-        let writer = tokio::spawn(async move {
-            let _ = w.write_all(&[b'x'; 1 << 20]).await;
-        });
+        let writer = tokio::spawn(async move { w.write_all(&[b'x'; 1 << 20]).await });
         let t = StdioTransport::new(r, sink_w).with_max_line_bytes(16);
         for _ in 0..2 {
-            match t.recv().await {
-                Err(AgentError::ConfigError(m)) => {
-                    assert_eq!(m, "MCP stdio: line exceeds 16 bytes")
-                }
-                other => panic!("expected the size error, got {other:?}"),
-            }
+            let result = t.recv().await;
+            assert!(
+                matches!(&result, Err(AgentError::ConfigError(m))
+                    if m == "MCP stdio: line exceeds 16 bytes"),
+                "expected the size error, got {result:?}"
+            );
         }
         assert!(!writer.is_finished());
         writer.abort();
@@ -274,12 +272,12 @@ mod tests {
         let (sink_w, _sink_r) = tokio::io::duplex(4096);
         w.write_all(b"\xff\n").await.unwrap();
         let t = StdioTransport::new(r, sink_w);
-        match t.recv().await {
-            Err(AgentError::ConfigError(m)) => {
-                assert_eq!(m, "MCP stdio: stream did not contain valid UTF-8")
-            }
-            other => panic!("expected the UTF-8 error, got {other:?}"),
-        }
+        let result = t.recv().await;
+        assert!(
+            matches!(&result, Err(AgentError::ConfigError(m))
+                if m == "MCP stdio: stream did not contain valid UTF-8"),
+            "expected the UTF-8 error, got {result:?}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -288,10 +286,11 @@ mod tests {
         let (sink_w, _sink_r) = tokio::io::duplex(4096);
         drop(w);
         let t = StdioTransport::new(r, sink_w);
-        match t.recv().await {
-            Err(AgentError::ConfigError(m)) => assert_eq!(m, "MCP stdio: closed"),
-            other => panic!("expected closed error, got {other:?}"),
-        }
+        let result = t.recv().await;
+        assert!(
+            matches!(&result, Err(AgentError::ConfigError(m)) if m == "MCP stdio: closed"),
+            "expected closed error, got {result:?}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -336,6 +335,22 @@ mod tests {
         assert!(
             out.is_empty(),
             "a notification must get no reply, got {out:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serve_stdio_returns_a_read_error() {
+        use tokio::io::AsyncWriteExt as _;
+        let server = echo_server();
+        let (mut in_w, in_r) = tokio::io::duplex(4096);
+        let (out_w, _out_r) = tokio::io::duplex(4096);
+        in_w.write_all(b"\xff\n").await.unwrap();
+        drop(in_w);
+        let result = serve_stdio(&server, in_r, out_w).await;
+        assert!(
+            matches!(&result, Err(AgentError::ConfigError(m))
+                if m == "MCP stdio: stream did not contain valid UTF-8"),
+            "expected the UTF-8 error, got {result:?}"
         );
     }
 

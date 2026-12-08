@@ -737,6 +737,20 @@ fn corr_handles_linear_constant_and_bad_input() {
 }
 
 #[test]
+fn corr_skips_a_null_pair_and_rejects_text_in_other() {
+    let x = Series::new(vec![Value::Float(1.0), Value::Null, Value::Float(3.0)]);
+    let y = Series::new(vec![2.0, 5.0, 6.0]);
+    // The row with a null is skipped: (1, 2) and (3, 6) are on one line.
+    assert!((x.corr(&y).unwrap() - 1.0).abs() < 1e-12);
+
+    let text = Series::new(vec![Value::String("a".to_string()); 3]);
+    assert!(matches!(
+        y.corr(&text),
+        Err(FrameError::TypeMismatch(msg)) if msg == "cannot convert to f64"
+    ));
+}
+
+#[test]
 fn astype_converts_each_dtype() {
     assert_eq!(
         Series::new(vec![Value::Int(3)]).astype("int").values(),

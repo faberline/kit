@@ -212,6 +212,26 @@ mod tests {
     const DOC1: &str = r#"{"documentId":"doc1"}"#;
     const PARSE_ERROR_TEXT: &str = "Google Docs parse error: JSON error: Failed to deserialize JSON: missing field `documentId` at line 1 column 7";
 
+    /// The test server reads a request that arrives in parts, and it stops
+    /// at the end of the input when the request is not complete.
+    #[test]
+    fn serve_seq_reads_a_partial_request_to_the_end() {
+        let (port, log) = serve_seq(vec![(404, "{}".to_string())]);
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(b"GET /partial HTTP/1.1\r\n").unwrap();
+        stream.flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        stream.write_all(b"Content-Length: 10\r\n\r\nabc").unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 404 X\r\n"), "{reply}");
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["GET /partial HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc"]
+        );
+    }
+
     #[test]
     fn test_gdocs_sync_adapter_new() {
         let adapter = GDocsSyncAdapter::new("oauth-token", None);

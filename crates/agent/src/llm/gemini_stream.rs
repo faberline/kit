@@ -265,10 +265,11 @@ mod tests {
         let mut parser = GeminiSseParser::new();
         let out = parser.push(sse(r#"{"candidates":[{"finishReason":"SAFETY"}]}"#).as_bytes());
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Err(AgentError::ApiError(m)) => assert!(m.contains("finishReason=SAFETY"), "{m}"),
-            _ => panic!("expected ApiError"),
-        }
+        let item = &out[0];
+        assert!(
+            matches!(item, Err(AgentError::ApiError(m)) if m.contains("finishReason=SAFETY")),
+            "expected ApiError, got {item:?}"
+        );
     }
 
     #[test]
@@ -277,10 +278,11 @@ mod tests {
         let out = parser
             .push(sse(r#"{"candidates":[],"promptFeedback":{"blockReason":"OTHER"}}"#).as_bytes());
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Err(AgentError::ApiError(m)) => assert!(m.contains("blockReason=OTHER"), "{m}"),
-            _ => panic!("expected ApiError"),
-        }
+        let item = &out[0];
+        assert!(
+            matches!(item, Err(AgentError::ApiError(m)) if m.contains("blockReason=OTHER")),
+            "expected ApiError, got {item:?}"
+        );
     }
 
     #[test]
@@ -301,29 +303,33 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn gemini_idle_timeout_ends_stream_with_error() {
-        let inner = Box::pin(futures::stream::unfold(0u8, |state| async move {
-            if state == 0 {
-                Some((
-                    Ok(StreamChunk {
-                        content: "a".to_string(),
-                        tool_calls: None,
-                        finish_reason: None,
-                        is_final: false,
-                    }),
-                    1u8,
-                ))
-            } else {
-                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-                None
-            }
-        }));
+        // The boxed type is the same as in the test below, so one instance
+        // of `with_idle_timeout` runs each branch.
+        let inner: futures::stream::BoxStream<'static, AgentResult<StreamChunk>> =
+            Box::pin(futures::stream::unfold(0u8, |state| async move {
+                if state == 0 {
+                    Some((
+                        Ok(StreamChunk {
+                            content: "a".to_string(),
+                            tool_calls: None,
+                            finish_reason: None,
+                            is_final: false,
+                        }),
+                        1u8,
+                    ))
+                } else {
+                    // The inner stream stays silent for ever.
+                    std::future::pending().await
+                }
+            }));
         let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
 
         assert!(matches!(stream.next().await, Some(Ok(_))));
-        match stream.next().await {
-            Some(Err(e)) => assert!(e.to_string().contains("idle")),
-            _ => panic!("expected an idle error"),
-        }
+        let item = stream.next().await;
+        assert!(
+            matches!(&item, Some(Err(e)) if e.to_string().contains("idle")),
+            "expected an idle error, got {item:?}"
+        );
         assert!(stream.next().await.is_none());
     }
 
@@ -345,12 +351,12 @@ mod tests {
                 .await;
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "a");
-        match &out[1] {
-            Err(AgentError::StreamingError(m)) => {
-                assert_eq!(m, "Connection error: fail [redacted]")
-            }
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &out[1];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m))
+                if m == "Connection error: fail [redacted]"),
+            "expected a StreamingError, got {item:?}"
+        );
 
         let items: Vec<Result<bytes::Bytes, kit_http::client::HttpError>> = vec![Err(
             kit_http::client::HttpError::Connection("fail key123".to_string()),
@@ -360,10 +366,12 @@ mod tests {
                 .collect()
                 .await;
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Err(AgentError::StreamingError(m)) => assert_eq!(m, "Connection error: fail key123"),
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &out[0];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m))
+                if m == "Connection error: fail key123"),
+            "expected a StreamingError, got {item:?}"
+        );
     }
 
     #[test]
@@ -371,10 +379,11 @@ mod tests {
         let mut parser = GeminiSseParser::new();
         let out = parser.push(b"data: \xff\n\n");
         assert_eq!(out.len(), 1);
-        match &out[0] {
-            Err(AgentError::StreamingError(m)) => assert_eq!(m, "invalid UTF-8 in stream"),
-            _ => panic!("expected a StreamingError"),
-        }
+        let item = &out[0];
+        assert!(
+            matches!(item, Err(AgentError::StreamingError(m)) if m == "invalid UTF-8 in stream"),
+            "expected a StreamingError, got {item:?}"
+        );
     }
 
     #[test]
@@ -482,7 +491,8 @@ mod tests {
                 is_final: false,
             })
         }
-        let inner = futures::stream::iter(vec![chunk("a"), chunk("b")]);
+        let inner: futures::stream::BoxStream<'static, AgentResult<StreamChunk>> =
+            Box::pin(futures::stream::iter(vec![chunk("a"), chunk("b")]));
         let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
         assert_eq!(
             stream

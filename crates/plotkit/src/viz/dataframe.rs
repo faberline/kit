@@ -430,6 +430,12 @@ mod tests {
     }
 
     #[test]
+    fn n_rows_counts_a_text_first_column() {
+        let data = ColumnData::new().add_string("label", vec!["A".into(), "B".into()]);
+        assert_eq!(data.n_rows(), 2);
+    }
+
+    #[test]
     fn test_column_data_string_as_f64_returns_none() {
         let data = ColumnData::new().add_string("names", vec!["A".into(), "B".into()]);
         assert!(data.get_f64_column("names").is_none());

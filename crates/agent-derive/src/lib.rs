@@ -862,6 +862,20 @@ mod tests {
     }
 
     #[test]
+    fn inner_schema_expr_path_without_segments_calls_schema() {
+        // The parser never makes this type; a hand-built `syn` tree can.
+        let empty: Type = Type::Path(TypePath {
+            qself: None,
+            path: syn::Path {
+                leading_colon: None,
+                segments: syn::punctuated::Punctuated::new(),
+            },
+        });
+        let expr = inner_schema_expr(&empty).expect("an empty path is a bare path");
+        assert_eq!(expr.to_string().replace(' ', ""), "<>::schema()");
+    }
+
+    #[test]
     fn primitive_for_cases() {
         assert_eq!(primitive_for(&parse_quote!(String)), Some("string"));
         assert_eq!(primitive_for(&parse_quote!(bool)), Some("boolean"));

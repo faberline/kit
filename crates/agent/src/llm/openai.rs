@@ -489,6 +489,41 @@ mod tests {
     }
 
     #[test]
+    fn build_body_sends_temperature_and_extras_response_format() {
+        let provider = OpenAIProvider::new("k").unwrap();
+        let mut request =
+            CompletionRequest::new(vec![Message::user("hi")], "gpt-4o").with_temperature(0.5);
+        request.extras.insert(
+            "response_format".to_string(),
+            serde_json::json!({"type": "json_object"}),
+        );
+        let body = provider.build_body(&request, "gpt-4o").unwrap();
+        assert_eq!(body["temperature"], serde_json::json!(0.5));
+        assert_eq!(
+            body["response_format"],
+            serde_json::json!({"type": "json_object"})
+        );
+    }
+
+    #[test]
+    fn text_response_has_no_tool_calls() {
+        let text = serde_json::json!({
+            "id": "x",
+            "model": "gpt-4o",
+            "choices": [{
+                "message": {"role": "assistant", "content": "hello"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+        })
+        .to_string();
+        let response = parse_response(&text).expect("a text reply must parse");
+        assert!(response.tool_calls.is_none(), "{response:?}");
+        assert_eq!(response.content, "hello");
+        assert_eq!(response.finish_reason, "stop");
+    }
+
+    #[test]
     fn test_provider_name() {
         let provider = OpenAIProvider::new("test-key").unwrap();
         assert_eq!(provider.provider_name(), "openai");
@@ -735,14 +770,14 @@ mod tests {
     #[test]
     fn bad_tool_arguments_return_error_with_tool_name_and_raw_text() {
         let text = tool_call_response("{\"city\": Paris");
-        match parse_response(&text) {
-            Err(AgentError::MalformedLLMResponse(m)) => {
-                assert!(m.contains("get_weather"), "message: {m}");
-                assert!(m.contains("call_1"), "message: {m}");
-                assert!(m.contains("{\"city\": Paris"), "message: {m}");
-            }
-            _ => panic!("expected MalformedLLMResponse"),
-        }
+        let result = parse_response(&text);
+        assert!(
+            matches!(&result, Err(AgentError::MalformedLLMResponse(m))
+                if m.contains("get_weather")
+                    && m.contains("call_1")
+                    && m.contains("{\"city\": Paris")),
+            "expected MalformedLLMResponse, got {result:?}"
+        );
     }
 
     #[test]
@@ -795,18 +830,17 @@ mod tests {
 
     #[test]
     fn api_error_redacts_the_key() {
-        match api_error(401, "bad key sk-secret-123 given", "sk-secret-123") {
-            AgentError::ApiError(m) => {
-                assert!(!m.contains("sk-secret-123"), "message: {m}");
-                assert!(m.contains("[redacted]"), "message: {m}");
-                assert!(m.contains("401"), "message: {m}");
-            }
-            _ => panic!("expected ApiError"),
-        }
-        match api_error(500, "x", "") {
-            AgentError::ApiError(m) => assert!(m.contains('x'), "message: {m}"),
-            _ => panic!("expected ApiError"),
-        }
+        let err = api_error(401, "bad key sk-secret-123 given", "sk-secret-123");
+        assert!(
+            matches!(&err, AgentError::ApiError(m)
+                if !m.contains("sk-secret-123") && m.contains("[redacted]") && m.contains("401")),
+            "expected ApiError, got {err:?}"
+        );
+        let err = api_error(500, "x", "");
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m.contains('x')),
+            "expected ApiError, got {err:?}"
+        );
     }
 
     #[tokio::test]
@@ -832,11 +866,9 @@ mod tests {
         let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
         let err = provider.complete(request).await.unwrap_err();
 
-        match err {
-            AgentError::ApiError(m) => {
-                assert_eq!(m, "OpenAI API error (400): Unknown error");
-            }
-            other => panic!("expected ApiError, got {other:?}"),
-        }
+        assert!(
+            matches!(&err, AgentError::ApiError(m) if m == "OpenAI API error (400): Unknown error"),
+            "expected ApiError, got {err:?}"
+        );
     }
 }

@@ -236,6 +236,12 @@ mod tests {
         }
     }
 
+    /// Map a byte stream error. The two tests below share this function, so
+    /// one instance of `parse_sse_stream` runs each branch.
+    fn mapped(e: HttpError) -> AgentError {
+        AgentError::StreamingError(format!("mapped: {e}"))
+    }
+
     /// An endless event without a separator ends the stream with one error,
     /// and the stream stops reading after the limit.
     #[tokio::test]
@@ -250,11 +256,9 @@ mod tests {
             ),
         );
 
-        let items: Vec<_> = parse_sse_stream(endless, Echo(SseFramer::new(25)), |e| {
-            AgentError::StreamingError(e.to_string())
-        })
-        .collect()
-        .await;
+        let items: Vec<_> = parse_sse_stream(endless, Echo(SseFramer::new(25)), mapped)
+            .collect()
+            .await;
 
         assert_eq!(items.len(), 1);
         assert_eq!(
@@ -272,11 +276,9 @@ mod tests {
             Ok(bytes::Bytes::from_static(b"a\n\n")),
         ]));
 
-        let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), |e| {
-            AgentError::StreamingError(format!("mapped: {e}"))
-        })
-        .collect()
-        .await;
+        let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), mapped)
+            .collect()
+            .await;
 
         assert_eq!(out.len(), 2);
         assert_eq!(

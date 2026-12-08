@@ -179,6 +179,22 @@ async fn graph_run_with_tracing_subscriber_runs_node() {
 }
 
 #[tokio::test]
+async fn graph_run_with_a_failing_node_returns_the_node_error() {
+    let mut g: Graph<Counter> = Graph::new();
+    g.add_fn("fail", |_s: Counter| async move {
+        Err(agent::AgentError::ToolError("boom".into()))
+    })
+    .unwrap();
+    g.set_entry("fail").unwrap();
+
+    let err = g.run(empty()).await.unwrap_err();
+    assert!(
+        matches!(&err, agent::AgentError::ToolError(msg) if msg == "boom"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
 async fn memory_checkpoint_default_and_clone_share_storage() {
     let a: MemoryCheckpoint<Counter> = MemoryCheckpoint::default();
     let b = a.clone();

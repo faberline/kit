@@ -10,3 +10,9 @@ struct WithTool {
 }
 
 fn main() {}
+
+// A valid output type in the same file: the derive expands it without an error.
+#[derive(AgentSchema, AgentOutput, Deserialize)]
+struct Valid {
+    b: i32,
+}

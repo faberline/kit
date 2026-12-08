@@ -158,3 +158,29 @@ fn pivot_with_nan_in_index_column() {
         &[Value::Null, Value::Float(5.0)]
     );
 }
+
+#[test]
+fn drop_unknown_column_is_column_not_found() {
+    let mut df = df3();
+    assert!(matches!(
+        df.drop("zz"),
+        Err(FrameError::ColumnNotFound(name)) if name == "zz"
+    ));
+    assert_eq!(df.columns(), ["a", "b"]);
+}
+
+#[test]
+fn fillna_column_unknown_column_is_column_not_found() {
+    assert!(matches!(
+        df3().fillna_column("zz", Value::Int(0)),
+        Err(FrameError::ColumnNotFound(name)) if name == "zz"
+    ));
+}
+
+#[test]
+fn dropna_subset_unknown_column_is_column_not_found() {
+    assert!(matches!(
+        df3().dropna_subset(&["a", "zz"]),
+        Err(FrameError::ColumnNotFound(name)) if name == "zz"
+    ));
+}

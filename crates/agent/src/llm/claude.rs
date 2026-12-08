@@ -1052,6 +1052,46 @@ mod tests {
     }
 
     #[test]
+    fn convert_message_maps_each_other_role() {
+        let p = ClaudeProvider::new("k").unwrap();
+        let json = |m: Message| serde_json::to_value(p.convert_message(&m).unwrap()).unwrap();
+
+        assert_eq!(
+            json(Message::user("u")),
+            serde_json::json!({"role": "user", "content": [{"type": "text", "text": "u"}]})
+        );
+        assert_eq!(
+            json(Message::assistant("a").with_tool_calls(vec![ToolCall {
+                id: "t1".into(),
+                name: "f".into(),
+                arguments: serde_json::json!({"x": 1}),
+            }])),
+            serde_json::json!({"role": "assistant", "content": [
+                {"type": "text", "text": "a"},
+                {"type": "tool_use", "id": "t1", "name": "f", "input": {"x": 1}}
+            ]})
+        );
+        assert_eq!(
+            json(Message::assistant("")),
+            serde_json::json!({"role": "assistant", "content": []})
+        );
+        assert_eq!(
+            json(Message::tool("t1", "r")),
+            serde_json::json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "r"}
+            ]})
+        );
+        let mut no_id = Message::tool("t1", "r");
+        no_id.tool_call_id = None;
+        assert_eq!(
+            json(no_id),
+            serde_json::json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "unknown", "content": "r"}
+            ]})
+        );
+    }
+
+    #[test]
     fn convert_message_rejects_system_role() {
         let p = ClaudeProvider::new("k").unwrap();
         let err = p.convert_message(&Message::system("s")).unwrap_err();
