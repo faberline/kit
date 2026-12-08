@@ -226,9 +226,11 @@ mod tests {
         // The listener accepts the connection but never answers.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let _server = tokio::spawn(async move {
+        // The server keeps the socket open until the test has its error.
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
             let (_socket, _) = listener.accept().await.unwrap();
-            std::future::pending::<()>().await;
+            let _ = done_rx.await;
         });
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(100))
@@ -243,6 +245,26 @@ mod tests {
             HttpError::from(error).category(),
             HttpErrorCategory::Timeout
         );
+        done_tx.send(()).unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_without_a_reply_is_a_request_error() {
+        // The listener accepts the connection and closes it at once.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            drop(socket);
+        });
+        let error = reqwest::get(format!("http://{addr}/")).await.unwrap_err();
+        assert!(error.is_request(), "{error:?}");
+        assert_eq!(
+            HttpError::from(error).category(),
+            HttpErrorCategory::Request
+        );
+        server.await.unwrap();
     }
 
     #[tokio::test]

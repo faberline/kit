@@ -274,6 +274,13 @@ mod tests {
     }
 
     #[test]
+    fn resolve_uses_the_raw_value_without_tick_info() {
+        let r = SvgRenderer::new(400.0, 300.0);
+        assert_eq!(r.resolve_x(5.0, false, None), 5.0);
+        assert_eq!(r.resolve_y(6.0, false, None), 6.0);
+    }
+
+    #[test]
     fn test_render_text_annotation_rotated() {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);

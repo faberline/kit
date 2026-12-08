@@ -157,6 +157,14 @@ mod tests {
     }
 
     #[test]
+    fn save_html_into_missing_directory_is_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("no_dir").join("chart.html");
+        let result = export_chart_as(&sample_chart(), &path, ExportFormat::Html);
+        assert!(matches!(result, Err(VizError::IoError(_))), "{result:?}");
+    }
+
+    #[test]
     fn test_export_format_from_path_svg() {
         assert_eq!(
             ExportFormat::from_path(Path::new("chart.svg")),

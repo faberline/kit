@@ -419,4 +419,47 @@ mod tests {
         assert_eq!(df.shape(), (1, 2));
         assert_eq!(df.get("b").unwrap().values(), &[Value::Int(2)]);
     }
+
+    #[test]
+    fn no_header_names_columns_by_position() {
+        // The last record has no line end.
+        let temp = temp_csv("1,2\n3,4");
+        let options = CsvOptions {
+            has_header: false,
+            ..CsvOptions::default()
+        };
+        let df = read_csv_with_options(temp.path(), options).unwrap();
+        assert_eq!(df.columns(), &["col_0", "col_1"]);
+        assert_eq!(
+            df.get("col_1").unwrap().values(),
+            &[Value::Int(2), Value::Int(4)]
+        );
+    }
+
+    #[test]
+    fn empty_file_with_header_is_empty_frame() {
+        let temp = temp_csv("");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(df.shape(), (0, 0));
+    }
+
+    #[test]
+    fn split_records_keeps_a_last_record_without_line_end() {
+        assert_eq!(split_records("a\nb", '"'), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn missing_file_is_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = read_csv(dir.path().join("missing.csv"));
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
+
+    #[test]
+    fn write_into_missing_directory_is_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let df = DataFrame::from_columns(vec![("a", Series::new(vec![1]))]).unwrap();
+        let result = write_csv(&df, dir.path().join("no_dir").join("out.csv"));
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
 }

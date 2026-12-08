@@ -285,10 +285,11 @@ mod tests {
         let client = client_for(server);
         client.initialize().await.unwrap();
         let tools = McpBridgeTool::from_client(client).await.unwrap();
-        match tools[0].execute(json!({ "msg": "x" })).await {
-            Err(AgentError::ToolError(m)) => assert_eq!(m, "boom"),
-            other => panic!("expected ToolError, got {other:?}"),
-        }
+        let result = tools[0].execute(json!({ "msg": "x" })).await;
+        assert!(
+            matches!(&result, Err(AgentError::ToolError(m)) if m == "boom"),
+            "expected ToolError, got {result:?}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

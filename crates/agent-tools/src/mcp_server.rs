@@ -370,6 +370,17 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn request_without_method_yields_invalid_params() {
+        let server = McpServer::new("agentkit", "0.1.0");
+        let resp = server
+            .handle_request(json!({ "jsonrpc": JSONRPC_VERSION, "id": 12 }))
+            .await;
+        assert_eq!(resp["id"], 12);
+        assert_eq!(resp["error"]["code"], ERR_INVALID_PARAMS);
+        assert_eq!(resp["error"]["message"], "missing method");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tools_call_without_name_yields_invalid_params() {
         let server = McpServer::new("agentkit", "0.1.0");
         let resp = server.handle_request(req(7, "tools/call", json!({}))).await;

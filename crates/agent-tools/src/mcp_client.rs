@@ -353,13 +353,11 @@ mod tests {
         })]);
         let client = McpClient::new(transport);
         let err = client.initialize().await.unwrap_err();
-        match err {
-            AgentError::ToolError(msg) => {
-                assert!(msg.contains("-32601"), "got: {msg}");
-                assert!(msg.contains("method not found"), "got: {msg}");
-            }
-            other => panic!("expected ToolError, got {other:?}"),
-        }
+        assert!(
+            matches!(&err, AgentError::ToolError(msg)
+                if msg.contains("-32601") && msg.contains("method not found")),
+            "expected ToolError, got {err:?}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

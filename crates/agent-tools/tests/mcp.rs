@@ -417,3 +417,30 @@ async fn oversize_message_gives_tool_error() {
         other => panic!("expected ToolError, got {other:?}"),
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn client_stops_after_100_unrelated_messages() {
+    // Each reply has the wrong id, so the client skips it.
+    let replies = (0..100).map(|_| Ok(ok(99, json!({})))).collect::<Vec<_>>();
+    let (transport, _sent) = fake(replies, false);
+    let client = McpClient::new(transport);
+    let result = client.initialize().await;
+    assert!(
+        matches!(&result, Err(AgentError::InvalidRequest(m)) if m == "MCP: too many unrelated messages"),
+        "{result:?}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn client_reply_without_result_is_malformed() {
+    let (transport, _sent) = fake(
+        vec![Ok(json!({"jsonrpc": JSONRPC_VERSION, "id": 1}))],
+        false,
+    );
+    let client = McpClient::new(transport);
+    let result = client.initialize().await;
+    assert!(
+        matches!(&result, Err(AgentError::MalformedLLMResponse(m)) if m == "initialize missing result"),
+        "{result:?}"
+    );
+}

@@ -135,3 +135,46 @@ async fn list_tools_stops_after_100_pages() {
         Ok(tools) => panic!("expected the page limit to stop the list, got {tools:?}"),
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn list_tools_without_tools_array_is_malformed_response() {
+    let transport = ScriptedTransport::new(vec![json!({
+        "jsonrpc": JSONRPC_VERSION,
+        "id": 1,
+        "result": {}
+    })]);
+    let client = McpClient::new(transport);
+
+    let result = client.list_tools().await;
+    assert!(
+        matches!(&result, Err(AgentError::MalformedLLMResponse(m)) if m == "tools/list missing tools array"),
+        "{result:?}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn list_tools_follows_a_cursor_to_the_last_page() {
+    let tool = |name: &str| json!({ "name": name, "inputSchema": { "type": "object" } });
+    let transport = ScriptedTransport::new(vec![
+        json!({
+            "jsonrpc": JSONRPC_VERSION,
+            "id": 1,
+            "result": { "tools": [tool("a")], "nextCursor": "c" }
+        }),
+        json!({
+            "jsonrpc": JSONRPC_VERSION,
+            "id": 2,
+            "result": { "tools": [tool("b")] }
+        }),
+    ]);
+    let client = McpClient::new(transport);
+
+    let names: Vec<String> = client
+        .list_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(names, ["a", "b"]);
+}

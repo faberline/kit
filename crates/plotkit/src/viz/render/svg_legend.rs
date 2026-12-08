@@ -222,6 +222,17 @@ mod tests {
     }
 
     #[test]
+    fn test_collect_bar_and_histogram_labels() {
+        let series = vec![
+            DataSeries::bar(vec!["a".into()], vec![1.0]).with_label("Bars"),
+            DataSeries::histogram(vec![1.0, 2.0], 2).with_label("Hist"),
+        ];
+        let entries = collect_legend_entries(&series, &[BLUE, ORANGE]);
+        let labels: Vec<&str> = entries.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(labels, ["Bars", "Hist"]);
+    }
+
+    #[test]
     fn test_collect_stacked_bar_entries() {
         let series = vec![DataSeries::stacked_bar(
             vec!["Q1".into(), "Q2".into()],

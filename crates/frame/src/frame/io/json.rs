@@ -299,6 +299,24 @@ mod tests {
     }
 
     #[test]
+    fn records_array_with_a_non_object_is_invalid_operation() {
+        let result = read_json_str(r#"[{"id": 1}, 2]"#);
+        assert!(
+            matches!(&result, Err(FrameError::InvalidOperation(msg)) if msg == "expected object in array"),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn columns_object_with_a_non_array_is_invalid_operation() {
+        let result = read_json_str(r#"{"id": [1], "val": 2}"#);
+        assert!(
+            matches!(&result, Err(FrameError::InvalidOperation(msg)) if msg == "expected array for column"),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn test_roundtrip_records() {
         let df = DataFrame::from_columns(vec![
             ("name", Series::new(vec!["Alice", "Bob"])),
