@@ -441,6 +441,68 @@ async fn execute_stream_error_status_with_broken_body_says_unknown_error() {
 }
 
 #[tokio::test]
+async fn execute_stream_error_body_above_the_limit_is_not_read() {
+    // Content-Length says 1 MB, only 5 bytes arrive. The size check runs
+    // before any byte is read, so the short body does not matter.
+    let base =
+        raw_server(b"HTTP/1.1 500 X\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\nshort")
+            .await;
+    let client = HttpClient::new(HttpClientConfig::new().base_url(base).max_body_bytes(8)).unwrap();
+    match client
+        .execute_stream(ExtractedRequest::from(Request::get("/s")))
+        .await
+    {
+        Err(HttpError::Status { code, message }) => {
+            assert_eq!(code, 500);
+            assert_eq!(message, "response body exceeds limit of 8 bytes");
+        }
+        Err(other) => panic!("expected Status error, got {other}"),
+        Ok(_) => panic!("expected an error for status 500"),
+    }
+}
+
+#[tokio::test]
+async fn execute_stream_chunked_error_body_above_the_limit_is_refused() {
+    // No Content-Length: the read stops at the chunk that passes the limit.
+    let base = raw_server(
+        b"HTTP/1.1 502 X\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+          6\r\nabcdef\r\n6\r\nghijkl\r\n0\r\n\r\n",
+    )
+    .await;
+    let client = HttpClient::new(HttpClientConfig::new().base_url(base).max_body_bytes(8)).unwrap();
+    match client
+        .execute_stream(ExtractedRequest::from(Request::get("/s")))
+        .await
+    {
+        Err(HttpError::Status { code, message }) => {
+            assert_eq!(code, 502);
+            assert_eq!(message, "response body exceeds limit of 8 bytes");
+        }
+        Err(other) => panic!("expected Status error, got {other}"),
+        Ok(_) => panic!("expected an error for status 502"),
+    }
+}
+
+#[tokio::test]
+async fn execute_stream_error_body_of_exactly_the_limit_is_kept() {
+    let base =
+        raw_server(b"HTTP/1.1 500 X\r\nContent-Length: 8\r\nConnection: close\r\n\r\n12345678")
+            .await;
+    let client = HttpClient::new(HttpClientConfig::new().base_url(base).max_body_bytes(8)).unwrap();
+    match client
+        .execute_stream(ExtractedRequest::from(Request::get("/s")))
+        .await
+    {
+        Err(HttpError::Status { code, message }) => {
+            assert_eq!(code, 500);
+            assert_eq!(message, "12345678");
+        }
+        Err(other) => panic!("expected Status error, got {other}"),
+        Ok(_) => panic!("expected an error for status 500"),
+    }
+}
+
+#[tokio::test]
 async fn execute_stream_broken_body_yields_network_error() {
     // Content-Length says 100 bytes, only 5 arrive: the stream fails after the first chunk.
     let base =

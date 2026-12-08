@@ -1,0 +1,288 @@
+//! Event framing shared by the SSE stream parsers of the providers.
+
+use super::provider::StreamChunk;
+use crate::error::{AgentError, AgentResult};
+use futures::{Stream, StreamExt};
+use kit_http::client::HttpError;
+use std::pin::Pin;
+
+/// The largest SSE event that a provider stream parser keeps in memory, in
+/// bytes. It is the default `HttpClientConfig::max_body_bytes` (16 MiB).
+/// An event above it ends the stream with an error (issue #519).
+pub(super) const MAX_SSE_EVENT_BYTES: usize = 16 * 1024 * 1024;
+
+/// The byte stream that `HttpClient::execute_stream` returns.
+pub(super) type ByteStream = Pin<Box<dyn Stream<Item = Result<bytes::Bytes, HttpError>> + Send>>;
+
+/// Splits a byte stream into SSE events.
+///
+/// Network chunks can split an event, or a UTF-8 character, at any byte. The
+/// framer keeps the raw bytes until an event separator (`\n\n` or
+/// `\r\n\r\n`) arrives. It keeps at most `max_event_bytes` of one event.
+pub(super) struct SseFramer {
+    /// Raw bytes that do not yet form a complete event.
+    buf: Vec<u8>,
+    max_event_bytes: usize,
+    overflowed: bool,
+}
+
+impl SseFramer {
+    pub(super) fn new(max_event_bytes: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            max_event_bytes,
+            overflowed: false,
+        }
+    }
+
+    /// True after an event passed the limit. The framer then gives no more events.
+    pub(super) fn overflowed(&self) -> bool {
+        self.overflowed
+    }
+
+    /// Append `bytes` and return each event that is now complete, without its
+    /// separator. An event that is not UTF-8 gives an error. An event longer
+    /// than `max_event_bytes` gives an error, and the framer stops.
+    pub(super) fn push(&mut self, bytes: &[u8]) -> Vec<AgentResult<String>> {
+        if self.overflowed {
+            return Vec::new();
+        }
+        self.buf.extend_from_slice(bytes);
+
+        let mut out = Vec::new();
+        while let Some((pos, sep_len)) = self.next_separator() {
+            if pos > self.max_event_bytes {
+                return self.overflow(out);
+            }
+            let mut raw: Vec<u8> = self.buf.drain(..pos + sep_len).collect();
+            raw.truncate(pos);
+            out.push(
+                String::from_utf8(raw)
+                    .map_err(|_| AgentError::StreamingError("invalid UTF-8 in stream".to_string())),
+            );
+        }
+        // A separator has at most 4 bytes, so the last 3 bytes can be the
+        // start of one. The other bytes all belong to the next event.
+        if self.buf.len().saturating_sub(3) > self.max_event_bytes {
+            return self.overflow(out);
+        }
+        out
+    }
+
+    fn overflow(&mut self, mut out: Vec<AgentResult<String>>) -> Vec<AgentResult<String>> {
+        self.overflowed = true;
+        self.buf = Vec::new();
+        out.push(Err(AgentError::StreamingError(format!(
+            "SSE event exceeds limit of {} bytes",
+            self.max_event_bytes
+        ))));
+        out
+    }
+
+    /// The earliest event separator in the buffer: its start and its length.
+    fn next_separator(&self) -> Option<(usize, usize)> {
+        let crlf = find_bytes(&self.buf, b"\r\n\r\n").map(|pos| (pos, 4));
+        let lf = find_bytes(&self.buf, b"\n\n").map(|pos| (pos, 2));
+        match (crlf, lf) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (a, b) => a.or(b),
+        }
+    }
+}
+
+/// A provider parser that turns SSE events into stream chunks.
+pub(super) trait EventParser {
+    fn framer(&mut self) -> &mut SseFramer;
+
+    fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>>;
+
+    /// Append `bytes` and return every chunk or error from the events that are now complete.
+    fn push(&mut self, bytes: &[u8]) -> Vec<AgentResult<StreamChunk>> {
+        let mut out = Vec::new();
+        for event in self.framer().push(bytes) {
+            match event {
+                Ok(event) => out.extend(self.handle_event(&event)),
+                Err(e) => out.push(Err(e)),
+            }
+        }
+        out
+    }
+}
+
+/// Turn a byte stream into chunks with `parser`. A byte stream error becomes
+/// `map_err(error)`, and the stream goes on. After an event above the limit,
+/// the stream ends and reads no more bytes.
+pub(super) fn parse_sse_stream<P, F>(
+    byte_stream: ByteStream,
+    parser: P,
+    map_err: F,
+) -> impl Stream<Item = AgentResult<StreamChunk>> + Send
+where
+    P: EventParser + Send + 'static,
+    F: Fn(HttpError) -> AgentError + Send + 'static,
+{
+    futures::stream::unfold(
+        (byte_stream, parser, map_err),
+        |(mut byte_stream, mut parser, map_err)| async move {
+            if parser.framer().overflowed() {
+                return None;
+            }
+            let chunks = match byte_stream.next().await? {
+                Ok(bytes) => parser.push(&bytes),
+                Err(e) => vec![Err(map_err(e))],
+            };
+            Some((
+                futures::stream::iter(chunks),
+                (byte_stream, parser, map_err),
+            ))
+        },
+    )
+    .flatten()
+}
+
+/// Position of the first occurrence of `needle` in `haystack`.
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn events(out: Vec<AgentResult<String>>) -> Vec<Result<String, String>> {
+        out.into_iter()
+            .map(|r| r.map_err(|e| e.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn find_bytes_finds_first_match() {
+        assert_eq!(find_bytes(b"abc", b"c"), Some(2));
+        assert_eq!(find_bytes(b"ab", b"xyz"), None);
+    }
+
+    #[test]
+    fn max_event_bytes_is_the_http_client_default() {
+        assert_eq!(
+            MAX_SSE_EVENT_BYTES,
+            kit_http::client::HttpClientConfig::default().max_body_bytes
+        );
+    }
+
+    #[test]
+    fn splits_events_on_both_separators() {
+        let mut framer = SseFramer::new(100);
+        assert_eq!(
+            events(framer.push(b"a\n\nb\r\n\r\nc")),
+            vec![Ok("a".to_string()), Ok("b".to_string())]
+        );
+        assert_eq!(events(framer.push(b"\n\n")), vec![Ok("c".to_string())]);
+    }
+
+    #[test]
+    fn an_event_of_exactly_the_limit_passes() {
+        let mut framer = SseFramer::new(4);
+        // The pending bytes may hold up to 3 bytes of a separator.
+        assert!(framer.push(b"abcd\r\n\r").is_empty());
+        assert_eq!(events(framer.push(b"\n")), vec![Ok("abcd".to_string())]);
+        assert!(!framer.overflowed());
+    }
+
+    #[test]
+    fn a_complete_event_above_the_limit_is_an_error() {
+        let mut framer = SseFramer::new(4);
+        assert_eq!(
+            events(framer.push(b"ok\n\nabcde\n\nlater\n\n")),
+            vec![
+                Ok("ok".to_string()),
+                Err("Streaming error: SSE event exceeds limit of 4 bytes".to_string())
+            ]
+        );
+        assert!(framer.overflowed());
+        assert!(framer.push(b"x\n\n").is_empty());
+    }
+
+    #[test]
+    fn a_pending_event_above_the_limit_is_an_error() {
+        let mut framer = SseFramer::new(4);
+        assert!(framer.push(b"abcd\n\r\n").is_empty());
+        assert_eq!(
+            events(framer.push(b"x")),
+            vec![Err(
+                "Streaming error: SSE event exceeds limit of 4 bytes".to_string()
+            )]
+        );
+        assert!(framer.overflowed());
+    }
+
+    struct Echo(SseFramer);
+
+    impl EventParser for Echo {
+        fn framer(&mut self) -> &mut SseFramer {
+            &mut self.0
+        }
+
+        fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+            vec![Ok(StreamChunk {
+                content: event.to_string(),
+                tool_calls: None,
+                finish_reason: None,
+                is_final: false,
+            })]
+        }
+    }
+
+    /// An endless event without a separator ends the stream with one error,
+    /// and the stream stops reading after the limit.
+    #[tokio::test]
+    async fn an_endless_event_stops_the_read() {
+        let polled = Arc::new(AtomicUsize::new(0));
+        let counter = polled.clone();
+        let endless: ByteStream = Box::pin(
+            futures::stream::repeat_with(|| Ok(bytes::Bytes::from_static(&[b'a'; 10]))).inspect(
+                move |_| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                },
+            ),
+        );
+
+        let items: Vec<_> = parse_sse_stream(endless, Echo(SseFramer::new(25)), |e| {
+            AgentError::StreamingError(e.to_string())
+        })
+        .collect()
+        .await;
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].as_ref().unwrap_err().to_string(),
+            "Streaming error: SSE event exceeds limit of 25 bytes"
+        );
+        // 28 bytes pass the limit (3 may be a separator): the third chunk.
+        assert_eq!(polled.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_byte_stream_error_is_mapped_and_the_stream_goes_on() {
+        let items: ByteStream = Box::pin(futures::stream::iter(vec![
+            Err(HttpError::Network("boom".to_string())),
+            Ok(bytes::Bytes::from_static(b"a\n\n")),
+        ]));
+
+        let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), |e| {
+            AgentError::StreamingError(format!("mapped: {e}"))
+        })
+        .collect()
+        .await;
+
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0].as_ref().unwrap_err().to_string(),
+            "Streaming error: mapped: Network error: boom"
+        );
+        assert_eq!(out[1].as_ref().unwrap().content, "a");
+    }
+}

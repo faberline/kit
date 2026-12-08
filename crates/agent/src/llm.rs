@@ -7,6 +7,7 @@ mod gemini_stream;
 mod openai;
 mod openai_stream;
 mod provider;
+mod sse;
 
 pub use claude::ClaudeProvider;
 pub use gemini::GeminiProvider;
