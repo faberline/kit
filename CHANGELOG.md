@@ -6,6 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - scikit: `pdist` of no points gives an empty result, as SciPy does. Before, it panicked in a debug build (#538).
 - scikit: `pdist` and `cdist` panic on an unknown metric name, as SciPy raises `ValueError`. Before, they used the Euclidean distance without a warning (#537).
+- scikit: `solve_ivp` with `RK45` sets `success` only when it reaches the end time. Before, a `max_step` below `1e-15` stopped at once with `success == true` (#539).
 - kit-http: `sanitize_error_message` redacts a whole `10.x.y.z` address. Before, the last octet stayed in the text (#535).
 
 ## 0.2.0 - 2026-12-08
