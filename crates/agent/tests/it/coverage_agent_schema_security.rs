@@ -339,7 +339,7 @@ fn security_check_path_parent_dir_text() {
 
 #[test]
 fn security_check_path_blocked_directory() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir().unwrap();
     let secret = d.path().join("secret");
     std::fs::create_dir(&secret).unwrap();
     std::fs::write(secret.join("k.txt"), "k").unwrap();
@@ -356,7 +356,7 @@ fn security_check_path_blocked_directory() {
 
 #[test]
 fn security_check_path_relative_joins_working_directory() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir().unwrap();
     std::fs::write(d.path().join("rel.txt"), "r").unwrap();
     let allowed = SecurityPolicy::builder()
         .with_allowed_paths(vec![d.path().to_path_buf()])
@@ -376,8 +376,8 @@ fn security_check_path_relative_joins_working_directory() {
 
 #[test]
 fn security_check_path_absolute_outside_working_directory() {
-    let d1 = tempfile::tempdir().unwrap();
-    let d2 = tempfile::tempdir().unwrap();
+    let d1 = tempdir().unwrap();
+    let d2 = tempdir().unwrap();
     std::fs::write(d2.path().join("a.txt"), "a").unwrap();
     let target = d2.path().join("a.txt");
 
@@ -409,8 +409,8 @@ fn security_check_path_absolute_outside_working_directory() {
 
 #[test]
 fn security_check_path_second_allowed_root_matches() {
-    let d1 = tempfile::tempdir().unwrap();
-    let d2 = tempfile::tempdir().unwrap();
+    let d1 = tempdir().unwrap();
+    let d2 = tempdir().unwrap();
     std::fs::write(d2.path().join("a.txt"), "a").unwrap();
     std::fs::write(d1.path().join("a.txt"), "a").unwrap();
     let policy = SecurityPolicy::builder()
@@ -424,7 +424,7 @@ fn security_check_path_second_allowed_root_matches() {
 
 #[test]
 fn security_check_path_allow_all_paths_returns_ok() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir().unwrap();
     std::fs::write(d.path().join("a.txt"), "x").unwrap();
     assert!(SecurityPolicy::permissive()
         .check_path(&d.path().join("a.txt"))
@@ -433,7 +433,7 @@ fn security_check_path_allow_all_paths_returns_ok() {
 
 #[test]
 fn security_check_path_allowed_root_that_does_not_exist() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir().unwrap();
     let policy = SecurityPolicy::builder()
         .with_allowed_paths(vec![d.path().join("missing")])
         .with_working_directory(d.path().to_path_buf())
@@ -529,4 +529,15 @@ fn security_approval_types_serde_round_trip() {
         serde_json::to_value(&request).unwrap(),
         json!({"tool_name": "bash", "arguments": {"c": "ls"}, "description": "d", "risks": ["r"]})
     );
+}
+
+/// A temporary directory outside the default `blocked_paths`. On macOS the
+/// system temp directory is under `/var` (real path `/private/var`), which the
+/// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.
+fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    if cfg!(unix) {
+        tempfile::tempdir_in("/tmp")
+    } else {
+        tempfile::tempdir()
+    }
 }

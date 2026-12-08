@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `SecurityPolicy::check_path` resolves symlinks in the path and in the allowed and blocked roots, also for a new file. A blocked directory given through a symlink now blocks its real path. On macOS the default policy now blocks the system temp directory, because `/var` is `/private/var` (#516).
+
 ## 0.1.0 - 2026-12-08
 
 - Renamed four packages: kit-core to faberline-kit-core, frame to faberline-frame, plotkit to faberline-plotkit, agent to faberline-agent. The library names did not change.
