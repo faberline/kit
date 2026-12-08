@@ -350,6 +350,14 @@ mod tests {
     }
 
     #[test]
+    fn zero_rows_is_invalid_input() {
+        let x = NdArray::<f64>::zeros(vec![0, 2]);
+        let y = NdArray::<f64>::zeros(vec![0]);
+        let r = LinearRegression::new().fit(&x, &y);
+        assert!(matches!(r, Err(LinearModelError::InvalidInput(_))), "{r:?}");
+    }
+
+    #[test]
     fn wrong_ndim_is_error() {
         let y = arr(vec![1.0, 2.0, 3.0], vec![3, 1]);
         let x = arr(vec![0.0, 1.0, 2.0], vec![3, 1]);

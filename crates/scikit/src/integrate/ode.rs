@@ -303,14 +303,7 @@ where
 mod tests {
     #[test]
     fn rk45_with_a_too_small_step_does_not_succeed() {
-        let r = solve_ivp(
-            |_t, y| vec![-y[0]],
-            (0.0, 1.0),
-            &[1.0],
-            OdeSolver::RK45,
-            1e-16,
-            1e-6,
-        );
+        let r = solve_ivp(decay, (0.0, 1.0), &[1.0], OdeSolver::RK45, 1e-16, 1e-6);
         assert!(!r.success);
         assert_eq!(r.t, vec![0.0]);
         assert_eq!(r.y, vec![vec![1.0]]);
@@ -318,17 +311,26 @@ mod tests {
 
     #[test]
     fn rk45_that_reaches_the_end_succeeds() {
-        let r = solve_ivp(
-            |_t, y| vec![-y[0]],
-            (0.0, 1.0),
-            &[1.0],
-            OdeSolver::RK45,
-            0.1,
-            1e-8,
-        );
+        let r = solve_ivp(decay, (0.0, 1.0), &[1.0], OdeSolver::RK45, 0.1, 1e-8);
         assert!(r.success);
         assert!((r.t.last().unwrap() - 1.0).abs() < 1e-14);
         assert!((r.y.last().unwrap()[0] - (-1.0_f64).exp()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rk45_of_a_zero_state_has_zero_error_and_stays_at_zero() {
+        // y(0) = 0 gives y(t) = 0. Each error estimate is 0, so the step
+        // grows and `max_step` limits it.
+        let r = solve_ivp(decay, (0.0, 1.0), &[0.0], OdeSolver::RK45, 0.25, 1e-8);
+        assert!(r.success);
+        assert_eq!(r.t, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+        assert!(r.y.iter().all(|y| y == &vec![0.0]));
+    }
+
+    /// dy/dt = -y. The RK45 tests use this one named function, so they
+    /// share one instantiation of `rk45_solve`.
+    fn decay(_t: f64, y: &[f64]) -> Vec<f64> {
+        vec![-y[0]]
     }
 
     use super::*;
@@ -406,12 +408,9 @@ mod tests {
         assert!(result.success);
         let y_final = &result.y[result.y.len() - 1];
         // At t=pi: cos(pi) = -1, -sin(pi) = 0
-        assert!(
-            (y_final[0] - (-1.0)).abs() < 1e-4,
-            "y1 got {}, expected -1",
-            y_final[0]
-        );
-        assert!(y_final[1].abs() < 1e-4, "y2 got {}, expected 0", y_final[1]);
+        let (y1, y2) = (y_final[0], y_final[1]);
+        assert!((y1 - (-1.0)).abs() < 1e-4, "y1 got {y1}, expected -1");
+        assert!(y2.abs() < 1e-4, "y2 got {y2}, expected 0");
     }
 
     #[test]
@@ -424,10 +423,10 @@ mod tests {
     fn test_rk4_step() {
         let y = rk4(&|_t, y: &[f64]| vec![-y[0]], 0.0, &[1.0], 0.1);
         let expected = (-0.1_f64).exp();
+        let got = y[0];
         assert!(
-            (y[0] - expected).abs() < 1e-6,
-            "got {}, expected {expected}",
-            y[0]
+            (got - expected).abs() < 1e-6,
+            "got {got}, expected {expected}"
         );
     }
 

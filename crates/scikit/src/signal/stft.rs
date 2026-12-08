@@ -326,20 +326,19 @@ mod tests {
 
         // Last frequency should be fs/2 (Nyquist)
         let nyquist = fs / 2.0;
+        let last = result.frequencies[result.frequencies.len() - 1];
         assert!(
-            (result.frequencies[result.frequencies.len() - 1] - nyquist).abs() < 1e-10,
-            "expected Nyquist = {nyquist}, got {}",
-            result.frequencies[result.frequencies.len() - 1]
+            (last - nyquist).abs() < 1e-10,
+            "expected Nyquist = {nyquist}, got {last}"
         );
 
         // Frequency spacing should be fs / window_size
         let df = fs / window_size as f64;
-        for i in 0..result.frequencies.len() {
+        for (i, &got) in result.frequencies.iter().enumerate() {
             let expected = i as f64 * df;
             assert!(
-                (result.frequencies[i] - expected).abs() < 1e-10,
-                "freq[{i}]: expected {expected}, got {}",
-                result.frequencies[i]
+                (got - expected).abs() < 1e-10,
+                "freq[{i}]: expected {expected}, got {got}"
             );
         }
     }

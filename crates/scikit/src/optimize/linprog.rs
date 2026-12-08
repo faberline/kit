@@ -265,10 +265,10 @@ mod tests {
     #[test]
     fn test_linprog_negative_bound_is_invalid_input() {
         let err = linprog(&[1.0], &[1.0, 1.0], &[1.0, -2.0]).unwrap_err();
-        match err {
-            OptimizeError::InvalidInput(m) => assert!(m.contains("b_ub[1]"), "{m}"),
-            other => panic!("unexpected error: {other:?}"),
-        }
+        assert!(
+            matches!(err, OptimizeError::InvalidInput(ref m) if m.contains("b_ub[1]")),
+            "{err:?}"
+        );
     }
 
     #[test]

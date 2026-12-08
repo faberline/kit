@@ -414,10 +414,10 @@ mod tests {
         let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 0)).unwrap();
         assert_eq!(model.ar_coeffs.len(), 1);
         // AR(1) coefficient should be close to 0.7
+        let phi = model.ar_coeffs[0];
         assert!(
-            (model.ar_coeffs[0] - 0.7).abs() < 0.15,
-            "AR(1) coeff = {}, expected ~0.7",
-            model.ar_coeffs[0]
+            (phi - 0.7).abs() < 0.15,
+            "AR(1) coeff = {phi}, expected ~0.7"
         );
     }
 
@@ -475,12 +475,8 @@ mod tests {
         assert_eq!(got[0], data[0]);
         assert_eq!(got[1], data[1]);
         for t in 2..data.len() {
-            assert!(
-                (got[t] - data[t]).abs() < 1e-9,
-                "fitted[{t}] = {}, expected {}",
-                got[t],
-                data[t]
-            );
+            let (g, d) = (got[t], data[t]);
+            assert!((g - d).abs() < 1e-9, "fitted[{t}] = {g}, expected {d}");
         }
     }
 
