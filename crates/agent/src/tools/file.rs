@@ -638,7 +638,16 @@ impl Tool for GrepTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
+    /// A temporary directory outside the default `blocked_paths`. On macOS the
+    /// system temp directory is under `/var` (real path `/private/var`), which the
+    /// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.
+    fn tempdir() -> std::io::Result<tempfile::TempDir> {
+        if cfg!(unix) {
+            tempfile::tempdir_in("/tmp")
+        } else {
+            tempfile::tempdir()
+        }
+    }
 
     fn allow_dir(dir: &std::path::Path) -> Arc<SecurityPolicy> {
         Arc::new(

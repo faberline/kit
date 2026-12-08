@@ -151,7 +151,7 @@ impl SecurityPolicy {
         let normalized = self.normalize_path(path)?;
 
         for blocked in &self.blocked_paths {
-            if normalized.starts_with(blocked) {
+            if normalized.starts_with(blocked) || normalized.starts_with(resolve(blocked)) {
                 return Err(AgentError::PathNotAllowed(format!(
                     "Path '{}' is in blocked directory '{}'",
                     normalized.display(),
@@ -165,8 +165,7 @@ impl SecurityPolicy {
         }
 
         for allowed in &self.allowed_paths {
-            let root = allowed.canonicalize().unwrap_or_else(|_| allowed.clone());
-            if normalized.starts_with(&root) {
+            if normalized.starts_with(resolve(allowed)) {
                 return Ok(());
             }
         }
@@ -216,10 +215,10 @@ impl SecurityPolicy {
 
     fn normalize_path(&self, path: &Path) -> AgentResult<PathBuf> {
         let normalized = if path.is_absolute() {
-            let under_allowed_root = self.allowed_paths.iter().any(|a| path.starts_with(a));
-            if !self.allow_absolute_paths
-                && !path.starts_with(&self.working_directory)
-                && !under_allowed_root
+            let resolved = resolve(path);
+            let under = |root: &Path| path.starts_with(root) || resolved.starts_with(resolve(root));
+            let under_allowed_root = self.allowed_paths.iter().any(|a| under(a));
+            if !self.allow_absolute_paths && !under(&self.working_directory) && !under_allowed_root
             {
                 return Err(AgentError::PathNotAllowed(format!(
                     "Absolute path '{}' outside working directory not allowed",
@@ -231,7 +230,29 @@ impl SecurityPolicy {
             self.working_directory.join(path)
         };
 
-        Ok(normalized.canonicalize().unwrap_or(normalized))
+        Ok(resolve(&normalized))
+    }
+}
+
+/// Resolve symlinks in `path`, also for a path that does not exist yet.
+///
+/// The nearest ancestor that exists is canonicalized, and the components
+/// below it are appended as written. `check_path` refuses `..` before this
+/// runs, so the appended components cannot leave the resolved ancestor.
+fn resolve(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = existing.canonicalize() {
+            return rest.iter().rev().fold(real, |acc, c| acc.join(c));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 
@@ -324,6 +345,16 @@ pub enum ApprovalResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A temporary directory outside the default `blocked_paths`. On macOS the
+    /// system temp directory is under `/var` (real path `/private/var`), which the
+    /// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.
+    fn tempdir() -> std::io::Result<tempfile::TempDir> {
+        if cfg!(unix) {
+            tempfile::tempdir_in("/tmp")
+        } else {
+            tempfile::tempdir()
+        }
+    }
 
     #[test]
     fn test_default_policy() {
@@ -357,8 +388,8 @@ mod tests {
 
     #[test]
     fn allowed_root_allows_inside_and_refuses_outside() {
-        let dir = tempfile::tempdir().unwrap();
-        let other = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
+        let other = tempdir().unwrap();
         let policy = SecurityPolicy::builder()
             .with_allowed_paths(vec![dir.path().to_path_buf()])
             .build();
@@ -372,7 +403,7 @@ mod tests {
 
     #[test]
     fn parent_dir_component_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         let policy = SecurityPolicy::builder()
             .with_allowed_paths(vec![dir.path().to_path_buf()])
             .build();
@@ -385,6 +416,74 @@ mod tests {
             policy.check_path(&dir.path().join("sub/../a.txt")),
             Err(AgentError::PathNotAllowed(_))
         ));
+    }
+
+    /// A blocked directory given through a symlink still blocks the real
+    /// path, for an existing file and for a new file (issue #516).
+    #[cfg(unix)]
+    #[test]
+    fn blocked_directory_through_symlink_blocks_real_path() {
+        let real = tempdir().unwrap();
+        let links = tempdir().unwrap();
+        let secret = real.path().join("secret");
+        std::fs::create_dir(&secret).unwrap();
+        std::fs::write(secret.join("k.txt"), "k").unwrap();
+        let link = links.path().join("link");
+        std::os::unix::fs::symlink(real.path(), &link).unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![real.path().to_path_buf()])
+            .with_blocked_paths(vec![link.join("secret")])
+            .build();
+
+        for path in [secret.join("k.txt"), secret.join("new.txt")] {
+            assert!(
+                matches!(policy.check_path(&path), Err(AgentError::PathNotAllowed(_))),
+                "{} must be blocked",
+                path.display()
+            );
+        }
+        assert!(policy.check_path(&real.path().join("ok.txt")).is_ok());
+    }
+
+    /// A new file under a symlinked directory is checked against the real
+    /// target of the link (issue #516).
+    #[cfg(unix)]
+    #[test]
+    fn new_file_under_symlink_out_of_root_is_refused() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("out")).unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![root.path().to_path_buf()])
+            .with_blocked_paths(vec![])
+            .build();
+
+        assert!(matches!(
+            policy.check_path(&root.path().join("out").join("new.txt")),
+            Err(AgentError::PathNotAllowed(_))
+        ));
+        assert!(matches!(
+            policy.check_path(&root.path().join("out").join("sub").join("new.txt")),
+            Err(AgentError::PathNotAllowed(_))
+        ));
+        assert!(policy.check_path(&root.path().join("in.txt")).is_ok());
+    }
+
+    /// An allowed root given through a symlink allows the real path.
+    #[cfg(unix)]
+    #[test]
+    fn allowed_root_through_symlink_allows_real_path() {
+        let real = tempdir().unwrap();
+        let links = tempdir().unwrap();
+        let link = links.path().join("link");
+        std::os::unix::fs::symlink(real.path(), &link).unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![link.clone()])
+            .with_blocked_paths(vec![])
+            .build();
+
+        assert!(policy.check_path(&link.join("new.txt")).is_ok());
+        assert!(policy.check_path(&real.path().join("new.txt")).is_ok());
     }
 
     #[test]

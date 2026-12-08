@@ -8,7 +8,6 @@ use agent::{
     AgentError, EditFileTool, GlobTool, GrepTool, ReadFileTool, SecurityPolicy, Tool, WriteFileTool,
 };
 use serde_json::json;
-use tempfile::tempdir;
 
 fn allow_dir(dir: &Path) -> Arc<SecurityPolicy> {
     Arc::new(
@@ -677,4 +676,15 @@ async fn grep_default_path_is_current_dir() {
         .unwrap();
 
     assert!(out["count"].as_u64().unwrap() >= 1);
+}
+
+/// A temporary directory outside the default `blocked_paths`. On macOS the
+/// system temp directory is under `/var` (real path `/private/var`), which the
+/// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.
+fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    if cfg!(unix) {
+        tempfile::tempdir_in("/tmp")
+    } else {
+        tempfile::tempdir()
+    }
 }

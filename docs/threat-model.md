@@ -50,6 +50,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - `SecurityPolicy::check_path` in `crates/agent/src/security.rs` runs in `ReadFileTool`, `WriteFileTool` and `EditFileTool` (`crates/agent/src/tools/file.rs`). It refuses any `..` component.
 - The policy allows a path only under `allowed_paths`, unless `allow_all_paths` is set. `blocked_paths` refuses a listed directory in every case.
+- `check_path` resolves symlinks in the path and in each allowed and blocked root before it compares them. For a path that does not exist yet, it resolves the nearest existing ancestor (issue #516). A blocked directory given through a symlink therefore blocks its real path, and a new file under a symlinked directory is checked against its real target. On macOS `/var` is `/private/var`, so the default policy blocks the system temp directory (`/var/folders/...`).
 - An absolute path outside the working directory is refused unless `allow_absolute_paths` is set.
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
 - `write_file` requires approval by default.
@@ -57,8 +58,8 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 ### Gaps
 
 - `GlobTool` and `GrepTool` do not hold a `SecurityPolicy`. They do not call `check_path`, so they can list and search any path that they are given.
-- `check_path` resolves symlinks with `canonicalize` only when the path exists. For a new file, the path is checked as written. A new file under a symlinked directory is therefore not checked against its real target.
-- No issue yet.
+- A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open.
+- Issue #518 covers `GlobTool` and `GrepTool`.
 
 ## 3. web_fetch tool
 
