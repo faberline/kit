@@ -430,7 +430,7 @@ async fn glob_matches_sorted() {
     std::fs::write(dir.path().join("b.rs"), "").unwrap();
     std::fs::write(dir.path().join("a.rs"), "").unwrap();
     std::fs::write(dir.path().join("c.txt"), "").unwrap();
-    let tool = GlobTool::new();
+    let tool = GlobTool::new().with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({"pattern": "*.rs", "path": path_string(dir.path())}))
@@ -450,7 +450,9 @@ async fn glob_truncates_at_max_results() {
     for name in ["1.rs", "2.rs", "3.rs"] {
         std::fs::write(dir.path().join(name), "").unwrap();
     }
-    let tool = GlobTool::new().with_max_results(2);
+    let tool = GlobTool::new()
+        .with_max_results(2)
+        .with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({"pattern": "*.rs", "path": path_string(dir.path())}))
@@ -464,7 +466,7 @@ async fn glob_truncates_at_max_results() {
 #[tokio::test]
 async fn glob_invalid_pattern() {
     let dir = tempdir().unwrap();
-    let tool = GlobTool::new();
+    let tool = GlobTool::new().with_policy(allow_dir(dir.path()));
 
     let err = tool
         .execute(json!({"pattern": "[abc", "path": path_string(dir.path())}))
@@ -478,6 +480,7 @@ async fn glob_invalid_pattern() {
 async fn glob_default_path_is_current_dir() {
     // cargo runs integration tests in the crate directory, which has Cargo.toml.
     let out = GlobTool::new()
+        .with_policy(allow_dir(&std::env::current_dir().unwrap()))
         .execute(json!({"pattern": "Cargo.toml"}))
         .await
         .unwrap();
@@ -491,7 +494,7 @@ async fn glob_default_path_is_current_dir() {
 async fn grep_finds_match_with_context() {
     let dir = tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "l1\nl2\nl3\nl4\nl5").unwrap();
-    let tool = GrepTool::new();
+    let tool = GrepTool::new().with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({
@@ -520,7 +523,7 @@ async fn grep_finds_match_with_context() {
 async fn grep_default_context_is_two() {
     let dir = tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "l1\nl2\nl3\nl4\nl5").unwrap();
-    let tool = GrepTool::new();
+    let tool = GrepTool::new().with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({"pattern": "l1", "path": path_string(dir.path())}))
@@ -537,7 +540,9 @@ async fn grep_default_context_is_two() {
 async fn grep_truncates_at_max_matches() {
     let dir = tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "m\nm\nm").unwrap();
-    let tool = GrepTool::new().with_max_matches(2);
+    let tool = GrepTool::new()
+        .with_max_matches(2)
+        .with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({"pattern": "m", "path": path_string(dir.path())}))
@@ -553,7 +558,9 @@ async fn grep_stops_walk_at_max_matches() {
     let dir = tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "m").unwrap();
     std::fs::write(dir.path().join("b.txt"), "m").unwrap();
-    let tool = GrepTool::new().with_max_matches(1);
+    let tool = GrepTool::new()
+        .with_max_matches(1)
+        .with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({"pattern": "m", "path": path_string(dir.path())}))
@@ -567,7 +574,7 @@ async fn grep_stops_walk_at_max_matches() {
 #[tokio::test]
 async fn grep_invalid_regex() {
     let dir = tempdir().unwrap();
-    let tool = GrepTool::new();
+    let tool = GrepTool::new().with_policy(allow_dir(dir.path()));
 
     let err = tool
         .execute(json!({"pattern": "(", "path": path_string(dir.path())}))
@@ -585,6 +592,7 @@ async fn grep_count(names: &[&str], file_type: &str) -> u64 {
         std::fs::write(dir.path().join(name), "needle\n").unwrap();
     }
     let out = GrepTool::new()
+        .with_policy(allow_dir(dir.path()))
         .execute(json!({
             "pattern": "needle",
             "path": path_string(dir.path()),
@@ -657,7 +665,7 @@ async fn grep_skips_binary_file() {
     let dir = tempdir().unwrap();
     std::fs::write(dir.path().join("bin.dat"), [0xff, 0xfe, 0x00]).unwrap();
     std::fs::write(dir.path().join("ok.txt"), "needle\n").unwrap();
-    let tool = GrepTool::new();
+    let tool = GrepTool::new().with_policy(allow_dir(dir.path()));
 
     let out = tool
         .execute(json!({"pattern": "needle", "path": path_string(dir.path())}))
@@ -671,11 +679,142 @@ async fn grep_skips_binary_file() {
 async fn grep_default_path_is_current_dir() {
     // cargo runs integration tests in the crate directory, which has Cargo.toml.
     let out = GrepTool::new()
+        .with_policy(allow_dir(&std::env::current_dir().unwrap()))
         .execute(json!({"pattern": "^name = ", "file_type": "toml"}))
         .await
         .unwrap();
 
     assert!(out["count"].as_u64().unwrap() >= 1);
+}
+
+// ---------- GlobTool and GrepTool policy (issue #518) ----------
+
+/// Allows `allowed` and blocks `blocked`.
+fn allow_and_block(allowed: &Path, blocked: &Path) -> Arc<SecurityPolicy> {
+    Arc::new(
+        SecurityPolicy::builder()
+            .with_allowed_paths(vec![allowed.to_path_buf()])
+            .with_blocked_paths(vec![blocked.to_path_buf()])
+            .build(),
+    )
+}
+
+#[tokio::test]
+async fn glob_refuses_root_outside_allowed_paths() {
+    let allowed = tempdir().unwrap();
+    let other = tempdir().unwrap();
+    std::fs::write(other.path().join("secret.rs"), "").unwrap();
+
+    let err = GlobTool::new()
+        .with_policy(allow_dir(allowed.path()))
+        .execute(json!({"pattern": "*.rs", "path": path_string(other.path())}))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Path not allowed: Absolute path '{}' outside working directory not allowed",
+            other.path().display()
+        )
+    );
+}
+
+#[tokio::test]
+async fn grep_refuses_root_outside_allowed_paths() {
+    let allowed = tempdir().unwrap();
+    let other = tempdir().unwrap();
+    std::fs::write(other.path().join("secret.txt"), "needle\n").unwrap();
+
+    let err = GrepTool::new()
+        .with_policy(allow_dir(allowed.path()))
+        .execute(json!({"pattern": "needle", "path": path_string(other.path())}))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Path not allowed: Absolute path '{}' outside working directory not allowed",
+            other.path().display()
+        )
+    );
+}
+
+#[tokio::test]
+async fn glob_and_grep_default_policy_refuse_root() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "needle\n").unwrap();
+    let root = path_string(dir.path());
+
+    let glob = GlobTool::new()
+        .execute(json!({"pattern": "*.rs", "path": root}))
+        .await
+        .unwrap_err();
+    let grep = GrepTool::new()
+        .execute(json!({"pattern": "needle", "path": root}))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(glob, AgentError::PathNotAllowed(_)), "{glob:?}");
+    assert!(matches!(grep, AgentError::PathNotAllowed(_)), "{grep:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn glob_skips_entries_the_policy_refuses() {
+    let dir = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let blocked = dir.path().join("blocked");
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(dir.path().join("in.rs"), "").unwrap();
+    std::fs::write(blocked.join("hidden.rs"), "").unwrap();
+    std::fs::write(outside.path().join("secret.rs"), "").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret.rs"), dir.path().join("link.rs"))
+        .unwrap();
+
+    let out = GlobTool::new()
+        .with_policy(allow_and_block(dir.path(), &blocked))
+        .execute(json!({"pattern": "*.rs", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    // Without the policy, link.rs and blocked/hidden.rs also match.
+    assert_eq!(
+        out["matches"],
+        json!([path_string(&dir.path().join("in.rs"))])
+    );
+    assert_eq!(out["count"], 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn grep_skips_entries_the_policy_refuses() {
+    let dir = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let blocked = dir.path().join("blocked");
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(dir.path().join("in.txt"), "needle\n").unwrap();
+    std::fs::write(blocked.join("hidden.txt"), "needle\n").unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "needle\n").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.txt"),
+        dir.path().join("link.txt"),
+    )
+    .unwrap();
+
+    let out = GrepTool::new()
+        .with_policy(allow_and_block(dir.path(), &blocked))
+        .execute(json!({"pattern": "needle", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    // Without the policy, the symlink is read through and blocked/hidden.txt is searched.
+    assert_eq!(out["count"], 1);
+    assert_eq!(
+        out["matches"][0]["file"],
+        path_string(&dir.path().join("in.txt"))
+    );
 }
 
 /// A temporary directory outside the default `blocked_paths`. On macOS the
