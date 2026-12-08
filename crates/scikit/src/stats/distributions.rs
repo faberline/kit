@@ -811,6 +811,13 @@ mod tests {
     }
 
     #[test]
+    fn beta_pdf_outside_the_support_is_zero() {
+        // scipy.stats.beta(2, 3).pdf([-0.5, 1.5]) -> [0, 0]
+        assert_eq!(Beta::new(2.0, 3.0).pdf(-0.5), 0.0);
+        assert_eq!(Beta::new(2.0, 3.0).pdf(1.5), 0.0);
+    }
+
+    #[test]
     fn beta_pdf_reference() {
         assert!((Beta::new(2.0, 3.0).pdf(0.5) - 1.5).abs() < 1e-12);
     }
@@ -957,5 +964,11 @@ mod tests {
         assert!((ln_gamma_ratio(1.0, 1.0e4) - 9.210340371976184).abs() < 1e-11);
         assert!((ln_gamma_ratio(2.0, 2000.0) - 15.202304794125816).abs() < 1e-11);
         assert!((ln_gamma_ratio(3.0, 1.0e4) - 27.631321090931547).abs() < 1e-11);
+    }
+
+    #[test]
+    fn ln_gamma_ratio_small_b_branch_matches_integer_products() {
+        // b < 1e3 uses ln Γ directly: ln Γ(5) - ln Γ(3) = ln(3 * 4) = ln 12.
+        assert!((ln_gamma_ratio(2.0, 3.0) - 12.0_f64.ln()).abs() < 1e-11);
     }
 }

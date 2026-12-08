@@ -211,12 +211,10 @@ mod tests {
     fn test_newton_rejects_zero_derivative() {
         // f(x) = x^2 - 1 has f'(0) = 0, and f(0) = -1 is not a root.
         let err = newton(|x| x * x - 1.0, |x| 2.0 * x, 0.0, 1e-10, 100).unwrap_err();
-        match err {
-            OptimizeError::InvalidInput(m) => {
-                assert_eq!(m, "derivative near zero at x=0, iteration 0");
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
+        assert!(
+            matches!(err, OptimizeError::InvalidInput(ref m) if m == "derivative near zero at x=0, iteration 0"),
+            "{err:?}"
+        );
     }
 
     #[test]

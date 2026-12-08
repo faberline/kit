@@ -187,13 +187,11 @@ mod tests {
         let x = vec![0.0, 1.0, 2.0, 3.0, 4.0];
         let y = vec![0.0, 1.0, 0.0, 1.0, 0.0];
         let spline = CubicSpline::new(&x, &y);
-        for i in 0..x.len() {
+        for (&xi, &yi) in x.iter().zip(&y) {
+            let got = spline.eval(xi);
             assert!(
-                (spline.eval(x[i]) - y[i]).abs() < 1e-10,
-                "at x={}, expected {}, got {}",
-                x[i],
-                y[i],
-                spline.eval(x[i])
+                (got - yi).abs() < 1e-10,
+                "at x={xi}, expected {yi}, got {got}"
             );
         }
     }
