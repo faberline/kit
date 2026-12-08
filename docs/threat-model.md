@@ -20,17 +20,18 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - `SecurityPolicy::check_command` in `crates/agent/src/security.rs` runs before every shell command (`BashTool` in `crates/agent/src/tools/bash.rs`).
 - The default policy is deny by default: `SecurityPolicy::default` allows no command. `SecurityPolicy::permissive()` is the explicit opt-out.
-- A blocked pattern is refused in every case.
+- A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
+- Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517).
 - The timeout kills the child process, and `kill_on_drop` is set (issue #68).
 - Output is cut to `max_output_size` on a character boundary with `truncate_at_char_boundary`.
 - `bash` is in the default `approval_required` list.
 
 ### Gaps
 
-- `check_command` checks only the first word of the command. The shell then runs the whole string, so `ls && rm ...` passes when `ls` is allowed.
-- A blocked pattern is a plain substring match on the lowercased command. Two spaces in `rm  -rf /` avoid the match.
+- An allowed command can run another command through its arguments, for example `find -exec`, `xargs`, `env` or `sh -c`. Allow only commands that cannot do this.
+- With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
 - The working directory is not a sandbox. A command can read or write any path that the host user can reach.
-- No issue yet.
+- No issue for these gaps: they are limits of a text check, not defects. A real sandbox is out of scope for kit 1.0.
 
 ## 2. Agent file tools
 

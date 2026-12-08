@@ -383,9 +383,10 @@ mod tests {
         let pid_file = dir.path().join("pid");
         let command = format!("echo $$ > {}; sleep 30", pid_file.display());
 
+        // The command needs redirection, so the test uses the permissive policy.
         let started = std::time::Instant::now();
         let err = BashTool::new()
-            .with_policy(allow_commands(&["echo"]))
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
             .execute(serde_json::json!({ "command": command, "timeout": 1000 }))
             .await
             .unwrap_err();
@@ -527,7 +528,7 @@ mod tests {
         // 10 000 two-byte characters = 20 000 bytes, cut at 101 bytes, which
         // falls inside a character.
         let tool = BashTool::new()
-            .with_policy(allow_commands(&["yes"]))
+            .with_policy(allow_commands(&["yes", "head", "tr"]))
             .with_max_output_size(101);
         let result = tool
             .execute(serde_json::json!({

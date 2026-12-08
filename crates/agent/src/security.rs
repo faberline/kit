@@ -178,14 +178,27 @@ impl SecurityPolicy {
 
     /// Check if a shell command is allowed.
     ///
-    /// Deny by default: the first word of the command must be in
-    /// `allowed_commands`, or `allow_all_commands` must be set. A blocked
-    /// pattern refuses the command in every case.
+    /// A blocked pattern refuses the command in every case. The match ignores
+    /// case, and each run of whitespace counts as one space.
+    ///
+    /// When `allow_all_commands` is set, every other command is allowed.
+    /// Otherwise (deny by default):
+    ///
+    /// - The command is split on the shell control operators `;`, `&`, `|`
+    ///   and newline (this covers `&&`, `||` and `|&`). The first word of
+    ///   each part must be in `allowed_commands`.
+    /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
+    ///   also process substitution) are refused.
+    ///
+    /// The check does not parse quotes. A control character inside quotes
+    /// also splits the command, so such a command can be refused although
+    /// the shell would run only allowed commands. It is never allowed by
+    /// mistake for that reason.
     pub fn check_command(&self, command: &str) -> AgentResult<()> {
-        let cmd_lower = command.to_lowercase();
+        let normalized = collapse_whitespace(&command.to_lowercase());
 
         for blocked in &self.blocked_commands {
-            if cmd_lower.contains(&blocked.to_lowercase()) {
+            if normalized.contains(&collapse_whitespace(&blocked.to_lowercase())) {
                 return Err(AgentError::CommandNotAllowed(format!(
                     "Command contains blocked pattern: {}",
                     blocked
@@ -197,15 +210,31 @@ impl SecurityPolicy {
             return Ok(());
         }
 
-        let first = command.split_whitespace().next().unwrap_or("");
-        if self.allowed_commands.iter().any(|c| c == first) {
-            return Ok(());
+        if command.contains("$(") || command.contains(['`', '<', '>']) {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Command substitution and redirection are not allowed: '{}'",
+                command
+            )));
         }
 
-        Err(AgentError::CommandNotAllowed(format!(
-            "Command '{}' is not in the allowed list",
-            first
-        )))
+        let mut words = command
+            .split([';', '&', '|', '\n'])
+            .filter_map(|part| part.split_whitespace().next())
+            .peekable();
+        if words.peek().is_none() {
+            return Err(AgentError::CommandNotAllowed(
+                "Command '' is not in the allowed list".to_string(),
+            ));
+        }
+        for word in words {
+            if !self.allowed_commands.iter().any(|c| c == word) {
+                return Err(AgentError::CommandNotAllowed(format!(
+                    "Command '{}' is not in the allowed list",
+                    word
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Check if a tool requires approval
@@ -232,6 +261,11 @@ impl SecurityPolicy {
 
         Ok(resolve(&normalized))
     }
+}
+
+/// Replace each run of whitespace with one space (issue #517).
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Resolve symlinks in `path`, also for a path that does not exist yet.
@@ -501,6 +535,94 @@ mod tests {
         assert!(policy.check_command("echo hi").is_ok());
         assert!(policy.check_command("ls").is_err());
         assert!(policy.check_command("rm -rf /").is_err());
+    }
+
+    /// Each case passed before issue #517: the first word is allowed, and
+    /// the shell would then run a command that is not.
+    #[test]
+    fn a_second_command_must_also_be_allowed() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["ls".into(), "echo".into()])
+            .build();
+
+        for command in [
+            "ls && cat secret",
+            "ls || cat secret",
+            "ls; cat secret",
+            "ls | cat",
+            "ls & cat secret",
+            "ls |& cat",
+            "ls\ncat secret",
+            "ls;cat secret",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m == "Command 'cat' is not in the allowed list"),
+                "{command:?}: {err:?}"
+            );
+        }
+
+        assert!(policy.check_command("ls && echo done").is_ok());
+        assert!(policy.check_command("ls -la | echo; echo x &").is_ok());
+    }
+
+    #[test]
+    fn substitution_and_redirection_are_refused() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into()])
+            .build();
+
+        for command in [
+            "echo $(cat secret)",
+            "echo `cat secret`",
+            "echo hi > file",
+            "echo hi >> file",
+            "echo < file",
+            "echo <(cat secret)",
+            "echo hi 2>&1",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Command substitution and redirection are not allowed")),
+                "{command:?}: {err:?}"
+            );
+        }
+
+        // The permissive policy allows them.
+        assert!(SecurityPolicy::permissive()
+            .check_command("echo $(date) > file")
+            .is_ok());
+    }
+
+    #[test]
+    fn extra_whitespace_does_not_avoid_a_blocked_pattern() {
+        let policy = SecurityPolicy {
+            allow_all_commands: true,
+            ..Default::default()
+        };
+
+        let spaced = ["rm  -rf /", "rm\t-rf   /", " RM -RF\n/", "rm -rf  /*"];
+        for command in spaced {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Command contains blocked pattern")),
+                "{command:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_operators_or_spaces_is_refused() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into()])
+            .build();
+        for command in ["", "   ", ";", "&& ||"] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m == "Command '' is not in the allowed list"),
+                "{command:?}: {err:?}"
+            );
+        }
     }
 
     #[test]
