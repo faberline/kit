@@ -4,7 +4,7 @@ use crate::tools::tool::{Tool, ToolParameter};
 use async_trait::async_trait;
 use regex::Regex;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use walkdir::WalkDir;
 
@@ -367,14 +367,27 @@ impl Tool for EditFileTool {
     }
 }
 
-/// Tool for finding files matching a glob pattern
+/// Tool for finding files matching a glob pattern.
+///
+/// The search root must pass `SecurityPolicy::check_path`. The walk skips
+/// each entry that the policy refuses, for example a symlink whose target is
+/// outside the allowed roots, and does not descend into a refused directory.
 pub struct GlobTool {
     max_results: usize,
+    policy: Arc<SecurityPolicy>,
 }
 
 impl GlobTool {
     pub fn new() -> Self {
-        Self { max_results: 1000 }
+        Self {
+            max_results: 1000,
+            policy: Arc::new(SecurityPolicy::default()),
+        }
+    }
+
+    pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
+        self.policy = policy;
+        self
     }
 
     pub fn with_max_results(mut self, max: usize) -> Self {
@@ -389,10 +402,15 @@ impl GlobTool {
         let glob_pattern =
             glob::Pattern::new(pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
-        let mut matches = Vec::new();
-        let walker = WalkDir::new(base_path).follow_links(false);
+        self.policy.check_path(Path::new(base_path))?;
 
-        for entry in walker.into_iter().filter_map(|e| e.ok()) {
+        let mut matches = Vec::new();
+        let walker = WalkDir::new(base_path)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| self.policy.check_path(e.path()).is_ok());
+
+        for entry in walker.filter_map(|e| e.ok()) {
             if matches.len() >= self.max_results {
                 break;
             }
@@ -465,10 +483,15 @@ impl Tool for GlobTool {
     }
 }
 
-/// Tool for searching file contents with regex
+/// Tool for searching file contents with regex.
+///
+/// The search root must pass `SecurityPolicy::check_path`. The walk skips
+/// each entry that the policy refuses, for example a symlink whose target is
+/// outside the allowed roots, and does not descend into a refused directory.
 pub struct GrepTool {
     max_matches: usize,
     default_context: usize,
+    policy: Arc<SecurityPolicy>,
 }
 
 impl GrepTool {
@@ -476,7 +499,13 @@ impl GrepTool {
         Self {
             max_matches: 500,
             default_context: 2,
+            policy: Arc::new(SecurityPolicy::default()),
         }
+    }
+
+    pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
+        self.policy = policy;
+        self
     }
 
     pub fn with_max_matches(mut self, max: usize) -> Self {
@@ -489,12 +518,15 @@ impl GrepTool {
         let regex =
             Regex::new(&args.pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
+        self.policy.check_path(Path::new(base_path))?;
+
         let context = args.context.unwrap_or(self.default_context);
         let mut matches = Vec::new();
 
         let walker = WalkDir::new(base_path)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|e| self.policy.check_path(e.path()).is_ok())
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file());
 
