@@ -117,7 +117,7 @@ pub fn sanitize_error_message(msg: &str) -> String {
     let url_creds_re =
         URL_CREDS_RE.get_or_init(|| Regex::new(r"https?://[^@:]+:[^@]+@").expect("valid regex"));
     let internal_ip_re = INTERNAL_IP_RE.get_or_init(|| {
-        Regex::new(r"\b(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)\d+\.\d+\b")
+        Regex::new(r"\b(?:10\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d+\.\d+\b")
             .expect("valid regex")
     });
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
@@ -150,6 +150,37 @@ mod tests {
         let sanitized = sanitize_error_message(msg);
         assert!(sanitized.contains("[INTERNAL_IP]"));
         assert!(!sanitized.contains("192.168.1.100"));
+    }
+
+    #[test]
+    fn each_private_range_is_redacted_whole() {
+        for ip in [
+            "10.0.0.7",
+            "10.255.1.2",
+            "172.16.0.1",
+            "172.31.9.9",
+            "192.168.1.100",
+        ] {
+            assert_eq!(
+                sanitize_error_message(&format!("at {ip}:80")),
+                "at [INTERNAL_IP]:80",
+                "{ip}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_public_address_stays() {
+        for ip in [
+            "11.0.0.1",
+            "172.15.0.1",
+            "172.32.0.1",
+            "192.169.0.1",
+            "8.8.8.8",
+        ] {
+            let msg = format!("at {ip}:80");
+            assert_eq!(sanitize_error_message(&msg), msg, "{ip}");
+        }
     }
 
     #[test]
