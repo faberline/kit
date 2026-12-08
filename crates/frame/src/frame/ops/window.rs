@@ -26,7 +26,7 @@ impl<'a> Expanding<'a> {
 
     /// Expanding sum.
     pub fn sum(&self) -> Series {
-        self.apply(|vals| vals.iter().sum())
+        self.apply(crate::frame::value::sum_f64)
     }
 
     /// Expanding mean.

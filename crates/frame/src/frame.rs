@@ -7,9 +7,10 @@
 //! - A non-null value that is not numeric (a `String`) is `FrameError::TypeMismatch`.
 //! - `sum` of no non-null values is `0.0`. `mean`, `std`, `var`, `median` and
 //!   `quantile` of no non-null values are `FrameError::InvalidOperation`.
-//! - Sort places nulls last when ascending and first when descending
-//!   (later work; not yet in the code).
-//! - Group-by drops rows whose key is null (later work; not yet in the code).
+//! - Sort places nulls last in both directions, as pandas
+//!   `na_position="last"`. The sort is stable.
+//! - Group-by drops rows whose key is null, as pandas `dropna=True`.
+//! - Join matches a null key with a null key, as `pandas.merge`.
 //! - CSV: an empty field is `Null` (later work; not yet in the code).
 
 mod column;

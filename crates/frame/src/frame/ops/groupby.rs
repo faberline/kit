@@ -57,11 +57,11 @@ impl<'a> GroupBy<'a> {
     /// Sum aggregation.
     pub fn sum(&self) -> Result<DataFrame> {
         self.aggregate(|series, indices| {
-            let sum: f64 = indices
+            let vals: Vec<f64> = indices
                 .iter()
                 .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                .sum();
-            Value::Float(sum)
+                .collect();
+            Value::Float(crate::frame::value::sum_f64(&vals))
         })
     }
 

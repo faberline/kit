@@ -137,6 +137,17 @@ impl Ord for Value {
     }
 }
 
+/// Sum of `vals`; the sum of no values is `0.0`. `Iterator::sum` for `f64`
+/// gives `-0.0` for no values, and `Value::Float(-0.0)` is not equal to
+/// `Value::Float(0.0)` (issue #522).
+pub(crate) fn sum_f64(vals: &[f64]) -> f64 {
+    if vals.is_empty() {
+        0.0
+    } else {
+        vals.iter().sum()
+    }
+}
+
 /// Compare two values for sorting; nulls are last in both directions.
 /// Non-null values use `Ord` (ascending) or its reverse (descending).
 pub(crate) fn cmp_nulls_last(a: &Value, b: &Value, ascending: bool) -> Ordering {

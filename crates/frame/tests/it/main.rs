@@ -8,6 +8,7 @@ mod csv_short_row;
 mod frame;
 mod io_paths;
 mod prop_io;
+mod prop_ops;
 mod reference;
 mod reference_dataframe_ops;
 mod reference_dataframe_reshape;
