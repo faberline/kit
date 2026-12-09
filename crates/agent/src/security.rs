@@ -15,7 +15,8 @@ pub struct SecurityPolicy {
     pub approval_required: HashSet<String>,
     /// Command patterns that are always refused. The match ignores case and the run length of whitespace.
     pub blocked_commands: Vec<String>,
-    /// Time limit for a shell command.
+    /// Largest time limit of a shell command. The bash tools cap their default
+    /// and the `timeout` argument of each call to this value.
     pub shell_timeout: Duration,
     /// Time limit for a file operation.
     pub file_timeout: Duration,

@@ -37,7 +37,10 @@ fn bash_tool_metadata() {
     assert!(params[0].required);
     assert_eq!(params[0].parameter_type, "string");
     assert_eq!(params[1].name, "timeout");
-    assert_eq!(params[1].description, "Timeout in milliseconds");
+    assert_eq!(
+        params[1].description,
+        "Timeout in milliseconds. The policy sets the largest value."
+    );
     assert!(!params[1].required);
     assert_eq!(params[1].parameter_type, "integer");
 }
