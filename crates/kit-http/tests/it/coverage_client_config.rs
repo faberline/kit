@@ -217,3 +217,23 @@ fn backoff_exponential_saturates_for_huge_attempt() {
     let max = secs(10);
     assert_eq!(BackoffStrategy::Exponential.delay(base, 40, max), max);
 }
+
+// #580: `timeout_secs` and `connect_timeout_secs` must not panic on a bad value.
+#[test]
+fn config_timeout_secs_clamp_bad_values() {
+    for (secs, expected) in [
+        (-1.0, Duration::ZERO),
+        (f64::NAN, Duration::ZERO),
+        (f64::INFINITY, Duration::MAX),
+        (1e300, Duration::MAX),
+    ] {
+        let cfg = HttpClientConfig::new()
+            .timeout_secs(secs)
+            .connect_timeout_secs(secs);
+        assert_eq!(cfg.timeout, expected, "timeout_secs({secs})");
+        assert_eq!(
+            cfg.connect_timeout, expected,
+            "connect_timeout_secs({secs})"
+        );
+    }
+}

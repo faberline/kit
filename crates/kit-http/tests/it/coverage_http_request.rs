@@ -193,3 +193,32 @@ fn request_timeout_and_timeout_secs() {
     let by_secs = Request::get("/a").timeout_secs(1.5);
     assert_eq!(by_secs.timeout, Some(Duration::from_millis(1500)));
 }
+
+// #580: `timeout_secs` must not panic on a bad value.
+#[test]
+fn request_timeout_secs_clamps_bad_values() {
+    assert_eq!(
+        Request::get("/").timeout_secs(-1.0).timeout,
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        Request::get("/").timeout_secs(f64::NAN).timeout,
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        Request::get("/").timeout_secs(f64::NEG_INFINITY).timeout,
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        Request::get("/").timeout_secs(f64::INFINITY).timeout,
+        Some(Duration::MAX)
+    );
+    assert_eq!(
+        Request::get("/").timeout_secs(1e300).timeout,
+        Some(Duration::MAX)
+    );
+    assert_eq!(
+        Request::get("/").timeout_secs(0.0).timeout,
+        Some(Duration::ZERO)
+    );
+}

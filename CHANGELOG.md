@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-http: `Request::timeout_secs`, `HttpClientConfig::timeout_secs` and `HttpClientConfig::connect_timeout_secs` do not panic. A negative value or NaN gives a zero timeout. A value too large for a `Duration` gives `Duration::MAX` (#580).
+
 ## 0.4.0 - 2026-12-09
 
 - API: each crate has a generated `tests/public_api.rs` block that names every public item path (all features). `tools/public-api/update.py` makes it again (#572).

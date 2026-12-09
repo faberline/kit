@@ -95,9 +95,13 @@ impl HttpClientConfig {
         self
     }
 
-    /// Set timeout from seconds (convenience method for Python)
+    /// Set the total timeout in seconds.
+    ///
+    /// A negative value or NaN gives a zero timeout. A value that is too
+    /// large for a [`Duration`] gives [`Duration::MAX`]. The method does not
+    /// panic.
     pub fn timeout_secs(mut self, secs: f64) -> Self {
-        self.timeout = Duration::from_secs_f64(secs);
+        self.timeout = crate::http::duration_from_secs(secs);
         self
     }
 
@@ -107,9 +111,13 @@ impl HttpClientConfig {
         self
     }
 
-    /// Set connection timeout from seconds
+    /// Set the connection timeout in seconds.
+    ///
+    /// A negative value or NaN gives a zero timeout. A value that is too
+    /// large for a [`Duration`] gives [`Duration::MAX`]. The method does not
+    /// panic.
     pub fn connect_timeout_secs(mut self, secs: f64) -> Self {
-        self.connect_timeout = Duration::from_secs_f64(secs);
+        self.connect_timeout = crate::http::duration_from_secs(secs);
         self
     }
 
