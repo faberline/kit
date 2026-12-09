@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 /// Each group contains a set of paths whose combined token estimate fits
 /// within the configured budget.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SpecGroup {
     /// Short identifier for this group (e.g., `"crates/agent"`, `"frontend"`).
     pub name: String,
@@ -33,14 +34,46 @@ pub struct SpecGroup {
     pub estimated_tokens: Option<u64>,
 }
 
+impl SpecGroup {
+    /// Create a group with a name, its paths and a description. It has no
+    /// token estimate.
+    pub fn new(
+        name: impl Into<String>,
+        paths: Vec<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            paths,
+            description: description.into(),
+            estimated_tokens: None,
+        }
+    }
+
+    /// Set the token estimate of the group.
+    pub fn with_estimated_tokens(mut self, estimated_tokens: u64) -> Self {
+        self.estimated_tokens = Some(estimated_tokens);
+        self
+    }
+}
+
 /// Shared storage for the groups produced by [`SetGroupingTool`].
 ///
 /// Placed in `Arc<Mutex<...>>` so the tool and agent can share ownership
 /// across async boundaries.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct GroupingState {
     /// Groups that the tool stored. `None` until the tool runs.
     pub groups: Option<Vec<SpecGroup>>,
+}
+
+impl GroupingState {
+    /// Set the stored groups.
+    pub fn with_groups(mut self, groups: Vec<SpecGroup>) -> Self {
+        self.groups = Some(groups);
+        self
+    }
 }
 
 // ============================================================

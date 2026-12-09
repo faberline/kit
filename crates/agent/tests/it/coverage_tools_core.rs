@@ -32,18 +32,17 @@ impl Tool for NamedTool {
 
     fn parameters(&self) -> Vec<ToolParameter> {
         vec![
-            ToolParameter {
-                name: "req".to_string(),
-                description: "required one".to_string(),
-                required: true,
-                parameter_type: "string".to_string(),
-            },
-            ToolParameter {
-                name: "opt".to_string(),
-                description: "optional one".to_string(),
-                required: false,
-                parameter_type: "integer".to_string(),
-            },
+            ToolParameter::new(
+                "req".to_string(),
+                "required one".to_string(),
+                "string".to_string(),
+            )
+            .with_required(true),
+            ToolParameter::new(
+                "opt".to_string(),
+                "optional one".to_string(),
+                "integer".to_string(),
+            ),
         ]
     }
 

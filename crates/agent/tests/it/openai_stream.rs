@@ -110,14 +110,14 @@ fn text_and_tool_pieces() -> Vec<&'static str> {
 }
 
 fn weather_request() -> CompletionRequest {
-    let tool = ToolDefinition {
-        name: "get_weather".to_string(),
-        description: "Weather for a city".to_string(),
-        parameters: serde_json::json!({
+    let tool = ToolDefinition::new(
+        "get_weather".to_string(),
+        "Weather for a city".to_string(),
+        serde_json::json!({
             "type": "object",
             "properties": { "city": { "type": "string" } }
         }),
-    };
+    );
     CompletionRequest::new(vec![Message::user("hi")], "gpt-4o").with_tools(vec![tool])
 }
 

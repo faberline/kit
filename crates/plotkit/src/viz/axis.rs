@@ -58,6 +58,7 @@ impl Default for Axis {
 
 /// Computed tick positions and labels for rendering.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TickInfo {
     /// Lower bound of the axis after rounding to a nice value.
     pub min: f64,
@@ -67,6 +68,19 @@ pub struct TickInfo {
     pub ticks: Vec<f64>,
     /// Distance between two ticks. The value is 1, 2 or 5 times a power of ten.
     pub step: f64,
+}
+
+impl TickInfo {
+    /// Create tick information from the axis bounds, the tick positions and
+    /// the step. [`nice_ticks`] computes these values from a data range.
+    pub fn new(min: f64, max: f64, ticks: Vec<f64>, step: f64) -> Self {
+        Self {
+            min,
+            max,
+            ticks,
+            step,
+        }
+    }
 }
 
 /// Compute "nice" tick marks for an axis range.

@@ -4,6 +4,7 @@ use super::style::Color;
 
 /// A named color palette.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Palette {
     /// Name of the palette.
     pub name: String,
@@ -12,6 +13,14 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Create a palette with a name and its colors in order.
+    pub fn new(name: impl Into<String>, colors: Vec<Color>) -> Self {
+        Self {
+            name: name.into(),
+            colors,
+        }
+    }
+
     /// Get color at index (wraps around).
     pub fn get(&self, idx: usize) -> Color {
         self.colors[idx % self.colors.len()]

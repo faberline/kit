@@ -54,4 +54,6 @@ Tags `v0.1.0` to `v0.5.0` and `v1.0.0-rc.1` exist. Before a release tag, run the
 python3 tools/upgrade/check.py v0.5.0 HEAD
 ```
 
-The script makes a consumer crate from the five `examples/` programs as they are at the old tag. It builds and runs them with git dependencies on the old tag, then on the new commit. A failure shows a breaking change that a user meets. List it in `CHANGELOG.md` and `docs/stability.md`. `CHANGELOG.md` lists each breaking change. The `public_api.rs` test of each crate lists its public items.
+The script makes a consumer crate from the five `examples/` programs as they are at the old tag. It builds and runs them with git dependencies on the old tag, then on the new commit. A failure shows a breaking change that a user meets.
+
+The new build does not use the old sources exactly. The list `UPGRADE_EDITS` in the script has exact text replacements for them. Each entry names one breaking change and holds the edit that a user makes for it, for example `CompletionResponse { .. }` to `CompletionResponse::new(..)`. Add an entry only for a breaking change that `CHANGELOG.md` lists. The script stops when the old text of an entry is not in the source. List it in `CHANGELOG.md` and `docs/stability.md`. `CHANGELOG.md` lists each breaking change. The `public_api.rs` test of each crate lists its public items.

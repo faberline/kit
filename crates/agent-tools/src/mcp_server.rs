@@ -88,16 +88,11 @@ struct Registered {
 ///
 /// let mut server = McpServer::new("demo", "0.1.0");
 /// server.register_fn(
-///     McpTool {
-///         name: "echo".into(),
-///         description: Some("Echo the arguments.".into()),
-///         input_schema: json!({ "type": "object" }),
-///     },
+///     McpTool::new("echo", json!({ "type": "object" })).with_description("Echo the arguments."),
 ///     |args| async move {
-///         Ok(McpToolCallResult {
-///             content: vec![json!({ "type": "text", "text": args.to_string() })],
-///             is_error: false,
-///         })
+///         Ok(McpToolCallResult::new(vec![
+///             json!({ "type": "text", "text": args.to_string() }),
+///         ]))
 ///     },
 /// );
 ///

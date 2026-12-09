@@ -95,9 +95,5 @@ pub(crate) fn serve_text_reply() -> (u16, Arc<Mutex<Vec<String>>>) {
 }
 
 pub(crate) fn tool_def(name: &str) -> ToolDefinition {
-    ToolDefinition {
-        name: name.into(),
-        description: "d".into(),
-        parameters: json!({"type": "object"}),
-    }
+    ToolDefinition::new(name, "d", json!({"type": "object"}))
 }

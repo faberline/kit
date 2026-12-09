@@ -253,19 +253,19 @@ async fn openai_complete_sends_every_role_and_tool() {
     let messages = vec![
         Message::system("sys"),
         Message::user("u"),
-        Message::assistant("a").with_tool_calls(vec![ToolCall {
-            id: "call_1".to_string(),
-            name: "get_weather".to_string(),
-            arguments: json!({"city": "Paris"}),
-        }]),
+        Message::assistant("a").with_tool_calls(vec![ToolCall::new(
+            "call_1".to_string(),
+            "get_weather".to_string(),
+            json!({"city": "Paris"}),
+        )]),
         Message::tool("call_1", "sunny"),
         Message::user("n").with_name("bob"),
     ];
-    let tools = vec![ToolDefinition {
-        name: "get_weather".to_string(),
-        description: "Weather".to_string(),
-        parameters: json!({"type": "object"}),
-    }];
+    let tools = vec![ToolDefinition::new(
+        "get_weather".to_string(),
+        "Weather".to_string(),
+        json!({"type": "object"}),
+    )];
     let request = CompletionRequest::new(messages, "gpt-4o")
         .with_tools(tools)
         .with_temperature(0.5)

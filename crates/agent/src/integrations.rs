@@ -19,6 +19,7 @@ use time::OffsetDateTime;
 
 /// An issue from an external platform.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Issue {
     /// Issue ID or number.
     pub id: String,
@@ -48,6 +49,89 @@ pub struct Issue {
     pub metadata: serde_json::Value,
 }
 
+impl Issue {
+    /// Create an issue with an identifier and a title. The state is open, the
+    /// creation and update times are now, the text fields and lists are empty,
+    /// and `metadata` is `null`.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        let now = OffsetDateTime::now_utc();
+        Self {
+            id: id.into(),
+            title: title.into(),
+            body: String::new(),
+            state: IssueState::Open,
+            author: String::new(),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            created_at: now,
+            updated_at: now,
+            url: String::new(),
+            comments: Vec::new(),
+            metadata: serde_json::Value::Null,
+        }
+    }
+
+    /// Set the body.
+    pub fn with_body(mut self, body: impl Into<String>) -> Self {
+        self.body = body.into();
+        self
+    }
+
+    /// Set the state.
+    pub fn with_state(mut self, state: IssueState) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Set the author.
+    pub fn with_author(mut self, author: impl Into<String>) -> Self {
+        self.author = author.into();
+        self
+    }
+
+    /// Set the labels.
+    pub fn with_labels(mut self, labels: Vec<String>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Set the assigned users.
+    pub fn with_assignees(mut self, assignees: Vec<String>) -> Self {
+        self.assignees = assignees;
+        self
+    }
+
+    /// Set the creation time.
+    pub fn with_created_at(mut self, created_at: OffsetDateTime) -> Self {
+        self.created_at = created_at;
+        self
+    }
+
+    /// Set the time of the last update.
+    pub fn with_updated_at(mut self, updated_at: OffsetDateTime) -> Self {
+        self.updated_at = updated_at;
+        self
+    }
+
+    /// Set the URL.
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = url.into();
+        self
+    }
+
+    /// Set the comments.
+    pub fn with_comments(mut self, comments: Vec<IssueComment>) -> Self {
+        self.comments = comments;
+        self
+    }
+
+    /// Set the platform-specific metadata.
+    pub fn with_metadata(mut self, metadata: serde_json::Value) -> Self {
+        self.metadata = metadata;
+        self
+    }
+}
+
 /// Issue state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -68,6 +152,7 @@ pub enum IssueState {
 
 /// A comment on an issue.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IssueComment {
     /// Comment ID.
     pub id: String,
@@ -80,8 +165,28 @@ pub struct IssueComment {
     pub created_at: OffsetDateTime,
 }
 
+impl IssueComment {
+    /// Create a comment with an identifier, an author and a body. The creation
+    /// time is now.
+    pub fn new(id: impl Into<String>, author: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            author: author.into(),
+            body: body.into(),
+            created_at: OffsetDateTime::now_utc(),
+        }
+    }
+
+    /// Set the creation time.
+    pub fn with_created_at(mut self, created_at: OffsetDateTime) -> Self {
+        self.created_at = created_at;
+        self
+    }
+}
+
 /// Summary information about an issue for listing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IssueSummary {
     /// Issue ID or number.
     pub id: String,
@@ -96,6 +201,45 @@ pub struct IssueSummary {
     pub created_at: OffsetDateTime,
     /// URL to the issue.
     pub url: String,
+}
+
+impl IssueSummary {
+    /// Create a summary with an identifier and a title. The state is open, the
+    /// creation time is now, and the labels and the URL are empty.
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            state: IssueState::Open,
+            labels: Vec::new(),
+            created_at: OffsetDateTime::now_utc(),
+            url: String::new(),
+        }
+    }
+
+    /// Set the state.
+    pub fn with_state(mut self, state: IssueState) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Set the labels.
+    pub fn with_labels(mut self, labels: Vec<String>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Set the creation time.
+    pub fn with_created_at(mut self, created_at: OffsetDateTime) -> Self {
+        self.created_at = created_at;
+        self
+    }
+
+    /// Set the URL.
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = url.into();
+        self
+    }
 }
 
 impl From<&Issue> for IssueSummary {
@@ -166,11 +310,22 @@ impl IssueFilter {
 
 /// Result of posting a comment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PostedComment {
     /// The comment ID assigned by the platform.
     pub id: String,
     /// URL to the comment.
     pub url: String,
+}
+
+impl PostedComment {
+    /// Create the result with the comment identifier and its URL.
+    pub fn new(id: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            url: url.into(),
+        }
+    }
 }
 
 // ============================================================
@@ -179,6 +334,7 @@ pub struct PostedComment {
 
 /// A file to include in a commit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CommitFile {
     /// Repository-relative path (e.g. `src/lib.rs`).
     pub path: String,
@@ -186,8 +342,19 @@ pub struct CommitFile {
     pub content: String,
 }
 
+impl CommitFile {
+    /// Create a file with a repository-relative path and its content.
+    pub fn new(path: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            content: content.into(),
+        }
+    }
+}
+
 /// Result of creating a branch.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreatedBranch {
     /// Branch name.
     pub name: String,
@@ -195,8 +362,19 @@ pub struct CreatedBranch {
     pub sha: String,
 }
 
+impl CreatedBranch {
+    /// Create the result with the branch name and the commit SHA.
+    pub fn new(name: impl Into<String>, sha: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            sha: sha.into(),
+        }
+    }
+}
+
 /// Result of creating a commit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreatedCommit {
     /// Commit SHA.
     pub sha: String,
@@ -204,8 +382,19 @@ pub struct CreatedCommit {
     pub url: String,
 }
 
+impl CreatedCommit {
+    /// Create the result with the commit SHA and its URL.
+    pub fn new(sha: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            sha: sha.into(),
+            url: url.into(),
+        }
+    }
+}
+
 /// Parameters for opening a pull / merge request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PullRequestParams {
     /// PR/MR title.
     pub title: String,
@@ -217,8 +406,27 @@ pub struct PullRequestParams {
     pub base: String,
 }
 
+impl PullRequestParams {
+    /// Create the parameters with a title, a body, the source branch and the
+    /// target branch.
+    pub fn new(
+        title: impl Into<String>,
+        body: impl Into<String>,
+        head: impl Into<String>,
+        base: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            body: body.into(),
+            head: head.into(),
+            base: base.into(),
+        }
+    }
+}
+
 /// Result of creating a pull / merge request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreatedPullRequest {
     /// Platform-assigned ID string.
     pub id: String,
@@ -228,8 +436,20 @@ pub struct CreatedPullRequest {
     pub number: u64,
 }
 
+impl CreatedPullRequest {
+    /// Create the result with the identifier, the URL and the number.
+    pub fn new(id: impl Into<String>, url: impl Into<String>, number: u64) -> Self {
+        Self {
+            id: id.into(),
+            url: url.into(),
+            number,
+        }
+    }
+}
+
 /// Parsed response from a clarification comment.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ParsedClarificationResponse {
     /// Selected checkbox options (labels).
     pub selected_options: Vec<String>,
@@ -237,13 +457,49 @@ pub struct ParsedClarificationResponse {
     pub reply_text: Option<String>,
 }
 
+impl ParsedClarificationResponse {
+    /// Create an empty response: no option is selected and there is no text.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the labels of the selected options.
+    pub fn with_selected_options(mut self, selected_options: Vec<String>) -> Self {
+        self.selected_options = selected_options;
+        self
+    }
+
+    /// Set the free-form text reply.
+    pub fn with_reply_text(mut self, reply_text: impl Into<String>) -> Self {
+        self.reply_text = Some(reply_text.into());
+        self
+    }
+}
+
 /// Option for a clarification question.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ClarificationQuestionOption {
     /// The option label.
     pub label: String,
     /// Whether this is the recommended option.
     pub recommended: bool,
+}
+
+impl ClarificationQuestionOption {
+    /// Create an option with a label. It is not the recommended option.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            recommended: false,
+        }
+    }
+
+    /// Set whether this is the recommended option.
+    pub fn with_recommended(mut self, recommended: bool) -> Self {
+        self.recommended = recommended;
+        self
+    }
 }
 
 /// Format a clarification question as a markdown comment.

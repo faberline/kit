@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 
 /// Session state containing all data for an analysis session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SessionState {
     /// Unique session identifier.
     pub id: String,
@@ -55,6 +56,7 @@ pub struct SessionState {
 
 /// Information about a pending clarification request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PendingClarification {
     /// Platform where the question was posted.
     pub platform: String,
@@ -73,13 +75,70 @@ pub struct PendingClarification {
     pub requested_at: OffsetDateTime,
 }
 
+impl PendingClarification {
+    /// Create a request for a question that was posted as the comment
+    /// `comment_id` on the issue `issue_id` of `platform`. The request has no
+    /// options, allows one choice, and the request time is now.
+    pub fn new(
+        platform: impl Into<String>,
+        issue_id: impl Into<String>,
+        comment_id: impl Into<String>,
+        question: impl Into<String>,
+    ) -> Self {
+        Self {
+            platform: platform.into(),
+            issue_id: issue_id.into(),
+            comment_id: comment_id.into(),
+            question: question.into(),
+            options: Vec::new(),
+            multi_select: false,
+            requested_at: OffsetDateTime::now_utc(),
+        }
+    }
+
+    /// Set the options of the question.
+    pub fn with_options(mut self, options: Vec<ClarificationOption>) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Set whether more than one option can be selected.
+    pub fn with_multi_select(mut self, multi_select: bool) -> Self {
+        self.multi_select = multi_select;
+        self
+    }
+
+    /// Set the time of the request.
+    pub fn with_requested_at(mut self, requested_at: OffsetDateTime) -> Self {
+        self.requested_at = requested_at;
+        self
+    }
+}
+
 /// An option in a clarification question.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClarificationOption {
     /// Option label.
     pub label: String,
     /// Whether this is the recommended option.
     pub recommended: bool,
+}
+
+impl ClarificationOption {
+    /// Create an option with a label. It is not the recommended option.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            recommended: false,
+        }
+    }
+
+    /// Set whether this is the recommended option.
+    pub fn with_recommended(mut self, recommended: bool) -> Self {
+        self.recommended = recommended;
+        self
+    }
 }
 
 impl SessionState {
@@ -109,11 +168,9 @@ impl SessionState {
 
     /// Add a note to the session.
     pub fn add_note(&mut self, content: impl Into<String>, category: Option<String>) {
-        self.notes.push(Note {
-            content: content.into(),
-            category,
-            created_at: OffsetDateTime::now_utc(),
-        });
+        let mut note = Note::new(content);
+        note.category = category;
+        self.notes.push(note);
         self.updated_at = OffsetDateTime::now_utc();
     }
 
@@ -186,6 +243,7 @@ pub enum SessionStatus {
 
 /// A note taken during analysis.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Note {
     /// Note content.
     pub content: String,
@@ -196,8 +254,32 @@ pub struct Note {
     pub created_at: OffsetDateTime,
 }
 
+impl Note {
+    /// Create a note with a text. It has no category and the creation time is now.
+    pub fn new(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            category: None,
+            created_at: OffsetDateTime::now_utc(),
+        }
+    }
+
+    /// Set the category.
+    pub fn with_category(mut self, category: impl Into<String>) -> Self {
+        self.category = Some(category.into());
+        self
+    }
+
+    /// Set the creation time.
+    pub fn with_created_at(mut self, created_at: OffsetDateTime) -> Self {
+        self.created_at = created_at;
+        self
+    }
+}
+
 /// A finding or conclusion from the analysis.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Finding {
     /// Finding title.
     pub title: String,
@@ -233,6 +315,12 @@ impl Finding {
         self.sources.push(source.into());
         self
     }
+
+    /// Set the time the finding was recorded.
+    pub fn with_created_at(mut self, created_at: OffsetDateTime) -> Self {
+        self.created_at = created_at;
+        self
+    }
 }
 
 /// Severity level for findings.
@@ -254,6 +342,7 @@ pub enum FindingSeverity {
 
 /// Brief session information for listing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SessionInfo {
     /// Session ID.
     pub id: String,
@@ -271,6 +360,48 @@ pub struct SessionInfo {
     pub note_count: usize,
     /// Number of findings.
     pub finding_count: usize,
+}
+
+impl SessionInfo {
+    /// Create the information for a session with an identifier, a title and a
+    /// status. The creation and update times are now, and the counts are zero.
+    /// Use `SessionInfo::from(&state)` to make it from a [`SessionState`].
+    pub fn new(id: impl Into<String>, title: impl Into<String>, status: SessionStatus) -> Self {
+        let now = OffsetDateTime::now_utc();
+        Self {
+            id: id.into(),
+            title: title.into(),
+            status,
+            created_at: now,
+            updated_at: now,
+            note_count: 0,
+            finding_count: 0,
+        }
+    }
+
+    /// Set the creation time.
+    pub fn with_created_at(mut self, created_at: OffsetDateTime) -> Self {
+        self.created_at = created_at;
+        self
+    }
+
+    /// Set the time of the last update.
+    pub fn with_updated_at(mut self, updated_at: OffsetDateTime) -> Self {
+        self.updated_at = updated_at;
+        self
+    }
+
+    /// Set the number of notes.
+    pub fn with_note_count(mut self, note_count: usize) -> Self {
+        self.note_count = note_count;
+        self
+    }
+
+    /// Set the number of findings.
+    pub fn with_finding_count(mut self, finding_count: usize) -> Self {
+        self.finding_count = finding_count;
+        self
+    }
 }
 
 impl From<&SessionState> for SessionInfo {

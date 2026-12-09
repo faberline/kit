@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// @spec .score/tech_design/projects/httpkit/http-exception.md#schema
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HTTPException {
     /// HTTP status code. The constructor returns `Err` for a value outside 100 to 599.
     pub status_code: u16,

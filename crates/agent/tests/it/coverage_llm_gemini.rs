@@ -329,11 +329,11 @@ async fn gemini_complete_invalid_json_is_serialization_error() {
 async fn gemini_complete_sends_every_role_and_config() {
     let (port, log) = serve(200, ok_body(json!([{"text": "ok"}]), "STOP"));
 
-    let call = ToolCall {
-        id: "call_1".to_string(),
-        name: "get_weather".to_string(),
-        arguments: json!({"city": "Paris"}),
-    };
+    let call = ToolCall::new(
+        "call_1".to_string(),
+        "get_weather".to_string(),
+        json!({"city": "Paris"}),
+    );
     let messages = vec![
         Message::system("sys1"),
         Message::system("sys2"),
@@ -345,11 +345,11 @@ async fn gemini_complete_sends_every_role_and_config() {
         Message::tool("other_id", "y"),
     ];
     let request = CompletionRequest::new(messages, "gemini-2.0-flash")
-        .with_tools(vec![ToolDefinition {
-            name: "get_weather".to_string(),
-            description: "Weather".to_string(),
-            parameters: json!({"type": "object"}),
-        }])
+        .with_tools(vec![ToolDefinition::new(
+            "get_weather".to_string(),
+            "Weather".to_string(),
+            json!({"type": "object"}),
+        )])
         .with_temperature(0.5)
         .with_max_tokens(10);
 

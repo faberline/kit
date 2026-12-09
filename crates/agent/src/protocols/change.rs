@@ -33,6 +33,7 @@ pub enum ChangeStatus {
 /// Related: fields `id`, `branch`, and `status` partially correspond
 /// to `SessionState` in `storage/mod.rs`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ChangeProtocol {
     /// Unique change identifier (e.g. `agent-protocols`).
     pub id: String,
@@ -63,6 +64,24 @@ impl ChangeProtocol {
             branch: None,
             status: ChangeStatus::default(),
         }
+    }
+
+    /// Set the identifiers of the specs of the change.
+    pub fn with_spec_ids(mut self, spec_ids: Vec<String>) -> Self {
+        self.spec_ids = spec_ids;
+        self
+    }
+
+    /// Set the Git branch name.
+    pub fn with_branch(mut self, branch: impl Into<String>) -> Self {
+        self.branch = Some(branch.into());
+        self
+    }
+
+    /// Set the lifecycle status.
+    pub fn with_status(mut self, status: ChangeStatus) -> Self {
+        self.status = status;
+        self
     }
 }
 

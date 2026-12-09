@@ -10,6 +10,7 @@ use std::path::Path;
 
 /// A chart that can render multiple data series.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Chart {
     /// Title drawn at the top of the chart.
     pub title: Option<String>,

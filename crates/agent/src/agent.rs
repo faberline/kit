@@ -268,7 +268,6 @@ where
     /// use agent::llm::{
     ///     CompletionRequest, CompletionResponse, LLMProvider, StreamResponse,
     /// };
-    /// use agent::types::TokenUsage;
     /// use agent::{Agent, AgentError, AgentResult};
     /// use async_trait::async_trait;
     ///
@@ -283,14 +282,7 @@ where
     ///         vec!["m".to_string()]
     ///     }
     ///     async fn complete(&self, _r: CompletionRequest) -> AgentResult<CompletionResponse> {
-    ///         Ok(CompletionResponse {
-    ///             content: "hello".to_string(),
-    ///             tool_calls: None,
-    ///             finish_reason: "stop".to_string(),
-    ///             usage: TokenUsage::default(),
-    ///             model: "m".to_string(),
-    ///             metadata: Default::default(),
-    ///         })
+    ///         Ok(CompletionResponse::new("hello", "m"))
     ///     }
     ///     async fn complete_stream(&self, _r: CompletionRequest) -> AgentResult<StreamResponse> {
     ///         Err(AgentError::NotSupported("stream".to_string()))

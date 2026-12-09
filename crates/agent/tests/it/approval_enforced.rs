@@ -39,28 +39,16 @@ impl LLMProvider for Scripted {
 }
 
 fn response(content: &str, tool_calls: Option<Vec<ToolCall>>) -> CompletionResponse {
-    CompletionResponse {
-        content: content.to_string(),
-        tool_calls,
-        finish_reason: "stop".into(),
-        usage: Default::default(),
-        model: "m".into(),
-        metadata: Default::default(),
-    }
+    let mut response = CompletionResponse::new(content, "m");
+    response.tool_calls = tool_calls;
+    response
 }
 
 /// A provider that calls `tool` once with `args`, then replies "done".
 fn one_call(tool: &str, args: serde_json::Value) -> Arc<Scripted> {
     Arc::new(Scripted {
         replies: Mutex::new(vec![
-            response(
-                "",
-                Some(vec![ToolCall {
-                    id: "c1".into(),
-                    name: tool.into(),
-                    arguments: args,
-                }]),
-            ),
+            response("", Some(vec![ToolCall::new("c1", tool, args)])),
             response("done", None),
         ]),
         requests: Mutex::new(Vec::new()),

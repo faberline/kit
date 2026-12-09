@@ -60,6 +60,7 @@ pub enum IssuePriority {
 /// Consolidates: `Issue` + `IssueState` + `IssueSummary` from
 /// `integrations/mod.rs`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IssueProtocol {
     /// Unique issue identifier (platform-assigned number or string).
     pub id: String,
@@ -89,6 +90,36 @@ impl IssueProtocol {
             labels: Vec::new(),
             acceptance_criteria: Vec::new(),
         }
+    }
+
+    /// Set the description.
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Set the lifecycle status.
+    pub fn with_status(mut self, status: IssueStatus) -> Self {
+        self.status = status;
+        self
+    }
+
+    /// Set the priority.
+    pub fn with_priority(mut self, priority: IssuePriority) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Set the labels.
+    pub fn with_labels(mut self, labels: Vec<String>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    /// Set the acceptance criteria.
+    pub fn with_acceptance_criteria(mut self, acceptance_criteria: Vec<String>) -> Self {
+        self.acceptance_criteria = acceptance_criteria;
+        self
     }
 }
 

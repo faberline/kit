@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// Used by `ReferenceCodebaseContextAgent`.  Consumers map their
 /// codebase-index records to/from this type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CodeIndexProtocol {
     /// Module path in the codebase (e.g. `src/agents/code_agent/mod.rs`
     /// or a dotted Python path like `kit.agent.code_agent`).
@@ -32,6 +33,24 @@ impl CodeIndexProtocol {
             models: Vec::new(),
             dependencies: Vec::new(),
         }
+    }
+
+    /// Set the public endpoints or entry points.
+    pub fn with_endpoints(mut self, endpoints: Vec<String>) -> Self {
+        self.endpoints = endpoints;
+        self
+    }
+
+    /// Set the domain model types.
+    pub fn with_models(mut self, models: Vec<String>) -> Self {
+        self.models = models;
+        self
+    }
+
+    /// Set the external dependencies.
+    pub fn with_dependencies(mut self, dependencies: Vec<String>) -> Self {
+        self.dependencies = dependencies;
+        self
     }
 }
 

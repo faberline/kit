@@ -14,6 +14,12 @@ HEAD. The script uses this repository as the git source. Cargo still reads
 the crates.io index, and Cargo's offline mode refuses the git source, so do
 not set it. Set CARGO_TARGET_DIR to keep the build output out of the
 repository.
+
+The new build uses the old sources with the exact text replacements in
+UPGRADE_EDITS. Each entry is a breaking change that CHANGELOG.md and
+docs/stability.md list, with the edit that a user makes for it. The old build
+uses the old sources as they are. A replacement whose old text is not in the
+source is an error.
 """
 
 import os
@@ -27,6 +33,46 @@ EXAMPLES = [
     ("plotkit", "charts"),
     ("scikit", "science_tour"),
     ("agent", "tool_agent"),
+]
+
+# (example, breaking change, old text, new text). The new build of the
+# example gets new text in place of old text. Keep this list short: add an
+# entry only for a breaking change that CHANGELOG.md lists.
+UPGRADE_EDITS = [
+    (
+        "tool_agent",
+        "agent: CompletionResponse is #[non_exhaustive]; build it with "
+        "CompletionResponse::new (#669)",
+        """    CompletionResponse {
+        content: content.to_string(),
+        tool_calls,
+        finish_reason: "stop".into(),
+        usage: Default::default(),
+        model: "scripted-model".into(),
+        metadata: Default::default(),
+    }
+""",
+        """    let mut response = CompletionResponse::new(content, "scripted-model");
+    response.tool_calls = tool_calls;
+    response
+""",
+    ),
+    (
+        "tool_agent",
+        "agent: ToolCall is #[non_exhaustive]; build it with ToolCall::new (#669)",
+        """Some(vec![ToolCall {
+                    id: "call_1".into(),
+                    name: "add".into(),
+                    arguments: serde_json::json!({"a": 19, "b": 23}),
+                }]),
+""",
+        """Some(vec![ToolCall::new(
+                    "call_1",
+                    "add",
+                    serde_json::json!({"a": 19, "b": 23}),
+                )]),
+""",
+    ),
 ]
 
 SCIKIT_FEATURES = '["stats", "fft", "interpolate", "integrate", "optimize", "linear_model"]'
@@ -66,6 +112,17 @@ tokio = {{ version = "1.40", features = ["macros", "rt"] }}
 {bins}"""
 
 
+def upgraded(sources):
+    """Return a copy of sources with each UPGRADE_EDITS replacement made."""
+    sources = dict(sources)
+    for name, change, old, new in UPGRADE_EDITS:
+        if sources[name].count(old) != 1:
+            sys.exit(f"upgrade edit not found once in {name}: {change}")
+        print(f"   edit {name}: {change}", flush=True)
+        sources[name] = sources[name].replace(old, new)
+    return sources
+
+
 def check(url, rev, sources, label):
     with tempfile.TemporaryDirectory(prefix="kit-upgrade-") as root:
         os.makedirs(os.path.join(root, "src", "bin"))
@@ -103,7 +160,7 @@ def main():
         name: git("show", f"{old_rev}:crates/{crate}/examples/{name}.rs") + "\n"
         for crate, name in EXAMPLES
     }
-    ok = check(url, old_rev, sources, old) and check(url, new_rev, sources, new)
+    ok = check(url, old_rev, sources, old) and check(url, new_rev, upgraded(sources), new)
     print("upgrade check: " + ("pass" if ok else "FAIL"))
     sys.exit(0 if ok else 1)
 

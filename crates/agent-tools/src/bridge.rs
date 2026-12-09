@@ -152,21 +152,18 @@ impl Tool for McpBridgeTool {
             .unwrap_or_default();
         let mut params: Vec<ToolParameter> = properties
             .iter()
-            .map(|(name, prop)| ToolParameter {
-                name: name.clone(),
-                description: cut(
-                    prop.get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                    MAX_BRIDGE_DESCRIPTION_BYTES,
+            .map(|(name, prop)| {
+                ToolParameter::new(
+                    name.clone(),
+                    cut(
+                        prop.get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        MAX_BRIDGE_DESCRIPTION_BYTES,
+                    ),
+                    prop.get("type").and_then(Value::as_str).unwrap_or("string"),
                 )
-                .to_string(),
-                required: required.contains(&name.as_str()),
-                parameter_type: prop
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("string")
-                    .to_string(),
+                .with_required(required.contains(&name.as_str()))
             })
             .collect();
         params.sort_by(|a, b| a.name.cmp(&b.name));
@@ -220,7 +217,7 @@ mod tests {
     use crate::mcp_server::McpServer;
     use agent::{
         Agent, CompletionRequest, CompletionResponse, LLMProvider, Schema, StreamResponse,
-        TokenUsage, ToolCall, ToolDefinition,
+        ToolCall, ToolDefinition,
     };
     use async_trait::async_trait;
     use serde_json::json;
@@ -313,29 +310,13 @@ mod tests {
     }
 
     fn reply(content: &str) -> CompletionResponse {
-        CompletionResponse {
-            content: content.to_string(),
-            tool_calls: None,
-            finish_reason: "stop".into(),
-            usage: TokenUsage::default(),
-            model: "test-model".into(),
-            metadata: Default::default(),
-        }
+        CompletionResponse::new(content.to_string(), "test-model")
     }
 
     fn reply_with_tool(name: &str, args: Value, id: &str) -> CompletionResponse {
-        CompletionResponse {
-            content: String::new(),
-            tool_calls: Some(vec![ToolCall {
-                id: id.to_string(),
-                name: name.to_string(),
-                arguments: args,
-            }]),
-            finish_reason: "tool_use".into(),
-            usage: TokenUsage::default(),
-            model: "test-model".into(),
-            metadata: Default::default(),
-        }
+        CompletionResponse::new(String::new(), "test-model")
+            .with_tool_calls(vec![ToolCall::new(id.to_string(), name.to_string(), args)])
+            .with_finish_reason("tool_use")
     }
 
     #[test]
@@ -686,18 +667,7 @@ mod tests {
         assert_eq!(p.supported_models(), vec!["test-model".to_string()]);
         assert!(p.validate_model("any").is_ok());
 
-        let req = CompletionRequest {
-            messages: vec![],
-            model: "test-model".into(),
-            temperature: None,
-            max_tokens: None,
-            top_p: None,
-            stop: None,
-            stream: false,
-            tools: None,
-            response_schema: None,
-            extras: Default::default(),
-        };
+        let req = CompletionRequest::new(vec![], "test-model");
         assert!(matches!(
             p.complete_stream(req).await,
             Err(AgentError::NotSupported(m)) if m == "stream"

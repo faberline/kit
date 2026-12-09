@@ -48,6 +48,7 @@ use serde::{Deserialize, Serialize};
 
 /// @spec .score/tech_design/projects/httpkit/health.md#schema
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HealthCheck {
     /// Identifier for the check (e.g. "db", "cache").
     pub name: String,
@@ -77,6 +78,7 @@ impl HealthCheck {
 
 /// @spec .score/tech_design/projects/httpkit/health.md#schema
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HealthManager {
     /// Registered checks, aggregated by `aggregate_status()` (lowest-health wins).
     pub checks: Vec<HealthCheck>,

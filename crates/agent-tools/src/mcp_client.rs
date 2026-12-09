@@ -75,6 +75,7 @@ pub trait McpTransport: Send + Sync {
 /// Tool advertised by an MCP server (subset of the MCP `Tool` schema
 /// — only the fields a client needs to dispatch a call).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct McpTool {
     /// Stable name used as the `tools/call` `name` argument.
     pub name: String,
@@ -87,6 +88,24 @@ pub struct McpTool {
     pub input_schema: Value,
 }
 
+impl McpTool {
+    /// Create a tool with a name and the JSON Schema of its input. It has no
+    /// description.
+    pub fn new(name: impl Into<String>, input_schema: Value) -> Self {
+        Self {
+            name: name.into(),
+            description: None,
+            input_schema,
+        }
+    }
+
+    /// Set the description.
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+}
+
 fn default_schema() -> Value {
     json!({ "type": "object" })
 }
@@ -96,6 +115,7 @@ fn default_schema() -> Value {
 /// we expose the raw array verbatim so callers can render any
 /// content type, and surface the `isError` flag separately.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct McpToolCallResult {
     /// Content blocks returned by the tool. Each item is a typed MCP
     /// content envelope (`{"type":"text","text":"..."}` etc.).
@@ -106,6 +126,22 @@ pub struct McpToolCallResult {
     /// to `AgentError`).
     #[serde(rename = "isError", default)]
     pub is_error: bool,
+}
+
+impl McpToolCallResult {
+    /// Create a successful result with the content blocks.
+    pub fn new(content: Vec<Value>) -> Self {
+        Self {
+            content,
+            is_error: false,
+        }
+    }
+
+    /// Set whether the tool itself returned an error.
+    pub fn with_is_error(mut self, is_error: bool) -> Self {
+        self.is_error = is_error;
+        self
+    }
 }
 
 /// MCP client over a pluggable transport.

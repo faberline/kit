@@ -17,6 +17,7 @@ use std::collections::HashMap;
 /// [`Endpoint`] when you need schemas, parameters or dependencies.
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#route
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Route {
     /// HTTP method as the caller gave it. [`Route::new`] does not change its case.
     pub method: String,
@@ -65,6 +66,7 @@ impl Route {
 /// defaults, and annotations.
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#endpoint
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Endpoint {
     /// HTTP method in upper case.
     pub method: String,
@@ -226,6 +228,7 @@ impl Endpoint {
 /// This is an additive `kit.http` contract.
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RouteParameter {
     /// Parameter name, trimmed.
     pub name: String,
@@ -332,6 +335,7 @@ impl RouteParameter {
 /// ```
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#router
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Router {
     /// Path prefix without a trailing `/`. It is empty for no prefix.
     pub prefix: String,
@@ -402,6 +406,7 @@ impl Router {
 /// ```
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#app
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct App {
     /// Free-form metadata. The OpenAPI output reads `title` and `version`.
     pub metadata: HashMap<String, String>,
@@ -422,6 +427,18 @@ impl App {
             middleware: Vec::new(),
             mounts: Vec::new(),
         }
+    }
+
+    /// Set the middleware entries, in order.
+    pub fn with_middleware(mut self, middleware: Vec<Middleware>) -> Self {
+        self.middleware = middleware;
+        self
+    }
+
+    /// Set the static file mounts.
+    pub fn with_mounts(mut self, mounts: Vec<StaticFiles>) -> Self {
+        self.mounts = mounts;
+        self
     }
 
     /// Adds a route to the app router. See [`Router::add_route`].
@@ -728,6 +745,7 @@ impl App {
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#middleware
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Middleware {
     /// Middleware name.
     pub name: String,
@@ -735,10 +753,27 @@ pub struct Middleware {
     pub options: HashMap<String, String>,
 }
 
+impl Middleware {
+    /// Create a middleware entry with a name and no options.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            options: HashMap::new(),
+        }
+    }
+
+    /// Set the options.
+    pub fn with_options(mut self, options: HashMap<String, String>) -> Self {
+        self.options = options;
+        self
+    }
+}
+
 /// CORS (cross-origin resource sharing) settings for an app.
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#middleware
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CORSMiddleware {
     /// Origins that may call the API.
     pub allow_origins: Vec<String>,
@@ -750,15 +785,67 @@ pub struct CORSMiddleware {
     pub allow_credentials: bool,
 }
 
+impl CORSMiddleware {
+    /// Create settings that allow no origin, no method, no header and no
+    /// credentials.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the origins that may call the API.
+    pub fn with_allow_origins(mut self, allow_origins: Vec<String>) -> Self {
+        self.allow_origins = allow_origins;
+        self
+    }
+
+    /// Set the methods that cross-origin callers may use.
+    pub fn with_allow_methods(mut self, allow_methods: Vec<String>) -> Self {
+        self.allow_methods = allow_methods;
+        self
+    }
+
+    /// Set the request headers that cross-origin callers may send.
+    pub fn with_allow_headers(mut self, allow_headers: Vec<String>) -> Self {
+        self.allow_headers = allow_headers;
+        self
+    }
+
+    /// Set whether cross-origin requests may carry credentials.
+    pub fn with_allow_credentials(mut self, allow_credentials: bool) -> Self {
+        self.allow_credentials = allow_credentials;
+        self
+    }
+}
+
 /// A static file mount.
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#static-files
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StaticFiles {
     /// Directory to serve, if one is set.
     pub directory: Option<String>,
     /// True when the mount serves HTML files for directory paths.
     pub html: bool,
+}
+
+impl StaticFiles {
+    /// Create a mount with no directory that serves no HTML for directory paths.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the directory to serve.
+    pub fn with_directory(mut self, directory: impl Into<String>) -> Self {
+        self.directory = Some(directory.into());
+        self
+    }
+
+    /// Set whether the mount serves HTML files for directory paths.
+    pub fn with_html(mut self, html: bool) -> Self {
+        self.html = html;
+        self
+    }
 }
 
 /// Kind of a handler parameter.
@@ -781,6 +868,7 @@ pub enum ParameterKind {
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Parameter {
     /// Where the value comes from.
     pub kind: ParameterKind,
@@ -790,10 +878,34 @@ pub struct Parameter {
     pub required: bool,
 }
 
+impl Parameter {
+    /// Create the metadata of an optional parameter of `kind` with no alias.
+    pub fn new(kind: ParameterKind) -> Self {
+        Self {
+            kind,
+            alias: None,
+            required: false,
+        }
+    }
+
+    /// Set the name used in the request.
+    pub fn with_alias(mut self, alias: impl Into<String>) -> Self {
+        self.alias = Some(alias.into());
+        self
+    }
+
+    /// Set whether the request must supply the value.
+    pub fn with_required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+}
+
 /// A task to run after a response is sent.
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#background-tasks
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BackgroundTask {
     /// Task name, trimmed.
     pub name: String,
@@ -862,6 +974,7 @@ impl BackgroundTask {
 /// ```
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#background-tasks
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BackgroundTasks {
     /// Number of tasks. It equals `tasks.len()` after each method call.
     pub task_count: usize,
@@ -957,6 +1070,7 @@ pub struct RequestContext;
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#streaming-response
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StreamingResponse {
     /// HTTP status code.
     pub status_code: u16,
@@ -964,6 +1078,30 @@ pub struct StreamingResponse {
     pub media_type: Option<String>,
     /// Response headers.
     pub headers: HashMap<String, String>,
+}
+
+impl StreamingResponse {
+    /// Create the metadata of a stream with a status code, no media type and
+    /// no headers.
+    pub fn new(status_code: u16) -> Self {
+        Self {
+            status_code,
+            media_type: None,
+            headers: HashMap::new(),
+        }
+    }
+
+    /// Set the media type of the stream.
+    pub fn with_media_type(mut self, media_type: impl Into<String>) -> Self {
+        self.media_type = Some(media_type.into());
+        self
+    }
+
+    /// Set the response headers.
+    pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
+        self.headers = headers;
+        self
+    }
 }
 
 fn normalize_prefix(prefix: &str) -> String {

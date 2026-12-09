@@ -57,14 +57,9 @@ impl LLMProvider for ScriptedProvider {
 }
 
 fn response(content: &str, tool_calls: Option<Vec<ToolCall>>) -> CompletionResponse {
-    CompletionResponse {
-        content: content.to_string(),
-        tool_calls,
-        finish_reason: "stop".into(),
-        usage: Default::default(),
-        model: "scripted-model".into(),
-        metadata: Default::default(),
-    }
+    let mut response = CompletionResponse::new(content, "scripted-model");
+    response.tool_calls = tool_calls;
+    response
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -73,11 +68,11 @@ async fn main() {
         replies: Mutex::new(vec![
             response(
                 "",
-                Some(vec![ToolCall {
-                    id: "call_1".into(),
-                    name: "add".into(),
-                    arguments: serde_json::json!({"a": 19, "b": 23}),
-                }]),
+                Some(vec![ToolCall::new(
+                    "call_1",
+                    "add",
+                    serde_json::json!({"a": 19, "b": 23}),
+                )]),
             ),
             response(r#"{"total": 42}"#, None),
         ]),

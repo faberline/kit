@@ -159,6 +159,7 @@ impl HostConfig {
 /// The default reports native dispatch, HTTP/1.1, HTTP/2 and long-lived
 /// connections as on, and ASGI compatibility as off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HostCapabilities {
     /// True when the host dispatches requests straight into the app.
     pub native_dispatch: bool,
@@ -181,5 +182,42 @@ impl Default for HostCapabilities {
             http2: true,
             long_lived_connections: true,
         }
+    }
+}
+
+impl HostCapabilities {
+    /// Create the default capabilities. See [`HostCapabilities::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set whether the host dispatches requests straight into the app.
+    pub fn with_native_dispatch(mut self, native_dispatch: bool) -> Self {
+        self.native_dispatch = native_dispatch;
+        self
+    }
+
+    /// Set whether the host offers an ASGI boundary.
+    pub fn with_asgi_compatibility(mut self, asgi_compatibility: bool) -> Self {
+        self.asgi_compatibility = asgi_compatibility;
+        self
+    }
+
+    /// Set whether the host serves HTTP/1.1.
+    pub fn with_http1(mut self, http1: bool) -> Self {
+        self.http1 = http1;
+        self
+    }
+
+    /// Set whether the host serves HTTP/2.
+    pub fn with_http2(mut self, http2: bool) -> Self {
+        self.http2 = http2;
+        self
+    }
+
+    /// Set whether the host supports long-lived connections.
+    pub fn with_long_lived_connections(mut self, long_lived_connections: bool) -> Self {
+        self.long_lived_connections = long_lived_connections;
+        self
     }
 }

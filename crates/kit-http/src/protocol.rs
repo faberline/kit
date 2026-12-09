@@ -30,6 +30,7 @@ pub enum BodyMode {
 
 /// The normalized head of a request: protocol, method, path, query and headers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NativeRequestHead {
     /// Wire protocol of the request.
     pub protocol: HttpProtocol,
@@ -65,10 +66,23 @@ impl NativeRequestHead {
             headers: HashMap::new(),
         }
     }
+
+    /// Set the raw query string, without the leading `?`.
+    pub fn with_query_string(mut self, query_string: impl Into<String>) -> Self {
+        self.query_string = Some(query_string.into());
+        self
+    }
+
+    /// Set the request headers.
+    pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
+        self.headers = headers;
+        self
+    }
 }
 
 /// The normalized head of a response: status code, headers and body mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NativeResponseHead {
     /// HTTP status code.
     pub status_code: u16,
@@ -96,6 +110,18 @@ impl NativeResponseHead {
             headers: HashMap::new(),
             body_mode: BodyMode::Empty,
         }
+    }
+
+    /// Set the response headers.
+    pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
+        self.headers = headers;
+        self
+    }
+
+    /// Set how the body leaves the host.
+    pub fn with_body_mode(mut self, body_mode: BodyMode) -> Self {
+        self.body_mode = body_mode;
+        self
     }
 }
 

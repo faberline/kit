@@ -7,6 +7,7 @@ use super::chart::Chart;
 
 /// A grid of subplots, each cell holding an optional `Chart`.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SubplotGrid {
     /// Number of grid rows.
     pub rows: usize,

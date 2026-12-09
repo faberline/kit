@@ -76,15 +76,16 @@ fn cookies_hide_the_value_and_keep_the_name() {
 
     let text = format!(
         "{:?}",
-        request_response::Cookie {
-            name: "session".into(),
-            value: SECRET.into(),
-            path: Some("/".into()),
-            domain: None,
-            secure: true,
-            http_only: true,
-            max_age: Some(60),
-        }
+        request_response::Cookie::new(
+            "session".into(),
+            SECRET.into(),
+            Some("/".into()),
+            None,
+            true,
+            true,
+            Some(60),
+        )
+        .expect("valid cookie")
     );
     assert_hidden(&text);
     assert!(text.contains(r#"name: "session""#), "{text}");
@@ -120,18 +121,15 @@ fn response_hides_set_cookie_and_cookie_values() {
 
 #[test]
 fn extracted_request_hides_auth_and_secret_headers() {
-    let req = ExtractedRequest {
-        method: HttpMethod::Post,
-        url: "/x".into(),
-        headers: vec![
+    let req = ExtractedRequest::new(HttpMethod::Post, "/x")
+        .with_headers(vec![
             ("Authorization".into(), format!("Bearer {SECRET}")),
             ("accept".into(), "*/*".into()),
-        ],
-        query_params: vec![("page".into(), "2".into())],
-        body: ExtractedBody::None,
-        auth: ExtractedAuth::Bearer(SECRET.into()),
-        timeout_ms: Some(5),
-    };
+        ])
+        .with_query_params(vec![("page".into(), "2".into())])
+        .with_body(ExtractedBody::None)
+        .with_auth(ExtractedAuth::Bearer(SECRET.into()))
+        .with_timeout_ms(5);
     let text = format!("{req:?}");
     assert_hidden(&text);
     assert!(text.contains(r#""accept": "*/*""#), "{text}");
@@ -144,45 +142,51 @@ fn schema_request_and_response_hide_secrets() {
         ("cookie".to_string(), format!("session={SECRET}")),
         ("x-trace".to_string(), "abc".to_string()),
     ]);
-    let cookie = request_response::Cookie {
-        name: "session".into(),
-        value: SECRET.into(),
-        path: None,
-        domain: None,
-        secure: false,
-        http_only: false,
-        max_age: None,
-    };
-    let req = request_response::Request {
-        method: "GET".into(),
-        path: "/x".into(),
-        query_params: None,
-        headers: Some(headers.clone()),
-        cookies: Some(vec![cookie.clone()]),
-        body: None,
-        path_params: None,
-    };
+    let cookie = request_response::Cookie::new(
+        "session".into(),
+        SECRET.into(),
+        None,
+        None,
+        false,
+        false,
+        None,
+    )
+    .expect("valid cookie");
+    let mut req = request_response::Request::new(
+        "GET".into(),
+        "/x".into(),
+        HashMap::new(),
+        headers.clone(),
+        vec![cookie.clone()],
+        Vec::new(),
+        HashMap::new(),
+    )
+    .expect("valid request");
+    req.query_params = None;
+    req.body = None;
+    req.path_params = None;
     let text = format!("{req:?}");
     assert_hidden(&text);
     assert!(text.contains(r#""x-trace": "abc""#), "{text}");
 
-    let res = request_response::Response {
-        status_code: 200,
-        body: None,
-        headers: Some(headers),
-        cookies: Some(vec![cookie]),
-        media_type: "text/plain".into(),
-    };
+    let mut res = request_response::Response::new(
+        200,
+        Vec::new(),
+        headers,
+        vec![cookie],
+        "text/plain".into(),
+    )
+    .expect("valid response");
+    res.body = None;
     let text = format!("{res:?}");
     assert_hidden(&text);
     assert!(text.contains(r#"media_type: "text/plain""#), "{text}");
 
-    let empty = request_response::Response {
-        status_code: 204,
-        body: None,
-        headers: None,
-        cookies: None,
-        media_type: String::new(),
-    };
+    let mut empty =
+        request_response::Response::new(204, Vec::new(), HashMap::new(), Vec::new(), String::new())
+            .expect("valid response");
+    empty.body = None;
+    empty.headers = None;
+    empty.cookies = None;
     assert!(format!("{empty:?}").contains("headers: None"));
 }

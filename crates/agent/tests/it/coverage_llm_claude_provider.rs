@@ -81,22 +81,14 @@ async fn claude_complete_sends_system_temperature_and_default_model() {
 #[tokio::test]
 async fn claude_complete_converts_every_role() {
     let (port, log) = serve_text_reply();
-    let tool_call = ToolCall {
-        id: "t1".into(),
-        name: "f".into(),
-        arguments: json!({"a": 1}),
-    };
+    let tool_call = ToolCall::new("t1", "f", json!({"a": 1}));
     let request = CompletionRequest::new(
         vec![
             Message::user("u"),
             Message::assistant("").with_tool_calls(vec![tool_call]),
             Message::tool("t1", "res"),
             Message::assistant("txt"),
-            Message {
-                role: Role::Tool,
-                content: "r".into(),
-                ..Message::user("")
-            },
+            Message::new(Role::Tool, "r"),
         ],
         "claude-x",
     );

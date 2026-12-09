@@ -29,6 +29,7 @@ use crate::client::error::{HttpError, HttpResult};
 /// assert_eq!(response.json().unwrap()["ok"], true);
 /// ```
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Response {
     /// HTTP status code.
     pub status_code: u16,
@@ -86,6 +87,48 @@ impl Response {
             final_url: String::new(),
             version: String::new(),
         }
+    }
+
+    /// Add one header. An existing header with the same name is replaced.
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.insert(name.into(), value.into());
+        self
+    }
+
+    /// Set the body bytes.
+    pub fn with_body(mut self, body: Vec<u8>) -> Self {
+        self.body = body;
+        self
+    }
+
+    /// Set the cookies.
+    pub fn with_cookies(mut self, cookies: Vec<Cookie>) -> Self {
+        self.cookies = cookies;
+        self
+    }
+
+    /// Set the media type.
+    pub fn with_media_type(mut self, media_type: impl Into<String>) -> Self {
+        self.media_type = media_type.into();
+        self
+    }
+
+    /// Set the latency in milliseconds.
+    pub fn with_latency_ms(mut self, latency_ms: u64) -> Self {
+        self.latency_ms = latency_ms;
+        self
+    }
+
+    /// Set the final URL after redirects.
+    pub fn with_final_url(mut self, final_url: impl Into<String>) -> Self {
+        self.final_url = final_url.into();
+        self
+    }
+
+    /// Set the HTTP version text, for example `HTTP/2.0`.
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
     }
 
     /// Returns the status code as an [`HttpStatus`].

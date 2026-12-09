@@ -316,11 +316,7 @@ fn tokenizer_for_model_dispatch() {
 fn count_message_tokens_counts_tool_calls() {
     assert_eq!(count_message_tokens(&[Message::user("ab")], "claude-x"), 5);
 
-    let call = ToolCall {
-        id: "c1".into(),
-        name: "abcd".into(),
-        arguments: serde_json::json!({"a": 1}),
-    };
+    let call = ToolCall::new("c1", "abcd", serde_json::json!({"a": 1}));
     let assistant = Message::assistant("abcdefgh").with_tool_calls(vec![call]);
     assert_eq!(count_message_tokens(&[assistant], "claude-x"), 8);
 
@@ -420,11 +416,7 @@ fn message_serde_defaults_and_skips() {
 
 #[test]
 fn tool_result_roundtrip() {
-    let original = ToolResult {
-        tool_call_id: "1".into(),
-        output: serde_json::json!({"ok": true}),
-        error: Some("e".into()),
-    };
+    let original = ToolResult::new("1", serde_json::json!({"ok": true})).with_error("e");
     let json = serde_json::to_value(&original).unwrap();
     let back: ToolResult = serde_json::from_value(json).unwrap();
     assert_eq!(back.tool_call_id, "1");
@@ -457,25 +449,22 @@ fn agent_role_serde_lowercase_and_team() {
 
     assert!(AgentTeam::default().roles.is_empty());
 
-    let team = AgentTeam {
-        roles: vec![AgentRole::Dev, AgentRole::QA],
-    };
+    let team = AgentTeam::new(vec![AgentRole::Dev, AgentRole::QA]);
     let back: AgentTeam = serde_json::from_str(&serde_json::to_string(&team).unwrap()).unwrap();
     assert_eq!(back.roles, vec![AgentRole::Dev, AgentRole::QA]);
 }
 
 #[test]
 fn review_ticket_roundtrip() {
-    let ticket = ReviewTicket {
-        workspace: "w".into(),
-        app: "a".into(),
-        resource: "r".into(),
-        risk: "low".into(),
-        environment: "test".into(),
-        data_scope: "none".into(),
-        output: "o".into(),
-        rationale: "why".into(),
-    };
+    let ticket = ReviewTicket::new()
+        .with_workspace("w")
+        .with_app("a")
+        .with_resource("r")
+        .with_risk("low")
+        .with_environment("test")
+        .with_data_scope("none")
+        .with_output("o")
+        .with_rationale("why");
     let value = serde_json::to_value(&ticket).unwrap();
     let mut keys: Vec<&str> = value
         .as_object()
