@@ -54,6 +54,15 @@ pub struct HttpClientConfig {
 
     /// Retry policy for 429 and 5xx responses. `None` means no retry.
     pub retry: Option<RetryConfig>,
+
+    /// Refuse a connection to an address that is not public: loopback,
+    /// private, link-local, unspecified and the other ranges of
+    /// [`is_blocked_address`](crate::client::is_blocked_address). Host names
+    /// go through a resolver that drops these addresses, and an IP-literal
+    /// host is refused before the request is sent. The system proxy is not
+    /// used, so that the client itself connects to the checked address.
+    /// Default `false` (#607).
+    pub block_private_addresses: bool,
 }
 
 impl Default for HttpClientConfig {
@@ -75,6 +84,7 @@ impl Default for HttpClientConfig {
             brotli: true,
             protocol_policy: HttpProtocolPolicy::Auto,
             retry: None,
+            block_private_addresses: false,
         }
     }
 }
@@ -138,6 +148,13 @@ impl HttpClientConfig {
     /// Set idle connection timeout
     pub fn pool_idle_timeout(mut self, timeout: Duration) -> Self {
         self.pool_idle_timeout = timeout;
+        self
+    }
+
+    /// Set whether to refuse non-public addresses. See
+    /// [`block_private_addresses`](Self#structfield.block_private_addresses).
+    pub fn block_private_addresses(mut self, block: bool) -> Self {
+        self.block_private_addresses = block;
         self
     }
 

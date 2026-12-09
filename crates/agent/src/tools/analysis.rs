@@ -397,7 +397,10 @@ const MAX_REDIRECTS: usize = 3;
 /// Deny by default: only the hosts that the policy allows are fetched, and
 /// redirects are not followed by the HTTP client.
 pub struct WebFetchTool {
-    http_client: kit_http::client::HttpClient,
+    /// Refuses non-public addresses; used unless the policy allows them (#607).
+    public_client: kit_http::client::HttpClient,
+    /// Used when `SecurityPolicy::allow_private_addresses` is set.
+    open_client: kit_http::client::HttpClient,
     max_content_length: usize,
     policy: Arc<SecurityPolicy>,
 }
@@ -405,12 +408,9 @@ pub struct WebFetchTool {
 impl WebFetchTool {
     /// Create a new WebFetchTool with the default policy (no host allowed).
     pub fn new() -> AgentResult<Self> {
-        let config = kit_http::client::HttpClientConfig::default().follow_redirects(false);
-        let http_client = kit_http::client::HttpClient::new(config)
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
-
         Ok(Self {
-            http_client,
+            public_client: fetch_client(true)?,
+            open_client: fetch_client(false)?,
             max_content_length: 100_000, // 100KB default
             policy: Arc::new(SecurityPolicy::default()),
         })
@@ -427,6 +427,17 @@ impl WebFetchTool {
         self.policy = policy;
         self
     }
+}
+
+/// An HTTP client for `WebFetchTool`. It does not follow redirects, and with
+/// `block` it refuses non-public addresses (#607).
+fn fetch_client(block: bool) -> AgentResult<kit_http::client::HttpClient> {
+    use kit_http::client::{HttpClient, HttpClientConfig};
+    let config = HttpClientConfig::default()
+        .follow_redirects(false)
+        .block_private_addresses(block);
+    let made = HttpClient::new(config);
+    made.map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))
 }
 
 impl Default for WebFetchTool {
@@ -483,8 +494,12 @@ impl Tool for WebFetchTool {
         let mut current = self.policy.check_url(&args.url)?;
         let mut redirects = 0;
         let response = loop {
-            let response = self
-                .http_client
+            let client = if self.policy.allow_private_addresses {
+                &self.open_client
+            } else {
+                &self.public_client
+            };
+            let response = client
                 .get(current.as_str())
                 .await
                 .map_err(|e| AgentError::HttpError(format!("Fetch request failed: {}", e)))?;
@@ -865,8 +880,42 @@ mod web_fetch_tests {
         Arc::new(
             SecurityPolicy::builder()
                 .with_allowed_hosts(vec!["127.0.0.1".into()])
+                .allow_private_addresses(true)
                 .build(),
         )
+    }
+
+    #[tokio::test]
+    async fn web_fetch_refuses_loopback_unless_the_policy_allows_private_addresses() {
+        let (port, count) =
+            serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let policy = Arc::new(
+            SecurityPolicy::builder()
+                .with_allowed_hosts(vec!["127.0.0.1".into(), "localhost".into()])
+                .build(),
+        );
+        let tool = WebFetchTool::new().unwrap().with_policy(policy);
+
+        // An IP literal is refused by `check_url`.
+        let err = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, AgentError::SecurityViolation(m) if m == "address not allowed: 127.0.0.1"),
+            "{err:?}"
+        );
+
+        // A name that resolves to loopback is refused when the client connects.
+        let err = tool
+            .execute(serde_json::json!({ "url": format!("http://localhost:{port}/") }))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, AgentError::HttpError(m) if m.starts_with("Fetch request failed")),
+            "{err:?}"
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -953,6 +1002,7 @@ mod web_fetch_tests {
         let policy = Arc::new(
             SecurityPolicy::builder()
                 .with_allowed_hosts(vec!["127.0.0.1".into()])
+                .allow_private_addresses(true)
                 .with_max_fetch_bytes(5)
                 .build(),
         );
@@ -999,6 +1049,7 @@ mod coverage_web_tests {
         Arc::new(
             SecurityPolicy::builder()
                 .with_allowed_hosts(vec!["127.0.0.1".into()])
+                .allow_private_addresses(true)
                 .build(),
         )
     }

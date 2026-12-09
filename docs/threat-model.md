@@ -88,13 +88,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The default allows no host. A host must be in `allowed_hosts`, or `allow_all_hosts` must be set.
 - `WebFetchTool` (`crates/agent/src/tools/analysis.rs`) builds its client with `follow_redirects(false)`. It follows redirects itself, up to `MAX_REDIRECTS` (3), and it checks each hop with `check_url`. A blocked redirect target is returned as data and is not requested.
 - The body is cut to the smaller of `max_fetch_bytes` and the tool's content limit.
+- Unless `allow_private_addresses` is set, `check_url` refuses an IP-literal host that is not public (loopback, private, link-local, unspecified, shared, broadcast, multicast, and the IPv4-mapped IPv6 forms), also with `allow_all_hosts`. `WebFetchTool` then connects through a client with `HttpClientConfig::block_private_addresses`: its resolver drops these addresses, so a name in `allowed_hosts` that resolves (or is changed by DNS to resolve) to such an address is not fetched. That client uses no system proxy (#607).
 - The issue clients (`crates/agent/src/integrations/`) and the sync adapters (`crates/agent/src/sync_adapter/`) check each id and path from the model before it goes into a URL path (`crates/agent/src/url_path.rs`). A GitHub or GitLab issue id must be a number, a Jira issue must be a key like `PROJ-12` or a number, and a branch or file path is encoded per segment with no empty, `.` or `..` segment. Other input fails with `InvalidArguments` before a request is sent (#593).
 
 ### Gaps
 
-- `check_url` compares the host name as text. It does not resolve the name. A host name that resolves to a private address is not blocked when the name is in `allowed_hosts`.
-- `allow_all_hosts` removes the host check entirely.
-- Issue #607 covers a resolver that checks the address used for the connection.
+- `allow_all_hosts` removes the host name check. The address check stays.
+- With `allow_private_addresses` set (and in `SecurityPolicy::permissive`), a fetch can reach loopback and private addresses.
 - The GitLab and Jira clients follow redirects with the token header and accept `http://` base URLs (#595).
 
 ## 4. HTTP client and LLM providers
