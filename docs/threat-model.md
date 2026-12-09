@@ -190,7 +190,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The key is a `String`, not a type that clears its memory on drop.
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
 - The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. It found these, each with an issue:
-  - The bash tool and the MCP stdio child get the host environment, which can hold the keys (#591, #597).
+  - The MCP stdio child gets the host environment, which can hold the keys (#597).
   - `Debug` of the kit-http auth types prints the token (#602).
   - Error texts and logs of kit-http include the full URL (#603).
   - `McpServer` sends the handler error text to the client (#599).
