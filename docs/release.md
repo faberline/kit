@@ -48,4 +48,10 @@ The CI job "test: package list" runs `cargo package --list` for each crate. It c
 
 ## Upgrade
 
-Tags `v0.1.0`, `v0.2.0` and `v0.3.0` exist. No automatic upgrade test exists. To check an upgrade by hand, build a small consumer crate with a git dependency on the old tag, then change `tag` to the new tag and build again. `CHANGELOG.md` lists each breaking change. The `public_api.rs` test of each crate lists its public items.
+Tags `v0.1.0` to `v0.5.0` and `v1.0.0-rc.1` exist. Before a release tag, run the upgrade check:
+
+```sh
+python3 tools/upgrade/check.py v0.5.0 HEAD
+```
+
+The script makes a consumer crate from the five `examples/` programs as they are at the old tag. It builds and runs them with git dependencies on the old tag, then on the new commit. A failure shows a breaking change that a user meets. List it in `CHANGELOG.md` and `docs/stability.md`. `CHANGELOG.md` lists each breaking change. The `public_api.rs` test of each crate lists its public items.
