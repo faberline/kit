@@ -10,8 +10,10 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 /// True when `ip` is not a public unicast address: unspecified, loopback,
 /// private (RFC 1918, IPv6 unique local), link-local, shared (RFC 6598),
-/// broadcast or multicast. An IPv4-mapped or IPv4-compatible IPv6 address is
-/// checked as its IPv4 address.
+/// broadcast or multicast. An IPv4-mapped or IPv4-compatible IPv6 address, a
+/// NAT64 address in `64:ff9b::/96` and a 6to4 address in `2002::/16` are
+/// checked as the IPv4 address that they embed. The local-use NAT64 prefix
+/// `64:ff9b:1::/48` is always blocked.
 ///
 /// # Examples
 ///
@@ -20,6 +22,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 ///
 /// assert!(is_blocked_address("127.0.0.1".parse().unwrap()));
 /// assert!(is_blocked_address("::ffff:10.0.0.1".parse().unwrap()));
+/// assert!(is_blocked_address("64:ff9b::a9fe:a9fe".parse().unwrap()));
 /// assert!(!is_blocked_address("93.184.216.34".parse().unwrap()));
 /// ```
 pub fn is_blocked_address(ip: IpAddr) -> bool {
@@ -49,12 +52,30 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
         // `::1` to 0.0.0.1, which is blocked as "this network".
         return is_blocked_v4(v4);
     }
-    let first = ip.segments()[0];
+    if let Some(v4) = embedded_ipv4(ip) {
+        return is_blocked_v4(v4);
+    }
+    let [first, second, third, ..] = ip.segments();
     ip.is_multicast()
+        // 64:ff9b:1::/48: local-use NAT64 (RFC 8215). The IPv4 address can
+        // be at several offsets, so the whole prefix is blocked.
+        || (first == 0x64 && second == 0xff9b && third == 1)
         // fc00::/7: unique local.
         || (first & 0xfe00) == 0xfc00
         // fe80::/10: link-local.
         || (first & 0xffc0) == 0xfe80
+}
+
+/// The IPv4 address in a NAT64 address of `64:ff9b::/96` (the last 32 bits,
+/// RFC 6052) or a 6to4 address of `2002::/16` (bits 16 to 48, RFC 3056). A
+/// translator or relay sends traffic for such an address to that IPv4 address.
+fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let o = ip.octets();
+    match ip.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, ..] => Some(Ipv4Addr::new(o[12], o[13], o[14], o[15])),
+        [0x2002, ..] => Some(Ipv4Addr::new(o[2], o[3], o[4], o[5])),
+        _ => None,
+    }
 }
 
 /// The host of `url` when it is an IP literal, with IPv6 brackets removed.
@@ -150,6 +171,17 @@ mod tests {
             "fe80::1",
             "febf::1",
             "ff02::1",
+            // NAT64 (RFC 6052) of 127.0.0.1, 169.254.169.254 and 10.0.0.1.
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::a00:1",
+            // 6to4 (RFC 3056) of 127.0.0.1, 169.254.169.254 and 10.0.0.1.
+            "2002:7f00:1::",
+            "2002:a9fe:a9fe::1",
+            "2002:a00:1:1::1",
+            // Local-use NAT64 (RFC 8215).
+            "64:ff9b:1::808:808",
+            "64:ff9b:1:ffff::1",
         ] {
             assert!(blocked(ip), "{ip}");
         }
@@ -157,7 +189,16 @@ mod tests {
 
     #[test]
     fn public_ipv6_addresses_are_allowed() {
-        for ip in ["2001:4860:4860::8888", "2606:4700::1111", "::ffff:8.8.8.8"] {
+        for ip in [
+            "2001:4860:4860::8888",
+            "2606:4700::1111",
+            "::ffff:8.8.8.8",
+            // NAT64 and 6to4 of the public 8.8.8.8.
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+            // Not in 64:ff9b::/96 or 64:ff9b:1::/48.
+            "64:ff9b:2::1",
+        ] {
             assert!(!blocked(ip), "{ip}");
         }
     }
