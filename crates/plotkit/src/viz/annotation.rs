@@ -7,6 +7,7 @@ use super::style::Color;
 
 /// An annotation to overlay on a chart.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Annotation {
     /// Text label at a specific position.
     Text(TextAnnotation),

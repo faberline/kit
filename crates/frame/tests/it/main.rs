@@ -1,4 +1,5 @@
 mod bench_smoke;
+mod config_builders;
 mod coverage_dataframe;
 mod coverage_index_value;
 mod coverage_io_rest;

@@ -2,6 +2,7 @@
 
 /// Interpolation method.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum InterpKind {
     /// Piecewise linear interpolation.
     Linear,

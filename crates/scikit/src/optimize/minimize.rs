@@ -4,6 +4,7 @@ use super::error::{OptimizeError, Result};
 
 /// Result of a minimization procedure.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MinimizeResult {
     /// Solution vector.
     pub x: Vec<f64>,

@@ -6,6 +6,7 @@ use super::filter::{lfilter_with_state, lfilter_zi};
 
 /// The extension at each end of the signal (SciPy `padtype`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FiltfiltPad {
     /// Odd extension: the signal mirrored through its end value (SciPy `'odd'`).
     Odd,
@@ -19,11 +20,31 @@ pub enum FiltfiltPad {
 
 /// Options of [`filtfilt_with`], the keyword arguments of `scipy.signal.filtfilt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FiltfiltOptions {
     /// The extension at each end of the signal.
     pub padtype: FiltfiltPad,
     /// The length of each extension. `None` uses `3 * max(a.len(), b.len())`, as SciPy does.
     pub padlen: Option<usize>,
+}
+
+impl FiltfiltOptions {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::padtype`].
+    pub fn with_padtype(mut self, padtype: FiltfiltPad) -> Self {
+        self.padtype = padtype;
+        self
+    }
+
+    /// Set [`Self::padlen`] to `Some(padlen)`.
+    pub fn with_padlen(mut self, padlen: usize) -> Self {
+        self.padlen = Some(padlen);
+        self
+    }
 }
 
 impl Default for FiltfiltOptions {

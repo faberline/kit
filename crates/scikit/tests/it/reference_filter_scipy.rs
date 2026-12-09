@@ -180,31 +180,21 @@ fn filtfilt_matches_scipy_padtypes() {
     let cases = [
         (
             "filtfilt.f1_even",
-            FiltfiltOptions {
-                padtype: FiltfiltPad::Even,
-                padlen: None,
-            },
+            FiltfiltOptions::new().with_padtype(FiltfiltPad::Even),
         ),
         (
             "filtfilt.f1_constant",
-            FiltfiltOptions {
-                padtype: FiltfiltPad::Constant,
-                padlen: None,
-            },
+            FiltfiltOptions::new().with_padtype(FiltfiltPad::Constant),
         ),
         (
             "filtfilt.f1_odd10",
-            FiltfiltOptions {
-                padtype: FiltfiltPad::Odd,
-                padlen: Some(10),
-            },
+            FiltfiltOptions::new()
+                .with_padtype(FiltfiltPad::Odd)
+                .with_padlen(10),
         ),
         (
             "filtfilt.f1_none",
-            FiltfiltOptions {
-                padtype: FiltfiltPad::None,
-                padlen: None,
-            },
+            FiltfiltOptions::new().with_padtype(FiltfiltPad::None),
         ),
     ];
     for (key, options) in cases {
@@ -212,10 +202,9 @@ fn filtfilt_matches_scipy_padtypes() {
     }
 
     let (b4, a4) = filter("f4");
-    let even30 = FiltfiltOptions {
-        padtype: FiltfiltPad::Even,
-        padlen: Some(30),
-    };
+    let even30 = FiltfiltOptions::new()
+        .with_padtype(FiltfiltPad::Even)
+        .with_padlen(30);
     close_list(&filtfilt_with(b4, a4, &x, &even30), "filtfilt.f4_even30");
 }
 
@@ -224,14 +213,10 @@ fn filtfilt_matches_scipy_padtypes() {
 fn filtfilt_none_ignores_padlen() {
     let x = sig(64);
     let (b, a) = filter("f1");
-    let without = FiltfiltOptions {
-        padtype: FiltfiltPad::None,
-        padlen: None,
-    };
-    let with = FiltfiltOptions {
-        padtype: FiltfiltPad::None,
-        padlen: Some(10),
-    };
+    let without = FiltfiltOptions::new().with_padtype(FiltfiltPad::None);
+    let with = FiltfiltOptions::new()
+        .with_padtype(FiltfiltPad::None)
+        .with_padlen(10);
     assert_eq!(
         filtfilt_with(b, a, &x, &without),
         filtfilt_with(b, a, &x, &with)

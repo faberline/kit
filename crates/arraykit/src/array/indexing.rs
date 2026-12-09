@@ -9,6 +9,7 @@ use super::shape::Shape;
 
 /// Indexing mode for advanced selection.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum IndexMode {
     /// Integer array indexing: select elements at given indices.
     Fancy(Vec<usize>),
@@ -20,6 +21,7 @@ pub enum IndexMode {
 
 /// Per-axis index specification for combined indexing.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum AxisIndex {
     /// Select all elements along this axis.
     Full,

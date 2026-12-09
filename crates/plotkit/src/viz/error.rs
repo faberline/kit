@@ -4,6 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 /// Error type for chart building, rendering and export.
+#[non_exhaustive]
 pub enum VizError {
     #[error("empty data: {0}")]
     /// A chart has no data to draw. The text names the missing input.

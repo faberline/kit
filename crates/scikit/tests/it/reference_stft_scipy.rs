@@ -121,13 +121,11 @@ fn stft_with_matches_scipy_default() {
 #[test]
 fn stft_with_matches_scipy_density() {
     let x = sample(256);
-    let options = StftOptions {
-        scaling: StftScaling::Density,
-        boundary: false,
-        padded: false,
-        noverlap: Some(32),
-        ..StftOptions::new(64)
-    };
+    let options = StftOptions::new(64)
+        .with_scaling(StftScaling::Density)
+        .with_boundary(false)
+        .with_padded(false)
+        .with_noverlap(32);
     let result = stft_with(&x, 100.0, &options);
     check_case("density", &result);
 }
@@ -135,11 +133,9 @@ fn stft_with_matches_scipy_density() {
 #[test]
 fn stft_with_matches_scipy_hamming_odd() {
     let x = sample(250);
-    let options = StftOptions {
-        window: StftWindow::Hamming,
-        noverlap: Some(16),
-        ..StftOptions::new(33)
-    };
+    let options = StftOptions::new(33)
+        .with_window(StftWindow::Hamming)
+        .with_noverlap(16);
     let result = stft_with(&x, 100.0, &options);
     check_case("hamming_odd", &result);
 }
@@ -147,12 +143,10 @@ fn stft_with_matches_scipy_hamming_odd() {
 #[test]
 fn stft_with_matches_scipy_blackman_pad() {
     let x = sample(256);
-    let options = StftOptions {
-        window: StftWindow::Blackman,
-        noverlap: Some(10),
-        boundary: false,
-        ..StftOptions::new(40)
-    };
+    let options = StftOptions::new(40)
+        .with_window(StftWindow::Blackman)
+        .with_noverlap(10)
+        .with_boundary(false);
     let result = stft_with(&x, 100.0, &options);
     check_case("blackman_pad", &result);
 }
@@ -161,10 +155,7 @@ fn stft_with_matches_scipy_blackman_pad() {
 #[should_panic(expected = "noverlap")]
 fn stft_with_rejects_noverlap_not_below_nperseg() {
     let x = sample(256);
-    let options = StftOptions {
-        noverlap: Some(64),
-        ..StftOptions::new(64)
-    };
+    let options = StftOptions::new(64).with_noverlap(64);
     let _ = stft_with(&x, 100.0, &options);
 }
 

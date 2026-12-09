@@ -84,13 +84,12 @@ async fn headers_after(auth: AuthMiddleware) -> Vec<(String, String)> {
 }
 
 fn retry_config(max_retries: u32, codes: Vec<u16>) -> RetryConfig {
-    RetryConfig {
-        max_retries,
-        initial_backoff_ms: 1,
-        backoff_multiplier: 1.0,
-        max_backoff_ms: 5,
-        retry_status_codes: codes,
-    }
+    RetryConfig::new()
+        .with_max_retries(max_retries)
+        .with_initial_backoff_ms(1)
+        .with_backoff_multiplier(1.0)
+        .with_max_backoff_ms(5)
+        .with_retry_status_codes(codes)
 }
 
 /// A middleware that does not override `name`.

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 /// Wire protocol of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum HttpProtocol {
     /// HTTP/1.1.
     Http1,
@@ -17,6 +18,7 @@ pub enum HttpProtocol {
 
 /// How the body of a message arrives or leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum BodyMode {
     /// The message has no body.
     Empty,
@@ -101,6 +103,7 @@ impl NativeResponseHead {
 ///
 /// The default is 64 KiB of headers, 16 MiB of body and a 1 MiB stream window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProtocolLimits {
     /// Limit in bytes for the request head.
     pub max_header_bytes: usize,
@@ -108,6 +111,31 @@ pub struct ProtocolLimits {
     pub max_body_bytes: usize,
     /// Size in bytes of the window for a streaming body.
     pub stream_window_bytes: usize,
+}
+
+impl ProtocolLimits {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::max_header_bytes`].
+    pub fn with_max_header_bytes(mut self, max_header_bytes: usize) -> Self {
+        self.max_header_bytes = max_header_bytes;
+        self
+    }
+
+    /// Set [`Self::max_body_bytes`].
+    pub fn with_max_body_bytes(mut self, max_body_bytes: usize) -> Self {
+        self.max_body_bytes = max_body_bytes;
+        self
+    }
+
+    /// Set [`Self::stream_window_bytes`].
+    pub fn with_stream_window_bytes(mut self, stream_window_bytes: usize) -> Self {
+        self.stream_window_bytes = stream_window_bytes;
+        self
+    }
 }
 
 impl Default for ProtocolLimits {

@@ -194,8 +194,8 @@ fn llm_provider_items() {
     is_provider::<agent::llm::GeminiProvider>();
 }
 
-/// Exhaustive match with no wildcard arm: a variant added or removed in
-/// `AgentError` is a compile error here.
+/// Names every variant of the non-exhaustive `AgentError`: a removed
+/// variant is a compile error here; a new variant falls to `_`.
 fn agent_error_label(e: &AgentError) -> &'static str {
     match e {
         AgentError::LLMError(_) => "llm_error",
@@ -234,6 +234,7 @@ fn agent_error_label(e: &AgentError) -> &'static str {
         AgentError::SerializationError(_) => "serialization_error",
         AgentError::IoError(_) => "io_error",
         AgentError::Other(_) => "other",
+        _ => "other",
     }
 }
 
@@ -347,6 +348,7 @@ fn role_label(r: &agent::Role) -> &'static str {
         agent::Role::User => "user",
         agent::Role::Assistant => "assistant",
         agent::Role::Tool => "tool",
+        _ => "other",
     }
 }
 
@@ -356,6 +358,7 @@ fn session_status_label(s: &agent::SessionStatus) -> &'static str {
         agent::SessionStatus::Paused => "paused",
         agent::SessionStatus::Completed => "completed",
         agent::SessionStatus::Cancelled => "cancelled",
+        _ => "other",
     }
 }
 
@@ -366,6 +369,7 @@ fn finding_severity_label(s: &agent::FindingSeverity) -> &'static str {
         agent::FindingSeverity::Medium => "medium",
         agent::FindingSeverity::High => "high",
         agent::FindingSeverity::Critical => "critical",
+        _ => "other",
     }
 }
 
@@ -376,6 +380,7 @@ fn issue_state_label(s: &agent::IssueState) -> &'static str {
         agent::IssueState::InProgress => "in_progress",
         agent::IssueState::Resolved => "resolved",
         agent::IssueState::Wontfix => "wontfix",
+        _ => "other",
     }
 }
 

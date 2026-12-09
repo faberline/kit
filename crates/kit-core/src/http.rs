@@ -17,6 +17,7 @@ use std::str::FromStr;
 /// assert!("FETCH".parse::<HttpMethod>().is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum HttpMethod {
     /// The `GET` method.
     Get,

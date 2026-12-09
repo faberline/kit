@@ -41,6 +41,7 @@ pub struct ColumnData {
 
 /// Column value types.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ColumnValues {
     /// A column of numbers.
     Float(Vec<f64>),

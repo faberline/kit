@@ -13,6 +13,7 @@ use std::path::Path;
 
 /// JSON orientation for serialization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum JsonOrient {
     /// `[{"col1": val1, "col2": val2}, ...]`
     #[default]
@@ -25,11 +26,31 @@ pub enum JsonOrient {
 
 /// Options for JSON serialization.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct JsonOptions {
     /// Layout of the JSON output.
     pub orient: JsonOrient,
     /// If true, the output has line breaks and indents.
     pub pretty: bool,
+}
+
+impl JsonOptions {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::orient`].
+    pub fn with_orient(mut self, orient: JsonOrient) -> Self {
+        self.orient = orient;
+        self
+    }
+
+    /// Set [`Self::pretty`].
+    pub fn with_pretty(mut self, pretty: bool) -> Self {
+        self.pretty = pretty;
+        self
+    }
 }
 
 impl Default for JsonOptions {

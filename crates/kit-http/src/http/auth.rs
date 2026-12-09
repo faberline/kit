@@ -4,6 +4,7 @@
 ///
 /// The default is [`Auth::None`].
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub enum Auth {
     #[default]
     /// No authentication.

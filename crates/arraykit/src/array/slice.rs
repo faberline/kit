@@ -14,6 +14,7 @@ use super::error::{ArrayError, Result};
 /// assert!(AxisSlice::Index(10).normalize(10).is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AxisSlice {
     /// Single index (reduces dimension).
     Index(usize),
@@ -32,6 +33,7 @@ pub enum AxisSlice {
 
 /// Normalized slice info for iteration.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct NormalizedSlice {
     /// First index to read. It is not negative.
     pub start: usize,

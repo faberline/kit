@@ -10,7 +10,8 @@ use kit_core::{
 use std::collections::HashMap;
 use std::str::FromStr;
 
-/// Exhaustive match with no wildcard arm: a new or removed variant is a compile error.
+/// Names every variant: a removed variant is a compile error. The enum is
+/// non-exhaustive, so a new variant falls to `_`.
 fn kit_error_label(e: &KitError) -> &'static str {
     match e {
         KitError::MongoDB(_) => "mongodb",
@@ -26,10 +27,11 @@ fn kit_error_label(e: &KitError) -> &'static str {
         KitError::Deadlock(_) => "deadlock",
         KitError::Timeout(_) => "timeout",
         KitError::Transient(_) => "transient",
+        _ => "other",
     }
 }
 
-/// Exhaustive match with no wildcard arm.
+/// Names every variant: a removed variant is a compile error.
 fn category_label(c: ErrorCategory) -> &'static str {
     match c {
         ErrorCategory::Connection => "connection",
@@ -38,10 +40,11 @@ fn category_label(c: ErrorCategory) -> &'static str {
         ErrorCategory::Validation => "validation",
         ErrorCategory::Operation => "operation",
         ErrorCategory::Unknown => "unknown",
+        _ => "other",
     }
 }
 
-/// Exhaustive match with no wildcard arm.
+/// Names every variant: a removed variant is a compile error.
 fn method_label(m: HttpMethod) -> &'static str {
     match m {
         HttpMethod::Get => "get",
@@ -51,6 +54,7 @@ fn method_label(m: HttpMethod) -> &'static str {
         HttpMethod::Delete => "delete",
         HttpMethod::Head => "head",
         HttpMethod::Options => "options",
+        _ => "other",
     }
 }
 

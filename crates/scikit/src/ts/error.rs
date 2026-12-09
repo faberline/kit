@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors that can occur in time series operations.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum TsError {
     /// The data are too short for the operation.
     #[error("insufficient data: need at least {need}, got {got}")]

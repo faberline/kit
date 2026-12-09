@@ -4,6 +4,7 @@ use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
 
 /// Result of QR decomposition: A = Q * R.
+#[non_exhaustive]
 pub struct QrResult {
     /// Orthogonal matrix Q (m × m).
     pub q: NdArray<f64>,
@@ -12,6 +13,7 @@ pub struct QrResult {
 }
 
 /// Result of eigenvalue decomposition.
+#[non_exhaustive]
 pub struct EigResult {
     /// Eigenvalues (real only, ascending).
     pub values: Vec<f64>,
@@ -20,6 +22,7 @@ pub struct EigResult {
 }
 
 /// Result of Singular Value Decomposition: A = U * diag(S) * V^T.
+#[non_exhaustive]
 pub struct SvdResult {
     /// Left singular vectors (m × m).
     pub u: NdArray<f64>,
@@ -30,6 +33,7 @@ pub struct SvdResult {
 }
 
 /// Result of least squares: min ||Ax - b||^2.
+#[non_exhaustive]
 pub struct LstsqResult {
     /// Solution vector x.
     pub x: NdArray<f64>,

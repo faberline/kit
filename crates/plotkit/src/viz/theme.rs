@@ -7,6 +7,7 @@ use super::style::{ChartStyle, Color};
 
 /// Named theme presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ThemeName {
     /// White background, dark gray text.
     Light,
@@ -20,6 +21,7 @@ pub enum ThemeName {
 
 /// A complete visual theme for charts.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Theme {
     /// Background color as a hex string.
     pub background: String,
@@ -35,6 +37,62 @@ pub struct Theme {
     pub axis_color: String,
     /// Series colors as hex strings, in order.
     pub colors: Vec<String>,
+}
+
+impl Default for Theme {
+    /// The [`ThemeName::Light`] theme.
+    fn default() -> Self {
+        Self::from_name(ThemeName::Light)
+    }
+}
+
+impl Theme {
+    /// Return the default value, the [`ThemeName::Light`] theme. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::background`].
+    pub fn with_background(mut self, background: impl Into<String>) -> Self {
+        self.background = background.into();
+        self
+    }
+
+    /// Set [`Self::text_color`].
+    pub fn with_text_color(mut self, text_color: impl Into<String>) -> Self {
+        self.text_color = text_color.into();
+        self
+    }
+
+    /// Set [`Self::grid_color`].
+    pub fn with_grid_color(mut self, grid_color: impl Into<String>) -> Self {
+        self.grid_color = grid_color.into();
+        self
+    }
+
+    /// Set [`Self::font_family`].
+    pub fn with_font_family(mut self, font_family: impl Into<String>) -> Self {
+        self.font_family = font_family.into();
+        self
+    }
+
+    /// Set [`Self::font_size`].
+    pub fn with_font_size(mut self, font_size: f64) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Set [`Self::axis_color`].
+    pub fn with_axis_color(mut self, axis_color: impl Into<String>) -> Self {
+        self.axis_color = axis_color.into();
+        self
+    }
+
+    /// Set [`Self::colors`].
+    pub fn with_colors(mut self, colors: Vec<String>) -> Self {
+        self.colors = colors;
+        self
+    }
 }
 
 impl Theme {

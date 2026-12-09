@@ -87,6 +87,7 @@ pub fn interp2d(
 
 /// Errors from 2D interpolation.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Interp2dError {
     /// Grid too small (need at least 2 points in each dimension).
     InsufficientGrid {

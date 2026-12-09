@@ -21,15 +21,9 @@ pub type RequestBuilder = Request;
 
 /// Convert the typed `HttpMethod` into reqwest's stringly method type.
 fn to_reqwest_method(method: HttpMethod) -> reqwest::Method {
-    match method {
-        HttpMethod::Get => reqwest::Method::GET,
-        HttpMethod::Post => reqwest::Method::POST,
-        HttpMethod::Put => reqwest::Method::PUT,
-        HttpMethod::Patch => reqwest::Method::PATCH,
-        HttpMethod::Delete => reqwest::Method::DELETE,
-        HttpMethod::Head => reqwest::Method::HEAD,
-        HttpMethod::Options => reqwest::Method::OPTIONS,
-    }
+    // `HttpMethod` is non-exhaustive, so the name is converted, not matched.
+    reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .expect("an HttpMethod name is a valid HTTP token")
 }
 
 /// Internal, flat request shape used between middleware and the reqwest
@@ -76,6 +70,7 @@ impl std::fmt::Debug for ExtractedRequest {
 
 /// Body of an [`ExtractedRequest`]. It mirrors [`RequestBody`], with form pairs in a `Vec`.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ExtractedBody {
     /// No body.
     None,
@@ -93,6 +88,7 @@ pub enum ExtractedBody {
 
 /// Authentication of an [`ExtractedRequest`]. It mirrors [`Auth`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ExtractedAuth {
     /// No authentication.
     None,

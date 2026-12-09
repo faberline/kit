@@ -172,6 +172,7 @@ impl SessionState {
 /// Session status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum SessionStatus {
     /// Session is actively being worked on.
     Active,
@@ -237,6 +238,7 @@ impl Finding {
 /// Severity level for findings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum FindingSeverity {
     /// Informational finding.
     Info,

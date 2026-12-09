@@ -2,6 +2,7 @@
 
 /// Result of numerical quadrature.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct QuadResult {
     /// Estimated integral value.
     pub value: f64,

@@ -16,6 +16,7 @@ pub enum DecomposeModel {
 
 /// Result of seasonal decomposition.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DecomposeResult {
     /// The input series.
     pub observed: Vec<f64>,

@@ -32,6 +32,7 @@ async fn linear_walk_emits_typed_event_stream() {
             GraphEvent::NodeFailed { .. } => "node_failed",
             GraphEvent::WalkCompleted { .. } => "walk_completed",
             GraphEvent::WalkFailed { .. } => "walk_failed",
+            _ => "other",
         })
         .collect();
     assert_eq!(

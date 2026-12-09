@@ -40,6 +40,7 @@ fn error_label(e: &GraphError) -> &'static str {
         GraphError::ConditionalPickerUnknown { .. } => "conditional_picker_unknown",
         GraphError::MaxStepsExceeded(_) => "max_steps_exceeded",
         GraphError::NoEntry => "no_entry",
+        _ => "other",
     }
 }
 
@@ -60,6 +61,7 @@ fn event_label(e: &GraphEvent) -> &'static str {
         GraphEvent::NodeFailed { .. } => "node_failed",
         GraphEvent::WalkCompleted { .. } => "walk_completed",
         GraphEvent::WalkFailed { .. } => "walk_failed",
+        _ => "other",
     }
 }
 

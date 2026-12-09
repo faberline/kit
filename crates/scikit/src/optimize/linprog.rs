@@ -4,6 +4,7 @@ use super::error::{OptimizeError, Result};
 
 /// Result of a linear programming solution.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LinprogResult {
     /// Optimal solution vector.
     pub x: Vec<f64>,

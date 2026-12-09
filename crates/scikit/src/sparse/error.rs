@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors of the sparse matrix constructors.
 #[derive(Debug, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SparseError {
     /// Two input arrays do not have the lengths that they must have.
     #[error("length mismatch: {0}")]

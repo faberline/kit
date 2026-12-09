@@ -468,6 +468,7 @@ mod ts {
                             let m = s.len() / 2;
                             if s.len() % 2 == 0 { (s[m - 1] + s[m]) / 2.0 } else { s[m] }
                         }
+                        _ => unreachable!("the strategy draws only the methods above"),
                     };
                     prop_assert!(close(out[g], want, 1e-12), "{:?} group {}", method, g);
                 }

@@ -40,11 +40,9 @@ async fn server(status: Option<u16>) -> (String, Arc<AtomicUsize>) {
 }
 
 fn retry_client() -> HttpClient {
-    let retry = RetryConfig {
-        max_retries: 2,
-        initial_delay: Duration::from_millis(1),
-        ..RetryConfig::default()
-    };
+    let retry = RetryConfig::new()
+        .with_max_retries(2)
+        .with_initial_delay(Duration::from_millis(1));
     HttpClient::new(HttpClientConfig::new().retry(retry)).unwrap()
 }
 

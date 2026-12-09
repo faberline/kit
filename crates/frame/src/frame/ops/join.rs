@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 /// Type of join operation.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum JoinType {
     /// Inner join - only matching keys.
     Inner,

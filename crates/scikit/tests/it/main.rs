@@ -1,6 +1,7 @@
 #[cfg(all(feature = "fft", feature = "stats"))]
 mod bench_smoke;
-#[cfg(feature = "stats")]
+#[cfg(all(feature = "signal", feature = "ts"))]
+mod config_builders;
 mod coverage_stats_basic;
 #[cfg(feature = "stats")]
 mod coverage_stats_distributions;

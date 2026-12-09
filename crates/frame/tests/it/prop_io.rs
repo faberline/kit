@@ -26,12 +26,11 @@ proptest! {
         let _ = read_csv(f.path());
         let _ = read_csv_with_options(
             f.path(),
-            CsvOptions {
-                delimiter: ';',
-                has_header: false,
-                quote: '\'',
-                skip_blank_lines: false,
-            },
+            CsvOptions::new()
+                .with_delimiter(';')
+                .with_has_header(false)
+                .with_quote('\'')
+                .with_skip_blank_lines(false),
         );
     }
 

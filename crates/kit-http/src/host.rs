@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 /// The default enables keep-alive with an idle timeout of 75 000 ms and no
 /// limit on requests for each connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct KeepAliveConfig {
     /// True when the host keeps connections open between requests.
     pub enabled: bool,
@@ -19,6 +20,31 @@ pub struct KeepAliveConfig {
     pub idle_timeout_ms: u64,
     /// Most requests that one connection may serve. `None` means no limit.
     pub max_requests_per_connection: Option<usize>,
+}
+
+impl KeepAliveConfig {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::enabled`].
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Set [`Self::idle_timeout_ms`].
+    pub fn with_idle_timeout_ms(mut self, idle_timeout_ms: u64) -> Self {
+        self.idle_timeout_ms = idle_timeout_ms;
+        self
+    }
+
+    /// Set [`Self::max_requests_per_connection`] to `Some(max_requests_per_connection)`.
+    pub fn with_max_requests_per_connection(mut self, max_requests_per_connection: usize) -> Self {
+        self.max_requests_per_connection = Some(max_requests_per_connection);
+        self
+    }
 }
 
 impl Default for KeepAliveConfig {
@@ -46,6 +72,7 @@ impl Default for KeepAliveConfig {
 /// assert!(config.supports(HttpProtocol::Http2));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HostConfig {
     /// Address the host listens on.
     pub bind_host: String,
@@ -57,6 +84,43 @@ pub struct HostConfig {
     pub keep_alive: KeepAliveConfig,
     /// Size limits for requests.
     pub limits: ProtocolLimits,
+}
+
+impl HostConfig {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::bind_host`].
+    pub fn with_bind_host(mut self, bind_host: impl Into<String>) -> Self {
+        self.bind_host = bind_host.into();
+        self
+    }
+
+    /// Set [`Self::bind_port`].
+    pub fn with_bind_port(mut self, bind_port: u16) -> Self {
+        self.bind_port = bind_port;
+        self
+    }
+
+    /// Set [`Self::protocols`].
+    pub fn with_protocols(mut self, protocols: Vec<HttpProtocol>) -> Self {
+        self.protocols = protocols;
+        self
+    }
+
+    /// Set [`Self::keep_alive`].
+    pub fn with_keep_alive(mut self, keep_alive: KeepAliveConfig) -> Self {
+        self.keep_alive = keep_alive;
+        self
+    }
+
+    /// Set [`Self::limits`].
+    pub fn with_limits(mut self, limits: ProtocolLimits) -> Self {
+        self.limits = limits;
+        self
+    }
 }
 
 impl Default for HostConfig {

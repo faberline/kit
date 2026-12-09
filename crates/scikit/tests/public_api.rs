@@ -74,6 +74,7 @@ fn scikit_error_variants_are_exhaustive() {
             OptimizeError::ConvergenceFailed(_) => "convergence_failed",
             OptimizeError::InvalidBounds(_) => "invalid_bounds",
             OptimizeError::InvalidInput(_) => "invalid_input",
+            _ => "other",
         }
     }
 

@@ -54,6 +54,7 @@ pub type ToolHandler<Deps> =
 
 /// Tool descriptor bundled with its handler — the unit the [`Agent`] builder
 /// stores per registered tool.
+#[non_exhaustive]
 pub struct ToolSpec<Deps> {
     /// Tool name that the model uses in a tool call.
     pub name: String,
@@ -96,6 +97,37 @@ where
             handler,
             requires_approval: false,
         }
+    }
+
+    /// Set [`Self::name`].
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Set [`Self::description`].
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Set [`Self::parameters`], the JSON Schema of the tool arguments.
+    pub fn with_parameters(mut self, parameters: serde_json::Value) -> Self {
+        self.parameters = parameters;
+        self
+    }
+
+    /// Set [`Self::handler`] from a closure, as [`ToolSpec::new`] does.
+    pub fn with_handler<F, Fut>(mut self, handler: F) -> Self
+    where
+        F: Fn(Deps, serde_json::Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = AgentResult<serde_json::Value>> + Send + 'static,
+    {
+        self.handler = Arc::new(move |deps, args| {
+            let fut = handler(deps, args);
+            Box::pin(fut) as ToolHandlerFuture
+        });
+        self
     }
 
     /// Set whether each call of this tool needs approval.

@@ -2,6 +2,7 @@
 
 /// Axis configuration.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Axis {
     /// Optional axis label text.
     pub label: Option<String>,
@@ -11,6 +12,37 @@ pub struct Axis {
     pub max: Option<f64>,
     /// Wanted number of tick intervals. The default is 5.
     pub tick_count: usize,
+}
+
+impl Axis {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::label`] to `Some(label)`.
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Set [`Self::min`] to `Some(min)`.
+    pub fn with_min(mut self, min: f64) -> Self {
+        self.min = Some(min);
+        self
+    }
+
+    /// Set [`Self::max`] to `Some(max)`.
+    pub fn with_max(mut self, max: f64) -> Self {
+        self.max = Some(max);
+        self
+    }
+
+    /// Set [`Self::tick_count`].
+    pub fn with_tick_count(mut self, tick_count: usize) -> Self {
+        self.tick_count = tick_count;
+        self
+    }
 }
 
 impl Default for Axis {

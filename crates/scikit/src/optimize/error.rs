@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors from the optimization and root-finding functions.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum OptimizeError {
     /// The method did not converge within the given number of iterations.
     #[error("convergence failed after {0} iterations")]

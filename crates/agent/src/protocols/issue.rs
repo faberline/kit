@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Lifecycle status of an issue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum IssueStatus {
     /// The issue is open.
     #[default]
@@ -38,6 +39,7 @@ impl From<IssueState> for IssueStatus {
 /// Priority level of an issue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum IssuePriority {
     /// Low priority.
     Low,

@@ -295,27 +295,9 @@ fn find_peaks_matches_scipy() {
     let data = sample(40);
     let cases = [
         ("all", PeakOptions::default()),
-        (
-            "height",
-            PeakOptions {
-                height: Some(10.0),
-                ..Default::default()
-            },
-        ),
-        (
-            "distance",
-            PeakOptions {
-                distance: Some(5),
-                ..Default::default()
-            },
-        ),
-        (
-            "prominence",
-            PeakOptions {
-                prominence: Some(8.0),
-                ..Default::default()
-            },
-        ),
+        ("height", PeakOptions::new().with_height(10.0)),
+        ("distance", PeakOptions::new().with_distance(5)),
+        ("prominence", PeakOptions::new().with_prominence(8.0)),
     ];
     for (name, opts) in cases {
         let peaks = find_peaks(&data, &opts);

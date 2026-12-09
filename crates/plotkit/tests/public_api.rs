@@ -9,6 +9,7 @@ fn viz_error_label(e: &VizError) -> &'static str {
         VizError::EmptyData(_) => "empty_data",
         VizError::InvalidParameter(_) => "invalid_parameter",
         VizError::IoError(_) => "io_error",
+        _ => "other",
     }
 }
 

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Lifecycle status of a change.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ChangeStatus {
     /// Not yet started.
     #[default]

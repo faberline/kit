@@ -2,6 +2,7 @@ use thiserror::Error;
 
 /// Unified error type for the agent crate
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum AgentError {
     // Agent errors
     /// The LLM provider reported an error.

@@ -34,13 +34,11 @@ fn enable_events() -> tracing::subscriber::DefaultGuard {
 }
 
 fn retry(max_retries: u32, backoff: BackoffStrategy) -> RetryConfig {
-    RetryConfig {
-        max_retries,
-        initial_delay: Duration::from_millis(10),
-        max_delay: Duration::from_secs(1),
-        backoff,
-        ..RetryConfig::default()
-    }
+    RetryConfig::new()
+        .with_max_retries(max_retries)
+        .with_initial_delay(Duration::from_millis(10))
+        .with_max_delay(Duration::from_secs(1))
+        .with_backoff(backoff)
 }
 
 fn client_for(server: &MockServer, retry: Option<RetryConfig>) -> HttpClient {

@@ -2,6 +2,7 @@
 
 /// Result of an ODE solver.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct OdeResult {
     /// Time points.
     pub t: Vec<f64>,
@@ -16,6 +17,7 @@ pub struct OdeResult {
 
 /// ODE solver method.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum OdeSolver {
     /// Forward Euler (first order).
     Euler,

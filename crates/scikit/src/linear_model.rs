@@ -5,6 +5,7 @@ use thiserror::Error;
 
 /// Errors of the linear models.
 #[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
 pub enum LinearModelError {
     /// The shapes of the inputs do not agree.
     #[error("shape mismatch: {0}")]

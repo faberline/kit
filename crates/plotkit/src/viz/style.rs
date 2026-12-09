@@ -61,11 +61,31 @@ pub fn default_palette() -> Vec<Color> {
 
 /// Line style.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LineStyle {
     /// Line color.
     pub color: Color,
     /// Line width in pixels.
     pub width: f64,
+}
+
+impl LineStyle {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::color`].
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set [`Self::width`].
+    pub fn with_width(mut self, width: f64) -> Self {
+        self.width = width;
+        self
+    }
 }
 
 impl Default for LineStyle {
@@ -79,11 +99,31 @@ impl Default for LineStyle {
 
 /// Bar style.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BarStyle {
     /// Bar fill color.
     pub color: Color,
     /// Bar opacity from 0.0 to 1.0.
     pub opacity: f64,
+}
+
+impl BarStyle {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::color`].
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set [`Self::opacity`].
+    pub fn with_opacity(mut self, opacity: f64) -> Self {
+        self.opacity = opacity;
+        self
+    }
 }
 
 impl Default for BarStyle {
@@ -97,6 +137,7 @@ impl Default for BarStyle {
 
 /// Point style for scatter plots.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PointStyle {
     /// Marker color.
     pub color: Color,
@@ -104,6 +145,31 @@ pub struct PointStyle {
     pub radius: f64,
     /// Marker opacity from 0.0 to 1.0.
     pub opacity: f64,
+}
+
+impl PointStyle {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::color`].
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Set [`Self::opacity`].
+    pub fn with_opacity(mut self, opacity: f64) -> Self {
+        self.opacity = opacity;
+        self
+    }
+
+    /// Set [`Self::radius`].
+    pub fn with_radius(mut self, radius: f64) -> Self {
+        self.radius = radius;
+        self
+    }
 }
 
 impl Default for PointStyle {
@@ -118,6 +184,7 @@ impl Default for PointStyle {
 
 /// Overall chart style.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ChartStyle {
     /// Background color of the whole chart.
     pub background: Color,
@@ -131,6 +198,49 @@ pub struct ChartStyle {
     pub title_size: f64,
     /// Whether grid lines are drawn.
     pub show_grid: bool,
+}
+
+impl ChartStyle {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::background`].
+    pub fn with_background(mut self, background: Color) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Set [`Self::text_color`].
+    pub fn with_text_color(mut self, text_color: Color) -> Self {
+        self.text_color = text_color;
+        self
+    }
+
+    /// Set [`Self::grid_color`].
+    pub fn with_grid_color(mut self, grid_color: Color) -> Self {
+        self.grid_color = grid_color;
+        self
+    }
+
+    /// Set [`Self::font_size`].
+    pub fn with_font_size(mut self, font_size: f64) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    /// Set [`Self::title_size`].
+    pub fn with_title_size(mut self, title_size: f64) -> Self {
+        self.title_size = title_size;
+        self
+    }
+
+    /// Set [`Self::show_grid`].
+    pub fn with_show_grid(mut self, show_grid: bool) -> Self {
+        self.show_grid = show_grid;
+        self
+    }
 }
 
 impl Default for ChartStyle {

@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 
 /// Result of a statistical test.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct TestResult {
     /// Test statistic value.
     pub statistic: f64,
