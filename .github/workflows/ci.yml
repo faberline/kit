@@ -146,7 +146,7 @@ jobs:
         continue-on-error: true
 
   test-publish-dry-run:
-    name: "test: publish dry run"
+    name: "test: package list"
     needs: [lint]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -160,9 +160,9 @@ jobs:
         with:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      # A dry-run publish of a crate that depends on an unpublished sibling cannot pass.
-      # Only faberline-kit-core has no sibling dependency. The other crates get a package list.
-      - run: cargo publish --dry-run --locked -p faberline-kit-core
+      # Each manifest sets `publish = false`: kit releases are git tags only (docs/release.md).
+      # `cargo package --list` still checks that each crate packages with its files.
+      - run: cargo package --list --locked -p faberline-kit-core
       - run: cargo package --list --locked -p kit-http
       - run: cargo package --list --locked -p arraykit
       - run: cargo package --list --locked -p faberline-frame
@@ -170,6 +170,8 @@ jobs:
       - run: cargo package --list --locked -p faberline-plotkit
       - run: cargo package --list --locked -p agent-derive
       - run: cargo package --list --locked -p faberline-agent
+      - run: cargo package --list --locked -p agentkit-graph
+      - run: cargo package --list --locked -p agentkit-tools
 
   test-reference:
     name: "test: reference fixtures"

@@ -9,7 +9,7 @@ Rust libraries for data analysis, machine learning and agents.
 
 The crates are experimental.
 
-Releases are annotated git tags (`v0.1.0`, `v0.2.0`, `v0.3.0`). Nothing is published to crates.io.
+Releases are annotated git tags only. Nothing is published to crates.io, and each manifest sets `publish = false`.
 
 Reference tests compare the numeric functions of `arraykit`, `frame` and `scikit` with NumPy, pandas, SciPy and statsmodels. CI runs them in the job "test: reference fixtures". [docs/reference-coverage.md](docs/reference-coverage.md) lists each function. `plotkit`, `agent`, `kit-http` and `kit-core` have no reference test.
 
@@ -85,7 +85,7 @@ The `gate` job of the `ci` workflow passes only when each of these passes:
 - The five `examples/` programs (all-features job).
 - Line coverage with all features, against the ratchet in `aw.toml`.
 - The benchmark regression gate for `arraykit`, `frame` and `scikit`.
-- `cargo package` of the crates, and a dry-run publish of `faberline-kit-core`. Nothing is published.
+- `cargo package --list` of each crate. Each manifest sets `publish = false`, so nothing can be published.
 - The reference fixtures.
 
 ## Develop
