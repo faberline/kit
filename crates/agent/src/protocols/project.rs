@@ -35,6 +35,7 @@ impl std::fmt::Display for Platform {
 /// at the project level.  Consumers (Conductor, etc.) map their ORM
 /// models to/from this type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProjectProtocol {
     /// Unique project identifier.
     pub id: String,
@@ -44,6 +45,24 @@ pub struct ProjectProtocol {
     pub repo_url: String,
     /// Hosting platform.
     pub platform: Platform,
+}
+
+impl ProjectProtocol {
+    /// Create a project with an identifier, a name, the repository URL and the
+    /// hosting platform.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        repo_url: impl Into<String>,
+        platform: Platform,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            repo_url: repo_url.into(),
+            platform,
+        }
+    }
 }
 
 #[cfg(test)]

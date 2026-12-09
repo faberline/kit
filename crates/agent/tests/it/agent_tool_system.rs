@@ -54,29 +54,13 @@ fn provider(
 }
 
 fn reply(content: &str) -> CompletionResponse {
-    CompletionResponse {
-        content: content.to_string(),
-        tool_calls: None,
-        finish_reason: "stop".into(),
-        usage: Default::default(),
-        model: "test-model".into(),
-        metadata: Default::default(),
-    }
+    CompletionResponse::new(content.to_string(), "test-model")
 }
 
 fn reply_with_tool(name: &str, args: serde_json::Value, id: &str) -> CompletionResponse {
-    CompletionResponse {
-        content: String::new(),
-        tool_calls: Some(vec![ToolCall {
-            id: id.to_string(),
-            name: name.to_string(),
-            arguments: args,
-        }]),
-        finish_reason: "tool_use".into(),
-        usage: Default::default(),
-        model: "test-model".into(),
-        metadata: Default::default(),
-    }
+    CompletionResponse::new(String::new(), "test-model")
+        .with_tool_calls(vec![ToolCall::new(id.to_string(), name.to_string(), args)])
+        .with_finish_reason("tool_use")
 }
 
 /// The tool message with `call_id` in a recorded request, as parsed JSON.
@@ -127,12 +111,12 @@ impl Tool for EchoTool {
     }
 
     fn parameters(&self) -> Vec<ToolParameter> {
-        vec![ToolParameter {
-            name: "message".to_string(),
-            description: "Message to echo".to_string(),
-            required: true,
-            parameter_type: "string".to_string(),
-        }]
+        vec![ToolParameter::new(
+            "message".to_string(),
+            "Message to echo".to_string(),
+            "string".to_string(),
+        )
+        .with_required(true)]
     }
 
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {

@@ -299,6 +299,7 @@ impl Schema {
 
 /// JSON Schema field metadata attached to a [`Schema`] node.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SchemaMetadata {
     /// Text for the JSON Schema `description` keyword.
     pub description: Option<String>,
@@ -310,6 +311,43 @@ pub struct SchemaMetadata {
     pub minimum: Option<f64>,
     /// Largest number value, inclusive (`maximum`).
     pub maximum: Option<f64>,
+}
+
+impl SchemaMetadata {
+    /// Create empty metadata: no keyword is set.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the `description` keyword.
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Set the `minLength` keyword.
+    pub fn with_min_length(mut self, min_length: usize) -> Self {
+        self.min_length = Some(min_length);
+        self
+    }
+
+    /// Set the `maxLength` keyword.
+    pub fn with_max_length(mut self, max_length: usize) -> Self {
+        self.max_length = Some(max_length);
+        self
+    }
+
+    /// Set the `minimum` keyword.
+    pub fn with_minimum(mut self, minimum: f64) -> Self {
+        self.minimum = Some(minimum);
+        self
+    }
+
+    /// Set the `maximum` keyword.
+    pub fn with_maximum(mut self, maximum: f64) -> Self {
+        self.maximum = Some(maximum);
+        self
+    }
 }
 
 fn apply_metadata(out: &mut Value, metadata: &SchemaMetadata) {
@@ -520,6 +558,7 @@ fn walk(schema: &Schema, value: &Value, path: &mut Vec<String>) -> Result<(), Va
 /// description, e.g. `"expected integer, got string"` or
 /// `"missing required field 'email'"`.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ValidationError {
     /// Breadcrumb of the offending node, one entry for each step from the root. Empty for a root-level mismatch.
     pub path: Vec<String>,
@@ -528,6 +567,14 @@ pub struct ValidationError {
 }
 
 impl ValidationError {
+    /// Create an error at `path` with a short description.
+    pub fn new(path: Vec<String>, message: impl Into<String>) -> Self {
+        Self {
+            path,
+            message: message.into(),
+        }
+    }
+
     fn at(path: &[String], message: String) -> Self {
         Self {
             path: path.to_vec(),

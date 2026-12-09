@@ -159,12 +159,9 @@ fn request_bytes_sets_body_without_content_type() {
 
 #[test]
 fn request_multipart_sets_body_with_fields() {
-    let field = MultipartField {
-        name: "file".into(),
-        filename: Some("a.txt".into()),
-        mime_type: Some("text/plain".into()),
-        data: b"hi".to_vec(),
-    };
+    let field = MultipartField::new("file", b"hi".to_vec())
+        .with_filename("a.txt")
+        .with_mime_type("text/plain");
     let req = Request::post("/a").multipart(vec![field]);
     assert!(matches!(
         req.body,

@@ -42,6 +42,7 @@ where
 
 /// A single labelled input/expected pair.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct EvalCase<Input, Output> {
     /// Stable identifier — used for filtering, retries, and report
     /// rows. Caller's responsibility to keep unique within a dataset.
@@ -66,6 +67,7 @@ impl<Input, Output> EvalCase<Input, Output> {
 /// Labelled collection of [`EvalCase`]s. Pure data — the runner does
 /// the work.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct Dataset<Input, Output> {
     /// Name of the dataset.
     pub name: String,
@@ -118,6 +120,7 @@ impl<Input, Output> Dataset<Input, Output> {
 /// Normalised score in `0.0..=1.0` plus an optional human-readable
 /// reason. `1.0` is a perfect match; `0.0` is a complete miss.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct Score {
     /// Score between 0.0 (fail) and 1.0 (pass).
     pub value: f32,
@@ -233,6 +236,7 @@ where
 
 /// One row in the [`EvalReport`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct EvalCaseResult {
     /// Identifier of the case.
     pub id: String,
@@ -243,8 +247,26 @@ pub struct EvalCaseResult {
     pub error: Option<String>,
 }
 
+impl EvalCaseResult {
+    /// Create a result for the case `id` with a score and no error.
+    pub fn new(id: impl Into<String>, score: Score) -> Self {
+        Self {
+            id: id.into(),
+            score,
+            error: None,
+        }
+    }
+
+    /// Set the error message of a case that returned `Err`.
+    pub fn with_error(mut self, error: impl Into<String>) -> Self {
+        self.error = Some(error.into());
+        self
+    }
+}
+
 /// Aggregate result of running a [`Dataset`] through an [`Eval`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct EvalReport {
     /// Name of the dataset that the report covers.
     pub dataset: String,
@@ -253,6 +275,14 @@ pub struct EvalReport {
 }
 
 impl EvalReport {
+    /// Create a report for the dataset `dataset` with the case results in run order.
+    pub fn new(dataset: impl Into<String>, cases: Vec<EvalCaseResult>) -> Self {
+        Self {
+            dataset: dataset.into(),
+            cases,
+        }
+    }
+
     /// Return the mean score of all cases.
     ///
     /// Return 0.0 when the report has no case.
@@ -262,13 +292,13 @@ impl EvalReport {
     /// ```
     /// use agent::eval::{EvalCaseResult, EvalReport, Score};
     ///
-    /// let report = EvalReport {
-    ///     dataset: "d".to_string(),
-    ///     cases: vec![
-    ///         EvalCaseResult { id: "a".into(), score: Score::pass(), error: None },
-    ///         EvalCaseResult { id: "b".into(), score: Score::fail("no"), error: None },
+    /// let report = EvalReport::new(
+    ///     "d",
+    ///     vec![
+    ///         EvalCaseResult::new("a", Score::pass()),
+    ///         EvalCaseResult::new("b", Score::fail("no")),
     ///     ],
-    /// };
+    /// );
     /// assert_eq!(report.pass_rate(), 0.5);
     /// assert_eq!(report.failures().count(), 1);
     /// ```

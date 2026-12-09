@@ -170,14 +170,8 @@ async fn create_commit_returns_sha_and_url() {
         r#"{"id":"deadbeef"}"#.to_string(),
     )]);
     let files = vec![
-        CommitFile {
-            path: "a.txt".to_string(),
-            content: "hello".to_string(),
-        },
-        CommitFile {
-            path: "dir/b.rs".to_string(),
-            content: "fn main() {}".to_string(),
-        },
+        CommitFile::new("a.txt".to_string(), "hello".to_string()),
+        CommitFile::new("dir/b.rs".to_string(), "fn main() {}".to_string()),
     ];
 
     let commit = gl(port)
@@ -257,12 +251,12 @@ async fn create_pull_request_maps_merge_request() {
         r#"{"id":777,"iid":12,"web_url":"http://gitlab.invalid/g/p/-/merge_requests/12"}"#
             .to_string(),
     )]);
-    let params = PullRequestParams {
-        title: "T".to_string(),
-        body: "B".to_string(),
-        head: "feat/x".to_string(),
-        base: "main".to_string(),
-    };
+    let params = PullRequestParams::new(
+        "T".to_string(),
+        "B".to_string(),
+        "feat/x".to_string(),
+        "main".to_string(),
+    );
 
     let pr = gl(port).create_pull_request(&params).await.unwrap();
 
@@ -287,12 +281,12 @@ async fn create_pull_request_maps_merge_request() {
 #[tokio::test]
 async fn create_pull_request_http_error_exact() {
     let (port, _log) = serve(vec![("/merge_requests", 409, "conflict".to_string())]);
-    let params = PullRequestParams {
-        title: "T".to_string(),
-        body: "B".to_string(),
-        head: "feat/x".to_string(),
-        base: "main".to_string(),
-    };
+    let params = PullRequestParams::new(
+        "T".to_string(),
+        "B".to_string(),
+        "feat/x".to_string(),
+        "main".to_string(),
+    );
 
     match gl(port).create_pull_request(&params).await {
         Err(AgentError::ApiError(m)) => assert_eq!(m, "GitLab API error 409: conflict"),

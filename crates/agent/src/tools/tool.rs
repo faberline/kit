@@ -9,6 +9,7 @@ use tracing::{debug, error, warn};
 
 /// Tool parameter definition
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ToolParameter {
     /// Name of the parameter.
     pub name: String,
@@ -20,8 +21,32 @@ pub struct ToolParameter {
     pub parameter_type: String,
 }
 
+impl ToolParameter {
+    /// Create an optional parameter with a name, a description and a JSON
+    /// Schema type name, for example `string`.
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        parameter_type: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            required: false,
+            parameter_type: parameter_type.into(),
+        }
+    }
+
+    /// Set whether the caller must give the parameter.
+    pub fn with_required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+}
+
 /// Tool definition with metadata
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ToolDefinition {
     /// Name of the tool.
     pub name: String,
@@ -32,6 +57,21 @@ pub struct ToolDefinition {
 }
 
 impl ToolDefinition {
+    /// Create a definition with a name and a description. It has no parameters.
+    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters: Vec::new(),
+        }
+    }
+
+    /// Set the parameters of the tool, in order.
+    pub fn with_parameters(mut self, parameters: Vec<ToolParameter>) -> Self {
+        self.parameters = parameters;
+        self
+    }
+
     /// The tool's parameters as a JSON Schema object. `required` keeps the parameter order.
     pub fn to_json_schema(&self) -> serde_json::Value {
         let mut properties = serde_json::Map::new();

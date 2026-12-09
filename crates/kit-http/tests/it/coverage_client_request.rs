@@ -15,12 +15,9 @@ fn build(extracted: &ExtractedRequest, base: Option<&str>) -> reqwest::Request {
 }
 
 fn one_field() -> MultipartField {
-    MultipartField {
-        name: "f".to_string(),
-        filename: Some("a.txt".to_string()),
-        mime_type: Some("text/plain".to_string()),
-        data: b"hi".to_vec(),
-    }
+    MultipartField::new("f".to_string(), b"hi".to_vec())
+        .with_filename("a.txt".to_string())
+        .with_mime_type("text/plain".to_string())
 }
 
 #[test]
@@ -275,12 +272,8 @@ fn build_reqwest_query_params_appear_in_url() {
 
 #[test]
 fn build_reqwest_invalid_multipart_mime_is_error() {
-    let field = MultipartField {
-        name: "f".to_string(),
-        filename: None,
-        mime_type: Some("not a mime".to_string()),
-        data: Vec::new(),
-    };
+    let field =
+        MultipartField::new("f".to_string(), Vec::new()).with_mime_type("not a mime".to_string());
     let extracted =
         ExtractedRequest::from(Request::post("http://127.0.0.1:1/bad").multipart(vec![field]));
     match extracted.build_reqwest(&reqwest::Client::new(), None) {
@@ -291,12 +284,7 @@ fn build_reqwest_invalid_multipart_mime_is_error() {
 
 #[test]
 fn build_reqwest_multipart_field_without_mime_is_accepted() {
-    let field = MultipartField {
-        name: "f".to_string(),
-        filename: None,
-        mime_type: None,
-        data: b"x".to_vec(),
-    };
+    let field = MultipartField::new("f".to_string(), b"x".to_vec());
     let extracted =
         ExtractedRequest::from(Request::post("http://127.0.0.1:1/m").multipart(vec![field]));
     assert!(extracted

@@ -30,6 +30,7 @@ fn to_reqwest_method(method: HttpMethod) -> reqwest::Method {
 /// transport. Header order is preserved (Vec instead of HashMap) so
 /// middlewares appending auth/tracing headers behave predictably.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ExtractedRequest {
     /// HTTP method.
     pub method: HttpMethod,
@@ -205,6 +206,50 @@ impl From<Request> for ExtractedRequest {
 }
 
 impl ExtractedRequest {
+    /// Create a request with a method and a URL. It has no headers, no query
+    /// parameters, no body, no authentication and no timeout.
+    pub fn new(method: HttpMethod, url: impl Into<String>) -> Self {
+        Self {
+            method,
+            url: url.into(),
+            headers: Vec::new(),
+            query_params: Vec::new(),
+            body: ExtractedBody::None,
+            auth: ExtractedAuth::None,
+            timeout_ms: None,
+        }
+    }
+
+    /// Set the headers, in order.
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.headers = headers;
+        self
+    }
+
+    /// Set the query parameters, in order.
+    pub fn with_query_params(mut self, query_params: Vec<(String, String)>) -> Self {
+        self.query_params = query_params;
+        self
+    }
+
+    /// Set the body.
+    pub fn with_body(mut self, body: ExtractedBody) -> Self {
+        self.body = body;
+        self
+    }
+
+    /// Set the authentication.
+    pub fn with_auth(mut self, auth: ExtractedAuth) -> Self {
+        self.auth = auth;
+        self
+    }
+
+    /// Set the timeout of this request in milliseconds.
+    pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
     /// Build a reqwest `RequestBuilder` from the extracted shape.
     ///
     /// A relative `url` joins the base URL after the base loses its trailing

@@ -47,6 +47,7 @@ pub enum Role {
 
 /// Tool call request from LLM
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ToolCall {
     /// Identifier of the call. The tool result message repeats it.
     pub id: String,
@@ -58,6 +59,7 @@ pub struct ToolCall {
 
 /// Tool call result
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ToolResult {
     /// Identifier of the call that this result answers.
     pub tool_call_id: String,
@@ -67,8 +69,41 @@ pub struct ToolResult {
     pub error: Option<String>,
 }
 
+impl ToolCall {
+    /// Create a tool call with an identifier, a tool name and JSON arguments.
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        arguments: serde_json::Value,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+        }
+    }
+}
+
+impl ToolResult {
+    /// Create a successful result for the call `tool_call_id`.
+    pub fn new(tool_call_id: impl Into<String>, output: serde_json::Value) -> Self {
+        Self {
+            tool_call_id: tool_call_id.into(),
+            output,
+            error: None,
+        }
+    }
+
+    /// Set the error text of a failed call.
+    pub fn with_error(mut self, error: impl Into<String>) -> Self {
+        self.error = Some(error.into());
+        self
+    }
+}
+
 /// Message in the conversation
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Message {
     /// Author role of the message.
     pub role: Role,
@@ -98,10 +133,10 @@ pub struct Message {
 }
 
 impl Message {
-    /// Create a message with the [`Role::System`] role.
-    pub fn system(content: impl Into<String>) -> Self {
+    /// Create a message with a role and a text. The time is now.
+    pub fn new(role: Role, content: impl Into<String>) -> Self {
         Self {
-            role: Role::System,
+            role,
             content: content.into(),
             name: None,
             tool_calls: None,
@@ -109,6 +144,11 @@ impl Message {
             metadata: HashMap::new(),
             timestamp: OffsetDateTime::now_utc(),
         }
+    }
+
+    /// Create a message with the [`Role::System`] role.
+    pub fn system(content: impl Into<String>) -> Self {
+        Self::new(Role::System, content)
     }
 
     /// Create a message with the [`Role::User`] role.
@@ -124,41 +164,17 @@ impl Message {
     /// assert!(message.tool_calls.is_none());
     /// ```
     pub fn user(content: impl Into<String>) -> Self {
-        Self {
-            role: Role::User,
-            content: content.into(),
-            name: None,
-            tool_calls: None,
-            tool_call_id: None,
-            metadata: HashMap::new(),
-            timestamp: OffsetDateTime::now_utc(),
-        }
+        Self::new(Role::User, content)
     }
 
     /// Create a message with the [`Role::Assistant`] role.
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self {
-            role: Role::Assistant,
-            content: content.into(),
-            name: None,
-            tool_calls: None,
-            tool_call_id: None,
-            metadata: HashMap::new(),
-            timestamp: OffsetDateTime::now_utc(),
-        }
+        Self::new(Role::Assistant, content)
     }
 
     /// Create a message with the [`Role::Tool`] role that answers the call `tool_call_id`.
     pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
-        Self {
-            role: Role::Tool,
-            content: content.into(),
-            name: None,
-            tool_calls: None,
-            tool_call_id: Some(tool_call_id.into()),
-            metadata: HashMap::new(),
-            timestamp: OffsetDateTime::now_utc(),
-        }
+        Self::new(Role::Tool, content).with_tool_call_id(tool_call_id)
     }
 
     /// Set the author name.
@@ -178,10 +194,23 @@ impl Message {
         self.metadata.insert(key.into(), value);
         self
     }
+
+    /// Set the identifier of the call that a tool message answers.
+    pub fn with_tool_call_id(mut self, tool_call_id: impl Into<String>) -> Self {
+        self.tool_call_id = Some(tool_call_id.into());
+        self
+    }
+
+    /// Set the time of the message.
+    pub fn with_timestamp(mut self, timestamp: OffsetDateTime) -> Self {
+        self.timestamp = timestamp;
+        self
+    }
 }
 
 /// Token usage statistics
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TokenUsage {
     /// Tokens in the prompt.
     pub prompt_tokens: u32,
@@ -192,6 +221,15 @@ pub struct TokenUsage {
 }
 
 impl TokenUsage {
+    /// Create a usage record from the token counts that a provider reports.
+    pub fn new(prompt_tokens: u32, completion_tokens: u32, total_tokens: u32) -> Self {
+        Self {
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+        }
+    }
+
     /// Add `other` into `self`, field by field. Saturates at `u32::MAX`.
     pub fn add(&mut self, other: &TokenUsage) {
         self.prompt_tokens = self.prompt_tokens.saturating_add(other.prompt_tokens);
@@ -228,16 +266,25 @@ pub enum AgentRole {
 /// SDD workflow run. Used by the cue backend to invoke `kit-agent`
 /// for end-to-end Prompt-to-Governed-App execution (#1545).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AgentTeam {
     /// Roles of the team, in order.
     pub roles: Vec<AgentRole>,
+}
+
+impl AgentTeam {
+    /// Create a team with the roles in order.
+    pub fn new(roles: Vec<AgentRole>) -> Self {
+        Self { roles }
+    }
 }
 
 /// Admin review-ticket payload emitted when an agent run touches a
 /// governance-flagged surface (deployment tests, SaaS API usage, costly
 /// resources, PII access, high-risk capabilities). Carries the eight fields
 /// required by #1545 acceptance criterion #3.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReviewTicket {
     /// Workspace that the run belongs to.
     pub workspace: String,
@@ -255,6 +302,61 @@ pub struct ReviewTicket {
     pub output: String,
     /// Reason for the review request.
     pub rationale: String,
+}
+
+impl ReviewTicket {
+    /// Create an empty ticket. Set the fields with the `with_*` setters.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the workspace.
+    pub fn with_workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = workspace.into();
+        self
+    }
+
+    /// Set the application.
+    pub fn with_app(mut self, app: impl Into<String>) -> Self {
+        self.app = app.into();
+        self
+    }
+
+    /// Set the resource that needs review.
+    pub fn with_resource(mut self, resource: impl Into<String>) -> Self {
+        self.resource = resource.into();
+        self
+    }
+
+    /// Set the risk description.
+    pub fn with_risk(mut self, risk: impl Into<String>) -> Self {
+        self.risk = risk.into();
+        self
+    }
+
+    /// Set the environment.
+    pub fn with_environment(mut self, environment: impl Into<String>) -> Self {
+        self.environment = environment.into();
+        self
+    }
+
+    /// Set the data scope.
+    pub fn with_data_scope(mut self, data_scope: impl Into<String>) -> Self {
+        self.data_scope = data_scope.into();
+        self
+    }
+
+    /// Set the output.
+    pub fn with_output(mut self, output: impl Into<String>) -> Self {
+        self.output = output.into();
+        self
+    }
+
+    /// Set the reason for the review.
+    pub fn with_rationale(mut self, rationale: impl Into<String>) -> Self {
+        self.rationale = rationale.into();
+        self
+    }
 }
 
 #[cfg(test)]

@@ -88,14 +88,8 @@ fn format_comment_without_options_has_no_checkbox_block() {
 #[test]
 fn format_comment_with_options_exact_text() {
     let options = vec![
-        ClarificationQuestionOption {
-            label: "A".into(),
-            recommended: true,
-        },
-        ClarificationQuestionOption {
-            label: "B".into(),
-            recommended: false,
-        },
+        ClarificationQuestionOption::new("A").with_recommended(true),
+        ClarificationQuestionOption::new("B"),
     ];
     let body = format_clarification_comment("Q", &options, true);
 
@@ -192,10 +186,7 @@ async fn default_create_branch_is_unsupported() {
 
 #[tokio::test]
 async fn default_create_commit_is_unsupported() {
-    let files = [CommitFile {
-        path: "a.txt".into(),
-        content: "x".into(),
-    }];
+    let files = [CommitFile::new("a.txt", "x")];
     let err = FakePlatform
         .create_commit("b", "msg", &files)
         .await
@@ -209,12 +200,7 @@ async fn default_create_commit_is_unsupported() {
 
 #[tokio::test]
 async fn default_create_pull_request_is_unsupported() {
-    let params = PullRequestParams {
-        title: "t".into(),
-        body: "b".into(),
-        head: "h".into(),
-        base: "m".into(),
-    };
+    let params = PullRequestParams::new("t", "b", "h", "m");
     let err = FakePlatform
         .create_pull_request(&params)
         .await

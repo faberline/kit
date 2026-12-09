@@ -332,6 +332,7 @@ impl ContextManager {
 
 /// Statistics about context usage
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContextStats {
     /// Number of messages in the context.
     pub message_count: usize,
@@ -343,6 +344,31 @@ pub struct ContextStats {
     pub available_tokens: u32,
     /// `true` when compression ran. [`ContextManager::stats`] always sets this to `false`.
     pub compression_triggered: bool,
+}
+
+impl ContextStats {
+    /// Create statistics from the message count and the token counts.
+    /// `compression_triggered` is `false`.
+    pub fn new(
+        message_count: usize,
+        estimated_tokens: u32,
+        max_tokens: u32,
+        available_tokens: u32,
+    ) -> Self {
+        Self {
+            message_count,
+            estimated_tokens,
+            max_tokens,
+            available_tokens,
+            compression_triggered: false,
+        }
+    }
+
+    /// Set whether compression ran.
+    pub fn with_compression_triggered(mut self, compression_triggered: bool) -> Self {
+        self.compression_triggered = compression_triggered;
+        self
+    }
 }
 
 #[cfg(test)]

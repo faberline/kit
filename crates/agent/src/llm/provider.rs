@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 /// LLM completion request
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CompletionRequest {
     /// Conversation so far, oldest message first.
     pub messages: Vec<Message>,
@@ -50,6 +51,7 @@ pub struct CompletionRequest {
 
 /// Tool definition for LLM function calling
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ToolDefinition {
     /// Tool name. The model uses this name in a tool call.
     pub name: String,
@@ -61,6 +63,7 @@ pub struct ToolDefinition {
 
 /// LLM completion response
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CompletionResponse {
     /// Text of the reply.
     pub content: String,
@@ -83,6 +86,7 @@ pub struct CompletionResponse {
 
 /// Streaming chunk from LLM
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StreamChunk {
     /// Text of this chunk.
     pub content: String,
@@ -246,6 +250,115 @@ impl CompletionRequest {
     /// Set the JSON Schema that the reply must match.
     pub fn with_response_schema(mut self, schema: serde_json::Value) -> Self {
         self.response_schema = Some(schema);
+        self
+    }
+
+    /// Add one provider-specific extra field. An existing entry with the same key is replaced.
+    pub fn with_extra(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
+        self.extras.insert(key.into(), value);
+        self
+    }
+}
+
+impl ToolDefinition {
+    /// Create a tool definition with a name, a description and the JSON Schema
+    /// of the arguments.
+    pub fn new(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        parameters: serde_json::Value,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        }
+    }
+}
+
+impl CompletionResponse {
+    /// Create a reply with a text and the model that made it.
+    ///
+    /// The reply has no tool calls, `finish_reason` is `stop`, the token counts
+    /// are zero and `metadata` is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::llm::CompletionResponse;
+    /// use agent::types::{TokenUsage, ToolCall};
+    ///
+    /// let call = ToolCall::new("call_1", "add", serde_json::json!({"a": 1}));
+    /// let response = CompletionResponse::new("", "my-model")
+    ///     .with_tool_calls(vec![call])
+    ///     .with_finish_reason("tool_calls")
+    ///     .with_usage(TokenUsage::new(10, 5, 15));
+    /// assert_eq!(response.model, "my-model");
+    /// assert_eq!(response.finish_reason, "tool_calls");
+    /// assert_eq!(response.usage.total_tokens, 15);
+    /// ```
+    pub fn new(content: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            tool_calls: None,
+            finish_reason: "stop".to_string(),
+            usage: TokenUsage::default(),
+            model: model.into(),
+            metadata: HashMap::new(),
+        }
+    }
+
+    /// Set the tool calls that the model asks for.
+    pub fn with_tool_calls(mut self, tool_calls: Vec<ToolCall>) -> Self {
+        self.tool_calls = Some(tool_calls);
+        self
+    }
+
+    /// Set the reason for the end of the reply.
+    pub fn with_finish_reason(mut self, finish_reason: impl Into<String>) -> Self {
+        self.finish_reason = finish_reason.into();
+        self
+    }
+
+    /// Set the token counts.
+    pub fn with_usage(mut self, usage: TokenUsage) -> Self {
+        self.usage = usage;
+        self
+    }
+
+    /// Add one metadata entry. An existing entry with the same key is replaced.
+    pub fn with_metadata(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
+        self.metadata.insert(key.into(), value);
+        self
+    }
+}
+
+impl StreamChunk {
+    /// Create a chunk with a text. It is not the final chunk.
+    pub fn new(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            tool_calls: None,
+            finish_reason: None,
+            is_final: false,
+        }
+    }
+
+    /// Set the tool calls in this chunk.
+    pub fn with_tool_calls(mut self, tool_calls: Vec<ToolCall>) -> Self {
+        self.tool_calls = Some(tool_calls);
+        self
+    }
+
+    /// Set the reason the stream ended.
+    pub fn with_finish_reason(mut self, finish_reason: impl Into<String>) -> Self {
+        self.finish_reason = Some(finish_reason.into());
+        self
+    }
+
+    /// Set whether this is the last chunk of the stream.
+    pub fn with_is_final(mut self, is_final: bool) -> Self {
+        self.is_final = is_final;
         self
     }
 }

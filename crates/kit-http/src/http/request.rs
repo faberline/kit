@@ -40,6 +40,7 @@ use crate::client::error::{HttpError, HttpResult};
 /// assert!(matches!(request.body, RequestBody::Json(_)));
 /// ```
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Request {
     /// HTTP method.
     pub method: HttpMethod,
@@ -150,6 +151,12 @@ impl Request {
     /// Sets one header. An existing header with the same name (same case) is replaced.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.insert(name.into(), value.into());
+        self
+    }
+
+    /// Adds one path parameter. An existing parameter with the same name is replaced.
+    pub fn path_param(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.path_params.insert(name.into(), value.into());
         self
     }
 

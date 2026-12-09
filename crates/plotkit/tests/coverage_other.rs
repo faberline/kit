@@ -8,10 +8,7 @@ use plotkit::viz::{
 };
 
 fn empty_palette() -> Palette {
-    Palette {
-        name: "e".to_string(),
-        colors: vec![],
-    }
+    Palette::new("e".to_string(), vec![])
 }
 
 #[test]
@@ -30,10 +27,7 @@ fn palette_interpolate_color_empty_palette_is_black() {
 
 #[test]
 fn palette_interpolate_color_single_color_returns_it() {
-    let one = Palette {
-        name: "one".to_string(),
-        colors: vec![Color::new(10, 20, 30)],
-    };
+    let one = Palette::new("one".to_string(), vec![Color::new(10, 20, 30)]);
     for t in [0.0, 0.5, 1.0] {
         assert_eq!(interpolate_color(&one, t), Color::new(10, 20, 30));
     }

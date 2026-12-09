@@ -489,6 +489,7 @@ impl SecurityPolicyBuilder {
 
 /// Request for user approval
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ApprovalRequest {
     /// Name of the tool that asks for approval.
     pub tool_name: String,
@@ -498,6 +499,29 @@ pub struct ApprovalRequest {
     pub description: String,
     /// Risks that the user must know before approval.
     pub risks: Vec<String>,
+}
+
+impl ApprovalRequest {
+    /// Create a request for the call of `tool_name` with its arguments and a
+    /// description. The list of risks starts empty.
+    pub fn new(
+        tool_name: impl Into<String>,
+        arguments: serde_json::Value,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            tool_name: tool_name.into(),
+            arguments,
+            description: description.into(),
+            risks: Vec::new(),
+        }
+    }
+
+    /// Set the risks that the user must know before approval.
+    pub fn with_risks(mut self, risks: Vec<String>) -> Self {
+        self.risks = risks;
+        self
+    }
 }
 
 /// User's response to an approval request

@@ -39,6 +39,7 @@ use crate::events::AgentEvent;
 
 /// Shared identifiers and labels attached to exported trace records.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct TraceContext {
     /// Identifier of the trace. All records of one trace share it.
     pub trace_id: String,
@@ -117,6 +118,7 @@ pub enum TraceRecordKind {
 
 /// Langfuse-style neutral trace envelope for agent events.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[non_exhaustive]
 pub struct TraceRecord {
     /// Identifier of the trace.
     pub trace_id: String,
@@ -147,6 +149,57 @@ pub struct TraceRecord {
     /// Error text, when the event reports a failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+impl TraceRecord {
+    /// Create a record of `kind` with a name. It copies the identifiers and the
+    /// metadata of `context`. The time, the input, the output and the error
+    /// start empty.
+    pub fn new(context: &TraceContext, kind: TraceRecordKind, name: impl Into<String>) -> Self {
+        Self {
+            trace_id: context.trace_id.clone(),
+            run_id: context.run_id.clone(),
+            user_id: context.user_id.clone(),
+            session_id: context.session_id.clone(),
+            kind,
+            name: name.into(),
+            timestamp_ms: None,
+            input: None,
+            output: None,
+            metadata: context.metadata.clone(),
+            error: None,
+        }
+    }
+
+    /// Set the time of the event in milliseconds since the Unix epoch.
+    pub fn with_timestamp_ms(mut self, timestamp_ms: u64) -> Self {
+        self.timestamp_ms = Some(timestamp_ms);
+        self
+    }
+
+    /// Set the input data of the observation.
+    pub fn with_input(mut self, input: Value) -> Self {
+        self.input = Some(input);
+        self
+    }
+
+    /// Set the output data of the observation.
+    pub fn with_output(mut self, output: Value) -> Self {
+        self.output = Some(output);
+        self
+    }
+
+    /// Add one metadata entry. An existing entry with the same key is replaced.
+    pub fn with_metadata(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.metadata.insert(key.into(), value.into());
+        self
+    }
+
+    /// Set the error text of a failed event.
+    pub fn with_error(mut self, error: impl Into<String>) -> Self {
+        self.error = Some(error.into());
+        self
+    }
 }
 
 /// Convert one typed agent lifecycle event into a serializable trace record.
@@ -284,21 +337,11 @@ fn record(
     event_metadata: Map<String, Value>,
     error: Option<String>,
 ) -> TraceRecord {
-    let mut metadata = context.metadata.clone();
-    metadata.extend(event_metadata);
-    TraceRecord {
-        trace_id: context.trace_id.clone(),
-        run_id: context.run_id.clone(),
-        user_id: context.user_id.clone(),
-        session_id: context.session_id.clone(),
-        kind,
-        name: name.into(),
-        timestamp_ms,
-        input: None,
-        output: None,
-        metadata,
-        error,
-    }
+    let mut record = TraceRecord::new(context, kind, name);
+    record.metadata.extend(event_metadata);
+    record.timestamp_ms = timestamp_ms;
+    record.error = error;
+    record
 }
 
 fn event_metadata<const N: usize>(entries: [(&str, Value); N]) -> Map<String, Value> {

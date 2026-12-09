@@ -49,6 +49,7 @@ impl std::fmt::Display for SpecFormat {
 /// Supersedes: `SpecExcerpt` in `agents/restructure.rs`
 /// (which is a search-result type, not a full domain contract).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SpecProtocol {
     /// Unique spec identifier (e.g. change-id + section slug).
     pub id: String,
@@ -75,6 +76,24 @@ impl SpecProtocol {
             version: String::new(),
             sync_target: None,
         }
+    }
+
+    /// Set the authoring format.
+    pub fn with_format(mut self, format: SpecFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Set the version string.
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
+    }
+
+    /// Set the URL of the external sync target.
+    pub fn with_sync_target(mut self, sync_target: impl Into<String>) -> Self {
+        self.sync_target = Some(sync_target.into());
+        self
     }
 }
 

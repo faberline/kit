@@ -23,6 +23,7 @@ pub enum Annotation {
 
 /// Text annotation at a data or pixel position.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TextAnnotation {
     /// X position, in data units, or in pixels if `pixel_coords` is true.
     pub x: f64,
@@ -112,6 +113,7 @@ impl TextAnchor {
 
 /// Arrow annotation from one point to another.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ArrowAnnotation {
     /// X of the arrow start, in data units.
     pub x1: f64,
@@ -160,6 +162,12 @@ impl ArrowAnnotation {
         self
     }
 
+    /// Set the size of the arrow head in pixels.
+    pub fn head_size(mut self, size: f64) -> Self {
+        self.head_size = size;
+        self
+    }
+
     /// Set the text label. The renderer draws it near the arrow tip.
     pub fn label(mut self, text: &str) -> Self {
         self.label = Some(text.to_string());
@@ -169,6 +177,7 @@ impl ArrowAnnotation {
 
 /// Horizontal or vertical reference line.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ReferenceLineAnnotation {
     /// Whether the line is horizontal or vertical.
     pub direction: RefLineDirection,
@@ -230,6 +239,12 @@ impl ReferenceLineAnnotation {
         self
     }
 
+    /// Set the SVG `stroke-dasharray` value, for example `"2,2"`.
+    pub fn dash(mut self, pattern: &str) -> Self {
+        self.dash = Some(pattern.to_string());
+        self
+    }
+
     /// Remove the dash pattern so that the line is solid.
     pub fn solid(mut self) -> Self {
         self.dash = None;
@@ -245,6 +260,7 @@ impl ReferenceLineAnnotation {
 
 /// Rectangle shape annotation.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RectAnnotation {
     /// X of one corner, in data units.
     pub x: f64,
@@ -299,6 +315,7 @@ impl RectAnnotation {
 
 /// Circle shape annotation.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CircleAnnotation {
     /// X of the center, in data units.
     pub cx: f64,

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agent::{
     Agent, AgentError, AgentResult, CompletionRequest, CompletionResponse, LLMProvider, Role,
-    Schema, StreamResponse, TokenUsage, ToolSpec,
+    Schema, StreamResponse, ToolSpec,
 };
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -51,29 +51,17 @@ impl LLMProvider for Scripted {
 }
 
 fn reply(content: &str) -> CompletionResponse {
-    CompletionResponse {
-        content: content.to_string(),
-        tool_calls: None,
-        finish_reason: "stop".into(),
-        usage: TokenUsage::default(),
-        model: "test-model".into(),
-        metadata: Default::default(),
-    }
+    CompletionResponse::new(content.to_string(), "test-model")
 }
 
 fn reply_with_tool(name: &str, args: serde_json::Value, id: &str) -> CompletionResponse {
-    CompletionResponse {
-        content: String::new(),
-        tool_calls: Some(vec![agent::ToolCall {
-            id: id.to_string(),
-            name: name.to_string(),
-            arguments: args,
-        }]),
-        finish_reason: "tool_use".into(),
-        usage: TokenUsage::default(),
-        model: "test-model".into(),
-        metadata: Default::default(),
-    }
+    CompletionResponse::new(String::new(), "test-model")
+        .with_tool_calls(vec![agent::ToolCall::new(
+            id.to_string(),
+            name.to_string(),
+            args,
+        )])
+        .with_finish_reason("tool_use")
 }
 
 #[derive(Debug, Deserialize, PartialEq)]

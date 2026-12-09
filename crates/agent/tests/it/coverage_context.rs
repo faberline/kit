@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use agent::{
     AgentError, AgentResult, CompletionRequest, CompletionResponse, ContextManager, LLMProvider,
-    Role, StreamResponse, TokenUsage, ToolCall,
+    Role, StreamResponse, ToolCall,
 };
 use async_trait::async_trait;
 use serde_json::json;
@@ -41,14 +41,7 @@ impl LLMProvider for Mock {
     async fn complete(&self, request: CompletionRequest) -> AgentResult<CompletionResponse> {
         self.seen.lock().unwrap().push(request);
         match &self.reply {
-            Ok(content) => Ok(CompletionResponse {
-                content: content.clone(),
-                tool_calls: None,
-                finish_reason: "stop".into(),
-                usage: TokenUsage::default(),
-                model: "m".into(),
-                metadata: Default::default(),
-            }),
+            Ok(content) => Ok(CompletionResponse::new(content.clone(), "m")),
             Err(msg) => Err(AgentError::LLMError(msg.clone())),
         }
     }
@@ -143,11 +136,7 @@ fn context_fifo_removes_tool_call_pair_together() {
     // then five user messages. The seventh message compacts.
     let mut ctx = ContextManager::new(100);
     let mut assistant = agent::Message::assistant("x".repeat(36));
-    assistant.tool_calls = Some(vec![ToolCall {
-        id: "c1".into(),
-        name: "t".into(),
-        arguments: json!({}),
-    }]);
+    assistant.tool_calls = Some(vec![ToolCall::new("c1", "t", json!({}))]);
     ctx.add_message(assistant);
     ctx.add_tool_result("c1", "y".repeat(36));
     fill(&mut ctx, 5);

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Cookie {
     /// Cookie name. Validated non-empty at construction.
     pub name: String,
@@ -69,6 +70,7 @@ impl Cookie {
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Request {
     /// HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS).
     pub method: String,
@@ -138,6 +140,7 @@ impl Request {
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Response {
     /// HTTP status code. Validated at construction.
     pub status_code: u16,

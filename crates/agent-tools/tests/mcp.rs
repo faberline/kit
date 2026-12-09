@@ -19,11 +19,7 @@ use std::sync::{Arc, Mutex};
 // ---------------------------------------------------------------------------
 
 fn echo_tool() -> McpTool {
-    McpTool {
-        name: "echo".into(),
-        description: Some("echo".into()),
-        input_schema: json!({"type": "object"}),
-    }
+    McpTool::new("echo", json!({"type": "object"})).with_description("echo")
 }
 
 fn req(id: u64, method: &str, params: Value) -> Value {
@@ -37,10 +33,9 @@ fn ok(id: u64, result: Value) -> Value {
 fn echo_server() -> McpServer {
     let mut server = McpServer::new("n", "1");
     server.register_fn(echo_tool(), |args: Value| async move {
-        Ok(McpToolCallResult {
-            content: vec![json!({"type": "text", "text": args["msg"].clone()})],
-            is_error: false,
-        })
+        Ok(McpToolCallResult::new(vec![
+            json!({"type": "text", "text": args["msg"].clone()}),
+        ]))
     });
     server
 }
@@ -190,11 +185,7 @@ async fn server_request_without_method_is_invalid_params() {
 async fn server_handler_error_is_internal_and_keeps_id() {
     let mut server = McpServer::new("n", "1");
     server.register_fn(
-        McpTool {
-            name: "boom".into(),
-            description: None,
-            input_schema: json!({"type": "object"}),
-        },
+        McpTool::new("boom", json!({"type": "object"})),
         |_args: Value| async move { Err(AgentError::ToolError("boom".into())) },
     );
 
@@ -216,17 +207,8 @@ async fn server_handler_error_is_internal_and_keeps_id() {
 async fn server_tool_is_error_flag_is_kept() {
     let mut server = McpServer::new("n", "1");
     server.register_fn(
-        McpTool {
-            name: "bad".into(),
-            description: None,
-            input_schema: json!({"type": "object"}),
-        },
-        |_args: Value| async move {
-            Ok(McpToolCallResult {
-                content: vec![],
-                is_error: true,
-            })
-        },
+        McpTool::new("bad", json!({"type": "object"})),
+        |_args: Value| async move { Ok(McpToolCallResult::new(vec![]).with_is_error(true)) },
     );
 
     let resp = server

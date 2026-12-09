@@ -71,6 +71,42 @@ Change the item, make the public API block again in the same pull request, and a
   - Other enums: kit-core `HttpMethod`; kit-http `HttpProtocolPolicy`, `BackoffStrategy`, `HealthStatus`, `HttpProtocol`, `BodyMode`, `Auth`, `ParameterKind`, `ExtractedBody`, `ExtractedAuth`, `RequestBody`; agent `Role`, `AgentRole`, `AgentEvent`, `StreamEvent`, `TraceRecordKind`, `ApprovalResponse`, `Schema`, `IssueState`, `SyncAction`, `SessionStatus`, `FindingSeverity`, `SpecFormat`, `ChangeStatus`, `Platform`, `IssueStatus`, `IssuePriority`; agent-graph `GraphEvent`; arraykit `DType`, `AxisSlice`, `IndexMode`, `AxisIndex`; frame `Value`, `Column`, `Index`, `JoinType`, `AggFunc`, `JsonOrient`; plotkit `ThemeName`, `DataSeries`, `Annotation`, `ExportFormat`, `ColumnValues`; scikit `OdeSolver`, `InterpKind`, `AggMethod`, `InterpMethod`, `FiltfiltPad`, `StftWindow`, `FilterType`.
   - Result structs that the library builds: arraykit `QrResult`, `EigResult`, `SvdResult`, `LstsqResult`, `UniqueResult`, `NormalizedSlice`; scikit `OdeResult`, `QuadResult`, `CurveFitResult`, `LinprogResult`, `MinimizeResult`, `Peak`, `StftResult`, `DescribeResult`, `TestResult`, `LjungBoxResult` (new `LjungBoxResult::new`), `DecomposeResult`, `SesResult`, `HoltResult`, `HoltWintersResult`.
 
+- all crates: the public data records that can grow are `#[non_exhaustive]` (#669). Code outside the crate can no longer build them with a literal. Each record has a constructor with the required fields (or `Default`) and a setter for each other public field. A public field can still be read and assigned.
+
+  Before:
+
+  ```rust
+  let call = ToolCall {
+      id: "call_1".into(),
+      name: "add".into(),
+      arguments: json!({"a": 1}),
+  };
+  let response = CompletionResponse {
+      content: String::new(),
+      tool_calls: Some(vec![call]),
+      finish_reason: "tool_calls".into(),
+      usage: TokenUsage::default(),
+      model: "m".into(),
+      metadata: Default::default(),
+  };
+  ```
+
+  After:
+
+  ```rust
+  let call = ToolCall::new("call_1", "add", json!({"a": 1}));
+  let response = CompletionResponse::new("", "m")
+      .with_tool_calls(vec![call])
+      .with_finish_reason("tool_calls");
+  ```
+
+  The changed types:
+
+  - agent: `ToolCall`, `ToolResult`, `Message`, `TokenUsage`, `types::AgentTeam`, `types::ReviewTicket`, `CompletionRequest`, `llm::ToolDefinition`, `CompletionResponse`, `StreamChunk`, `TraceContext`, `TraceRecord`, `ApprovalRequest`, `Issue`, `IssueComment`, `IssueSummary`, `integrations::PostedComment`, `CommitFile`, `CreatedBranch`, `CreatedCommit`, `PullRequestParams`, `CreatedPullRequest`, `integrations::ParsedClarificationResponse`, `integrations::ClarificationQuestionOption`, `SessionState`, `storage::PendingClarification`, `storage::ClarificationOption`, `Note`, `Finding`, `SessionInfo`, `SchemaMetadata`, `ValidationError`, `EvalCase`, `Dataset`, `Score`, `EvalCaseResult`, `EvalReport`, `SyncResult`, `ContextStats`, `SpecGroup`, `GroupingState`, `ToolParameter`, `tools::ToolDefinition`, `SpecProtocol`, `CodeIndexProtocol`, `ChangeProtocol`, `ProjectProtocol`, `IssueProtocol`.
+  - agent-tools: `McpTool`, `McpToolCallResult`.
+  - kit-http: `http::Request`, `http::Response`, `http::Cookie`, `http::MultipartField`, `request_response::Request`, `request_response::Response`, `request_response::Cookie`, `client::request::ExtractedRequest`, `host::HostCapabilities`, `protocol::NativeRequestHead`, `protocol::NativeResponseHead`, `health::HealthCheck`, `health::HealthManager`, `http_exception::HTTPException`, and the `app` types `Route`, `Endpoint`, `RouteParameter`, `Router`, `App`, `Middleware`, `CORSMiddleware`, `StaticFiles`, `Parameter`, `BackgroundTask`, `BackgroundTasks`, `StreamingResponse`.
+  - plotkit: `Chart`, `SubplotGrid`, `Palette`, `axis::TickInfo`, `TextAnnotation`, `ArrowAnnotation`, `ReferenceLineAnnotation`, `RectAnnotation`, `CircleAnnotation`.
+
 ## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).
@@ -101,8 +137,9 @@ These public types stay exhaustive, because they never get a new variant or fiel
 - scikit `DecomposeModel` and `HwSeasonal` (`Additive`, `Multiplicative`): the two seasonal models of classical decomposition and Holt-Winters.
 - scikit `ConvolveMode` (`Full`, `Same`, `Valid`): the three output sizes of a convolution, as in NumPy and SciPy.
 - scikit `StftScaling` (`Spectrum`, `Density`): the two scalings of `scipy.signal.stft`.
-
-The data records that users build with a struct literal are not changed in this step, because most of them have no constructor for each field yet. Examples are `Message`, `ToolCall`, `CompletionRequest` and `CompletionResponse` in agent, the request and response types and the `app` route types of kit-http, and the plotkit `Chart`, `SubplotGrid`, `Palette` and annotation structs. A new field in one of them is a breaking change.
+- agent `CancellationSnapshot` (`cancelled`): the snapshot carries only the cancel flag of a token, by design.
+- agent `types::AgentId(String)`, kit-core `HttpStatus(u16)` and agent-tools `FnHandler(F)`: a newtype around one value.
+- kit-http `RequestContext`: a unit struct with no data.
 
 ## Breaking changes in 0.5.0
 

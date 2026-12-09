@@ -98,27 +98,16 @@ fn json_eq_scorer_mismatch_and_serialize_errors() {
 
 #[test]
 fn eval_report_pass_rate_empty_is_zero() {
-    let empty = EvalReport {
-        dataset: "d".into(),
-        cases: Vec::new(),
-    };
+    let empty = EvalReport::new("d", Vec::new());
     assert_eq!(empty.pass_rate(), 0.0);
 
-    let report = EvalReport {
-        dataset: "d".into(),
-        cases: vec![
-            EvalCaseResult {
-                id: "a".into(),
-                score: Score::pass(),
-                error: None,
-            },
-            EvalCaseResult {
-                id: "b".into(),
-                score: Score::fail("x"),
-                error: None,
-            },
+    let report = EvalReport::new(
+        "d",
+        vec![
+            EvalCaseResult::new("a", Score::pass()),
+            EvalCaseResult::new("b", Score::fail("x")),
         ],
-    };
+    );
     assert_eq!(report.pass_rate(), 0.5);
     let failing: Vec<&str> = report.failures().map(|c| c.id.as_str()).collect();
     assert_eq!(failing, vec!["b"]);

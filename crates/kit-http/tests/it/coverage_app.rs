@@ -851,26 +851,18 @@ fn app_background_tasks_drain_returns_all_in_order() {
 #[test]
 fn app_middleware_and_static_files_traits() {
     roundtrip(
-        &Middleware {
-            name: "m".to_string(),
-            options: map(&[("k", "v")]),
-        },
+        &Middleware::new("m").with_options(map(&[("k", "v")])),
         "Middleware",
     );
     roundtrip(
-        &CORSMiddleware {
-            allow_origins: vec!["*".to_string()],
-            allow_methods: vec!["GET".to_string()],
-            allow_headers: vec![],
-            allow_credentials: true,
-        },
+        &CORSMiddleware::new()
+            .with_allow_origins(vec!["*".to_string()])
+            .with_allow_methods(vec!["GET".to_string()])
+            .with_allow_credentials(true),
         "CORSMiddleware",
     );
     roundtrip(
-        &StaticFiles {
-            directory: Some("d".to_string()),
-            html: true,
-        },
+        &StaticFiles::new().with_directory("d").with_html(true),
         "StaticFiles",
     );
 }
@@ -892,11 +884,7 @@ fn app_parameter_kinds_and_parameter_traits() {
         assert_eq!(back, kind);
     }
     roundtrip(
-        &Parameter {
-            kind: ParameterKind::Query,
-            alias: None,
-            required: true,
-        },
+        &Parameter::new(ParameterKind::Query).with_required(true),
         "Parameter",
     );
 }
@@ -905,11 +893,7 @@ fn app_parameter_kinds_and_parameter_traits() {
 fn app_request_context_and_streaming_response_traits() {
     roundtrip(&RequestContext, "RequestContext");
     roundtrip(
-        &StreamingResponse {
-            status_code: 200,
-            media_type: None,
-            headers: map(&[("x", "y")]),
-        },
+        &StreamingResponse::new(200).with_headers(map(&[("x", "y")])),
         "StreamingResponse",
     );
 }

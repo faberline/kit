@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Used on both the request side (parsed from `Cookie:` header) and the
 /// response side (emitted as `Set-Cookie:`).
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Cookie {
     /// Cookie name.
     pub name: String,

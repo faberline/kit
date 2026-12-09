@@ -124,7 +124,7 @@ fn agent_output_parse_response_rejects_empty() {
 #[tokio::test]
 async fn derived_tool_drives_agent_run_loop_end_to_end() {
     use agent::llm::{CompletionRequest, CompletionResponse, LLMProvider, StreamResponse};
-    use agent::types::{TokenUsage, ToolCall};
+    use agent::types::ToolCall;
     use async_trait::async_trait;
     use std::sync::{Arc, Mutex};
 
@@ -150,26 +150,14 @@ async fn derived_tool_drives_agent_run_loop_end_to_end() {
     }
 
     let provider = Arc::new(Scripted(Arc::new(Mutex::new(vec![
-        CompletionResponse {
-            content: String::new(),
-            tool_calls: Some(vec![ToolCall {
-                id: "1".into(),
-                name: "lookup_city".into(),
-                arguments: serde_json::json!({"city": "Taipei"}),
-            }]),
-            finish_reason: "tool_use".into(),
-            usage: TokenUsage::default(),
-            model: "m".into(),
-            metadata: Default::default(),
-        },
-        CompletionResponse {
-            content: r#"{"city":"Taipei","temp_c":24}"#.into(),
-            tool_calls: None,
-            finish_reason: "stop".into(),
-            usage: TokenUsage::default(),
-            model: "m".into(),
-            metadata: Default::default(),
-        },
+        CompletionResponse::new(String::new(), "m")
+            .with_tool_calls(vec![ToolCall::new(
+                "1",
+                "lookup_city",
+                serde_json::json!({"city": "Taipei"}),
+            )])
+            .with_finish_reason("tool_use"),
+        CompletionResponse::new(r#"{"city":"Taipei","temp_c":24}"#, "m"),
     ]))));
 
     let tool = LookupCity::into_tool_spec(|_d: (), args: LookupCity| async move {

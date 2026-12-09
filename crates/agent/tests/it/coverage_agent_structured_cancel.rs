@@ -12,7 +12,7 @@ use agent::structured::{
 use agent::{
     run_until_cancelled, run_with_deadline, with_timeout, AgentError, AgentResult,
     CancellationSnapshot, CancellationToken, CompletionRequest, CompletionResponse, LLMProvider,
-    Message, StreamResponse, TokenUsage, ToolCall,
+    Message, StreamResponse, ToolCall,
 };
 use async_trait::async_trait;
 use serde_json::json;
@@ -57,29 +57,13 @@ impl LLMProvider for Scripted {
 }
 
 fn reply(content: &str) -> CompletionResponse {
-    CompletionResponse {
-        content: content.to_string(),
-        tool_calls: None,
-        finish_reason: "stop".into(),
-        usage: TokenUsage::default(),
-        model: "test-model".into(),
-        metadata: Default::default(),
-    }
+    CompletionResponse::new(content.to_string(), "test-model")
 }
 
 fn reply_with_tool(name: &str, args: serde_json::Value) -> CompletionResponse {
-    CompletionResponse {
-        content: String::new(),
-        tool_calls: Some(vec![ToolCall {
-            id: "1".into(),
-            name: name.to_string(),
-            arguments: args,
-        }]),
-        finish_reason: "tool_use".into(),
-        usage: TokenUsage::default(),
-        model: "test-model".into(),
-        metadata: Default::default(),
-    }
+    CompletionResponse::new(String::new(), "test-model")
+        .with_tool_calls(vec![ToolCall::new("1", name.to_string(), args)])
+        .with_finish_reason("tool_use")
 }
 
 fn req() -> CompletionRequest {

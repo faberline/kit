@@ -269,15 +269,9 @@ fn schema_annotated_optional_emits_metadata_on_any_of() {
 
 #[test]
 fn schema_validation_error_display() {
-    let plain = ValidationError {
-        path: vec![],
-        message: "m".into(),
-    };
+    let plain = ValidationError::new(vec![], "m");
     assert_eq!(plain.to_string(), "m");
-    let nested: &dyn std::error::Error = &ValidationError {
-        path: vec!["a".into(), "0".into()],
-        message: "m".into(),
-    };
+    let nested: &dyn std::error::Error = &ValidationError::new(vec!["a".into(), "0".into()], "m");
     assert_eq!(nested.to_string(), "m (at /a/0)");
 }
 
@@ -519,12 +513,8 @@ fn security_approval_types_serde_round_trip() {
         serde_json::to_value(ApprovalResponse::AlwaysApprove).unwrap(),
         json!("AlwaysApprove")
     );
-    let request = ApprovalRequest {
-        tool_name: "bash".into(),
-        arguments: json!({"c": "ls"}),
-        description: "d".into(),
-        risks: vec!["r".into()],
-    };
+    let request =
+        ApprovalRequest::new("bash", json!({"c": "ls"}), "d").with_risks(vec!["r".into()]);
     assert_eq!(
         serde_json::to_value(&request).unwrap(),
         json!({"tool_name": "bash", "arguments": {"c": "ls"}, "description": "d", "risks": ["r"]})

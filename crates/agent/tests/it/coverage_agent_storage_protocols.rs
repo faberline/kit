@@ -14,14 +14,11 @@ use time::OffsetDateTime;
 
 #[test]
 fn protocols_issue_from_summary() {
-    let summary = IssueSummary {
-        id: "7".into(),
-        title: "T".into(),
-        state: IssueState::Wontfix,
-        labels: vec!["a".to_string()],
-        created_at: OffsetDateTime::now_utc(),
-        url: "https://example.test/7".into(),
-    };
+    let summary = IssueSummary::new("7", "T")
+        .with_state(IssueState::Wontfix)
+        .with_labels(vec!["a".to_string()])
+        .with_created_at(OffsetDateTime::now_utc())
+        .with_url("https://example.test/7");
     let proto = IssueProtocol::from(&summary);
     assert_eq!(proto.id, "7");
     assert_eq!(proto.title, "T");
@@ -87,12 +84,7 @@ fn protocols_platform_other_serializes_as_its_string() {
 
 #[test]
 fn protocols_project_serde() {
-    let project = ProjectProtocol {
-        id: "p".to_string(),
-        name: "n".to_string(),
-        repo_url: "u".to_string(),
-        platform: Platform::Jira,
-    };
+    let project = ProjectProtocol::new("p", "n", "u", Platform::Jira);
     assert_eq!(
         serde_json::to_value(&project).unwrap(),
         json!({"id": "p", "name": "n", "repo_url": "u", "platform": "jira"})

@@ -43,6 +43,7 @@ pub enum SyncAction {
 
 /// Result returned by successful sync operations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SyncResult {
     /// Platform-assigned identifier of the synced resource.
     pub external_id: String,
@@ -78,6 +79,12 @@ impl SyncResult {
             url: None,
             action: SyncAction::NoChange,
         }
+    }
+
+    /// Set the URL of the resource on the platform.
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
     }
 }
 
