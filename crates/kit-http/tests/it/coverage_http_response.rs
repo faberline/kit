@@ -197,3 +197,23 @@ fn response_like_trait_accessors_return_fields() {
     );
     assert_eq!(HttpResponseLike::body_bytes(&resp), b"body");
 }
+
+#[test]
+fn response_like_trait_header_ignores_key_case() {
+    let mut resp = with_header("Content-Type", "application/json");
+    resp.headers.insert("Content-Length".into(), "7".into());
+
+    assert_eq!(
+        HttpResponseLike::header(&resp, "Content-Type"),
+        Some("application/json")
+    );
+    assert_eq!(
+        HttpResponseLike::header(&resp, "content-type"),
+        Some("application/json")
+    );
+    assert_eq!(
+        HttpResponseLike::content_type(&resp),
+        Some("application/json")
+    );
+    assert_eq!(HttpResponseLike::content_length(&resp), Some(7));
+}

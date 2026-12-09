@@ -191,7 +191,10 @@ pub trait HttpResponseLike {
 
     /// Gets a header value by name (case-insensitive).
     fn header(&self, name: &str) -> Option<&str> {
-        self.headers().get(&name.to_lowercase()).map(|s| s.as_str())
+        self.headers()
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// Returns the Content-Type header value.
@@ -221,7 +224,10 @@ pub trait HttpRequestLike {
 
     /// Gets a header value by name (case-insensitive).
     fn header(&self, name: &str) -> Option<&str> {
-        self.headers().get(&name.to_lowercase()).map(|s| s.as_str())
+        self.headers()
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// Returns the Content-Type header value.
