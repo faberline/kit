@@ -198,6 +198,17 @@ pub struct ChartStyle {
     pub title_size: f64,
     /// Whether grid lines are drawn.
     pub show_grid: bool,
+    /// CSS font family list of every text element. The default is
+    /// `"sans-serif"`. The renderer escapes it for XML.
+    pub font_family: String,
+    /// Color of the x and y axis lines and of the bar chart base line.
+    pub axis_color: Color,
+    /// Colors, in order, of the series kinds that draw one color for each
+    /// value or dataset (pie, donut, stacked bar, violin and polar) and of
+    /// their legend entries. A line, bar, scatter, area, histogram or box plot
+    /// series uses the color of its own style. An empty list uses
+    /// [`default_palette`].
+    pub palette: Vec<Color>,
 }
 
 impl ChartStyle {
@@ -241,6 +252,34 @@ impl ChartStyle {
         self.show_grid = show_grid;
         self
     }
+
+    /// Set [`Self::font_family`].
+    pub fn with_font_family(mut self, font_family: impl Into<String>) -> Self {
+        self.font_family = font_family.into();
+        self
+    }
+
+    /// Set [`Self::axis_color`].
+    pub fn with_axis_color(mut self, axis_color: Color) -> Self {
+        self.axis_color = axis_color;
+        self
+    }
+
+    /// Set [`Self::palette`].
+    pub fn with_palette(mut self, palette: Vec<Color>) -> Self {
+        self.palette = palette;
+        self
+    }
+
+    /// The palette the renderer uses: [`Self::palette`], or
+    /// [`default_palette`] when it is empty.
+    pub(crate) fn series_palette(&self) -> Vec<Color> {
+        if self.palette.is_empty() {
+            default_palette()
+        } else {
+            self.palette.clone()
+        }
+    }
 }
 
 impl Default for ChartStyle {
@@ -252,6 +291,9 @@ impl Default for ChartStyle {
             font_size: 12.0,
             title_size: 16.0,
             show_grid: true,
+            font_family: "sans-serif".into(),
+            axis_color: Color::new(51, 51, 51),
+            palette: default_palette(),
         }
     }
 }

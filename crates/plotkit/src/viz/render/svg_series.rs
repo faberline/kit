@@ -117,7 +117,7 @@ impl SvgRenderer {
             zero_y,
             self.margin.left + self.plot_width(),
             zero_y,
-            &style.text_color.to_hex(),
+            &style.axis_color.to_hex(),
             1.0,
         );
     }
@@ -426,7 +426,7 @@ impl SvgRenderer {
         let cx = self.width / 2.0;
         let cy = self.height / 2.0;
         let r = (self.plot_width().min(self.plot_height()) / 2.0) * 0.8;
-        let palette = crate::viz::style::default_palette();
+        let palette = style.series_palette();
 
         let mut start_angle: f64 = -std::f64::consts::FRAC_PI_2;
         for (i, &val) in values.iter().enumerate() {
@@ -509,7 +509,7 @@ impl SvgRenderer {
             );
         }
 
-        let palette = crate::viz::style::default_palette();
+        let palette = style.series_palette();
         let bar_width = self.plot_width() / n as f64 * 0.7;
         let gap = self.plot_width() / n as f64 * 0.15;
 
@@ -598,7 +598,7 @@ impl SvgRenderer {
             );
         }
 
-        let palette = crate::viz::style::default_palette();
+        let palette = style.series_palette();
         let group_w = self.plot_width() / groups.len() as f64;
         let half_w = group_w * 0.4; // max half-width for the violin shape
 
