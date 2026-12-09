@@ -1,6 +1,6 @@
 # Release checklist
 
-A kit release is an annotated git tag. Nothing is published to crates.io. Do not run `cargo publish`: the owner has not decided to publish.
+A kit release is an annotated git tag only. Nothing is published to crates.io (owner decision). Each crate manifest sets `publish = false`, so `cargo publish` refuses to run. A test in `crates/kit-core/tests/crate_metadata.rs` keeps that line in each manifest.
 
 1. Open a pull request named `release: kit X.Y.Z`.
    - Set `version` in `[workspace.package]` of `Cargo.toml`.
@@ -37,11 +37,14 @@ Six package names differ from their directory name. The library names did not ch
 
 ## If the owner decides to publish
 
-The CI job "test: publish dry run" checks `cargo package` for eight packages and a dry-run publish of `faberline-kit-core`. A dry-run publish of a crate that depends on an unpublished sibling cannot pass. These steps are then needed first:
+The owner has decided not to publish. If that decision changes, these steps are needed first:
 
+- Remove `publish = false` from each manifest, and change the test in `crate_metadata.rs`.
 - Check on crates.io that each package name is free or belongs to the owner.
-- Add a `version` key to the `agent` path dependency of `agentkit-graph` and `agentkit-tools`, and add them to the publish dry-run job.
+- Add a `version` key to the `agent` path dependency of `agentkit-graph` and `agentkit-tools`.
 - Publish in dependency order: `faberline-kit-core`, `kit-http`, `arraykit`, `faberline-frame`, `scikit`, `faberline-plotkit`, `agent-derive`, `faberline-agent`, `agentkit-graph`, `agentkit-tools`.
+
+The CI job "test: package list" runs `cargo package --list` for each crate. It checks the file list of each package. It does not publish.
 
 ## Upgrade
 

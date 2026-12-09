@@ -1,6 +1,7 @@
 [package]
 name = "agentkit-graph"
 version.workspace = true
+publish = false
 edition.workspace = true
 description = "Stateful agent graph runtime"
 license.workspace = true

@@ -52,3 +52,32 @@ fn all_library_crates_have_publish_metadata() {
         problems.join("\n")
     );
 }
+
+// kit releases are git tags only (docs/release.md). Each crate manifest must refuse
+// `cargo publish`, so that no crate is published by mistake.
+#[test]
+fn every_crate_manifest_refuses_publish() {
+    let crates_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut checked = 0;
+    let mut problems = Vec::new();
+    for entry in fs::read_dir(&crates_dir).expect("read crates dir") {
+        let manifest = entry.expect("dir entry").path().join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        checked += 1;
+        let package = text
+            .split("\n[")
+            .next()
+            .expect("manifest has a first table");
+        if !package.lines().any(|line| line.trim() == "publish = false") {
+            problems.push(manifest.display().to_string());
+        }
+    }
+    assert_eq!(checked, 10, "expected ten crate manifests");
+    assert!(
+        problems.is_empty(),
+        "these manifests do not set `publish = false` in [package]:\n{}",
+        problems.join("\n")
+    );
+}

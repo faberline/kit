@@ -1,6 +1,7 @@
 [package]
 name = "agentkit-tools"
 version.workspace = true
+publish = false
 edition.workspace = true
 description = "MCP client and server tools for agents"
 license.workspace = true
