@@ -747,6 +747,7 @@ dependencies = [
  "once_cell",
  "proptest",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: a time limit of the bash tools kills the process group with `rustix::process::kill_process_group`, not with the `kill` program, so it does not depend on `PATH` (#635).
+
 ## 1.0.0-rc.1 - 2026-12-09
 
 Release candidate for kit 1.0.0 (#515). The five `examples/` programs of `v0.5.0` build and run against this version without a change (`tools/upgrade/check.py`). `docs/stability.md` lists the breaking changes since 0.5.0.

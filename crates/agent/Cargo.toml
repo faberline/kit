@@ -66,6 +66,12 @@ jsonschema = "0.45"
 # Proc-macro derive (companion crate)
 agent-derive = { path = "../agent-derive", version = "1.0.0-rc.1" }
 
+
+# Kill the process group of a shell on a time limit (#635). Already in the
+# lock file through `tempfile`; only the `process` module is used.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["process"] }
+
 [dev-dependencies]
 tokio-test.workspace = true
 # `start_paused` in the stream tests needs the test-util feature.
