@@ -104,9 +104,13 @@ pub fn raw_moment(data: &[f64], n: i32) -> f64 {
 
 /// Calculate the mode of a dataset.
 ///
-/// Returns the most frequent value. For continuous data, this may not be meaningful.
-/// For ties, returns the first mode encountered.
-/// A NaN in the data gives NaN, as `scipy.stats.mode` does by default.
+/// Returns the most frequent value. Values count as equal only when they
+/// compare equal (`==`), so `0.0` and `-0.0` are one value. For continuous
+/// data, this may not be meaningful.
+/// On a tie, returns the smallest of the most frequent values, as
+/// `scipy.stats.mode` does.
+/// A NaN in the data gives NaN, as `scipy.stats.mode` does by default
+/// and as [`median`] and [`percentile`] do (issue #521).
 pub fn mode(data: &[f64]) -> Option<f64> {
     if data.is_empty() {
         return None;
@@ -115,22 +119,25 @@ pub fn mode(data: &[f64]) -> Option<f64> {
         return Some(f64::NAN);
     }
 
-    use std::collections::HashMap;
+    let mut sorted = data.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
 
-    // Discretize by rounding to avoid floating point issues
-    let precision = 1e10;
-    let mut counts: HashMap<i64, (usize, f64)> = HashMap::new();
-
-    for &x in data {
-        let key = (x * precision).round() as i64;
-        let entry = counts.entry(key).or_insert((0, x));
-        entry.0 += 1;
+    // Count runs of equal values in ascending order. A later run replaces
+    // the best run only when it is strictly longer, so a tie keeps the
+    // smallest value.
+    let mut best = (sorted[0], 0usize);
+    let mut run = (sorted[0], 0usize);
+    for &x in &sorted {
+        if x == run.0 {
+            run.1 += 1;
+        } else {
+            run = (x, 1);
+        }
+        if run.1 > best.1 {
+            best = run;
+        }
     }
-
-    counts
-        .into_values()
-        .max_by_key(|(count, _)| *count)
-        .map(|(_, value)| value)
+    Some(best.0)
 }
 
 /// Calculate the median of a dataset.
@@ -403,6 +410,30 @@ mod tests {
     fn test_mode() {
         let data = vec![1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 4.0];
         assert_eq!(mode(&data), Some(3.0));
+    }
+
+    #[test]
+    fn test_mode_large_values_stay_distinct() {
+        assert_eq!(mode(&[1e9, 2e9, 2e9]), Some(2e9));
+        assert_eq!(mode(&[1e12, 1e12 + 1.0, 1e12 + 1.0]), Some(1e12 + 1.0));
+        assert_eq!(mode(&[-1e12, -1e12 - 1.0, -1e12 - 1.0]), Some(-1e12 - 1.0));
+    }
+
+    #[test]
+    fn test_mode_tie_picks_smallest() {
+        assert_eq!(mode(&[2.0, 1.0]), Some(1.0));
+        assert_eq!(mode(&[3.0, 3.0, -1.0, 2.0, 2.0, -1.0]), Some(-1.0));
+        assert_eq!(mode(&[5.0]), Some(5.0));
+    }
+
+    #[test]
+    fn test_mode_is_deterministic() {
+        let data: Vec<f64> = (0..64).map(|i| f64::from(i % 8) * 1.5).collect();
+        let first = mode(&data);
+        assert_eq!(first, Some(0.0));
+        for _ in 0..32 {
+            assert_eq!(mode(&data), first);
+        }
     }
 
     #[test]
