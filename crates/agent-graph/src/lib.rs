@@ -3,8 +3,11 @@
 //! The runtime is a typed `State`, a directed graph of `Node`s, and a `run` loop
 //! that walks the configured edges. See [`Graph`] for the core type.
 //!
-//! This first slice supports linear paths only: the loop refuses to run on a
-//! graph that has more than one outgoing edge from any node.
+//! A node has at most one outgoing edge. The edge is unconditional (a fixed
+//! target) or conditional (a picker that chooses the next node from the
+//! state). Conditional edges make branches and cycles. The walk ends at a
+//! node with no outgoing edge or when a picker returns `None`, and
+//! [`Graph::max_steps`] bounds the number of node calls in one walk.
 
 #![deny(missing_docs)]
 
