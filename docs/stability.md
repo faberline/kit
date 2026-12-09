@@ -6,15 +6,21 @@ kit follows Semantic Versioning. Crates are `0.x` now and may break between mino
 
 ## What is public API
 
-Every `pub` item reachable from a crate root is public API. Every crate has a public API test in its `tests/public_api.rs`:
+Every `pub` item reachable from a crate root is public API. Each crate has a public API test in `crates/<crate>/tests/public_api.rs`.
 
-- `kit-core`: `crates/kit-core/tests/public_api.rs`.
-- `arraykit` and `frame`: covered only for their root re-exports (`DType`, `NdArray`, `Shape`; `DataFrame`, `Series`).
-- `agent-graph` and `agent-tools`: covered by their `tests/public_api.rs`.
-- `kit-http` and `agent-derive`: covered by their `tests/public_api.rs`.
-- `plotkit`: covered by its `tests/public_api.rs` (the `plotkit::viz` surface).
-- `scikit`: covered by its `tests/public_api.rs`, one test for each feature-gated module.
-- `agent`: covered by its `tests/public_api.rs`.
+- A generated block, `mod every_public_item`, imports each public item path that the crate root reaches with all features: structs, enums, traits, functions, type aliases, constants, macros and re-exports. If an item is removed, renamed or moved, the test does not compile.
+- The hand-written tests above the block check some signatures and some behaviour.
+- The block does not name methods, fields or enum variants. The unit tests, the integration tests and the doc tests use them.
+
+When the public API changes, make the block again:
+
+```sh
+RUSTDOCFLAGS="-Z unstable-options --output-format json" \
+    cargo +nightly doc --no-deps --workspace --all-features
+python3 tools/public-api/update.py target/doc
+```
+
+The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing.
 
 ## Minimum Rust version
 
@@ -22,4 +28,4 @@ Every `pub` item reachable from a crate root is public API. Every crate has a pu
 
 ## How a breaking change is made
 
-Change the item, update `crates/kit-core/tests/public_api.rs` in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
+Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
