@@ -78,6 +78,17 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// True when the tool must not run without approval.
+    ///
+    /// [`Agent`](crate::Agent) and [`ToolExecutor`] ask their [`Approver`](crate::Approver)
+    /// before they run such a tool, and refuse the call when they have none.
+    /// The built-in tools that hold a [`SecurityPolicy`](crate::SecurityPolicy)
+    /// return [`SecurityPolicy::requires_approval`](crate::SecurityPolicy::requires_approval)
+    /// for their name. Default: false.
+    fn requires_approval(&self) -> bool {
+        false
+    }
+
     /// Return the name, description and parameters of the tool as a [`ToolDefinition`].
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
@@ -118,6 +129,7 @@ pub struct ToolExecutor {
     registry: Arc<ToolRegistry>,
     timeout_duration: Duration,
     max_retries: u32,
+    approver: Option<Arc<dyn crate::security::Approver>>,
 }
 
 impl ToolExecutor {
@@ -127,7 +139,14 @@ impl ToolExecutor {
             registry,
             timeout_duration: Duration::from_secs(30),
             max_retries: 1,
+            approver: None,
         }
+    }
+
+    /// Set the [`Approver`](crate::Approver) that decides on tools that need approval.
+    pub fn with_approver(mut self, approver: Arc<dyn crate::security::Approver>) -> Self {
+        self.approver = Some(approver);
+        self
     }
 
     /// Set the time limit of one tool call.
@@ -148,9 +167,14 @@ impl ToolExecutor {
     /// attempt only when the tool is idempotent ([`Tool::is_idempotent`]), up to the
     /// retry limit. It does not validate the arguments.
     ///
+    /// When the tool needs approval ([`Tool::requires_approval`]), the executor asks
+    /// its approver once, before the first attempt.
+    ///
     /// # Errors
     ///
     /// Returns [`AgentError::ToolNotFound`] when the tool is not registered,
+    /// [`AgentError::ApprovalRequired`] when the tool needs approval and the executor
+    /// has no approver, [`AgentError::ApprovalDenied`] when the approver denies the call,
     /// [`AgentError::Timeout`] when an attempt ends by timeout, or the error of the tool.
     ///
     /// # Examples
@@ -199,6 +223,18 @@ impl ToolExecutor {
             .get(tool_name)
             .ok_or_else(|| AgentError::ToolNotFound(tool_name.to_string()))?;
 
+        let arguments = if tool.requires_approval() {
+            crate::security::approve_call(
+                self.approver.as_deref(),
+                tool_name,
+                tool.description(),
+                arguments,
+            )
+            .await?
+        } else {
+            arguments
+        };
+
         let mut attempt = 0;
         loop {
             let result = self
@@ -243,6 +279,7 @@ impl Clone for ToolExecutor {
         Self {
             registry: self.registry.clone(),
             timeout_duration: self.timeout_duration,
+            approver: self.approver.clone(),
             max_retries: self.max_retries,
         }
     }

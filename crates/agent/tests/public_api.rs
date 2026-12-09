@@ -441,6 +441,7 @@ mod every_public_item {
     use agent::AgentSchema as _;
     use agent::ApprovalRequest as _;
     use agent::ApprovalResponse as _;
+    use agent::Approver as _;
     use agent::AskUserTool as _;
     use agent::BashTool as _;
     use agent::CallbackHandler as _;
@@ -641,6 +642,7 @@ mod every_public_item {
     use agent::schema::ValidationError as _;
     use agent::security::ApprovalRequest as _;
     use agent::security::ApprovalResponse as _;
+    use agent::security::Approver as _;
     use agent::security::SecurityPolicy as _;
     use agent::security::SecurityPolicyBuilder as _;
     use agent::storage::ClarificationOption as _;

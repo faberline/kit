@@ -2,6 +2,7 @@ mod agent_error_is_public;
 mod agent_events;
 mod agent_tool_errors;
 mod agent_tool_system;
+mod approval_enforced;
 mod coverage_agent_eval;
 mod coverage_agent_generic;
 mod coverage_agent_run;

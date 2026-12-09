@@ -61,6 +61,7 @@ impl Default for SecurityPolicy {
             ],
             approval_required: HashSet::from_iter([
                 "write_file".to_string(),
+                "edit_file".to_string(),
                 "bash".to_string(),
                 "git_commit".to_string(),
             ]),
@@ -457,6 +458,72 @@ pub enum ApprovalResponse {
     /// The user denies the call and wants to deny this tool every time.
     /// The crate only carries this answer. The caller must apply it.
     AlwaysDeny,
+}
+
+/// Decides on a tool call that needs approval.
+///
+/// [`Agent`](crate::Agent) and [`ToolExecutor`](crate::tools::ToolExecutor)
+/// call it before they run a tool whose [`Tool::requires_approval`](crate::tools::Tool::requires_approval)
+/// is true. Without an approver, they refuse such a call with
+/// [`AgentError::ApprovalRequired`].
+///
+/// # Examples
+///
+/// ```
+/// use agent::{ApprovalRequest, ApprovalResponse, Approver};
+/// use async_trait::async_trait;
+///
+/// /// Approves every call except `bash`.
+/// struct NoShell;
+///
+/// #[async_trait]
+/// impl Approver for NoShell {
+///     async fn approve(&self, request: ApprovalRequest) -> ApprovalResponse {
+///         if request.tool_name == "bash" {
+///             ApprovalResponse::Denied { reason: Some("no shell".to_string()) }
+///         } else {
+///             ApprovalResponse::Approved
+///         }
+///     }
+/// }
+/// ```
+#[async_trait::async_trait]
+pub trait Approver: Send + Sync {
+    /// Answer one approval request.
+    async fn approve(&self, request: ApprovalRequest) -> ApprovalResponse;
+}
+
+/// Ask `approver` about one tool call and return the arguments to run it with.
+///
+/// `Approved` and `AlwaysApprove` keep the arguments.
+/// `ApprovedWithModifications` gives the changed arguments.
+/// `Denied` and `AlwaysDeny` give [`AgentError::ApprovalDenied`].
+/// No approver gives [`AgentError::ApprovalRequired`].
+pub(crate) async fn approve_call(
+    approver: Option<&dyn Approver>,
+    tool_name: &str,
+    description: &str,
+    arguments: serde_json::Value,
+) -> AgentResult<serde_json::Value> {
+    let Some(approver) = approver else {
+        return Err(AgentError::ApprovalRequired(tool_name.to_string()));
+    };
+    let request = ApprovalRequest {
+        tool_name: tool_name.to_string(),
+        arguments: arguments.clone(),
+        description: description.to_string(),
+        risks: Vec::new(),
+    };
+    match approver.approve(request).await {
+        ApprovalResponse::Approved | ApprovalResponse::AlwaysApprove => Ok(arguments),
+        ApprovalResponse::ApprovedWithModifications { modifications } => Ok(modifications),
+        ApprovalResponse::Denied {
+            reason: Some(reason),
+        } => Err(AgentError::ApprovalDenied(format!("{tool_name}: {reason}"))),
+        ApprovalResponse::Denied { reason: None } | ApprovalResponse::AlwaysDeny => {
+            Err(AgentError::ApprovalDenied(tool_name.to_string()))
+        }
+    }
 }
 
 #[cfg(test)]

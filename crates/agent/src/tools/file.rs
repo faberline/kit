@@ -103,6 +103,10 @@ impl Tool for ReadFileTool {
         "read_file"
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn description(&self) -> &str {
         "Read the contents of a file. Returns content with line numbers."
     }
@@ -204,6 +208,10 @@ struct WriteFileArgs {
 impl Tool for WriteFileTool {
     fn name(&self) -> &str {
         "write_file"
+    }
+
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
     }
 
     fn description(&self) -> &str {
@@ -347,6 +355,10 @@ impl Tool for EditFileTool {
         "edit_file"
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn description(&self) -> &str {
         "Edit a file by replacing old_string with new_string."
     }
@@ -485,6 +497,10 @@ struct GlobArgs {
 impl Tool for GlobTool {
     fn name(&self) -> &str {
         "glob"
+    }
+
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
     }
 
     fn description(&self) -> &str {
@@ -686,6 +702,10 @@ struct GrepArgs {
 impl Tool for GrepTool {
     fn name(&self) -> &str {
         "grep"
+    }
+
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
     }
 
     fn description(&self) -> &str {
