@@ -1,5 +1,48 @@
 # Limits
 
-These limits hold for 0.x.
+These limits hold for 0.x. Each limit names the code that sets it.
 
 The list of missing features is in the [Not there yet](../README.md#not-there-yet) section of the README.
+
+## arraykit
+
+- `pad`, `diff` and `gradient` accept only 1-D arrays. `rot90` accepts only 2-D arrays. Other input returns `ArrayError::InvalidOperation` (`crates/arraykit/src/array/window.rs`).
+- `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
+- [reference-coverage.md](reference-coverage.md) lists where a result differs from NumPy, for example `norm` of a 2-D array and an index on every axis.
+
+## frame
+
+- A column holds one of four types: bool, i64, f64 or string (`crates/frame/src/frame/column.rs`).
+- The binary table format is for kit only. It is not Parquet.
+- JSON I/O needs the feature `io-extra`.
+
+## scikit
+
+- Some functions panic on input that SciPy rejects with an exception, for example `interp1d` with fewer than two points, `pdist` and `cdist` with an unknown metric, and `filtfilt` with a short signal. The `# Panics` section of each function says when. Run `grep -rn "# Panics" crates/scikit/src` for the list.
+- `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN.
+- Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
+
+## plotkit
+
+- `export_chart_as` writes SVG and HTML only. PNG and PDF return `VizError::InvalidParameter` (`crates/plotkit/src/viz/export.rs`).
+- `SubplotGrid` draws each cell without its axis labels and annotations.
+
+## agent
+
+- A provider base URL must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `::1` (`crates/agent/src/llm/base_url.rs`).
+- One server-sent event may hold at most 16 MiB. A longer event ends the stream with an error (`crates/agent/src/llm/sse.rs`).
+- The web fetch tool follows at most 3 redirects, and checks each one against the policy (`crates/agent/src/tools/analysis.rs`).
+- Some sync adapter calls are not supported. They return `AgentError::NotSupported` (`crates/agent/src/sync_adapter/`).
+- The token counter uses the OpenAI BPE vocabularies (tiktoken). Counts for other providers are estimates.
+- `#[derive(AgentSchema)]` accepts only structs with named fields. A field can be a string, an integer, `f32`, `f64`, `bool`, `Vec<T>`, `Option<T>` or a type that also derives `AgentSchema`. Maps, tuples, references and other generic types give a compile error (`crates/agent-derive/src/lib.rs`).
+
+## agent-tools and kit-http
+
+- The MCP client and server have a stdio transport only.
+- One MCP message may hold at most 4 MiB (`MAX_MCP_MESSAGE_BYTES`, `crates/agent-tools/src/mcp_client.rs`).
+- `HttpClient` reads at most `max_body_bytes` of a response body. The default is 16 MiB (`crates/kit-http/src/client/config.rs`).
+
+## Checks
+
+- Tests reach each line with all features, except the lines in [coverage.md](coverage.md).
+- Reference tests cover only `arraykit`, `frame` and `scikit`.

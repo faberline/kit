@@ -1,4 +1,4 @@
-//! Error types for pulsar-frame.
+//! Error types for frame.
 
 use thiserror::Error;
 

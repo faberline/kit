@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // The Install lines of the README: (dependency key, package name when the key differs).
-const INSTALL_LINES: [(&str, Option<&str>); 8] = [
+const INSTALL_LINES: [(&str, Option<&str>); 10] = [
     ("kit-core", Some("faberline-kit-core")),
     ("kit-http", None),
     ("arraykit", None),
@@ -16,6 +16,8 @@ const INSTALL_LINES: [(&str, Option<&str>); 8] = [
     ("plotkit", Some("faberline-plotkit")),
     ("agent", Some("faberline-agent")),
     ("agent-derive", None),
+    ("agent-graph", Some("agentkit-graph")),
+    ("agent-tools", Some("agentkit-tools")),
 ];
 
 const GIT_SOURCE: &str = r#"git = "https://github.com/faberline/kit""#;
@@ -105,16 +107,21 @@ fn readme_install_lines_resolve() {
 }
 
 #[test]
-fn release_doc_explains_missing_upgrade_test() {
+fn release_doc_says_how_to_check_an_upgrade() {
     let doc =
         fs::read_to_string(workspace_root().join("docs/release.md")).expect("read docs/release.md");
     assert!(
         doc.lines().any(|line| line == "## Upgrade"),
         "docs/release.md has no `## Upgrade` section"
     );
+    let upgrade = &doc[doc.find("## Upgrade").expect("Upgrade section")..];
     assert!(
-        doc.contains("no earlier tag"),
-        "docs/release.md Upgrade section does not say why there is no upgrade test"
+        upgrade.contains("No automatic upgrade test exists."),
+        "docs/release.md Upgrade section does not say that no automatic upgrade test exists"
+    );
+    assert!(
+        upgrade.contains("CHANGELOG.md"),
+        "docs/release.md Upgrade section does not point to CHANGELOG.md"
     );
 }
 

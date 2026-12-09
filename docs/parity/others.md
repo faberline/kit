@@ -36,13 +36,13 @@ Each row names one public module. Where no reference fits, the reference column 
 | `eval` | LangSmith evaluators | partial; not all of the reference API is checked | `crates/agent/src/eval.rs` |
 | `events` | LangChain callbacks | partial; not all of the reference API is checked | `crates/agent/src/events.rs` |
 | `integrations` | LangChain document loaders | partial; GitHub, GitLab and Jira only | `crates/agent/src/integrations/github.rs` |
-| `llm` | LangChain chat models | partial; only the Claude provider streams | `crates/agent/src/llm/claude.rs` |
+| `llm` | LangChain chat models | partial; the Claude, OpenAI and Gemini providers stream | `crates/agent/src/llm/claude.rs` |
 | `observability` | LangSmith tracing | partial; not all of the reference API is checked | `crates/agent/src/observability.rs` |
 | `protocols` | none (kit only) | partial; not yet checked | `crates/agent/src/protocols/spec.rs` |
 | `schema` | pydantic JSON schema | partial; not all of the reference API is checked | `crates/agent/src/schema.rs` |
 | `security` | none (kit only) | partial; not yet checked | `crates/agent/src/security.rs` |
 | `storage` | LangChain chat memory | partial; file and in-memory storage only | `crates/agent/src/storage/file.rs` |
-| `stream` | LangChain streaming | partial; only the Claude provider streams | `crates/agent/src/stream.rs` |
+| `stream` | LangChain streaming | partial; the Claude, OpenAI and Gemini providers stream | `crates/agent/src/stream.rs` |
 | `structured` | `with_structured_output` | partial; not all of the reference API is checked | `crates/agent/src/structured.rs` |
 | `sync_adapter` | LangChain document loaders | partial; Confluence, Google Docs, GitHub, GitLab and Jira only | `crates/agent/src/sync_adapter/confluence.rs` |
 | `tokenizer` | `tiktoken` | has; OpenAI model tokenizers through tiktoken-rs | `crates/agent/src/tokenizer.rs` |
@@ -52,7 +52,7 @@ Each row names one public module. Where no reference fits, the reference column 
 | `agent-graph` `node` | LangGraph nodes | partial; not all of the reference API is checked | `crates/agent-graph/src/node.rs` |
 | `agent-graph` `checkpoint` | LangGraph checkpointers | partial; not all of the reference API is checked | `crates/agent-graph/src/checkpoint.rs` |
 | `agent-graph` `events` | LangGraph stream events | partial; not all of the reference API is checked | `crates/agent-graph/src/events.rs` |
-| `agent-tools` `mcp_client` | MCP client SDK | partial; no stdio and no SSE transport | `crates/agent-tools/src/mcp_client.rs` |
+| `agent-tools` `mcp_client` | MCP client SDK | partial; stdio transport only, no SSE transport | `crates/agent-tools/src/mcp_client.rs` |
 | `agent-tools` `mcp_server` | MCP server SDK | partial; not all of the reference API is checked | `crates/agent-tools/src/mcp_server.rs` |
 | `agent-derive` | pydantic models | partial; not all of the reference API is checked | `crates/agent-derive/src/lib.rs` |
 
@@ -77,8 +77,8 @@ Each row names one public module. Where no reference fits, the reference column 
 
 | Feature | Reference | State | Later issue |
 |---|---|---|---|
-| `LinearRegression` | `sklearn.linear_model.LinearRegression` | missing | ML: add LinearRegression |
-| `Ridge` | `sklearn.linear_model.Ridge` | missing | ML: add Ridge |
+| `LinearRegression` | `sklearn.linear_model.LinearRegression` | partial; `fit`, `predict`, `coef` and `intercept` only | `scikit`, feature `linear_model` |
+| `Ridge` | `sklearn.linear_model.Ridge` | partial; `fit`, `predict`, `coef` and `intercept` only | `scikit`, feature `linear_model` |
 | `LogisticRegression` | `sklearn.linear_model.LogisticRegression` | missing | ML: add LogisticRegression |
 | `KMeans` | `sklearn.cluster.KMeans` | missing | ML: add KMeans |
 | `DecisionTreeClassifier` | `sklearn.tree.DecisionTreeClassifier` | missing | ML: add DecisionTreeClassifier |

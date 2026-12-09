@@ -1,26 +1,48 @@
 # Release checklist
 
-1. Bump `version` in `[workspace.package]` of `Cargo.toml`.
-2. Move the `CHANGELOG.md` items from `Unreleased` to the new version heading.
-3. Check that `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo deny check` are green on `main`.
-4. Run `cargo publish --dry-run --locked -p faberline-kit-core`, then `cargo package --list --locked -p <crate>` for the other crates.
-5. Read crates.io for each package name (open `https://crates.io/crates/<name>` for each of the eight packages, or run `cargo search <name> --limit 1`). Stop the release if a name belongs to another owner.
-6. Create the annotated tag with `git tag -a vX.Y.Z -m "kit X.Y.Z"` and push it.
-7. Publish with `cargo publish --locked -p <crate>` in this dependency order: `faberline-kit-core`, `kit-http`, `arraykit`, `faberline-frame`, `scikit`, `faberline-plotkit`, `agent-derive`, `faberline-agent`.
+A kit release is an annotated git tag. Nothing is published to crates.io. Do not run `cargo publish`: the owner has not decided to publish.
 
-Four packages have a new name on crates.io. The library names did not change, so no `use` line changes.
+1. Open a pull request named `release: kit X.Y.Z`.
+   - Set `version` in `[workspace.package]` of `Cargo.toml`.
+   - Set the `version` key of each sibling `path` dependency to the same value. Find them with `grep -n 'path = ' crates/*/Cargo.toml`.
+   - Run `cargo update --workspace` so that `Cargo.lock` matches. CI builds with `--locked`.
+   - Move the `CHANGELOG.md` items from `Unreleased` to a new heading `## X.Y.Z - YYYY-MM-DD`.
+2. Merge the pull request when the `gate` job of the `ci` workflow is green.
+3. Wait for the `ci` run on the merge commit on `main`. It must be green.
+4. Create the tag on that merge commit and push only the tag:
 
-| Old package name | New package name | Library name |
+   ```sh
+   git tag -a vX.Y.Z -m "kit X.Y.Z" <merge commit>
+   git push origin refs/tags/vX.Y.Z
+   ```
+
+Create no GitHub Release object unless the owner asks for one.
+
+## Package names
+
+Six package names differ from their directory name. The library names did not change, so no `use` line changes.
+
+| Directory | Package name | Library name |
 |---|---|---|
-| `kit-core` | `faberline-kit-core` | `kit_core` |
-| `frame` | `faberline-frame` | `frame` |
-| `plotkit` | `faberline-plotkit` | `plotkit` |
-| `agent` | `faberline-agent` | `agent` |
+| `crates/kit-core` | `faberline-kit-core` | `kit_core` |
+| `crates/kit-http` | `kit-http` | `kit_http` |
+| `crates/arraykit` | `arraykit` | `arraykit` |
+| `crates/frame` | `faberline-frame` | `frame` |
+| `crates/scikit` | `scikit` | `scikit` |
+| `crates/plotkit` | `faberline-plotkit` | `plotkit` |
+| `crates/agent` | `faberline-agent` | `agent` |
+| `crates/agent-derive` | `agent-derive` | `agent_derive` |
+| `crates/agent-graph` | `agentkit-graph` | `agentkit_graph` |
+| `crates/agent-tools` | `agentkit-tools` | `agentkit_tools` |
 
-A dry-run publish of a crate that depends on an unpublished sibling cannot pass. So only `faberline-kit-core` has a dry-run publish. Each later crate gets its dry-run when its dependencies are on crates.io. Sibling `path` dependencies need a `version` key before the real publish.
+## If the owner decides to publish
 
-This file does not publish anything.
+The CI job "test: publish dry run" checks `cargo package` for eight packages and a dry-run publish of `faberline-kit-core`. A dry-run publish of a crate that depends on an unpublished sibling cannot pass. These steps are then needed first:
+
+- Check on crates.io that each package name is free or belongs to the owner.
+- Add a `version` key to the `agent` path dependency of `agentkit-graph` and `agentkit-tools`, and add them to the publish dry-run job.
+- Publish in dependency order: `faberline-kit-core`, `kit-http`, `arraykit`, `faberline-frame`, `scikit`, `faberline-plotkit`, `agent-derive`, `faberline-agent`, `agentkit-graph`, `agentkit-tools`.
 
 ## Upgrade
 
-There is no upgrade test yet, because there is no earlier tag to upgrade from. The first tag adds one: build a consumer crate against the previous tag, then against the new one, and compare the public API test results.
+Tags `v0.1.0`, `v0.2.0` and `v0.3.0` exist. No automatic upgrade test exists. To check an upgrade by hand, build a small consumer crate with a git dependency on the old tag, then change `tag` to the new tag and build again. `CHANGELOG.md` lists each breaking change. The `public_api.rs` test of each crate lists its public items.

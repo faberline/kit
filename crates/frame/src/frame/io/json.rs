@@ -1,7 +1,7 @@
 //! JSON reader and writer for DataFrame.
 //!
 //! Uses workspace `serde_json` for parsing/serialization, converting between
-//! `serde_json::Value` and pulsar's `Value` type.
+//! `serde_json::Value` and the frame `Value` type.
 
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
@@ -42,7 +42,7 @@ impl Default for JsonOptions {
 }
 
 // ============================================================================
-// serde_json::Value <-> pulsar Value
+// serde_json::Value <-> frame Value
 // ============================================================================
 
 fn from_json_value(jv: &serde_json::Value) -> Value {
@@ -59,7 +59,7 @@ fn from_json_value(jv: &serde_json::Value) -> Value {
             }
         }
         serde_json::Value::String(s) => Value::String(s.clone()),
-        // Nested arrays/objects → stringify (no nested Value variants in pulsar)
+        // Nested arrays/objects → stringify (no nested Value variants in frame)
         other => Value::String(serde_json::to_string(other).unwrap_or_default()),
     }
 }
