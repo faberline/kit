@@ -410,3 +410,117 @@ fn app_validation_json_type_names_in_errors() {
     err1(schema, json!([1]), "$: expected string, got array");
     err1(schema, json!({"a": 1}), "$: expected string, got object");
 }
+
+// #601: uniqueItems uses canonical text in a hash set, a pattern is compiled
+// once for each call, and the error count is limited.
+
+const TOO_MANY: &str = "$: stopped after 100 errors";
+
+#[test]
+fn app_validation_unique_items_equal_objects_in_another_key_order() {
+    err1(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([{"a": 1, "b": [true, null, "x\"y"]}, {"b": [true, null, "x\"y"], "a": 1}]),
+        "$: expected unique items",
+    );
+}
+
+#[test]
+fn app_validation_unique_items_follows_json_value_equality() {
+    // `Value::eq` keeps the integer 1 and the float 1.0 apart.
+    ok(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([1, 1.0, -1, "1"]),
+    );
+    // It treats -0.0 and 0.0 as equal.
+    err1(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([0.0, -0.0]),
+        "$: expected unique items",
+    );
+    ok(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([[1, 2], [2, 1], {}, []]),
+    );
+}
+
+#[test]
+fn app_validation_unique_items_many_distinct_items() {
+    let items: Vec<Value> = (0..20_000).map(|i| json!({ "id": i })).collect();
+    ok(
+        r#"{"type":"array","uniqueItems":true}"#,
+        Value::Array(items),
+    );
+}
+
+#[test]
+fn app_validation_pattern_is_checked_for_each_item() {
+    ok(
+        r#"{"type":"array","items":{"type":"string","pattern":"^[a-z]+$"}}"#,
+        json!(["abc", "def"]),
+    );
+    let errors = errors_for(
+        r#"{"type":"array","items":{"type":"string","pattern":"("}}"#,
+        json!(["a", "b"]),
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].starts_with(r#"$[0]: invalid pattern "(""#),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].starts_with(r#"$[1]: invalid pattern "(""#),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn app_validation_array_errors_are_limited() {
+    let items: Vec<Value> = (0..500).map(|i| json!(i)).collect();
+    let errors = errors_for(
+        r#"{"type":"array","items":{"type":"string"}}"#,
+        Value::Array(items),
+    );
+    assert_eq!(errors.len(), 101);
+    assert_eq!(errors[0], "$[0]: expected string, got integer");
+    assert_eq!(errors[99], "$[99]: expected string, got integer");
+    assert_eq!(errors[100], TOO_MANY);
+}
+
+#[test]
+fn app_validation_object_errors_are_limited() {
+    let properties: serde_json::Map<String, Value> = (0..150)
+        .map(|i| (format!("f{i:03}"), json!({"type": "string"})))
+        .collect();
+    let body: serde_json::Map<String, Value> =
+        (0..150).map(|i| (format!("f{i:03}"), json!(i))).collect();
+    let schema = json!({"type": "object", "properties": properties}).to_string();
+    let errors = errors_for(&schema, Value::Object(body));
+    assert_eq!(errors.len(), 101);
+    assert_eq!(errors[100], TOO_MANY);
+}
+
+#[test]
+fn app_validation_required_errors_are_limited() {
+    let required: Vec<String> = (0..150).map(|i| format!("f{i}")).collect();
+    let schema = json!({"type": "object", "required": required}).to_string();
+    let errors = errors_for(&schema, json!({}));
+    assert_eq!(errors.len(), 101);
+    assert_eq!(errors[100], TOO_MANY);
+}
+
+#[test]
+fn app_validation_any_of_branch_errors_are_limited() {
+    let items: Vec<Value> = (0..150).map(|i| json!(i)).collect();
+    let errors = errors_for(
+        r#"{"anyOf":[{"type":"array","items":{"type":"string"}}]}"#,
+        Value::Array(items),
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("$: did not match anyOf ($[0]: expected string"));
+    assert!(
+        errors[0].ends_with(&format!("; {TOO_MANY})")),
+        "{}",
+        errors[0]
+    );
+}

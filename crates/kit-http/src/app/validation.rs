@@ -1,214 +1,323 @@
+use std::collections::{HashMap, HashSet};
+
+use regex::Regex;
 use serde_json::Value;
 
+/// The most errors that one validation call reports (#601). When it stops
+/// early, the list ends with one "stopped after" line.
+pub(super) const MAX_SCHEMA_ERRORS: usize = 100;
+
+/// Checks `value` against `schema` and appends the errors to `errors`.
 pub(super) fn validate_json_schema_value(
     value: &Value,
     schema: &Value,
     path: &str,
     errors: &mut Vec<String>,
 ) {
-    if validate_any_of_schema(value, schema, path, errors) {
-        return;
-    }
-
-    match schema_type(schema) {
-        Some("object") => validate_object_schema(value, schema, path, errors),
-        Some("array") => validate_array_schema(value, schema, path, errors),
-        Some("string") => validate_string_schema(value, schema, path, errors),
-        Some("integer") => validate_integer_schema(value, schema, path, errors),
-        Some("number") => validate_number_schema(value, schema, path, errors),
-        Some("boolean") if !value.is_boolean() => {
-            errors.push(format!(
-                "{path}: expected boolean, got {}",
-                json_type(value)
-            ));
-        }
-        Some("null") if !value.is_null() => {
-            errors.push(format!("{path}: expected null, got {}", json_type(value)));
-        }
-        _ => {}
-    }
+    let mut regexes = HashMap::new();
+    let mut validator = Validator::new(&mut regexes);
+    validator.value(value, schema, path);
+    errors.extend(validator.finish(path));
 }
 
-fn validate_any_of_schema(
-    value: &Value,
-    schema: &Value,
-    path: &str,
-    errors: &mut Vec<String>,
-) -> bool {
-    let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) else {
-        return false;
-    };
+/// State of one validation call: the errors so far and the compiled patterns.
+struct Validator<'r> {
+    regexes: &'r mut HashMap<String, Result<Regex, String>>,
+    errors: Vec<String>,
+    truncated: bool,
+}
 
-    if any_of.is_empty() {
-        errors.push(format!("{path}: anyOf requires at least one schema"));
-        return true;
+impl<'r> Validator<'r> {
+    fn new(regexes: &'r mut HashMap<String, Result<Regex, String>>) -> Self {
+        Self {
+            regexes,
+            errors: Vec::new(),
+            truncated: false,
+        }
     }
 
-    let mut branch_messages = Vec::new();
-    for branch in any_of {
-        let mut branch_errors = Vec::new();
-        validate_json_schema_value(value, branch, path, &mut branch_errors);
-        if branch_errors.is_empty() {
+    fn is_full(&self) -> bool {
+        self.errors.len() >= MAX_SCHEMA_ERRORS
+    }
+
+    /// True when the error list is full. The caller then skips the rest of
+    /// its work, and `finish` adds the "stopped" line.
+    fn stop_if_full(&mut self) -> bool {
+        if self.is_full() {
+            self.truncated = true;
+        }
+        self.truncated
+    }
+
+    fn push(&mut self, message: String) {
+        if self.is_full() {
+            self.truncated = true;
+        } else {
+            self.errors.push(message);
+        }
+    }
+
+    /// The errors, with a last line when some were dropped.
+    fn finish(mut self, path: &str) -> Vec<String> {
+        if self.truncated {
+            self.errors
+                .push(format!("{path}: stopped after {MAX_SCHEMA_ERRORS} errors"));
+        }
+        self.errors
+    }
+
+    fn value(&mut self, value: &Value, schema: &Value, path: &str) {
+        if self.validate_any_of_schema(value, schema, path) {
+            return;
+        }
+
+        match schema_type(schema) {
+            Some("object") => self.validate_object_schema(value, schema, path),
+            Some("array") => self.validate_array_schema(value, schema, path),
+            Some("string") => self.validate_string_schema(value, schema, path),
+            Some("integer") => self.validate_integer_schema(value, schema, path),
+            Some("number") => self.validate_number_schema(value, schema, path),
+            Some("boolean") if !value.is_boolean() => {
+                self.push(format!(
+                    "{path}: expected boolean, got {}",
+                    json_type(value)
+                ));
+            }
+            Some("null") if !value.is_null() => {
+                self.push(format!("{path}: expected null, got {}", json_type(value)));
+            }
+            _ => {}
+        }
+    }
+
+    fn validate_any_of_schema(&mut self, value: &Value, schema: &Value, path: &str) -> bool {
+        let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) else {
+            return false;
+        };
+
+        if any_of.is_empty() {
+            self.push(format!("{path}: anyOf requires at least one schema"));
             return true;
         }
-        branch_messages.extend(branch_errors);
-    }
 
-    errors.push(format!(
-        "{path}: did not match anyOf ({})",
-        branch_messages.join("; ")
-    ));
-    true
-}
-
-fn validate_object_schema(value: &Value, schema: &Value, path: &str, errors: &mut Vec<String>) {
-    let Some(object) = value.as_object() else {
-        errors.push(format!("{path}: expected object, got {}", json_type(value)));
-        return;
-    };
-
-    if let Some(required) = schema.get("required").and_then(Value::as_array) {
-        for field in required.iter().filter_map(Value::as_str) {
-            if !object.contains_key(field) {
-                errors.push(format!("{path}.{field}: missing required field"));
+        let mut branch_messages = Vec::new();
+        for branch in any_of {
+            let mut sub = Validator::new(&mut *self.regexes);
+            sub.value(value, branch, path);
+            if sub.errors.is_empty() {
+                return true;
             }
+            branch_messages.extend(sub.finish(path));
         }
+
+        self.push(format!(
+            "{path}: did not match anyOf ({})",
+            branch_messages.join("; ")
+        ));
+        true
     }
 
-    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-        return;
-    };
-    for (field, field_schema) in properties {
-        if let Some(field_value) = object.get(field) {
-            validate_json_schema_value(
-                field_value,
-                field_schema,
-                &format!("{path}.{field}"),
-                errors,
-            );
-        }
-    }
-}
+    fn validate_object_schema(&mut self, value: &Value, schema: &Value, path: &str) {
+        let Some(object) = value.as_object() else {
+            self.push(format!("{path}: expected object, got {}", json_type(value)));
+            return;
+        };
 
-fn validate_array_schema(value: &Value, schema: &Value, path: &str, errors: &mut Vec<String>) {
-    let Some(items) = value.as_array() else {
-        errors.push(format!("{path}: expected array, got {}", json_type(value)));
-        return;
-    };
-    if let Some(min) = schema.get("minItems").and_then(Value::as_u64) {
-        if (items.len() as u64) < min {
-            errors.push(format!("{path}: expected at least {min} items"));
-        }
-    }
-    if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
-        if (items.len() as u64) > max {
-            errors.push(format!("{path}: expected at most {max} items"));
-        }
-    }
-    if schema
-        .get("uniqueItems")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        for (idx, item) in items.iter().enumerate() {
-            if items[..idx].iter().any(|prior| prior == item) {
-                errors.push(format!("{path}: expected unique items"));
-                break;
-            }
-        }
-    }
-    if let Some(item_schema) = schema.get("items") {
-        for (idx, item) in items.iter().enumerate() {
-            validate_json_schema_value(item, item_schema, &format!("{path}[{idx}]"), errors);
-        }
-    }
-}
-
-fn validate_string_schema(value: &Value, schema: &Value, path: &str, errors: &mut Vec<String>) {
-    let Some(text) = value.as_str() else {
-        errors.push(format!("{path}: expected string, got {}", json_type(value)));
-        return;
-    };
-    if let Some(min) = schema.get("minLength").and_then(Value::as_u64) {
-        if (text.chars().count() as u64) < min {
-            errors.push(format!("{path}: expected at least {min} characters"));
-        }
-    }
-    if let Some(max) = schema.get("maxLength").and_then(Value::as_u64) {
-        if (text.chars().count() as u64) > max {
-            errors.push(format!("{path}: expected at most {max} characters"));
-        }
-    }
-    if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
-        match regex::Regex::new(pattern) {
-            Ok(regex) => {
-                if !regex.is_match(text) {
-                    errors.push(format!("{path}: expected to match pattern {pattern:?}"));
+        if let Some(required) = schema.get("required").and_then(Value::as_array) {
+            for field in required.iter().filter_map(Value::as_str) {
+                if !object.contains_key(field) {
+                    self.push(format!("{path}.{field}: missing required field"));
                 }
             }
-            Err(err) => errors.push(format!("{path}: invalid pattern {pattern:?}: {err}")),
+        }
+
+        let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+            return;
+        };
+        for (field, field_schema) in properties {
+            if self.stop_if_full() {
+                return;
+            }
+            if let Some(field_value) = object.get(field) {
+                self.value(field_value, field_schema, &format!("{path}.{field}"));
+            }
         }
     }
-}
 
-fn validate_integer_schema(value: &Value, schema: &Value, path: &str, errors: &mut Vec<String>) {
-    let Some(number) = value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|v| i64::try_from(v).ok()))
-    else {
-        errors.push(format!(
-            "{path}: expected integer, got {}",
-            json_type(value)
-        ));
-        return;
-    };
-    validate_numeric_schema(number as f64, schema, path, errors);
-}
-
-fn validate_number_schema(value: &Value, schema: &Value, path: &str, errors: &mut Vec<String>) {
-    let Some(number) = value.as_f64() else {
-        errors.push(format!("{path}: expected number, got {}", json_type(value)));
-        return;
-    };
-    validate_numeric_schema(number, schema, path, errors);
-}
-
-fn validate_numeric_schema(number: f64, schema: &Value, path: &str, errors: &mut Vec<String>) {
-    if let Some(min) = schema_number(schema, "minimum") {
-        if number < min {
-            errors.push(format!("{path}: expected >= {min}"));
+    fn validate_array_schema(&mut self, value: &Value, schema: &Value, path: &str) {
+        let Some(items) = value.as_array() else {
+            self.push(format!("{path}: expected array, got {}", json_type(value)));
+            return;
+        };
+        if let Some(min) = schema.get("minItems").and_then(Value::as_u64) {
+            if (items.len() as u64) < min {
+                self.push(format!("{path}: expected at least {min} items"));
+            }
+        }
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
+            if (items.len() as u64) > max {
+                self.push(format!("{path}: expected at most {max} items"));
+            }
+        }
+        if schema
+            .get("uniqueItems")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            // One canonical text for each item, in a hash set: linear, not
+            // quadratic, in the number of items (#601).
+            let mut seen = HashSet::with_capacity(items.len());
+            if !items.iter().all(|item| seen.insert(canonical(item))) {
+                self.push(format!("{path}: expected unique items"));
+            }
+        }
+        if let Some(item_schema) = schema.get("items") {
+            for (idx, item) in items.iter().enumerate() {
+                if self.stop_if_full() {
+                    return;
+                }
+                self.value(item, item_schema, &format!("{path}[{idx}]"));
+            }
         }
     }
-    if let Some(max) = schema_number(schema, "maximum") {
-        if number > max {
-            errors.push(format!("{path}: expected <= {max}"));
+
+    fn validate_string_schema(&mut self, value: &Value, schema: &Value, path: &str) {
+        let Some(text) = value.as_str() else {
+            self.push(format!("{path}: expected string, got {}", json_type(value)));
+            return;
+        };
+        if let Some(min) = schema.get("minLength").and_then(Value::as_u64) {
+            if (text.chars().count() as u64) < min {
+                self.push(format!("{path}: expected at least {min} characters"));
+            }
+        }
+        if let Some(max) = schema.get("maxLength").and_then(Value::as_u64) {
+            if (text.chars().count() as u64) > max {
+                self.push(format!("{path}: expected at most {max} characters"));
+            }
+        }
+        if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
+            // Each pattern is compiled once for each validation call (#601).
+            let compiled = self
+                .regexes
+                .entry(pattern.to_string())
+                .or_insert_with(|| regex::Regex::new(pattern).map_err(|err| err.to_string()));
+            match compiled {
+                Ok(regex) => {
+                    if !regex.is_match(text) {
+                        self.push(format!("{path}: expected to match pattern {pattern:?}"));
+                    }
+                }
+                Err(err) => {
+                    let message = format!("{path}: invalid pattern {pattern:?}: {err}");
+                    self.push(message);
+                }
+            }
         }
     }
-    if let Some(min) = schema_number(schema, "exclusiveMinimum") {
-        if number <= min {
-            errors.push(format!("{path}: expected > {min}"));
-        }
-    } else if schema_bool(schema, "exclusiveMinimum") {
+
+    fn validate_integer_schema(&mut self, value: &Value, schema: &Value, path: &str) {
+        let Some(number) = value
+            .as_i64()
+            .or_else(|| value.as_u64().and_then(|v| i64::try_from(v).ok()))
+        else {
+            self.push(format!(
+                "{path}: expected integer, got {}",
+                json_type(value)
+            ));
+            return;
+        };
+        self.validate_numeric_schema(number as f64, schema, path);
+    }
+
+    fn validate_number_schema(&mut self, value: &Value, schema: &Value, path: &str) {
+        let Some(number) = value.as_f64() else {
+            self.push(format!("{path}: expected number, got {}", json_type(value)));
+            return;
+        };
+        self.validate_numeric_schema(number, schema, path);
+    }
+
+    fn validate_numeric_schema(&mut self, number: f64, schema: &Value, path: &str) {
         if let Some(min) = schema_number(schema, "minimum") {
-            if number <= min {
-                errors.push(format!("{path}: expected > {min}"));
+            if number < min {
+                self.push(format!("{path}: expected >= {min}"));
             }
         }
-    }
-    if let Some(max) = schema_number(schema, "exclusiveMaximum") {
-        if number >= max {
-            errors.push(format!("{path}: expected < {max}"));
-        }
-    } else if schema_bool(schema, "exclusiveMaximum") {
         if let Some(max) = schema_number(schema, "maximum") {
+            if number > max {
+                self.push(format!("{path}: expected <= {max}"));
+            }
+        }
+        if let Some(min) = schema_number(schema, "exclusiveMinimum") {
+            if number <= min {
+                self.push(format!("{path}: expected > {min}"));
+            }
+        } else if schema_bool(schema, "exclusiveMinimum") {
+            if let Some(min) = schema_number(schema, "minimum") {
+                if number <= min {
+                    self.push(format!("{path}: expected > {min}"));
+                }
+            }
+        }
+        if let Some(max) = schema_number(schema, "exclusiveMaximum") {
             if number >= max {
-                errors.push(format!("{path}: expected < {max}"));
+                self.push(format!("{path}: expected < {max}"));
+            }
+        } else if schema_bool(schema, "exclusiveMaximum") {
+            if let Some(max) = schema_number(schema, "maximum") {
+                if number >= max {
+                    self.push(format!("{path}: expected < {max}"));
+                }
+            }
+        }
+        if let Some(multiple) = schema_number(schema, "multipleOf") {
+            if multiple <= 0.0 || !is_multiple_of(number, multiple) {
+                self.push(format!("{path}: expected multiple of {multiple}"));
             }
         }
     }
-    if let Some(multiple) = schema_number(schema, "multipleOf") {
-        if multiple <= 0.0 || !is_multiple_of(number, multiple) {
-            errors.push(format!("{path}: expected multiple of {multiple}"));
+}
+
+/// A text form of `value` that is equal for two values exactly when
+/// `Value::eq` says they are equal: object keys are sorted, and `-0.0` is
+/// written as `0.0`.
+fn canonical(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical(value, &mut out);
+    out
+}
+
+fn write_canonical(value: &Value, out: &mut String) {
+    match value {
+        Value::Null | Value::Bool(_) | Value::String(_) => out.push_str(&value.to_string()),
+        Value::Number(number) => match number.as_f64() {
+            Some(float) if number.is_f64() && float == 0.0 => out.push_str("0.0"),
+            _ => out.push_str(&number.to_string()),
+        },
+        Value::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            out.push('{');
+            for (idx, (key, item)) in entries.into_iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                write_canonical(item, out);
+            }
+            out.push('}');
         }
     }
 }

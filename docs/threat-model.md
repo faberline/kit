@@ -121,6 +121,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The provider clients are built with `follow_redirects(false)`, so a redirect response is returned as an error and the key header is not sent to another host.
 - The kit-http types `Auth`, `ExtractedAuth`, `AuthMiddleware`, `Request`, `ExtractedRequest`, `Response`, the two `Cookie` types and the schema `Request` and `Response` have a manual `Debug` (`crates/kit-http/src/redact.rs`). A password, a token, a cookie value and the value of a secret header (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key` and others) print as `[REDACTED]` (#602).
 - With `follow_redirects` on, `HttpClient` follows a redirect only to the same origin (scheme, host and port), up to `max_redirects`. A redirect to another origin, or from `https` to `http`, is not followed: the caller gets the 3xx response, so a header such as `x-api-key` does not go to another host (#600).
+- The `App` preflight validation (`crates/kit-http/src/app/validation.rs`) checks `uniqueItems` with a hash set of canonical values, compiles each `pattern` once for each call, and stops after `MAX_SCHEMA_ERRORS` (100) errors with a last "stopped after" line (#601).
 - `HttpClientConfig::max_body_bytes` (16 MiB by default) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
 - `execute_stream` reads the error body of a non-2xx status with the same limit (issue #519). A longer body gives `response body exceeds limit of N bytes` as the message of `HttpError::Status`.
 - The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes.
@@ -130,8 +131,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
 - `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue for these gaps: a stream is open-ended by design.
-- `Auth`, `Request` and the cookie types derive `Debug`, so `{:?}` prints a token or a password (#602).
-- The `App` preflight validation of `uniqueItems` and `pattern` is quadratic or recompiles a regex for each value (#601).
 - Logs and some error texts include the full URL with its query; retries do not check the method; `read_timeout` is not applied; cookie values are not checked (#603).
 
 ## 5. MCP client and server
