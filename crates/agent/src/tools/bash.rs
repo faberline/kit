@@ -774,15 +774,10 @@ mod tests {
         );
     }
 
-    /// The child ends at once and writes one line to each stream. `select!`
-    /// picks a ready branch at random, so the stdout end-of-stream arm can run
-    /// first and break the loop while the stderr line is still unread. The
-    /// line must reach the callback in every run, so 300 runs are repeated
-    /// with no sleep and no retry.
-    #[cfg(unix)]
     /// A background process of the command keeps the write ends of both
     /// pipes open after the shell exits, so EOF does not come (#623). The call
     /// must return soon after the shell exits, with the output it wrote.
+    #[cfg(unix)]
     #[tokio::test]
     async fn streaming_returns_when_the_shell_exits_and_a_background_process_holds_the_pipes() {
         let started = std::time::Instant::now();
@@ -802,13 +797,19 @@ mod tests {
         assert!(lines
             .iter()
             .any(|o| matches!(o, StreamOutput::Stderr(s) if s == "err")));
+        let elapsed = started.elapsed();
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "took {:?}",
-            started.elapsed()
+            elapsed < std::time::Duration::from_secs(1),
+            "took {elapsed:?}"
         );
     }
 
+    /// The child ends at once and writes one line to each stream. `select!`
+    /// picks a ready branch at random, so the stdout end-of-stream arm can run
+    /// first and break the loop while the stderr line is still unread. The
+    /// line must reach the callback in every run, so 300 runs are repeated
+    /// with no sleep and no retry.
+    #[cfg(unix)]
     #[tokio::test]
     async fn streaming_stderr_is_not_lost_when_the_child_ends_fast() {
         for _ in 0..300 {
@@ -1067,10 +1068,10 @@ mod tests {
             matches!(&lines[0], StreamOutput::Stdout(s) if *s == "a".repeat(100)),
             "first line not cut to 100 bytes"
         );
+        let second = &lines[1];
         assert!(
-            matches!(&lines[1], StreamOutput::Stdout(s) if s == "next"),
-            "got {:?}",
-            lines[1]
+            matches!(second, StreamOutput::Stdout(s) if s == "next"),
+            "got {second:?}"
         );
     }
 
