@@ -60,13 +60,8 @@ line of its file with that text.
 |---|---|---|---|
 | `agent-graph/src/graph.rs` | `.ok_or_else(\|\| GraphError::UnknownNode(current.clone()))?;` | Unreachable guard | `current` is the entry node or an edge target. The graph builder checks that each of them is a node. |
 | `agent-tools/src/mcp_server.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("failed to serialize tool result: {e}")))` | Unreachable guard | The tool result holds only strings and JSON values, so `serde_json::to_value` does not fail. |
-| `agent/src/integrations/github.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | The HTTP client with the default settings fails to build only when the TLS backend cannot start. |
-| `agent/src/integrations/gitlab.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | Same as `github.rs`. |
-| `agent/src/integrations/jira.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | Same as `github.rs`. |
-| `agent/src/sync_adapter/confluence.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | Same as `github.rs`. |
-| `agent/src/sync_adapter/gdocs.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | Same as `github.rs`. |
-| `agent/src/tools/analysis.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | Same as `github.rs`. |
-| `agent/src/tools/analysis.rs` | `made.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))` | OS failure | Same as `github.rs`, with redirects off. |
+| `agent/src/tools/analysis.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | The HTTP client with the default settings fails to build only when the TLS backend cannot start. |
+| `agent/src/tools/analysis.rs` | `made.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))` | OS failure | Same as the line above, with redirects off. |
 | `agent/src/tools/bash.rs` | `.map_err(\|e\| AgentError::CommandFailed(format!("Command execution failed: {}", e)))?;` | OS failure | `child.wait()` fails only on an OS error for a child that the process started. |
 | `agent/src/tools/bash.rs` | `.map_err(\|e\| AgentError::CommandFailed(format!("Failed to wait for command: {}", e)))?;` | OS failure | Same as the row above, in `StreamingBashTool`. |
 | `agent/src/tools/bash.rs` | `}` | Test helper | `pid_gone_within_2s` retries while the process is alive. The process is gone at the first check. |
@@ -97,7 +92,7 @@ line of its file with that text.
 | `scikit/src/ts/arima.rs` | `coeffs[..k - 1].copy_from_slice(&phi[k - 1][1..k]);` | Unreachable guard | Same as the row above. |
 | `scikit/src/ts/arima.rs` | `return Ok(coeffs);` | Unreachable guard | Same as the row above. |
 
-Count: 41 lines. Unreachable guard 18, numeric guard 11, OS failure 9, test helper 3.
+Count: 36 lines. Unreachable guard 18, numeric guard 11, OS failure 4, test helper 3.
 
 ### Lines that only Linux covers
 

@@ -716,23 +716,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("ran");
         let command = format!("touch {}", marker.display());
+        let tool = StreamingBashTool::new().with_policy(allow_commands(&["echo"]));
         let mut lines = Vec::new();
-        let result = StreamingBashTool::new()
-            .with_policy(allow_commands(&["echo"]))
-            .execute_streaming(&command, None, |o| lines.push(o))
-            .await;
-
+        let mut on_output = |o| lines.push(o);
+        let result = tool.execute_streaming(&command, None, &mut on_output).await;
         assert!(matches!(result, Err(AgentError::CommandNotAllowed(_))));
-        assert!(lines.is_empty());
         assert!(!marker.exists());
 
-        let mut lines = Vec::new();
-        let code = StreamingBashTool::new()
-            .with_policy(allow_commands(&["echo"]))
-            .execute_streaming("echo ok", None, |o| lines.push(o))
-            .await
-            .unwrap();
-        assert_eq!(code, 0);
+        let code = tool
+            .execute_streaming("echo ok", None, &mut on_output)
+            .await;
+        assert_eq!(code.unwrap(), 0);
+        // Only `echo` wrote a line; the refused command started no shell.
         assert_eq!(lines.len(), 1);
     }
 

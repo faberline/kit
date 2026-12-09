@@ -13,7 +13,7 @@ pub(crate) fn token_client(base_url: Option<&str>) -> AgentResult<HttpClient> {
         check_base_url(base_url)?;
     }
     let config = HttpClientConfig::new().follow_redirects(false);
-    HttpClient::new(config).map_err(|e| AgentError::ConfigError(format!("HTTP client: {e}")))
+    Ok(HttpClient::new(config)?)
 }
 
 /// Accept `https` for any host. Accept `http` only for a loopback host
