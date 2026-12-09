@@ -116,8 +116,12 @@ fn release_doc_says_how_to_check_an_upgrade() {
     );
     let upgrade = &doc[doc.find("## Upgrade").expect("Upgrade section")..];
     assert!(
-        upgrade.contains("No automatic upgrade test exists."),
-        "docs/release.md Upgrade section does not say that no automatic upgrade test exists"
+        upgrade.contains("python3 tools/upgrade/check.py v0.5.0 HEAD"),
+        "docs/release.md Upgrade section does not give the upgrade check command"
+    );
+    assert!(
+        workspace_root().join("tools/upgrade/check.py").is_file(),
+        "the upgrade check script named in docs/release.md is missing"
     );
     assert!(
         upgrade.contains("CHANGELOG.md"),
