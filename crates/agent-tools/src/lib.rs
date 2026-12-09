@@ -21,7 +21,9 @@ pub mod mcp_server;
 pub mod stdio;
 
 pub use bridge::McpBridgeTool;
-pub use stdio::{serve_stdio, spawn_stdio_client, StdioTransport};
+pub use stdio::{
+    serve_stdio, spawn_stdio_client, spawn_stdio_command, StdioTransport, DEFAULT_CHILD_ENV,
+};
 
 pub use mcp_client::{
     McpClient, McpTool, McpToolCallResult, McpTransport, JSONRPC_VERSION, MAX_MCP_MESSAGE_BYTES,

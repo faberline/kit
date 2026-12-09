@@ -156,6 +156,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error. A notification gets no reply.
 - `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
 - `McpBridgeTool` (`crates/agent-tools/src/bridge.rs`) names each bridged tool `mcp__<server>__<tool>` and refuses a name outside `[A-Za-z0-9_-]`, a full name longer than 64 characters and a name listed twice. `AgentBuilder::build` refuses two tools with the same name. A server cannot take the name of a built-in tool such as `bash` (#596).
+- `spawn_stdio_client` starts the server binary with an empty environment plus `DEFAULT_CHILD_ENV` (`PATH`, `HOME`, locale, `TERM`, `TMPDIR`), and sends its stderr to the null device. `spawn_stdio_command` takes a `Command`, so the caller sets the environment and stderr (#597).
 
 ### Gaps
 
@@ -164,7 +165,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.
 - The stdio transport (`stdio.rs`) and the bridge (`bridge.rs`) exist (#149 and #150 are closed). Open gaps:
-  - `spawn_stdio_client` gives the child the whole host environment and stderr (#597).
   - `list_tools` has no limit on the total size of all pages (#598).
   - Two tasks that share one `McpClient` can hang; one bad line ends `serve_stdio`; a handler error text goes to the client; `recv` and `send` are not cancel safe (#599).
 
@@ -191,7 +191,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The key is a `String`, not a type that clears its memory on drop.
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
 - The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. It found these, each with an issue:
-  - The MCP stdio child gets the host environment, which can hold the keys (#597).
   - `Debug` of the kit-http auth types prints the token (#602).
   - Error texts and logs of kit-http include the full URL (#603).
   - `McpServer` sends the handler error text to the client (#599).

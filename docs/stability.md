@@ -36,6 +36,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 - agent-tools: `McpBridgeTool::new` and `McpBridgeTool::from_client` take a server name and return a `Result`. A bridged tool is named `mcp__<server>__<tool>`; a tool name or a server name outside `[A-Za-z0-9_-]`, a full name longer than 64 characters, or a name listed twice is refused (#596).
 - agent: `AgentBuilder::build` fails with `ConfigError` when two tools have the same name. Before, the last tool replaced the first (#596).
+- agent-tools: `spawn_stdio_client` no longer gives the child the host environment and stderr. The child gets only `DEFAULT_CHILD_ENV`, and stderr goes to the null device. Use `spawn_stdio_command` to set them (#597).
 - agent: `ReadManifestTool`, `ListFolderSummaryTool` and `EstimateTokensTool` are no longer unit structs; build them with `new()`. With the default `SecurityPolicy` they refuse every path; set a policy with `with_policy` (#592).
 - agent: with the default `SecurityPolicy`, `bash`, `write_file` and `edit_file` do not run in `Agent` or `ToolExecutor` without an `Approver`. Set one with `AgentBuilder::approver` or `ToolExecutor::with_approver`, or use a policy whose `approval_required` list is empty (#590).
 - agent: `ToolSpec` has a new public field, `requires_approval`. Code that builds a `ToolSpec` with a struct literal must set it; `ToolSpec::new` sets it to false.
