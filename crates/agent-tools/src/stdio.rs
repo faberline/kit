@@ -614,6 +614,15 @@ mod tests {
     async fn a_writer_that_takes_no_bytes_is_an_error() {
         let (t, _out, _budget) = slow_transport(0, usize::MAX);
         let result = t.send(json!({})).await;
+        drop(t);
+        // The transport never shuts its writer down; check the helper here.
+        use tokio::io::AsyncWriteExt as _;
+        let mut writer = SlowWriter {
+            out: Default::default(),
+            chunk: 0,
+            budget: Default::default(),
+        };
+        writer.shutdown().await.unwrap();
         assert!(matches!(&result, Err(AgentError::ConfigError(m)) if m.starts_with("MCP stdio: ")));
     }
 
