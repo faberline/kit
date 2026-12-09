@@ -18,14 +18,14 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ### Controls (code path)
 
-- `SecurityPolicy::check_command` in `crates/agent/src/security.rs` runs before every shell command (`BashTool` in `crates/agent/src/tools/bash.rs`).
+- `SecurityPolicy::check_command` in `crates/agent/src/security.rs` runs before each command of `BashTool` (`crates/agent/src/tools/bash.rs`). `StreamingBashTool` in the same file does not call it (#595).
 - The default policy is deny by default: `SecurityPolicy::default` allows no command. `SecurityPolicy::permissive()` is the explicit opt-out.
 - A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
 - Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517).
 - Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
 - The timeout kills the child process, and `kill_on_drop` is set (issue #68).
 - The tool keeps at most `max_output_size` bytes of each output stream in memory. It reads and discards the rest, and cuts the kept output on a character boundary with `truncate_at_char_boundary` (#588).
-- `bash` is in the default `approval_required` list.
+- `bash` is in the default `approval_required` list. No code reads this list yet: the agent loop runs each tool without approval (#590).
 
 ### Gaps
 
@@ -33,6 +33,9 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
 - The working directory is not a sandbox. A command can read or write any path that the host user can reach.
 - No issue for these gaps: they are limits of a text check, not defects. A real sandbox is out of scope for kit 1.0.
+- The child shell gets the whole host environment, and `$VAR` expands, so an allowed `echo` can print a key (#591).
+- The `timeout` argument from the model has no upper limit (#594).
+- The timeout kills the shell, not its background children (#595).
 
 ## 2. Agent file tools
 
@@ -58,11 +61,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The file tools open the path that `SecurityPolicy::checked_path` returns: a relative path joined to `working_directory`, where `check_path` checked it. The process current directory does not change which file is opened (issue #528).
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
 - `edit_file` and `read_file` check the file size with metadata before they read the file. `edit_file` refuses an empty `old_string` and computes the result size before it replaces text. `grep` skips each file above `max_file_bytes`, clamps `context` to 20 lines and stops at `max_file_bytes` of output with `truncated: true` (issue #589).
-- `write_file` requires approval by default.
+- `write_file` is in the default `approval_required` list. No code reads this list yet (#590).
 
 ### Gaps
 
 - A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open. No issue: a fix needs `openat`-style access, which is out of scope for kit 1.0.
+- `read_manifest`, `list_folder_summary` and `estimate_tokens` (`crates/agent/src/tools/`) hold no `SecurityPolicy`, and their walks follow symlinked directories (#592).
+- The file storage of sessions (`crates/agent/src/storage/file.rs`) does not check the session id, so `../` in an id escapes its directory (#595).
 
 ## 3. web_fetch tool
 
@@ -88,7 +93,8 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - `check_url` compares the host name as text. It does not resolve the name. A host name that resolves to a private address is not blocked when the name is in `allowed_hosts`.
 - `allow_all_hosts` removes the host check entirely.
-- No issue yet.
+- Issue #607 covers a resolver that checks the address used for the connection.
+- The issue tools (`crates/agent/src/integrations/`) put an id from the model into the URL path without a check, so `..` can reach another repository with the same token (#593). The GitLab and Jira clients follow redirects with the token header and accept `http://` base URLs (#595).
 
 ## 4. HTTP client and LLM providers
 
@@ -121,6 +127,10 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
 - `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue for these gaps: a stream is open-ended by design.
+- `HttpClient` with the default config follows redirects. reqwest removes `Authorization` and `Cookie` on a change of host, but not other key headers such as `x-api-key` (#600). The providers are not affected: they do not follow redirects.
+- `Auth`, `Request` and the cookie types derive `Debug`, so `{:?}` prints a token or a password (#602).
+- The `App` preflight validation of `uniqueItems` and `pattern` is quadratic or recompiles a regex for each value (#601).
+- Logs and some error texts include the full URL with its query; retries do not check the method; `read_timeout` is not applied; cookie values are not checked (#603).
 
 ## 5. MCP client and server
 
@@ -151,7 +161,11 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.
-- Open issues #149 (stdio transport for client and server) and #150 (bridge MCP tools into `Agent` tools) cover the missing parts of the transport and the bridge.
+- The stdio transport (`stdio.rs`) and the bridge (`bridge.rs`) exist (#149 and #150 are closed). Open gaps:
+  - A bridged tool keeps the name the server gives, so a server can replace a built-in tool such as `bash` (#596).
+  - `spawn_stdio_client` gives the child the whole host environment and stderr (#597).
+  - `list_tools` has no limit on the total size of all pages (#598).
+  - Two tasks that share one `McpClient` can hang; one bad line ends `serve_stdio`; a handler error text goes to the client; `recv` and `send` are not cancel safe (#599).
 
 ## 6. Secret handling
 
@@ -175,9 +189,13 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - The key is a `String`, not a type that clears its memory on drop.
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
-- The `redact` in `claude.rs` covers the error body. Other error paths were not checked for the key.
+- The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. It found these, each with an issue:
+  - The bash tool and the MCP stdio child get the host environment, which can hold the keys (#591, #597).
+  - `Debug` of the kit-http auth types prints the token (#602).
+  - Error texts and logs of kit-http include the full URL (#603).
+  - `McpServer` sends the handler error text to the client (#599).
 - The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.
 
 ## Review
 
-Reviewed on 2026-11-17.
+Reviewed on 2026-12-09, after an independent security review of `agent`, `agent-tools` and `kit-http` (phase 4 of #515). The review found 4 high findings. Each is fixed: #587 (command check and Unicode whitespace), #588 (bash output in memory) and #589 (`edit_file`, `read_file` and `grep` sizes). Each medium and low finding has an open issue, named in the gaps above.
