@@ -9,7 +9,7 @@ use std::sync::Mutex as StdMutex;
 use agent::{AgentError, AgentResult};
 use agentkit_tools::{
     serve_stdio, spawn_stdio_client, spawn_stdio_command, McpClient, McpServer, McpTransport,
-    StdioTransport, JSONRPC_VERSION,
+    StdioTransport, JSONRPC_VERSION, MAX_MCP_TOOLS, MAX_MCP_TOOL_BYTES, MAX_MCP_TOOL_LIST_BYTES,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -163,6 +163,105 @@ async fn list_tools_bad_entry_is_malformed_response() {
         }
         other => panic!("expected malformed response, got {other:?}"),
     }
+}
+
+fn page(id: u64, tools: Vec<Value>, next: Option<&str>) -> Value {
+    let mut result = json!({ "tools": tools });
+    if let Some(c) = next {
+        result["nextCursor"] = json!(c);
+    }
+    json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": result })
+}
+
+fn sized_tool(name: &str, description_len: usize) -> Value {
+    json!({
+        "name": name,
+        "description": "d".repeat(description_len),
+        "inputSchema": { "type": "object" },
+    })
+}
+
+async fn list_error(pages: Vec<Value>) -> String {
+    match McpClient::new(ScriptedTransport::new(pages))
+        .list_tools()
+        .await
+    {
+        Err(AgentError::InvalidRequest(m)) => m,
+        other => panic!("expected invalid request, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn list_tools_limits_the_tool_count_across_pages() {
+    let tools = |n: usize| (0..n).map(|i| sized_tool(&format!("t{i}"), 0)).collect();
+    let ok = McpClient::new(ScriptedTransport::new(vec![
+        page(1, tools(MAX_MCP_TOOLS - 1), Some("c")),
+        page(2, tools(1), None),
+    ]))
+    .list_tools()
+    .await
+    .unwrap();
+    assert_eq!(ok.len(), MAX_MCP_TOOLS);
+
+    let m = list_error(vec![
+        page(1, tools(MAX_MCP_TOOLS), Some("c")),
+        page(2, tools(1), None),
+    ])
+    .await;
+    assert_eq!(m, format!("MCP: more than {MAX_MCP_TOOLS} tools"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn list_tools_limits_one_tool_entry() {
+    let overhead = serde_json::to_vec(&sized_tool("big", 0)).unwrap().len();
+    let fits = sized_tool("big", MAX_MCP_TOOL_BYTES - overhead);
+    assert_eq!(serde_json::to_vec(&fits).unwrap().len(), MAX_MCP_TOOL_BYTES);
+    let ok = McpClient::new(ScriptedTransport::new(vec![page(1, vec![fits], None)]))
+        .list_tools()
+        .await
+        .unwrap();
+    assert_eq!(ok.len(), 1);
+
+    let m = list_error(vec![page(
+        1,
+        vec![sized_tool("big", MAX_MCP_TOOL_BYTES - overhead + 1)],
+        None,
+    )])
+    .await;
+    assert_eq!(
+        m,
+        format!("MCP: a tool entry is larger than {MAX_MCP_TOOL_BYTES} bytes")
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn list_tools_limits_the_total_size_across_pages() {
+    // Each page holds 32 entries of 60 KiB, under the 4 MiB message limit.
+    let big = |p: u64| {
+        (0..32)
+            .map(|i| sized_tool(&format!("p{p}t{i}"), 60 * 1024))
+            .collect()
+    };
+    let pages: Vec<Value> = (1..=3).map(|p| page(p, big(p), Some("c"))).collect();
+    let m = list_error(pages).await;
+    assert_eq!(
+        m,
+        format!("MCP: the tool list is larger than {MAX_MCP_TOOL_LIST_BYTES} bytes")
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn list_tools_with_a_non_array_tools_is_malformed_response() {
+    let client = McpClient::new(ScriptedTransport::new(vec![json!({
+        "jsonrpc": JSONRPC_VERSION,
+        "id": 1,
+        "result": { "tools": {} }
+    })]));
+    let result = client.list_tools().await;
+    assert!(
+        matches!(&result, Err(AgentError::MalformedLLMResponse(m)) if m == "tools/list: bad tool entry: tools is not an array"),
+        "{result:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
