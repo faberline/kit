@@ -6,25 +6,19 @@
 
 pub use crate::http::Response;
 
-use super::error::{HttpError, HttpResult};
+use super::error::{transport_error, HttpError, HttpResult};
 use std::collections::HashMap;
 
 /// Back-compat alias. `kit_http::http::Response` is the canonical name; older
 /// imports of `kit_http::client::HttpResponse` keep working.
 pub type HttpResponse = Response;
 
-/// Convert a reqwest `Response` into the unified `Response`, attaching the
-/// client-measured latency. No size limit; `HttpClient` uses `from_reqwest_limited`.
-pub async fn from_reqwest(response: reqwest::Response, latency_ms: u64) -> HttpResult<Response> {
-    from_reqwest_limited(response, latency_ms, usize::MAX).await
-}
-
 /// Convert a reqwest `Response` and buffer its body up to `max_body_bytes`.
 ///
 /// A `Content-Length` above the limit fails before any byte is read. Otherwise
 /// the body is read chunk by chunk, and the read stops at the first chunk that
 /// would pass the limit. A body of exactly `max_body_bytes` passes.
-pub async fn from_reqwest_limited(
+pub(crate) async fn from_reqwest_limited(
     mut response: reqwest::Response,
     latency_ms: u64,
     max_body_bytes: usize,
@@ -52,7 +46,7 @@ pub async fn from_reqwest_limited(
         return Err(too_large());
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         if body.len() + chunk.len() > max_body_bytes {
             return Err(too_large());
         }
@@ -84,7 +78,7 @@ fn stable_http_version(version: http::Version) -> String {
 }
 
 /// Builder for assembling a `Response` in tests. Production code constructs
-/// responses via `from_reqwest` (client) or server-side handlers.
+/// responses via `HttpClient` (client) or server-side handlers.
 #[derive(Debug, Default)]
 pub struct HttpResponseBuilder {
     status_code: u16,
@@ -251,7 +245,7 @@ mod tests {
 
         let url = format!("http://{addr}/thing");
         let raw = reqwest::get(&url).await.unwrap();
-        let response = from_reqwest(raw, 7).await.unwrap();
+        let response = from_reqwest_limited(raw, 7, usize::MAX).await.unwrap();
         assert_eq!(response.status_code, 201);
         assert_eq!(response.body, b"hello".to_vec());
         assert_eq!(response.latency_ms, 7);

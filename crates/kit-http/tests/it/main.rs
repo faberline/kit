@@ -12,7 +12,6 @@ mod coverage_app_validation;
 mod coverage_client_client;
 mod coverage_client_config;
 mod coverage_client_middleware;
-mod coverage_client_request;
 mod coverage_http_cookie;
 mod coverage_http_exception;
 mod coverage_http_request;

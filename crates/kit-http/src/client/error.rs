@@ -47,20 +47,47 @@ pub enum HttpError {
     #[error("Network error: {0}")]
     Network(String),
 
-    /// Generic reqwest error. The URL is removed, so its query does not
-    /// reach a log or an error text (#603).
-    #[error("HTTP error: {0}")]
-    Reqwest(reqwest::Error),
+    /// Transport error of the HTTP stack, for example a refused connection,
+    /// a timeout or a broken body. `message` is the text of the underlying
+    /// error, and `source()` gives that error. The URL is removed, so its
+    /// query does not reach a log or an error text (#603).
+    #[error("HTTP error: {message}")]
+    Transport {
+        /// Text of the underlying error, without the URL.
+        message: String,
+        /// Kind of the error: [`HttpErrorCategory::Connection`],
+        /// [`HttpErrorCategory::Timeout`], [`HttpErrorCategory::Redirect`],
+        /// [`HttpErrorCategory::Request`] or [`HttpErrorCategory::Unknown`].
+        category: HttpErrorCategory,
+        /// The underlying error.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 
     /// URL parse error
     #[error("URL parse error: {0}")]
     UrlParse(#[from] url::ParseError),
 }
 
-/// Keeps the error without its URL (#603).
-impl From<reqwest::Error> for HttpError {
-    fn from(error: reqwest::Error) -> Self {
-        HttpError::Reqwest(error.without_url())
+/// Converts a reqwest error into [`HttpError::Transport`]. The error keeps no
+/// URL (#603). This stays inside the crate, so reqwest types are not public API.
+pub(crate) fn transport_error(error: reqwest::Error) -> HttpError {
+    let error = error.without_url();
+    let category = if error.is_connect() {
+        HttpErrorCategory::Connection
+    } else if error.is_timeout() {
+        HttpErrorCategory::Timeout
+    } else if error.is_redirect() {
+        HttpErrorCategory::Redirect
+    } else if error.is_request() {
+        HttpErrorCategory::Request
+    } else {
+        HttpErrorCategory::Unknown
+    };
+    HttpError::Transport {
+        message: error.to_string(),
+        category,
+        source: Box::new(error),
     }
 }
 
@@ -96,20 +123,28 @@ impl HttpError {
                 HttpErrorCategory::Response
             }
             HttpError::Redirect(_) => HttpErrorCategory::Redirect,
-            HttpError::Reqwest(e) => {
-                if e.is_connect() {
-                    HttpErrorCategory::Connection
-                } else if e.is_timeout() {
-                    HttpErrorCategory::Timeout
-                } else if e.is_redirect() {
-                    HttpErrorCategory::Redirect
-                } else if e.is_request() {
-                    HttpErrorCategory::Request
-                } else {
-                    HttpErrorCategory::Unknown
-                }
-            }
+            HttpError::Transport { category, .. } => *category,
             HttpError::UrlParse(_) => HttpErrorCategory::Request,
+        }
+    }
+
+    /// Returns `true` when the request timed out.
+    pub fn is_timeout(&self) -> bool {
+        self.category() == HttpErrorCategory::Timeout
+    }
+
+    /// Returns `true` for a connection error (DNS, TCP, TLS or a broken
+    /// network stream).
+    pub fn is_connect(&self) -> bool {
+        self.category() == HttpErrorCategory::Connection
+    }
+
+    /// Returns the HTTP status code of an [`HttpError::Status`] error, or
+    /// `None` for every other error.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            HttpError::Status { code, .. } => Some(*code),
+            _ => None,
         }
     }
 
@@ -212,6 +247,20 @@ mod tests {
     }
 
     #[test]
+    fn status_gives_the_code_of_a_status_error_only() {
+        let error = HttpError::Status {
+            code: 404,
+            message: "not found".into(),
+        };
+        assert_eq!(error.status(), Some(404));
+        assert!(!error.is_timeout());
+        assert!(!error.is_connect());
+        assert_eq!(HttpError::Timeout("t".into()).status(), None);
+        assert!(HttpError::Timeout("t".into()).is_timeout());
+        assert!(HttpError::Network("n".into()).is_connect());
+    }
+
+    #[test]
     fn sanitized_message_redacts_the_display_text() {
         let error = HttpError::Connection("https://u:p@h.example/ at 10.0.0.7".into());
         assert_eq!(
@@ -231,9 +280,15 @@ mod tests {
         let error = reqwest::get(format!("http://127.0.0.1:{port}/"))
             .await
             .unwrap_err();
-        let error = HttpError::from(error);
+        let error = transport_error(error);
         assert!(error.to_string().starts_with("HTTP error: "));
         assert_eq!(error.category(), HttpErrorCategory::Connection);
+        assert!(error.is_connect());
+        assert!(!error.is_timeout());
+        assert_eq!(error.status(), None);
+        // `source()` gives the underlying error as `dyn Error`.
+        let source = std::error::Error::source(&error).expect("a transport error has a source");
+        assert_eq!(format!("HTTP error: {source}"), error.to_string());
     }
 
     #[tokio::test]
@@ -256,10 +311,11 @@ mod tests {
             .send()
             .await
             .unwrap_err();
-        assert_eq!(
-            HttpError::from(error).category(),
-            HttpErrorCategory::Timeout
-        );
+        let error = transport_error(error);
+        assert_eq!(error.category(), HttpErrorCategory::Timeout);
+        assert!(error.is_timeout());
+        assert!(!error.is_connect());
+        assert!(std::error::Error::source(&error).is_some());
         done_tx.send(()).unwrap();
         server.await.unwrap();
     }
@@ -276,7 +332,7 @@ mod tests {
         let error = reqwest::get(format!("http://{addr}/")).await.unwrap_err();
         assert!(error.is_request(), "{error:?}");
         assert_eq!(
-            HttpError::from(error).category(),
+            transport_error(error).category(),
             HttpErrorCategory::Request
         );
         server.await.unwrap();
@@ -307,7 +363,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(
-            HttpError::from(error).category(),
+            transport_error(error).category(),
             HttpErrorCategory::Redirect
         );
     }
@@ -319,7 +375,7 @@ mod tests {
             .build()
             .unwrap_err();
         assert_eq!(
-            HttpError::from(error).category(),
+            transport_error(error).category(),
             HttpErrorCategory::Unknown
         );
     }

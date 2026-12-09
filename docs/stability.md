@@ -126,6 +126,33 @@ Change the item, make the public API block again in the same pull request, and a
   assert_eq!(style.color, Some(RED));
   ```
 
+- kit-http: reqwest types are not part of the public API (#693). A later reqwest major version is then not a breaking change of kit-http. `HttpError::Reqwest(reqwest::Error)` becomes `HttpError::Transport { message, category, source }`: `message` is the text of the underlying error, `category` is its `HttpErrorCategory`, and `source` is a `Box<dyn Error + Send + Sync>` that `source()` also gives. The `Display` text stays `HTTP error: <message>`, and the error keeps no URL (#603). `HttpError` no longer implements `From<reqwest::Error>`. `ExtractedRequest::build_reqwest` and `client::response::from_reqwest_limited` are no longer public, and `client::response::from_reqwest` is removed: send a request with `HttpClient::send` or `HttpClient::execute`. The new methods `HttpError::is_timeout`, `is_connect` and `status` give the kind of an error without reqwest.
+
+  Before:
+
+  ```rust
+  match error {
+      HttpError::Reqwest(e) if e.is_timeout() => retry_later(),
+      HttpError::Reqwest(e) if e.is_connect() => switch_host(),
+      HttpError::Status { code: 404, .. } => not_found(),
+      _ => fail(),
+  }
+  ```
+
+  After:
+
+  ```rust
+  if error.is_timeout() {
+      retry_later()
+  } else if error.is_connect() {
+      switch_host()
+  } else if error.status() == Some(404) {
+      not_found()
+  } else {
+      fail()
+  }
+  ```
+
 ## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).

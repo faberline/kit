@@ -62,7 +62,7 @@ async fn a_transport_error_does_not_show_the_url() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, HttpError::Reqwest(_)));
+    assert!(matches!(error, HttpError::Transport { .. }));
     let text = format!("{error} {error:?}");
     assert!(!text.contains("s3cret"), "{text}");
     assert!(!text.contains("/p"), "{text}");

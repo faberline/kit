@@ -260,23 +260,7 @@ impl ExtractedRequest {
     ///
     /// Returns [`HttpError::InvalidRequest`] when a multipart field has an
     /// invalid MIME type.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kit_http::client::request::ExtractedRequest;
-    /// use kit_http::http::Request;
-    ///
-    /// let extracted: ExtractedRequest = Request::get("/items").query("page", "2").into();
-    /// let client = reqwest::Client::new();
-    /// let built = extracted
-    ///     .build_reqwest(&client, Some("https://api.example.test/"))
-    ///     .unwrap()
-    ///     .build()
-    ///     .unwrap();
-    /// assert_eq!(built.url().as_str(), "https://api.example.test/items?page=2");
-    /// ```
-    pub fn build_reqwest(
+    pub(crate) fn build_reqwest(
         &self,
         client: &reqwest::Client,
         base_url: Option<&str>,

@@ -6,7 +6,7 @@
 
 use super::address::{is_blocked_address, literal_address, PublicOnlyResolver};
 use super::config::{HttpClientConfig, HttpProtocolPolicy};
-use super::error::{HttpError, HttpErrorCategory, HttpResult};
+use super::error::{transport_error, HttpError, HttpErrorCategory, HttpResult};
 use super::request::{check_cookie, is_retry_safe, ExtractedRequest};
 use super::response::from_reqwest_limited;
 use crate::http::{HttpMethod, Request, Response};
@@ -106,7 +106,7 @@ impl HttpClient {
                 .no_proxy();
         }
 
-        let client = builder.build()?;
+        let client = builder.build().map_err(transport_error)?;
 
         Ok(Self {
             inner: Arc::new(HttpClientInner { client, config }),
@@ -372,7 +372,7 @@ impl HttpClient {
         &self,
         request: reqwest::RequestBuilder,
     ) -> HttpResult<reqwest::Response> {
-        let request = request.build()?;
+        let request = request.build().map_err(transport_error)?;
         if self.inner.config.block_private_addresses {
             if let Some(ip) = literal_address(request.url()).filter(|ip| is_blocked_address(*ip)) {
                 return Err(HttpError::InvalidRequest(format!(
@@ -387,7 +387,7 @@ impl HttpClient {
                     err.without_url()
                 ))
             } else {
-                err.into()
+                transport_error(err)
             }
         })
     }
