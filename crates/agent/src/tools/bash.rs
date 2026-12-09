@@ -359,7 +359,8 @@ const EXIT_DRAIN: Duration = Duration::from_millis(100);
 
 /// Tool for executing bash commands with streaming output.
 ///
-/// Does not check a `SecurityPolicy` yet.
+/// Like [`BashTool`], it checks each command with its [`SecurityPolicy`]
+/// before the shell starts (#595).
 pub struct StreamingBashTool {
     inner: BashTool,
 }
@@ -372,6 +373,13 @@ impl StreamingBashTool {
         }
     }
 
+    /// Set the security policy that checks each command, as
+    /// [`BashTool::with_policy`] does.
+    pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
+        self.inner = self.inner.with_policy(policy);
+        self
+    }
+
     /// Run `command` and call `on_output` for each line of stdout and stderr.
     ///
     /// Each line keeps at most `max_output_size` bytes of [`BashTool`]. The tool
@@ -379,10 +387,12 @@ impl StreamingBashTool {
     ///
     /// Returns the exit code of the shell, or -1 when a signal ended the process.
     /// `timeout_ms` overrides the default time limit. The limit is never more than
-    /// `shell_timeout` of the default [`SecurityPolicy`].
+    /// `shell_timeout` of the [`SecurityPolicy`].
     ///
     /// # Errors
     ///
+    /// Returns the error of [`SecurityPolicy::check_command`] when the policy
+    /// refuses `command`. The shell then does not start.
     /// Returns [`AgentError::CommandFailed`] when the shell does not start or wait,
     /// and [`AgentError::CommandTimeout`] when the time limit ends first.
     pub async fn execute_streaming<F>(
@@ -394,6 +404,7 @@ impl StreamingBashTool {
     where
         F: FnMut(StreamOutput) + Send,
     {
+        self.inner.policy.check_command(command)?;
         let timeout_duration = self.inner.time_limit(timeout_ms);
 
         let mut child =
@@ -520,7 +531,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_streaming_bash() {
-        let tool = StreamingBashTool::new();
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
         let mut lines = Vec::new();
 
         let exit_code = tool
@@ -610,6 +621,7 @@ mod tests {
         let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = lines.clone();
         StreamingBashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
             .execute_streaming("compgen -e", None, move |out| {
                 if let StreamOutput::Stdout(line) = out {
                     sink.lock().unwrap().push(line);
@@ -697,6 +709,28 @@ mod tests {
         assert_eq!(short.time_limit(None), Duration::from_secs(2));
     }
 
+    /// The streaming tool checks the policy before the shell starts (#595).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_checks_the_policy_before_the_shell_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ran");
+        let command = format!("touch {}", marker.display());
+        let tool = StreamingBashTool::new().with_policy(allow_commands(&["echo"]));
+        let mut lines = Vec::new();
+        let mut on_output = |o| lines.push(o);
+        let result = tool.execute_streaming(&command, None, &mut on_output).await;
+        assert!(matches!(result, Err(AgentError::CommandNotAllowed(_))));
+        assert!(!marker.exists());
+
+        let code = tool
+            .execute_streaming("echo ok", None, &mut on_output)
+            .await;
+        assert_eq!(code.unwrap(), 0);
+        // Only `echo` wrote a line; the refused command started no shell.
+        assert_eq!(lines.len(), 1);
+    }
+
     #[test]
     fn streaming_time_limit_is_capped_by_the_default_policy() {
         let tool = StreamingBashTool::new();
@@ -731,6 +765,7 @@ mod tests {
 
         let started = std::time::Instant::now();
         let err = StreamingBashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
             .execute_streaming(&command, Some(500), ignore_output)
             .await
             .unwrap_err();
@@ -760,6 +795,7 @@ mod tests {
     async fn stderr_end_is_read_while_stdout_is_open() {
         let mut lines = Vec::new();
         let exit_code = StreamingBashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
             .execute_streaming("exec 2>&-; echo out; sleep 0.3", Some(5000), |output| {
                 lines.push(output);
             })
@@ -783,6 +819,7 @@ mod tests {
         let started = std::time::Instant::now();
         let mut lines = Vec::new();
         let exit_code = StreamingBashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
             .execute_streaming("echo out; echo err >&2; sleep 3 &", Some(2000), |output| {
                 lines.push(output)
             })
@@ -815,6 +852,7 @@ mod tests {
         for _ in 0..300 {
             let mut lines = Vec::new();
             let exit_code = StreamingBashTool::new()
+                .with_policy(Arc::new(SecurityPolicy::permissive()))
                 .execute_streaming("echo out; echo err >&2", Some(5000), |output| {
                     lines.push(output);
                 })
@@ -848,6 +886,7 @@ mod tests {
         for _ in 0..300 {
             let mut lines = Vec::new();
             let exit_code = StreamingBashTool::new()
+                .with_policy(Arc::new(SecurityPolicy::permissive()))
                 .execute_streaming("exec 1>&-; echo err >&2", Some(5000), |output| {
                     lines.push(output);
                 })
@@ -910,7 +949,9 @@ mod tests {
     async fn streaming_working_dir_is_used() {
         let dir = tempfile::tempdir().unwrap();
         let tool = StreamingBashTool {
-            inner: BashTool::new().with_working_dir(dir.path().to_string_lossy().into_owned()),
+            inner: BashTool::new()
+                .with_working_dir(dir.path().to_string_lossy().into_owned())
+                .with_policy(Arc::new(SecurityPolicy::permissive())),
         };
         let mut lines = Vec::new();
 
@@ -934,7 +975,9 @@ mod tests {
     #[tokio::test]
     async fn streaming_spawn_failure_with_missing_working_dir() {
         let tool = StreamingBashTool {
-            inner: BashTool::new().with_working_dir("/nonexistent-aw-test-dir"),
+            inner: BashTool::new()
+                .with_working_dir("/nonexistent-aw-test-dir")
+                .with_policy(Arc::new(SecurityPolicy::permissive())),
         };
 
         let result = tool
@@ -953,7 +996,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn streaming_read_error_ends_the_stream_and_the_command_finishes() {
-        let tool = StreamingBashTool::new();
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
 
         let exit_code = tool
             .execute_streaming("echo out; echo err >&2", Some(5000), ignore_output)
@@ -1041,7 +1084,9 @@ mod tests {
     #[cfg(unix)]
     async fn stream_with_max(command: &str, max: usize) -> (i32, Vec<StreamOutput>) {
         let tool = StreamingBashTool {
-            inner: BashTool::new().with_max_output_size(max),
+            inner: BashTool::new()
+                .with_max_output_size(max)
+                .with_policy(Arc::new(SecurityPolicy::permissive())),
         };
         let mut lines = Vec::new();
         let exit_code = tool

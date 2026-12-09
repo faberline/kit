@@ -31,8 +31,7 @@ impl GitHubIntegration {
         owner: impl Into<String>,
         repo: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let client = crate::llm::base_url::token_client(None)?;
 
         Ok(Self {
             client,

@@ -32,8 +32,7 @@ impl GDocsSyncAdapter {
     /// * `token` — OAuth 2.0 bearer token with Google Docs / Drive write scope
     /// * `folder_id` — Optional Google Drive folder ID to place created docs in
     pub fn new(token: impl Into<String>, folder_id: Option<String>) -> AgentResult<Self> {
-        let client = HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let client = crate::llm::base_url::token_client(None)?;
 
         Ok(Self {
             client,

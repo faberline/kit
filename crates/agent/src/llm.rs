@@ -1,6 +1,6 @@
 //! LLM provider interface
 
-mod base_url;
+pub(crate) mod base_url;
 mod claude;
 mod gemini;
 mod gemini_stream;

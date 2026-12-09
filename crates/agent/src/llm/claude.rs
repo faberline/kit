@@ -347,6 +347,9 @@ fn apply_sampling_options(body: &mut serde_json::Value, request: &CompletionRequ
 }
 
 fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> CompletionResponse {
+    // The server sends the counts. A large count must not overflow (#595).
+    let input = claude_response.usage.input_tokens;
+    let output = claude_response.usage.output_tokens;
     let mut content = String::new();
     let mut tool_calls = Vec::new();
 
@@ -393,10 +396,9 @@ fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> Complet
             Some(tool_calls)
         },
         usage: TokenUsage {
-            prompt_tokens: claude_response.usage.input_tokens as u32,
-            completion_tokens: claude_response.usage.output_tokens as u32,
-            total_tokens: (claude_response.usage.input_tokens + claude_response.usage.output_tokens)
-                as u32,
+            prompt_tokens: saturating_u32(input),
+            completion_tokens: saturating_u32(output),
+            total_tokens: saturating_u32(input.saturating_add(output)),
         },
         metadata: HashMap::new(),
     }
@@ -636,6 +638,11 @@ struct ClaudeResponse {
     #[allow(dead_code)]
     stop_sequence: Option<String>,
     usage: ClaudeUsage,
+}
+
+/// `n`, or `u32::MAX` when `n` is larger.
+fn saturating_u32(n: u64) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 #[derive(Debug, Deserialize)]
@@ -982,6 +989,21 @@ mod tests {
         assert_eq!(out.content, "hi");
         assert_eq!(out.finish_reason, "stop");
         assert_eq!(out.usage.total_tokens, 3);
+    }
+
+    /// Token counts from the server that are too large for `u32`, or whose
+    /// sum is too large for `u64`, stop at `u32::MAX` (#595).
+    #[test]
+    fn large_token_counts_saturate() {
+        let max = u64::MAX;
+        let raw = format!(
+            r#"{{"id":"m","type":"message","role":"assistant","model":"x","content":[],"stop_reason":"end_turn","usage":{{"input_tokens":{max},"output_tokens":5}}}}"#
+        );
+        let resp: ClaudeResponse = serde_json::from_str(&raw).unwrap();
+        let out = map_response(resp, false);
+        assert_eq!(out.usage.prompt_tokens, u32::MAX);
+        assert_eq!(out.usage.completion_tokens, 5);
+        assert_eq!(out.usage.total_tokens, u32::MAX);
     }
 
     fn text_chunk(content: &str) -> StreamChunk {

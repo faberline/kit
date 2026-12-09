@@ -47,7 +47,7 @@ impl GitHubSyncAdapter {
         owner: impl Into<String>,
         repo: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client().expect("default HTTP client builds");
+        let client = crate::llm::base_url::token_client(None)?;
 
         Ok(Self {
             client,
