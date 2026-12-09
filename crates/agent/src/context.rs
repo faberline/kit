@@ -1,4 +1,4 @@
-use crate::error::AgentResult;
+use crate::error::{AgentError, AgentResult};
 use crate::llm::{CompletionRequest, LLMProvider};
 use crate::tokenizer::{self, Tokenizer};
 use crate::types::{Message, Role};
@@ -70,7 +70,10 @@ impl ContextManager {
         Self::new(32_000)
     }
 
-    /// Set the LLM provider for smart compaction summarization
+    /// Set the LLM provider for smart compaction summarization.
+    ///
+    /// Summarization runs only inside a multi-thread Tokio runtime. With no
+    /// runtime, or on a current-thread runtime, compaction uses FIFO removal.
     pub fn set_compact_provider(&mut self, provider: Arc<dyn LLMProvider>) {
         self.compact_provider = Some(provider);
     }
@@ -209,11 +212,27 @@ impl ContextManager {
         let model = self.compact_model.clone();
 
         // Identify compressible messages (skip recent, keep system prompt separate)
-        let total = self.messages.len();
-        if total <= self.keep_recent {
-            return Ok(());
+        // Move the cut back so that no tool result is kept without the
+        // assistant message that holds its tool call.
+        let mut compress_end = self.messages.len().saturating_sub(self.keep_recent);
+        while compress_end > 0
+            && matches!(self.messages.get(compress_end), Some(m) if m.role == Role::Tool)
+        {
+            compress_end -= 1;
         }
-        let compress_end = total - self.keep_recent;
+        if compress_end == 0 {
+            return Err(AgentError::ContextOverflow);
+        }
+
+        // `block_in_place` panics outside a multi-thread runtime: use FIFO there.
+        let handle = match tokio::runtime::Handle::try_current() {
+            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => h,
+            _ => {
+                return Err(AgentError::ConfigError(
+                    "LLM summarization needs a multi-thread Tokio runtime".into(),
+                ))
+            }
+        };
 
         // Collect messages to summarize
         let to_summarize: Vec<&Message> = self.messages[..compress_end].iter().collect();
@@ -242,9 +261,7 @@ impl ContextManager {
         let request = CompletionRequest::new(vec![Message::user(summary_prompt)], &model)
             .with_max_tokens(1024);
 
-        let response = tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(provider.complete(request))
-        })?;
+        let response = tokio::task::block_in_place(|| handle.block_on(provider.complete(request)))?;
 
         // Replace old messages with summary
         let summary_message = Message::system(format!("[Context Summary]: {}", response.content));
