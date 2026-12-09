@@ -3,6 +3,7 @@ name = "faberline-agent"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 description = "High-performance LLM agent framework with Rust core"
 authors.workspace = true
 license.workspace = true

@@ -5,7 +5,7 @@ Usage: python3 tools/public-api/update.py <rustdoc-json-dir> [--check]
 Make the JSON first, with all features:
 
     RUSTDOCFLAGS="-Z unstable-options --output-format json" \
-        cargo +nightly doc --no-deps --workspace --all-features
+        cargo +nightly doc --ignore-rust-version --no-deps --workspace --all-features
 
 The script replaces the text between the BEGIN and END markers in each file,
 or appends the block when the file has no markers. With --check it changes

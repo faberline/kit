@@ -3,6 +3,7 @@ name = "agentkit-graph"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 description = "Stateful agent graph runtime"
 license.workspace = true
 authors.workspace = true

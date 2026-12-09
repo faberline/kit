@@ -81,3 +81,45 @@ fn every_crate_manifest_refuses_publish() {
         problems.join("\n")
     );
 }
+
+// The minimum supported Rust version is one workspace key, equal to the pinned
+// toolchain (docs/stability.md). Each crate must inherit it.
+#[test]
+fn every_crate_inherits_the_workspace_rust_version() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = fs::read_to_string(root.join("Cargo.toml")).expect("read root manifest");
+    let toolchain = fs::read_to_string(root.join("rust-toolchain.toml")).expect("read toolchain");
+    let channel = toolchain
+        .lines()
+        .find_map(|line| line.strip_prefix("channel = "))
+        .expect("rust-toolchain.toml has a channel");
+    assert!(
+        workspace
+            .lines()
+            .any(|line| line == format!("rust-version = {channel}")),
+        "the workspace rust-version must equal the toolchain channel {channel}"
+    );
+
+    let mut problems = Vec::new();
+    for entry in fs::read_dir(root.join("crates")).expect("read crates dir") {
+        let manifest = entry.expect("dir entry").path().join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let package = text
+            .split("\n[")
+            .next()
+            .expect("manifest has a first table");
+        if !package
+            .lines()
+            .any(|line| line.trim() == "rust-version.workspace = true")
+        {
+            problems.push(manifest.display().to_string());
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "these manifests do not inherit the workspace rust-version:\n{}",
+        problems.join("\n")
+    );
+}

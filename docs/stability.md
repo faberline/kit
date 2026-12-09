@@ -16,7 +16,7 @@ When the public API changes, make the block again:
 
 ```sh
 RUSTDOCFLAGS="-Z unstable-options --output-format json" \
-    cargo +nightly doc --no-deps --workspace --all-features
+    cargo +nightly doc --ignore-rust-version --no-deps --workspace --all-features
 python3 tools/public-api/update.py "${CARGO_TARGET_DIR:-target}/doc"
 ```
 
@@ -26,7 +26,7 @@ Cargo feature names and package names are public API too. [release.md](release.m
 
 ## Rust version
 
-The tested Rust version is `1.99.1`, the version in `rust-toolchain.toml`. No `rust-version` key is set, and CI tests no older compiler. A move to a newer version is a minor change.
+The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of the workspace, and each crate inherits it. It is also the version in `rust-toolchain.toml`, so every CI job builds with it. CI tests no older compiler. A move to a newer version is a minor change.
 
 ## How a breaking change is made
 
