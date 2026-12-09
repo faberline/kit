@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 1.0.0-rc.1 - 2026-12-09
+
+Release candidate for kit 1.0.0 (#515). The five `examples/` programs of `v0.5.0` build and run against this version without a change (`tools/upgrade/check.py`). `docs/stability.md` lists the breaking changes since 0.5.0.
+
 - agent: `BashTool` returns soon after the shell exits, also when a background process keeps the pipes open. On Unix the shell leads its own process group, and a time limit of `BashTool` or `StreamingBashTool` kills the whole group (#635).
 - kit-http: low findings of the security review (#603). `HttpError::Reqwest` has no URL, and `LoggingMiddleware` logs the URL without its query (new `url_for_log`) and the sanitized error. `HttpClient` and `RetryMiddleware` do not retry `POST` or `PATCH`, and `RetryMiddleware` retries only connection and timeout errors. `HttpClientConfig::read_timeout` takes effect. `send` and `send_stream` refuse a cookie with a bad name or value (new `check_cookie`).
 - agent-tools: low findings of the security review (#599). `McpClient` holds one lock across the send and the response of a request, so two tasks can share a client. `serve_stdio` answers a line that is not JSON or not UTF-8 with `-32700` (new `ERR_PARSE`) and goes on. `McpServer` sends `INTERNAL_ERROR_MESSAGE` for an internal error, not the handler text. `StdioTransport::send` and `recv` are cancel safe, and `with_max_line_bytes(usize::MAX)` does not overflow. `McpBridgeTool` cuts descriptions to `MAX_BRIDGE_DESCRIPTION_BYTES` and refuses an output above `MAX_BRIDGE_OUTPUT_BYTES`.

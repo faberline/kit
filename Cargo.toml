@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "1.0.0-rc.1"
 authors = ["faberline"]
 edition = "2021"
 # The minimum supported Rust version. Keep it equal to `channel` in rust-toolchain.toml.

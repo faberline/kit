@@ -20,7 +20,7 @@ thiserror.workspace = true
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
-arraykit = { path = "../arraykit", version = "0.5.0" }
+arraykit = { path = "../arraykit", version = "1.0.0-rc.1" }
 
 [dev-dependencies]
 tempfile.workspace = true

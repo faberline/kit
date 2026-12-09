@@ -56,7 +56,7 @@ agent-graph = { package = "agentkit-graph", git = "https://github.com/faberline/
 agent-tools = { package = "agentkit-tools", git = "https://github.com/faberline/kit" }
 ```
 
-Pin a release with `tag = "v0.3.0"`, or a commit with `rev = "<commit>"`, for a repeatable build. All crates are `0.x` and may break between minor versions (see docs/stability.md). The repository pins its Rust toolchain in `rust-toolchain.toml`.
+Pin a release with `tag = "v1.0.0-rc.1"`, or a commit with `rev = "<commit>"`, for a repeatable build. The crates are at the release candidate `1.0.0-rc.1`. From `1.0.0` no breaking change comes before `2.0.0` (see docs/stability.md). The repository pins its Rust toolchain in `rust-toolchain.toml`.
 
 ## Not there yet
 

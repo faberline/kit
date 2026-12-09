@@ -2,7 +2,7 @@
 
 ## Versioning
 
-kit follows Semantic Versioning. Crates are `0.x` now and may break between minor versions. From `1.0.0` no breaking change before `2.0.0`.
+kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.1`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
 
 ## What is public API
 
@@ -32,7 +32,7 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
-## Breaking changes in 0.6.0
+## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).
 - agent: `SecurityPolicy` has a new public field, `allow_private_addresses`. With the default `false`, `WebFetchTool` no longer reaches loopback, private or link-local addresses, also when the host is in `allowed_hosts` or `allow_all_hosts` is set. Set it with `SecurityPolicyBuilder::allow_private_addresses(true)` to fetch from a local server (#607).
