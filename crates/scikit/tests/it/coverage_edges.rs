@@ -154,7 +154,7 @@ mod sparse {
 
     #[test]
     fn density_of_a_matrix_with_no_rows_is_zero() {
-        let m = CsrMatrix::new(0, 3, vec![0], vec![], vec![]);
+        let m = CsrMatrix::new(0, 3, vec![0], vec![], vec![]).unwrap();
         assert_eq!(m.density(), 0.0);
     }
 }

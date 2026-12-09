@@ -1,6 +1,7 @@
 //! Compressed Sparse Column (CSC) matrix format.
 
 use super::csr::CsrMatrix;
+use super::error::{check_compressed, Minor, SparseError};
 
 /// A sparse matrix in Compressed Sparse Column (CSC) format.
 ///
@@ -23,22 +24,30 @@ pub struct CscMatrix {
 
 impl CscMatrix {
     /// Create a CSC matrix from raw components.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SparseError::LengthMismatch`] if `indptr` does not have
+    /// `ncols + 1` entries or `indices` and `data` differ in length,
+    /// [`SparseError::InvalidIndptr`] if `indptr` does not start at 0,
+    /// decreases or does not end at `indices.len()`, and
+    /// [`SparseError::RowOutOfRange`] if a row index is not less than
+    /// `nrows`.
     pub fn new(
         nrows: usize,
         ncols: usize,
         indptr: Vec<usize>,
         indices: Vec<usize>,
         data: Vec<f64>,
-    ) -> Self {
-        assert_eq!(indptr.len(), ncols + 1, "indptr length mismatch");
-        assert_eq!(indices.len(), data.len(), "indices/data length mismatch");
-        Self {
+    ) -> Result<Self, SparseError> {
+        check_compressed(ncols, nrows, Minor::Rows, &indptr, &indices, &data)?;
+        Ok(Self {
             nrows,
             ncols,
             indptr,
             indices,
             data,
-        }
+        })
     }
 
     /// Create a CSC matrix from dense row-major data: the value at row `i`
@@ -137,7 +146,13 @@ impl CscMatrix {
             }
         }
 
-        CsrMatrix::new(self.nrows, self.ncols, indptr, indices, data)
+        CsrMatrix {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            indptr,
+            indices,
+            data,
+        }
     }
 
     /// Sparse matrix addition: C = A + B.
@@ -168,19 +183,25 @@ impl CscMatrix {
             indptr.push(data.len());
         }
 
-        CscMatrix::new(self.nrows, self.ncols, indptr, indices, data)
+        CscMatrix {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            indptr,
+            indices,
+            data,
+        }
     }
 
     /// Scalar multiplication: B = alpha * A.
     pub fn scale(&self, alpha: f64) -> CscMatrix {
         let data: Vec<f64> = self.data.iter().map(|&v| v * alpha).collect();
-        CscMatrix::new(
-            self.nrows,
-            self.ncols,
-            self.indptr.clone(),
-            self.indices.clone(),
+        CscMatrix {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            indptr: self.indptr.clone(),
+            indices: self.indices.clone(),
             data,
-        )
+        }
     }
 
     /// Density: nnz / (nrows * ncols).
@@ -303,9 +324,27 @@ mod tests {
 
     #[test]
     fn test_density_of_matrix_without_rows_is_zero() {
-        let m = CscMatrix::new(0, 3, vec![0, 0, 0, 0], vec![], vec![]);
+        let m = CscMatrix::new(0, 3, vec![0, 0, 0, 0], vec![], vec![]).unwrap();
         assert_eq!(m.density(), 0.0);
-        let m = CscMatrix::new(3, 0, vec![0], vec![], vec![]);
+        let m = CscMatrix::new(3, 0, vec![0], vec![], vec![]).unwrap();
         assert_eq!(m.density(), 0.0);
+    }
+
+    #[test]
+    fn new_refuses_an_out_of_range_row() {
+        // Before the check, to_dense wrote past the row count or panicked.
+        let err = CscMatrix::new(2, 2, vec![0, 1, 1], vec![2], vec![1.0]).unwrap_err();
+        assert_eq!(
+            err,
+            super::SparseError::RowOutOfRange { index: 2, nrows: 2 }
+        );
+        let m = CscMatrix::new(2, 2, vec![0, 1, 1], vec![1], vec![1.0]).unwrap();
+        assert_eq!(m.to_dense(), vec![0.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn new_refuses_an_indptr_of_the_wrong_length() {
+        let err = CscMatrix::new(2, 2, vec![0, 1], vec![1], vec![1.0]).unwrap_err();
+        assert!(matches!(err, super::SparseError::LengthMismatch(_)));
     }
 }
