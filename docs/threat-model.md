@@ -198,4 +198,4 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ## Review
 
-Reviewed on 2026-12-09, after an independent security review of `agent`, `agent-tools` and `kit-http` (phase 4 of #515). The review found 4 high findings. Each is fixed: #587 (command check and Unicode whitespace), #588 (bash output in memory) and #589 (`edit_file`, `read_file` and `grep` sizes). Each medium and low finding has an open issue, named in the gaps above.
+Reviewed on 2026-12-09, after an independent security review of `agent`, `agent-tools` and `kit-http` (phase 4 of #515). Each high finding of the review is fixed: #587 (command check and Unicode whitespace), #588 (bash output in memory) and #589 (`edit_file`, `read_file` and `grep` sizes). Each medium and low finding has an open issue, named in the gaps above.
