@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-tools: `McpBridgeTool` sends the full MCP input schema to the model, so `items` of an array, `enum` and nested objects stay. Each description in it is cut to `MAX_BRIDGE_DESCRIPTION_BYTES`. The new default method `Tool::input_schema` gives this schema, and `ToolSpec::from_tool` uses it when it is `Some`. Before, the bridge sent only flat parameters, so an array parameter had no `items` (#662).
 - agent: the doc of `AgentBuilder::tool` says that a second tool with the same name makes `build` fail with `ConfigError`. Before, it said that the second tool replaces the first (#660).
 - agent-derive: `#[derive(AgentSchema)]` uses the serde names of the fields: `#[serde(rename)]` on a field and `#[serde(rename_all)]` on the struct. A serde attribute that changes the JSON shape (for example `flatten` or `tag`) gives a compile error. Before, the schema used the Rust field names, so a reply that followed the schema did not deserialize (#658).
 - agent: a time limit of the bash tools kills the process group with `rustix::process::kill_process_group`, not with the `kill` program, so it does not depend on `PATH` (#635).

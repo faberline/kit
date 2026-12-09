@@ -43,6 +43,26 @@ fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
+/// Cut each string `description` in `schema`, at any depth, to
+/// [`MAX_BRIDGE_DESCRIPTION_BYTES`].
+fn cut_descriptions(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                match item {
+                    Value::String(text) if key == "description" => {
+                        let len = cut(text, MAX_BRIDGE_DESCRIPTION_BYTES).len();
+                        text.truncate(len);
+                    }
+                    other => cut_descriptions(other),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(cut_descriptions),
+        _ => {}
+    }
+}
+
 fn valid_part(part: &str) -> bool {
     !part.is_empty()
         && part
@@ -153,6 +173,20 @@ impl Tool for McpBridgeTool {
         params
     }
 
+    /// The MCP `input_schema` as the server gives it, so the model sees
+    /// `items`, `enum`, nested objects and the other keywords (#662). Each
+    /// `description` is cut to [`MAX_BRIDGE_DESCRIPTION_BYTES`]. `None` when
+    /// the schema is not a JSON object; then the model sees the schema of
+    /// [`parameters`](Tool::parameters).
+    fn input_schema(&self) -> Option<Value> {
+        let mut schema = self.spec.input_schema.clone();
+        if !schema.is_object() {
+            return None;
+        }
+        cut_descriptions(&mut schema);
+        Some(schema)
+    }
+
     async fn execute(&self, arguments: Value) -> AgentResult<Value> {
         let result = self.client.call_tool(&self.spec.name, arguments).await?;
         if result.is_error {
@@ -186,7 +220,7 @@ mod tests {
     use crate::mcp_server::McpServer;
     use agent::{
         Agent, CompletionRequest, CompletionResponse, LLMProvider, Schema, StreamResponse,
-        TokenUsage, ToolCall,
+        TokenUsage, ToolCall, ToolDefinition,
     };
     use async_trait::async_trait;
     use serde_json::json;
@@ -238,12 +272,15 @@ mod tests {
     #[derive(Clone)]
     struct ScriptedProvider {
         replies: Arc<StdMutex<Vec<CompletionResponse>>>,
+        /// The tool definitions of each request.
+        tools: Arc<StdMutex<Vec<ToolDefinition>>>,
     }
 
     impl ScriptedProvider {
         fn new(replies: Vec<CompletionResponse>) -> Self {
             Self {
                 replies: Arc::new(StdMutex::new(replies)),
+                tools: Arc::new(StdMutex::new(Vec::new())),
             }
         }
     }
@@ -256,7 +293,11 @@ mod tests {
         fn supported_models(&self) -> Vec<String> {
             vec!["test-model".into()]
         }
-        async fn complete(&self, _req: CompletionRequest) -> AgentResult<CompletionResponse> {
+        async fn complete(&self, req: CompletionRequest) -> AgentResult<CompletionResponse> {
+            self.tools
+                .lock()
+                .unwrap()
+                .extend(req.tools.into_iter().flatten());
             let mut q = self.replies.lock().unwrap();
             if q.is_empty() {
                 return Err(AgentError::LLMError("no scripted reply left".into()));
@@ -491,6 +532,83 @@ mod tests {
         let out = agent.run("say it").await.unwrap();
         assert_eq!(out["text"], "done");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// The model sees the full MCP schema: `items` of an array, `enum` and
+    /// nested objects stay, and each description is cut (#662).
+    #[tokio::test(flavor = "current_thread")]
+    async fn agent_sends_the_full_mcp_schema() {
+        let long = "d".repeat(MAX_BRIDGE_DESCRIPTION_BYTES + 10);
+        let short = "d".repeat(MAX_BRIDGE_DESCRIPTION_BYTES);
+        let schema = |text: &str| {
+            json!({
+                "type": "object",
+                "properties": {
+                    "rows": {
+                        "type": "array",
+                        "description": text,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer", "description": text },
+                                "tags": { "type": "array", "items": { "type": "string" } },
+                            },
+                            "required": ["id"],
+                        },
+                    },
+                    "mode": { "type": "string", "enum": ["fast", "slow"] },
+                    "description": { "type": "string" },
+                },
+                "required": ["rows", "mode"],
+            })
+        };
+        let client = client_for(McpServer::new("agentkit", "1.0.0"));
+        let spec = McpTool {
+            name: "load".into(),
+            description: Some("load rows".into()),
+            input_schema: schema(&long),
+        };
+        let tool = McpBridgeTool::new(client, "srv", spec).unwrap();
+        assert_eq!(tool.input_schema(), Some(schema(&short)));
+
+        let provider = Arc::new(ScriptedProvider::new(vec![reply(r#"{"text":"done"}"#)]));
+        let agent: Agent<(), Value> = Agent::builder()
+            .provider(provider.clone())
+            .model("test-model")
+            .deps(())
+            .tool_impl(Arc::new(tool))
+            .output_schema(
+                Schema::object()
+                    .field("text", Schema::string())
+                    .required(&["text"])
+                    .build(),
+            )
+            .build()
+            .unwrap();
+        agent.run("load").await.unwrap();
+
+        let tools = provider.tools.lock().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "mcp__srv__load");
+        let sent = &tools[0].parameters;
+        assert_eq!(*sent, schema(&short));
+        assert_eq!(sent["properties"]["rows"]["items"]["type"], "object");
+        assert_eq!(sent["properties"]["mode"]["enum"], json!(["fast", "slow"]));
+    }
+
+    /// A schema that is not a JSON object is not sent as it is; the model
+    /// sees the schema of the flat parameters (#662).
+    #[test]
+    fn a_schema_that_is_not_an_object_is_not_passed_through() {
+        let client = client_for(McpServer::new("agentkit", "1.0.0"));
+        let spec = McpTool {
+            name: "odd".into(),
+            description: None,
+            input_schema: json!(true),
+        };
+        let tool = McpBridgeTool::new(client, "srv", spec).unwrap();
+        assert_eq!(tool.input_schema(), None);
+        assert!(tool.parameters().is_empty());
     }
 
     #[tokio::test(flavor = "current_thread")]
