@@ -22,6 +22,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The default policy is deny by default: `SecurityPolicy::default` allows no command. `SecurityPolicy::permissive()` is the explicit opt-out.
 - A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
 - Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517).
+- Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
 - The timeout kills the child process, and `kill_on_drop` is set (issue #68).
 - Output is cut to `max_output_size` on a character boundary with `truncate_at_char_boundary`.
 - `bash` is in the default `approval_required` list.

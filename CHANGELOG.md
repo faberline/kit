@@ -8,6 +8,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - agent: `edit_file`, `read_file` and `grep` check sizes before they read or build a result (#589).
 - CI: the job "test: public API list" checks that each generated `public_api.rs` block is current (#582).
 - agent: timestamps are `time::OffsetDateTime` instead of `chrono::DateTime<Utc>`; chrono is removed (RUSTSEC-2026-0543). The JSON format (RFC 3339) does not change. Changed fields: `Message::timestamp`, `SessionState::{created_at, updated_at}`, `PendingClarification::requested_at`, `Note::created_at`, `Finding::created_at`, `SessionInfo::{created_at, updated_at}`, `Issue::{created_at, updated_at}`, `IssueComment::created_at` and `IssueSummary::created_at`.
+- agent: `check_command` refuses non-ASCII characters and splits words only on space and tab (#587).
 
 ## 0.4.0 - 2026-12-09
 
