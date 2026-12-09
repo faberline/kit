@@ -253,3 +253,80 @@ async fn context_summarization_counts_system_prompt() {
     );
     assert_eq!(requests[0].messages[0].content, expected);
 }
+
+#[test]
+fn context_summarization_without_runtime_falls_back_to_fifo() {
+    // No Tokio runtime: summarization must not panic. FIFO removes the three
+    // oldest messages and the provider gets no request.
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 7);
+
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+    assert!(mock.take().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn context_summarization_on_current_thread_runtime_falls_back_to_fifo() {
+    // `block_in_place` panics on a current-thread runtime: FIFO runs instead.
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 7);
+
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+    assert!(mock.take().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_keeps_tool_call_pair_together() {
+    // Two users (26), an assistant with tool call c1 (15), its tool result
+    // (13), then three users (39). The seventh message compacts. The plain
+    // cut (7 - 4 = 3) falls on the tool result, so the cut moves back to 2.
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 2);
+    let mut assistant = agent::Message::assistant("x".repeat(36));
+    assistant.tool_calls = Some(vec![ToolCall::new("c1", "t", json!({}))]);
+    ctx.add_message(assistant);
+    ctx.add_tool_result("c1", "y".repeat(36));
+    fill(&mut ctx, 3);
+
+    // Summary (9) + assistant (15) + tool result (13) + three users (39).
+    assert_eq!(ctx.message_count(), 6);
+    assert_eq!(ctx.current_token_count(), 76);
+    let messages = ctx.get_messages();
+    assert_eq!(messages[0].content, "[Context Summary]: S");
+    assert_eq!(messages[1].role, Role::Assistant);
+    assert_eq!(messages[1].tool_calls.as_ref().unwrap()[0].id, "c1");
+    assert_eq!(messages[2].role, Role::Tool);
+    assert_eq!(messages[2].tool_call_id.as_deref(), Some("c1"));
+
+    // Only the two oldest user messages go into the summary.
+    let requests = mock.take();
+    assert_eq!(requests.len(), 1);
+    let conversation = vec!["[User]: ".to_string() + &"x".repeat(36); 2].join("\n");
+    assert!(requests[0].messages[0].content.contains(&conversation));
+    assert!(!requests[0].messages[0].content.contains("[Assistant]"));
+    assert!(!requests[0].messages[0].content.contains("[Tool]"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_with_only_tool_results_falls_back_to_fifo() {
+    // Seven tool results with no assistant message: no cut is valid, so
+    // nothing is summarized and FIFO removes the three oldest results.
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    for i in 0..7 {
+        ctx.add_tool_result(format!("c{i}"), "y".repeat(36));
+    }
+
+    assert_eq!(ctx.message_count(), 4);
+    assert_eq!(ctx.current_token_count(), 52);
+    assert!(mock.take().is_empty());
+}
