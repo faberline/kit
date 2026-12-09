@@ -9,11 +9,17 @@ use super::shape::Shape;
 
 /// Trait for types that support floating-point math operations.
 pub trait FloatOps: ArrayElement {
+    /// Returns the square root of the value.
     fn sqrt_val(self) -> Self;
+    /// Returns `e` raised to the power of the value.
     fn exp_val(self) -> Self;
+    /// Returns the natural logarithm of the value.
     fn ln_val(self) -> Self;
+    /// Returns the absolute value.
     fn abs_val(self) -> Self;
+    /// Converts an `f64` to this type. The conversion can lose precision.
     fn from_f64(v: f64) -> Self;
+    /// Converts the value to `f64`.
     fn to_f64(self) -> f64;
 }
 
@@ -102,6 +108,15 @@ impl<T: FloatOps> NdArray<T> {
     }
 
     /// Element-wise square root.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    ///
+    /// let a = NdArray::new(vec![1.0_f64, 4.0, 9.0], vec![3]).unwrap();
+    /// assert_eq!(a.sqrt().data(), &[1.0, 2.0, 3.0]);
+    /// ```
     pub fn sqrt(&self) -> Self {
         Self {
             data: self.data.iter().map(|&x| x.sqrt_val()).collect(),

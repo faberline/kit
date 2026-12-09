@@ -26,7 +26,9 @@ pub enum JsonOrient {
 /// Options for JSON serialization.
 #[derive(Debug, Clone)]
 pub struct JsonOptions {
+    /// Layout of the JSON output.
     pub orient: JsonOrient,
+    /// If true, the output has line breaks and indents.
     pub pretty: bool,
 }
 

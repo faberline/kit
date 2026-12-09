@@ -2,6 +2,8 @@
 //!
 //! DataFrame and Series (Pandas-like).
 
+#![deny(missing_docs)]
+
 pub mod frame;
 
 // Re-export commonly used types

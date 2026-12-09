@@ -360,6 +360,7 @@ impl<T: StatOps + Div<Output = T>> NdArray<T> {
 pub trait VarOps:
     StatOps + Div<Output = Self> + std::ops::Mul<Output = Self> + std::ops::Sub<Output = Self>
 {
+    /// Returns the square root of the value.
     fn sqrt_val(self) -> Self;
 }
 

@@ -9,9 +9,15 @@
 //! | stdio         | -      | Newline-delimited JSON over stdio        |
 //! | `bridge`      | #150   | Use MCP tools as agent tools            |
 
+#![deny(missing_docs)]
+
+/// Bridge that exposes MCP tools as agent tools.
 pub mod bridge;
+/// MCP client and its transport trait.
 pub mod mcp_client;
+/// MCP server that publishes tools to MCP clients.
 pub mod mcp_server;
+/// Newline-delimited JSON over stdio.
 pub mod stdio;
 
 pub use bridge::McpBridgeTool;

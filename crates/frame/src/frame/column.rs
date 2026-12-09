@@ -7,9 +7,13 @@ use super::value::Value;
 /// (`false`, `0`, `0.0`, `""`) that nobody may read as a value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Column {
+    /// Boolean values and the null mask.
     Bool(Vec<bool>, Vec<bool>),
+    /// 64-bit integer values and the null mask.
     Int(Vec<i64>, Vec<bool>),
+    /// 64-bit float values and the null mask.
     Float(Vec<f64>, Vec<bool>),
+    /// String values and the null mask.
     Str(Vec<String>, Vec<bool>),
 }
 

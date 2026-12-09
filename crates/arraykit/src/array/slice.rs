@@ -3,14 +3,27 @@
 use super::error::{ArrayError, Result};
 
 /// Slice specification for a single axis.
+///
+/// # Examples
+///
+/// ```
+/// use arraykit::array::AxisSlice;
+///
+/// let n = AxisSlice::range(1, 4).normalize(10).unwrap();
+/// assert_eq!((n.start, n.stop, n.step, n.output_len), (1, 4, 1, 3));
+/// assert!(AxisSlice::Index(10).normalize(10).is_err());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisSlice {
     /// Single index (reduces dimension).
     Index(usize),
     /// Range with start, stop, step (None means use default).
     Slice {
+        /// First index. A negative value counts from the end.
         start: Option<isize>,
+        /// Index after the last one. A negative value counts from the end.
         stop: Option<isize>,
+        /// Distance between selected indices. Must not be zero.
         step: Option<isize>,
     },
     /// Select all elements along this axis.
@@ -20,11 +33,16 @@ pub enum AxisSlice {
 /// Normalized slice info for iteration.
 #[derive(Debug, Clone, Copy)]
 pub struct NormalizedSlice {
+    /// First index to read. It is not negative.
     pub start: usize,
-    pub stop: isize, // isize to handle negative steps correctly
+    /// Index at which to stop. It is `isize` so that it can be `-1` for a negative step.
+    pub stop: isize,
+    /// Distance between read indices. It is not zero.
     pub step: isize,
+    /// Number of elements that the slice selects.
     pub output_len: usize,
-    pub is_index: bool, // True if this was an Index (dimension reduction)
+    /// True if the slice came from `AxisSlice::Index`, which removes the dimension.
+    pub is_index: bool,
 }
 
 impl AxisSlice {
@@ -146,10 +164,23 @@ pub struct SliceInfo {
 }
 
 impl SliceInfo {
+    /// Create slice info from one [`AxisSlice`] for each leading axis.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::array::{AxisSlice, SliceInfo};
+    /// use arraykit::NdArray;
+    ///
+    /// let a = NdArray::new(vec![1, 2, 3, 4, 5, 6], vec![2, 3]).unwrap();
+    /// let info = SliceInfo::new(vec![AxisSlice::Index(1), AxisSlice::Full]);
+    /// assert_eq!(a.slice(&info).unwrap().data(), &[4, 5, 6]);
+    /// ```
     pub fn new(slices: Vec<AxisSlice>) -> Self {
         Self { slices }
     }
 
+    /// Returns the slice specifications, one for each axis.
     pub fn slices(&self) -> &[AxisSlice] {
         &self.slices
     }

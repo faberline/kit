@@ -28,6 +28,33 @@ impl DataFrame {
     }
 
     /// Create a DataFrame from columns.
+    ///
+    /// Each column is a name and a [`Series`]. The row index is the range
+    /// `0..len`. An empty list gives an empty DataFrame.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::ShapeMismatch`] if the series have different lengths.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use frame::{DataFrame, Series};
+    ///
+    /// let df = DataFrame::from_columns(vec![
+    ///     ("id", Series::new(vec![1, 2, 3])),
+    ///     ("score", Series::new(vec![0.5, 1.5, 2.5])),
+    /// ])
+    /// .unwrap();
+    /// assert_eq!(df.shape(), (3, 2));
+    /// assert_eq!(df.columns(), &["id".to_string(), "score".to_string()]);
+    ///
+    /// let bad = DataFrame::from_columns(vec![
+    ///     ("a", Series::new(vec![1, 2])),
+    ///     ("b", Series::new(vec![1])),
+    /// ]);
+    /// assert!(bad.is_err());
+    /// ```
     pub fn from_columns(columns: Vec<(&str, Series)>) -> Result<Self> {
         if columns.is_empty() {
             return Ok(Self::new());
@@ -230,6 +257,21 @@ impl DataFrame {
     // === Filtering ===
 
     /// Filter rows by boolean mask.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::ShapeMismatch`] if `mask.len()` is not the number of rows.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use frame::{DataFrame, Series};
+    ///
+    /// let df = DataFrame::from_columns(vec![("x", Series::new(vec![1, 2, 3]))]).unwrap();
+    /// let kept = df.filter(&[true, false, true]).unwrap();
+    /// assert_eq!(kept.nrows(), 2);
+    /// assert!(df.filter(&[true]).is_err());
+    /// ```
     pub fn filter(&self, mask: &[bool]) -> Result<DataFrame> {
         if mask.len() != self.nrows() {
             return Err(FrameError::ShapeMismatch {
@@ -345,6 +387,18 @@ impl DataFrame {
     // === Head/Tail ===
 
     /// Get first n rows.
+    ///
+    /// If `n` is larger than the number of rows, it returns all rows.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use frame::{DataFrame, Series};
+    ///
+    /// let df = DataFrame::from_columns(vec![("x", Series::new(vec![1, 2, 3]))]).unwrap();
+    /// assert_eq!(df.head(2).unwrap().nrows(), 2);
+    /// assert_eq!(df.head(10).unwrap().nrows(), 3);
+    /// ```
     pub fn head(&self, n: usize) -> Result<DataFrame> {
         let n = n.min(self.nrows());
         self.iloc(&(0..n).collect::<Vec<_>>())

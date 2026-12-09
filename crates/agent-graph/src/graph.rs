@@ -27,7 +27,9 @@ pub type EdgePicker<State> = Arc<dyn Fn(&State) -> Option<String> + Send + Sync 
 /// outgoing edge per node in this slice).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Edge {
+    /// Name of the source node.
     pub from: String,
+    /// Name of the target node.
     pub to: String,
 }
 
@@ -35,16 +37,27 @@ pub struct Edge {
 /// when leaving the graph crate.
 #[derive(Debug, Error)]
 pub enum GraphError {
+    /// A node with this name exists already.
     #[error("graph: duplicate node `{0}`")]
     DuplicateNode(String),
+    /// An edge or the entry names a node that the graph does not have.
     #[error("graph: edge references unknown node `{0}`")]
     UnknownNode(String),
+    /// The node has an outgoing edge already.
     #[error("graph: node `{0}` already has an outgoing edge — each node may have at most one (regular or conditional)")]
     MultipleOutgoing(String),
+    /// A conditional picker returned the name of a node that does not exist.
     #[error("graph: conditional edge from `{from}` picked unknown target `{target}`")]
-    ConditionalPickerUnknown { from: String, target: String },
+    ConditionalPickerUnknown {
+        /// Name of the node that has the picker.
+        from: String,
+        /// Name that the picker returned.
+        target: String,
+    },
+    /// The walk invoked more nodes than the limit set with `max_steps`.
     #[error("graph: walk exceeded max_steps={0} — likely an unintended infinite cycle")]
     MaxStepsExceeded(u32),
+    /// `run` was called before `set_entry`.
     #[error("graph: no entry node set — call `set_entry` before `run`")]
     NoEntry,
 }
@@ -55,9 +68,6 @@ impl From<GraphError> for AgentError {
     }
 }
 
-/// Typed state graph. Build by adding nodes + edges, then `run(initial)` to
-/// walk from the entry node to the terminal node (the unique node with no
-/// outgoing edge).
 /// Out-edge attached to a node. Either an unconditional jump to a named
 /// target, or a closure that picks the next target from the running state
 /// (`None` = terminate).
@@ -75,6 +85,23 @@ impl<State> Clone for OutEdge<State> {
     }
 }
 
+/// Typed state graph. Build by adding nodes + edges, then `run(initial)` to
+/// walk from the entry node to the terminal node (the unique node with no
+/// outgoing edge).
+///
+/// # Examples
+///
+/// ```
+/// use agentkit_graph::Graph;
+///
+/// let mut graph: Graph<i32> = Graph::new();
+/// graph.add_fn("double", |n| async move { Ok(n * 2) }).unwrap();
+/// graph.add_fn("inc", |n| async move { Ok(n + 1) }).unwrap();
+/// graph.add_edge("double", "inc").unwrap();
+/// graph.set_entry("double").unwrap();
+///
+/// assert_eq!(graph.run_blocking(5).unwrap(), 11);
+/// ```
 pub struct Graph<State>
 where
     State: Send + 'static,
@@ -116,6 +143,7 @@ impl<State> Graph<State>
 where
     State: Send + 'static,
 {
+    /// Create an empty graph. The default step limit is 1024.
     pub fn new() -> Self {
         Self {
             nodes: HashMap::new(),
@@ -152,6 +180,10 @@ where
     }
 
     /// Register a node. Duplicate names are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::DuplicateNode`] if a node has this name already.
     pub fn add_node<N>(&mut self, node: N) -> Result<(), GraphError>
     where
         N: Node<State> + 'static,
@@ -165,6 +197,10 @@ where
     }
 
     /// Convenience: register a closure as a [`FnNode`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::DuplicateNode`] if a node has this name already.
     pub fn add_fn<F, Fut>(&mut self, name: impl Into<String>, handler: F) -> Result<(), GraphError>
     where
         F: Fn(State) -> Fut + Send + Sync + 'static,
@@ -175,6 +211,11 @@ where
 
     /// Connect two nodes. Both endpoints must already have been added.
     /// A node may have at most one outgoing edge (regular or conditional).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::UnknownNode`] if an endpoint is not in the graph.
+    /// Returns [`GraphError::MultipleOutgoing`] if `from` has an outgoing edge.
     pub fn add_edge(
         &mut self,
         from: impl Into<String>,
@@ -201,6 +242,11 @@ where
     /// `from`, `picker(&state)` is called — return `Some(name)` to jump to
     /// that node, `None` to terminate the walk. `from` must already exist;
     /// it must not already have an outgoing edge.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::UnknownNode`] if `from` is not in the graph.
+    /// Returns [`GraphError::MultipleOutgoing`] if `from` has an outgoing edge.
     pub fn add_conditional_edge<F>(
         &mut self,
         from: impl Into<String>,
@@ -222,6 +268,10 @@ where
     }
 
     /// Mark which node `run` should start from. Required.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::UnknownNode`] if the node is not in the graph.
     pub fn set_entry(&mut self, name: impl Into<String>) -> Result<(), GraphError> {
         let name = name.into();
         if !self.nodes.contains_key(&name) {
@@ -235,6 +285,13 @@ where
     /// state threaded through. Returns the final state when the walk reaches
     /// a node with no outgoing edge OR a conditional edge whose picker
     /// returns `None`. Cycles are permitted but bounded by [`Self::max_steps`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that wraps [`GraphError::NoEntry`] if no entry is set,
+    /// [`GraphError::MaxStepsExceeded`] if the walk passes the step limit, or
+    /// [`GraphError::ConditionalPickerUnknown`] if a picker names a missing node.
+    /// Returns the error of a node when a node fails.
     pub async fn run(&self, mut state: State) -> AgentResult<State> {
         let walk_span = info_span!(
             "graph.run",

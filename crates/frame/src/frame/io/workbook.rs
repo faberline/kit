@@ -4,9 +4,9 @@
 //!
 //! File format:
 //!   ---SHEET:name---
-//!   <CSV data>
+//!   `<CSV data>`
 //!   ---SHEET:other_name---
-//!   <CSV data>
+//!   `<CSV data>`
 
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};

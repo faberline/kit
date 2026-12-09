@@ -2,33 +2,54 @@
 
 use thiserror::Error;
 
-/// Result type alias for kit operations
+/// Result type alias for kit operations. The error type is [`KitError`].
 pub type Result<T> = std::result::Result<T, KitError>;
 
-/// Unified error type for all kit operations
+/// Unified error type for all kit operations.
+///
+/// Each variant holds a message string. Use [`KitError::is_retryable`] and
+/// [`KitError::is_constraint_violation`] to sort an error by how to handle it.
+///
+/// # Examples
+///
+/// ```
+/// use kit_core::KitError;
+///
+/// let err = KitError::Deadlock("deadlock detected".to_string());
+/// assert!(err.is_retryable());
+/// assert_eq!(err.to_string(), "Deadlock detected: deadlock detected");
+/// ```
 #[derive(Error, Debug, Clone)]
 pub enum KitError {
+    /// A MongoDB operation failed.
     #[error("MongoDB error: {0}")]
     MongoDB(String),
 
+    /// A database operation failed.
     #[error("Database error: {0}")]
     Database(String),
 
+    /// Converting a value to a stored or wire format failed.
     #[error("Serialization error: {0}")]
     Serialization(String),
 
+    /// Reading a value from a stored or wire format failed.
     #[error("Deserialization error: {0}")]
     Deserialization(String),
 
+    /// Opening or keeping a connection failed.
     #[error("Connection error: {0}")]
     Connection(String),
 
+    /// A query is invalid or failed.
     #[error("Query error: {0}")]
     Query(String),
 
+    /// A value failed validation.
     #[error("Validation error: {0}")]
     Validation(String),
 
+    /// An internal error. The state of the program is not as expected.
     #[error("Internal error: {0}")]
     Internal(String),
 
@@ -55,7 +76,18 @@ pub enum KitError {
 }
 
 impl KitError {
-    /// Returns true if this error is potentially retryable
+    /// Returns true if this error is potentially retryable.
+    ///
+    /// Only `Deadlock`, `Timeout` and `Transient` are retryable.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_core::KitError;
+    ///
+    /// assert!(KitError::Timeout("slow".into()).is_retryable());
+    /// assert!(!KitError::Query("bad".into()).is_retryable());
+    /// ```
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
@@ -63,7 +95,9 @@ impl KitError {
         )
     }
 
-    /// Returns true if this is a constraint violation error
+    /// Returns true if this is a constraint violation error.
+    ///
+    /// Only `Conflict` and `ForeignKey` are constraint violations.
     pub fn is_constraint_violation(&self) -> bool {
         matches!(self, KitError::Conflict(_) | KitError::ForeignKey(_))
     }

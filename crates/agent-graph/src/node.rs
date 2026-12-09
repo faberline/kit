@@ -14,7 +14,7 @@ use std::sync::Arc;
 use agent::AgentResult;
 use async_trait::async_trait;
 
-/// Reference-counted, type-erased node handle stored inside a [`Graph`].
+/// Reference-counted, type-erased node handle stored inside a [`Graph`](crate::graph::Graph).
 pub type NodeRef<State> = Arc<dyn Node<State>>;
 
 /// Async, named state-transforming step.

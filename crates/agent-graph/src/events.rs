@@ -17,27 +17,44 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum GraphEvent {
+    /// A walk starts.
     WalkStarted {
+        /// Name of the entry node.
         entry: String,
     },
+    /// A node starts.
     NodeStarted {
+        /// Name of the node.
         node: String,
+        /// Number of the step, counted from 1.
         step: u32,
     },
+    /// A node finishes without an error.
     NodeCompleted {
+        /// Name of the node.
         node: String,
+        /// Number of the step, counted from 1.
         step: u32,
     },
+    /// A node returns an error.
     NodeFailed {
+        /// Name of the node.
         node: String,
+        /// Number of the step, counted from 1.
         step: u32,
+        /// Text of the error.
         error: String,
     },
+    /// The walk ends without an error.
     WalkCompleted {
+        /// Number of nodes that the walk invoked.
         steps: u32,
     },
+    /// The walk ends with an error.
     WalkFailed {
+        /// Number of nodes that the walk invoked before the error.
         steps: u32,
+        /// Text of the error.
         error: String,
     },
 }

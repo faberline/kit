@@ -9,12 +9,19 @@ use std::collections::HashMap;
 /// Aggregation function type for pivot_table.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AggFunc {
+    /// Sum of the values in the group.
     Sum,
+    /// Mean of the values in the group.
     Mean,
+    /// Number of values in the group.
     Count,
+    /// Smallest value in the group.
     Min,
+    /// Largest value in the group.
     Max,
+    /// First value of the group, in row order.
     First,
+    /// Last value of the group, in row order.
     Last,
 }
 

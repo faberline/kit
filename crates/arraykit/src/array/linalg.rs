@@ -108,7 +108,7 @@ impl<T: LinalgOps> NdArray<T> {
 
     /// Outer product of two 1D arrays.
     ///
-    /// For vectors a and b, returns matrix where out[i,j] = a[i] * b[j].
+    /// For vectors a and b, returns matrix where `out[i,j] = a[i] * b[j]`.
     pub fn outer(&self, other: &NdArray<T>) -> Result<NdArray<T>> {
         if self.ndim() != 1 || other.ndim() != 1 {
             return Err(ArrayError::ShapeMismatch {
