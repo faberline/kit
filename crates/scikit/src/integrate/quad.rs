@@ -341,4 +341,10 @@ mod tests {
         let y: Vec<f64> = (0..6).map(|i| (0.5 * i as f64).powi(3)).collect();
         assert!((simps(&y, 0.5) - 9.78125).abs() < 1e-12);
     }
+
+    #[test]
+    fn test_simps_of_fewer_than_two_points_is_zero() {
+        assert_eq!(simps(&[], 1.0), 0.0);
+        assert_eq!(simps(&[5.0], 1.0), 0.0);
+    }
 }

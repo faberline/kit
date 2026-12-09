@@ -444,6 +444,28 @@ async fn glob_matches_sorted() {
     assert_eq!(out["truncated"], false);
 }
 
+// Linux file systems accept a file name that is not UTF-8. APFS on macOS
+// refuses it, so this test runs only on Linux (the CI coverage job).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn glob_skips_a_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempdir().unwrap();
+    let bad = std::ffi::OsStr::from_bytes(b"bad\xff.rs");
+    std::fs::write(dir.path().join(bad), "").unwrap();
+    std::fs::write(dir.path().join("ok.rs"), "").unwrap();
+    let tool = GlobTool::new().with_policy(allow_dir(dir.path()));
+
+    let out = tool
+        .execute(json!({"pattern": "*.rs", "path": path_string(dir.path())}))
+        .await
+        .unwrap();
+
+    let ok = path_string(&dir.path().join("ok.rs"));
+    assert_eq!(out["matches"], json!([ok]));
+    assert_eq!(out["count"], 1);
+}
+
 #[tokio::test]
 async fn glob_truncates_at_max_results() {
     let dir = tempdir().unwrap();

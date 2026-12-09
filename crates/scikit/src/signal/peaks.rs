@@ -164,4 +164,19 @@ mod tests {
         let peaks = find_peaks(&data, &PeakOptions::default());
         assert!(peaks.is_empty());
     }
+
+    #[test]
+    fn test_find_peaks_prominence_filter() {
+        // Peak 1 has prominence 1 and peak 3 has prominence 5.
+        let data = vec![0.0, 1.0, 0.0, 5.0, 0.0];
+        let peaks = find_peaks(
+            &data,
+            &PeakOptions {
+                prominence: Some(2.0),
+                ..Default::default()
+            },
+        );
+        let idx: Vec<usize> = peaks.iter().map(|p| p.index).collect();
+        assert_eq!(idx, vec![3]);
+    }
 }

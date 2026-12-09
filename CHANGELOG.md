@@ -12,6 +12,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - scikit: `CsrMatrix` and `CscMatrix` drop only entries that are exactly `0.0`, and keep NaN and small values, as SciPy does. `CsrMatrix::from_coo` sums the values of a duplicate position. Before, NaN and values up to `1e-15` became 0, and a duplicate was stored twice (#549).
 - scikit: `simps` with an odd interval count uses the Cartwright correction for the last interval, as `scipy.integrate.simpson` does. Before, it used a trapezoid there, so `x^2` on `0..3` gave 9.1667 instead of 9 (#541).
 - scikit: `linprog` uses Bland's rule after the first degenerate pivot, so it cannot cycle. Before, it cycled on a degenerate problem such as Beale's example and stopped at the iteration limit (#540).
+- frame: `write_csv` and `write_csv_with_options` flush the file and return a write error that the flush finds. Before, the drop of the buffer ignored that error, so a full disk gave `Ok` and a short file.
 - kit-http: `sanitize_error_message` redacts a whole `10.x.y.z` address. Before, the last octet stayed in the text (#535).
 
 ## 0.2.0 - 2026-12-08

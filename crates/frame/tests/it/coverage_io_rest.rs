@@ -121,6 +121,43 @@ fn write_csv_bool_column_writes_true_and_false() {
     assert_eq!(text, "b\ntrue\nfalse\n");
 }
 
+// On Linux each write to /dev/full fails with "no space left on device".
+// macOS has no /dev/full, so these tests run only on Linux (the CI coverage job).
+
+#[cfg(target_os = "linux")]
+fn assert_io_error(r: Result<(), FrameError>) {
+    assert!(matches!(r, Err(FrameError::IoError(_))), "{r:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn write_csv_reports_a_header_longer_than_the_buffer_that_does_not_fit() {
+    // A header longer than the 8 KiB buffer goes to the file at once.
+    let name = "h".repeat(10_000);
+    let df = DataFrame::from_columns(vec![(name.as_str(), Series::new(vec![1]))]).unwrap();
+    assert_io_error(write_csv(&df, "/dev/full"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn write_csv_reports_rows_that_do_not_fit() {
+    // The rows fill the 8 KiB buffer, so a row write reaches the file.
+    let df = DataFrame::from_columns(vec![("a", Series::new(vec![123_456_789; 5_000]))]).unwrap();
+    let options = CsvOptions {
+        has_header: false,
+        ..CsvOptions::default()
+    };
+    assert_io_error(write_csv_with_options(&df, "/dev/full", options));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn write_csv_reports_a_final_flush_that_does_not_fit() {
+    // A small frame stays in the buffer until the final flush.
+    let df = DataFrame::from_columns(vec![("a", Series::new(vec![1, 2]))]).unwrap();
+    assert_io_error(write_csv(&df, "/dev/full"));
+}
+
 #[test]
 fn write_csv_without_header_writes_only_rows() {
     let df = DataFrame::from_columns(vec![("a", Series::new(vec![1, 2]))]).unwrap();
