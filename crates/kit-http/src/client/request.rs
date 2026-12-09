@@ -34,7 +34,7 @@ fn to_reqwest_method(method: HttpMethod) -> reqwest::Method {
 /// Internal, flat request shape used between middleware and the reqwest
 /// transport. Header order is preserved (Vec instead of HashMap) so
 /// middlewares appending auth/tracing headers behave predictably.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ExtractedRequest {
     /// HTTP method.
     pub method: HttpMethod,
@@ -50,6 +50,27 @@ pub struct ExtractedRequest {
     pub auth: ExtractedAuth,
     /// Timeout in milliseconds for this request, if one is set.
     pub timeout_ms: Option<u64>,
+}
+
+/// Prints all fields. Secret header values and the authentication secret
+/// print as `[REDACTED]`.
+impl std::fmt::Debug for ExtractedRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtractedRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .field("query_params", &self.query_params)
+            .field("body", &self.body)
+            .field("auth", &self.auth)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 /// Body of an [`ExtractedRequest`]. It mirrors [`RequestBody`], with form pairs in a `Vec`.
@@ -70,7 +91,7 @@ pub enum ExtractedBody {
 }
 
 /// Authentication of an [`ExtractedRequest`]. It mirrors [`Auth`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum ExtractedAuth {
     /// No authentication.
     None,
@@ -83,6 +104,22 @@ pub enum ExtractedAuth {
     },
     /// Bearer token authentication. The value is the token.
     Bearer(String),
+}
+
+/// Prints the variant. The password and the token print as `[REDACTED]`.
+impl std::fmt::Debug for ExtractedAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::redact::REDACTED;
+        match self {
+            ExtractedAuth::None => f.write_str("None"),
+            ExtractedAuth::Basic { username, .. } => f
+                .debug_struct("Basic")
+                .field("username", username)
+                .field("password", &REDACTED)
+                .finish(),
+            ExtractedAuth::Bearer(_) => f.debug_tuple("Bearer").field(&REDACTED).finish(),
+        }
+    }
 }
 
 impl From<Request> for ExtractedRequest {

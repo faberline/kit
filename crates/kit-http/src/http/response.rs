@@ -28,7 +28,7 @@ use crate::client::error::{HttpError, HttpResult};
 /// assert!(response.is_json());
 /// assert_eq!(response.json().unwrap()["ok"], true);
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Response {
     /// HTTP status code.
     pub status_code: u16,
@@ -50,6 +50,27 @@ pub struct Response {
     pub final_url: String,
     /// Protocol version text, for example `HTTP/2`. It is empty for a response that a handler builds.
     pub version: String,
+}
+
+/// Prints all fields. Secret header values and cookie values print as `[REDACTED]`.
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Response")
+            .field("status_code", &self.status_code)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .field("body", &self.body)
+            .field("cookies", &self.cookies)
+            .field("media_type", &self.media_type)
+            .field("latency_ms", &self.latency_ms)
+            .field("final_url", &self.final_url)
+            .field("version", &self.version)
+            .finish()
+    }
 }
 
 impl Response {

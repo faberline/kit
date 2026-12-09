@@ -39,7 +39,7 @@ use crate::client::error::{HttpError, HttpResult};
 /// assert_eq!(request.headers["Content-Type"], "application/json");
 /// assert!(matches!(request.body, RequestBody::Json(_)));
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Request {
     /// HTTP method.
     pub method: HttpMethod,
@@ -59,6 +59,29 @@ pub struct Request {
     pub auth: Auth,
     /// Per-request timeout override (client-side).
     pub timeout: Option<Duration>,
+}
+
+/// Prints all fields. Secret header values, cookie values and the
+/// authentication secret print as `[REDACTED]`.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .field("query_params", &self.query_params)
+            .field("cookies", &self.cookies)
+            .field("body", &self.body)
+            .field("path_params", &self.path_params)
+            .field("auth", &self.auth)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 impl Request {

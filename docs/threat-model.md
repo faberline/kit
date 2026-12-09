@@ -119,6 +119,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` in `crates/agent/src/llm/` each take a base URL with `with_base_url`. The default base URL is the provider's `https` endpoint.
 - The three providers call `check_base_url` (`crates/agent/src/llm/base_url.rs`) in `with_base_url` and refuse a non-`https` base URL, except for the loopback hosts `localhost`, `127.0.0.1` and `::1`.
 - The provider clients are built with `follow_redirects(false)`, so a redirect response is returned as an error and the key header is not sent to another host.
+- The kit-http types `Auth`, `ExtractedAuth`, `AuthMiddleware`, `Request`, `ExtractedRequest`, `Response`, the two `Cookie` types and the schema `Request` and `Response` have a manual `Debug` (`crates/kit-http/src/redact.rs`). A password, a token, a cookie value and the value of a secret header (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key` and others) print as `[REDACTED]` (#602).
 - `HttpClientConfig::max_body_bytes` (16 MiB by default) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
 - `execute_stream` reads the error body of a non-2xx status with the same limit (issue #519). A longer body gives `response body exceeds limit of N bytes` as the message of `HttpError::Status`.
 - The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes.
@@ -129,7 +130,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue for these gaps: a stream is open-ended by design.
 - `HttpClient` with the default config follows redirects. reqwest removes `Authorization` and `Cookie` on a change of host, but not other key headers such as `x-api-key` (#600). The providers are not affected: they do not follow redirects.
-- `Auth`, `Request` and the cookie types derive `Debug`, so `{:?}` prints a token or a password (#602).
 - The `App` preflight validation of `uniqueItems` and `pattern` is quadratic or recompiles a regex for each value (#601).
 - Logs and some error texts include the full URL with its query; retries do not check the method; `read_timeout` is not applied; cookie values are not checked (#603).
 
@@ -191,7 +191,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The key is a `String`, not a type that clears its memory on drop.
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
 - The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. It found these, each with an issue:
-  - `Debug` of the kit-http auth types prints the token (#602).
   - Error texts and logs of kit-http include the full URL (#603).
   - `McpServer` sends the handler error text to the client (#599).
 - The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.

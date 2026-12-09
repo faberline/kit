@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cookie {
     /// Cookie name. Validated non-empty at construction.
     pub name: String,
@@ -25,6 +25,21 @@ pub struct Cookie {
     /// Lifetime in seconds. None -> session cookie.
     #[serde(default)]
     pub max_age: Option<i64>,
+}
+
+/// Prints all fields. The value prints as `[REDACTED]`.
+impl std::fmt::Debug for Cookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cookie")
+            .field("name", &self.name)
+            .field("value", &crate::redact::REDACTED)
+            .field("path", &self.path)
+            .field("domain", &self.domain)
+            .field("secure", &self.secure)
+            .field("http_only", &self.http_only)
+            .field("max_age", &self.max_age)
+            .finish()
+    }
 }
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#x-constructor
@@ -53,7 +68,7 @@ impl Cookie {
 }
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     /// HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS).
     pub method: String,
@@ -74,6 +89,26 @@ pub struct Request {
     /// URL path captures populated by the router (e.g. `/users/{id}`).
     #[serde(default)]
     pub path_params: Option<std::collections::HashMap<String, String>>,
+}
+
+/// Prints all fields. Secret header values and cookie values print as `[REDACTED]`.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("query_params", &self.query_params)
+            .field(
+                "headers",
+                &self.headers.as_ref().map(|h| {
+                    crate::redact::Headers::of(h.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                }),
+            )
+            .field("cookies", &self.cookies)
+            .field("body", &self.body)
+            .field("path_params", &self.path_params)
+            .finish()
+    }
 }
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#x-constructor
@@ -102,7 +137,7 @@ impl Request {
 }
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Response {
     /// HTTP status code. Validated at construction.
     pub status_code: u16,
@@ -117,6 +152,24 @@ pub struct Response {
     pub cookies: Option<Vec<Cookie>>,
     /// Content-Type header value (e.g. `application/json`, `text/html`).
     pub media_type: String,
+}
+
+/// Prints all fields. Secret header values and cookie values print as `[REDACTED]`.
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Response")
+            .field("status_code", &self.status_code)
+            .field("body", &self.body)
+            .field(
+                "headers",
+                &self.headers.as_ref().map(|h| {
+                    crate::redact::Headers::of(h.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                }),
+            )
+            .field("cookies", &self.cookies)
+            .field("media_type", &self.media_type)
+            .finish()
+    }
 }
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#x-constructor
