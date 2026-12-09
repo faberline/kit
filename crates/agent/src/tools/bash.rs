@@ -351,6 +351,12 @@ impl Tool for BashTool {
     }
 }
 
+/// How long `StreamingBashTool` keeps reading after the shell exits when no
+/// new line comes and a pipe has no EOF yet (#623). The shell writes its
+/// output before it exits, so this time only covers reading what the pipes
+/// already hold.
+const EXIT_DRAIN: Duration = Duration::from_millis(100);
+
 /// Tool for executing bash commands with streaming output.
 ///
 /// Does not check a `SecurityPolicy` yet.
@@ -402,15 +408,16 @@ impl StreamingBashTool {
         let mut stdout_reader = BoundedLines::new(BufReader::new(stdout), max);
         let mut stderr_reader = BoundedLines::new(BufReader::new(stderr), max);
 
-        let read_task = async {
-            // The loop ends only when both streams are done. Stopping at the
-            // end of stdout could drop a stderr line that is still unread.
+        // Read both streams and wait for the shell at the same time. The loop
+        // ends at EOF on both streams, or `EXIT_DRAIN` after the shell exits
+        // with no new line. A background process of the command, or a process
+        // that inherited a pipe, can hold the write end open after the shell
+        // exits, so EOF alone is not enough (#623).
+        let run = async {
             let mut stdout_done = false;
             let mut stderr_done = false;
-            loop {
-                if stdout_done && stderr_done {
-                    break;
-                }
+            let mut exited = false;
+            while !(stdout_done && stderr_done) {
                 tokio::select! {
                     result = stdout_reader.next_line(), if !stdout_done => {
                         match result {
@@ -432,16 +439,16 @@ impl StreamingBashTool {
                             }
                         }
                     }
+                    _ = child.wait(), if !exited => exited = true,
+                    _ = tokio::time::sleep(EXIT_DRAIN), if exited => break,
                 }
             }
+            // `wait` gives the same status again after the shell exits.
+            child.wait().await
         };
 
-        let (_, status) = match timeout(timeout_duration, async {
-            tokio::join!(read_task, child.wait())
-        })
-        .await
-        {
-            Ok(done) => done,
+        let status = match timeout(timeout_duration, run).await {
+            Ok(status) => status,
             Err(_) => {
                 let _ = child.kill().await;
                 return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
@@ -773,6 +780,35 @@ mod tests {
     /// line must reach the callback in every run, so 300 runs are repeated
     /// with no sleep and no retry.
     #[cfg(unix)]
+    /// A background process of the command keeps the write ends of both
+    /// pipes open after the shell exits, so EOF does not come (#623). The call
+    /// must return soon after the shell exits, with the output it wrote.
+    #[tokio::test]
+    async fn streaming_returns_when_the_shell_exits_and_a_background_process_holds_the_pipes() {
+        let started = std::time::Instant::now();
+        let mut lines = Vec::new();
+        let exit_code = StreamingBashTool::new()
+            .execute_streaming("echo out; echo err >&2; sleep 3 &", Some(2000), |output| {
+                lines.push(output)
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(exit_code, 0);
+        assert_eq!(lines.len(), 2, "got {lines:?}");
+        assert!(lines
+            .iter()
+            .any(|o| matches!(o, StreamOutput::Stdout(s) if s == "out")));
+        assert!(lines
+            .iter()
+            .any(|o| matches!(o, StreamOutput::Stderr(s) if s == "err")));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
     #[tokio::test]
     async fn streaming_stderr_is_not_lost_when_the_child_ends_fast() {
         for _ in 0..300 {
