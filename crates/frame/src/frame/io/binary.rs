@@ -74,7 +74,7 @@ pub fn write_columnar<W: Write>(df: &DataFrame, writer: &mut W) -> Result<()> {
     writer.write_all(MAGIC).map_err(io_err)?;
     writer.write_all(&[VERSION]).map_err(io_err)?;
     writer
-        .write_all(&(ncols as u32).to_le_bytes())
+        .write_all(&(fit(ncols, u32::MAX as usize, "column count")? as u32).to_le_bytes())
         .map_err(io_err)?;
     writer
         .write_all(&(nrows as u64).to_le_bytes())
@@ -88,7 +88,10 @@ pub fn write_columnar<W: Write>(df: &DataFrame, writer: &mut W) -> Result<()> {
         // Column name
         let name_bytes = col_name.as_bytes();
         writer
-            .write_all(&(name_bytes.len() as u16).to_le_bytes())
+            .write_all(
+                &(fit(name_bytes.len(), u16::MAX as usize, "column name length")? as u16)
+                    .to_le_bytes(),
+            )
             .map_err(io_err)?;
         writer.write_all(name_bytes).map_err(io_err)?;
 
@@ -153,7 +156,10 @@ fn write_column_data<W: Write>(
                 };
                 let bytes = owned.as_bytes();
                 writer
-                    .write_all(&(bytes.len() as u32).to_le_bytes())
+                    .write_all(
+                        &(fit(bytes.len(), u32::MAX as usize, "string length")? as u32)
+                            .to_le_bytes(),
+                    )
                     .map_err(io_err)?;
                 writer.write_all(bytes).map_err(io_err)?;
             }
@@ -193,11 +199,13 @@ pub fn read_columnar<R: Read>(reader: &mut R) -> Result<DataFrame> {
 
     let mut buf8 = [0u8; 8];
     reader.read_exact(&mut buf8).map_err(io_err)?;
-    let nrows = u64::from_le_bytes(buf8) as usize;
+    // A count that does not fit in usize can never be satisfied by the input.
+    let nrows = usize::try_from(u64::from_le_bytes(buf8)).unwrap_or(usize::MAX);
 
-    // Columns
-    let mut columns: Vec<(&str, Series)> = Vec::with_capacity(ncols);
-    let mut names: Vec<String> = Vec::with_capacity(ncols);
+    // Columns. The header counts come from the input, so do not reserve
+    // space for them: each block below reads only bytes that exist.
+    let mut columns: Vec<(&str, Series)> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
 
     for _ in 0..ncols {
         // Column name
@@ -205,8 +213,7 @@ pub fn read_columnar<R: Read>(reader: &mut R) -> Result<DataFrame> {
         reader.read_exact(&mut name_len_buf).map_err(io_err)?;
         let name_len = u16::from_le_bytes(name_len_buf) as usize;
 
-        let mut name_buf = vec![0u8; name_len];
-        reader.read_exact(&mut name_buf).map_err(io_err)?;
+        let name_buf = read_block(reader, name_len)?;
         let col_name =
             String::from_utf8(name_buf).map_err(|e| FrameError::IoError(e.to_string()))?;
 
@@ -216,9 +223,7 @@ pub fn read_columnar<R: Read>(reader: &mut R) -> Result<DataFrame> {
         let type_tag = type_buf[0];
 
         // Null bitmap
-        let bitmap_len = nrows.div_ceil(8);
-        let mut bitmap = vec![0u8; bitmap_len];
-        reader.read_exact(&mut bitmap).map_err(io_err)?;
+        let bitmap = read_block(reader, nrows.div_ceil(8))?;
 
         // Data
         let values = read_column_data(reader, type_tag, nrows, &bitmap)?;
@@ -253,9 +258,7 @@ fn read_column_data<R: Read>(
 
     match type_tag {
         TYPE_BOOL => {
-            let data_bitmap_len = nrows.div_ceil(8);
-            let mut data_bitmap = vec![0u8; data_bitmap_len];
-            reader.read_exact(&mut data_bitmap).map_err(io_err)?;
+            let data_bitmap = read_block(reader, nrows.div_ceil(8))?;
 
             let values: Vec<Value> = (0..nrows)
                 .map(|i| {
@@ -273,8 +276,7 @@ fn read_column_data<R: Read>(
             Ok(values)
         }
         TYPE_INT => {
-            let mut buf = vec![0u8; nrows * 8];
-            reader.read_exact(&mut buf).map_err(io_err)?;
+            let buf = read_block(reader, nrows.saturating_mul(8))?;
 
             let values: Vec<Value> = (0..nrows)
                 .map(|i| {
@@ -289,8 +291,7 @@ fn read_column_data<R: Read>(
             Ok(values)
         }
         TYPE_FLOAT => {
-            let mut buf = vec![0u8; nrows * 8];
-            reader.read_exact(&mut buf).map_err(io_err)?;
+            let buf = read_block(reader, nrows.saturating_mul(8))?;
 
             let values: Vec<Value> = (0..nrows)
                 .map(|i| {
@@ -305,14 +306,13 @@ fn read_column_data<R: Read>(
             Ok(values)
         }
         TYPE_STRING => {
-            let mut values = Vec::with_capacity(nrows);
+            let mut values = Vec::new();
             for i in 0..nrows {
                 let mut len_buf = [0u8; 4];
                 reader.read_exact(&mut len_buf).map_err(io_err)?;
                 let str_len = u32::from_le_bytes(len_buf) as usize;
 
-                let mut str_buf = vec![0u8; str_len];
-                reader.read_exact(&mut str_buf).map_err(io_err)?;
+                let str_buf = read_block(reader, str_len)?;
 
                 if is_not_null(i) {
                     let s = String::from_utf8(str_buf)
@@ -329,6 +329,33 @@ fn read_column_data<R: Read>(
             Ok(vec![Value::Null; nrows])
         }
     }
+}
+
+/// Read exactly `len` bytes.
+///
+/// `len` comes from the input, so the buffer grows only with the bytes that
+/// the reader gives. A header that claims more bytes than the input holds
+/// gives an error, not a huge allocation.
+fn read_block<R: Read>(reader: &mut R, len: usize) -> Result<Vec<u8>> {
+    let limit = u64::try_from(len).unwrap_or(u64::MAX);
+    let mut buf = Vec::new();
+    let got = reader.take(limit).read_to_end(&mut buf).map_err(io_err)?;
+    if got != len {
+        return Err(FrameError::IoError(format!(
+            "unexpected end of input: expected {len} bytes, found {got}"
+        )));
+    }
+    Ok(buf)
+}
+
+/// Check that a length fits in its field of the format.
+fn fit(value: usize, max: usize, what: &str) -> Result<usize> {
+    if value > max {
+        return Err(FrameError::InvalidOperation(format!(
+            "{what} {value} does not fit in the columnar format (limit {max})"
+        )));
+    }
+    Ok(value)
 }
 
 fn io_err(e: std::io::Error) -> FrameError {
@@ -551,6 +578,95 @@ mod tests {
         bytes.push(0xFF);
         let result = DataFrame::from_columnar_bytes(&bytes);
         assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
+
+    /// Header with the given column and row counts.
+    fn header(ncols: u32, nrows: u64) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        bytes.push(VERSION);
+        bytes.extend_from_slice(&ncols.to_le_bytes());
+        bytes.extend_from_slice(&nrows.to_le_bytes());
+        bytes
+    }
+
+    fn assert_short_input(bytes: &[u8]) {
+        let result = DataFrame::from_columnar_bytes(bytes);
+        assert!(
+            matches!(&result, Err(FrameError::IoError(m)) if m.starts_with("unexpected end of input")),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn huge_row_count_is_error_not_abort() {
+        // 20 bytes: one int column with no name and u64::MAX rows.
+        let mut bytes = header(1, u64::MAX);
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.push(TYPE_INT);
+        assert_eq!(bytes.len(), 20);
+        assert_short_input(&bytes);
+    }
+
+    #[test]
+    fn huge_column_count_is_error_not_abort() {
+        let mut bytes = header(u32::MAX, 0);
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.push(TYPE_NULL);
+        // The second column header is missing.
+        assert!(matches!(
+            DataFrame::from_columnar_bytes(&bytes),
+            Err(FrameError::IoError(_))
+        ));
+    }
+
+    #[test]
+    fn more_rows_than_bytes_is_error() {
+        for tag in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT] {
+            let mut bytes = header(1, 1000);
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+            bytes.push(tag);
+            bytes.extend_from_slice(&[0xFF; 125]); // full null bitmap
+            bytes.extend_from_slice(&[0; 16]); // data for 2 rows, not 1000
+            assert_short_input(&bytes);
+        }
+    }
+
+    #[test]
+    fn huge_name_length_is_error() {
+        let mut bytes = one_column_header(u16::MAX);
+        bytes.extend_from_slice(b"abc");
+        assert_short_input(&bytes);
+    }
+
+    #[test]
+    fn huge_string_length_is_error() {
+        let mut bytes = one_column_header(1);
+        bytes.push(b's');
+        bytes.push(TYPE_STRING);
+        bytes.push(0b1);
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(b"abc");
+        assert_short_input(&bytes);
+    }
+
+    #[test]
+    fn column_name_longer_than_u16_is_error() {
+        let name = "a".repeat(70_000);
+        let df = DataFrame::from_columns(vec![(name.as_str(), Series::new(vec![1i64]))]).unwrap();
+        let result = df.to_columnar_bytes();
+        let want = "column name length 70000 does not fit in the columnar format (limit 65535)";
+        assert!(
+            matches!(&result, Err(FrameError::InvalidOperation(m)) if m == want),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn column_name_of_u16_max_bytes_round_trips() {
+        let name = "a".repeat(u16::MAX as usize);
+        let df = DataFrame::from_columns(vec![(name.as_str(), Series::new(vec![1i64]))]).unwrap();
+        let back = DataFrame::from_columnar_bytes(&df.to_columnar_bytes().unwrap()).unwrap();
+        assert_eq!(back.columns(), df.columns());
     }
 
     #[test]
