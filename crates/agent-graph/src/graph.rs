@@ -1,6 +1,7 @@
 //! `Graph<State>` — directed graph of named [`Node`]s with a typed shared
-//! state. First slice (#2038) supports linear paths only — every node has at
-//! most one outgoing edge. Branching / cycles land in #2039.
+//! state. Each node has at most one outgoing edge: unconditional or
+//! conditional. A conditional edge picks the next node from the state, so a
+//! graph can branch and have cycles. `max_steps` bounds each walk.
 
 // HANDWRITE-BEGIN reason: same gap as the parent lib — no async graph-engine
 // generator yet (see lib.rs).
@@ -22,9 +23,9 @@ use crate::node::{FnNode, Node, NodeRef};
 /// cycles).
 pub type EdgePicker<State> = Arc<dyn Fn(&State) -> Option<String> + Send + Sync + 'static>;
 
-/// Directed edge in a `Graph`. Stored separately from nodes so the same node
-/// can be the source or target of many edges (constrained to at most one
-/// outgoing edge per node in this slice).
+/// Unconditional directed edge in a `Graph`, added with
+/// [`Graph::add_edge`]. A node can be the target of many edges, but it has
+/// at most one outgoing edge, unconditional or conditional.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Edge {
     /// Name of the source node.
@@ -86,9 +87,21 @@ impl<State> Clone for OutEdge<State> {
     }
 }
 
-/// Typed state graph. Build by adding nodes + edges, then `run(initial)` to
-/// walk from the entry node to the terminal node (the unique node with no
-/// outgoing edge).
+/// Typed state graph. Build it from nodes and edges, then call
+/// `run(initial)` to walk it from the entry node.
+///
+/// Each node has at most one outgoing edge. [`add_edge`](Self::add_edge)
+/// adds an unconditional edge, and
+/// [`add_conditional_edge`](Self::add_conditional_edge) adds a picker that
+/// chooses the next node from the state. Both return
+/// [`GraphError::MultipleOutgoing`] when the node has an outgoing edge
+/// already; `run` does not check this again.
+///
+/// The walk ends at a node with no outgoing edge, or when a picker returns
+/// `None`. A graph can have more than one such node. Conditional edges can
+/// make cycles. [`max_steps`](Self::max_steps) limits the number of node
+/// calls in one walk; past the limit, `run` returns an error that wraps
+/// [`GraphError::MaxStepsExceeded`].
 ///
 /// # Examples
 ///
@@ -102,6 +115,32 @@ impl<State> Clone for OutEdge<State> {
 /// graph.set_entry("double").unwrap();
 ///
 /// assert_eq!(graph.run_blocking(5).unwrap(), 11);
+/// ```
+///
+/// A conditional edge that makes a cycle. `inc` runs again until the state
+/// is 3, then the walk goes to `done`, which has no outgoing edge:
+///
+/// ```
+/// use agentkit_graph::Graph;
+///
+/// let mut graph: Graph<i32> = Graph::new();
+/// graph.add_fn("inc", |n| async move { Ok(n + 1) }).unwrap();
+/// graph.add_fn("done", |n| async move { Ok(n * 10) }).unwrap();
+/// graph
+///     .add_conditional_edge("inc", |n: &i32| {
+///         Some(if *n < 3 { "inc" } else { "done" }.to_string())
+///     })
+///     .unwrap();
+/// graph.set_entry("inc").unwrap();
+///
+/// assert_eq!(graph.run_blocking(0).unwrap(), 30);
+/// // `edges` lists only unconditional edges.
+/// assert!(graph.edges().is_empty());
+///
+/// // The walk needs 4 node calls. With a limit of 2, `run` fails.
+/// graph.max_steps(2);
+/// let err = graph.run_blocking(0).unwrap_err();
+/// assert!(err.to_string().contains("max_steps=2"));
 /// ```
 pub struct Graph<State>
 where
@@ -391,7 +430,9 @@ where
         self.nodes.keys().map(|s| s.as_str())
     }
 
-    /// Read-only view of the configured edges.
+    /// Read-only view of the unconditional edges, in the order that
+    /// [`add_edge`](Self::add_edge) added them. Conditional edges are not in
+    /// the list.
     pub fn edges(&self) -> &[Edge] {
         &self.edges
     }
