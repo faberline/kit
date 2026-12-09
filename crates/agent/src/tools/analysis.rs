@@ -447,6 +447,10 @@ impl Tool for WebFetchTool {
         "web_fetch"
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn description(&self) -> &str {
         "Fetch content from a URL. Can extract text from HTML pages."
     }

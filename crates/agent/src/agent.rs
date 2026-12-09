@@ -38,6 +38,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::events::{AgentEvent, EventEmitter};
 use crate::llm::{CompletionRequest, CompletionResponse, LLMProvider, ToolDefinition};
 use crate::schema::Schema;
+use crate::security::{approve_call, Approver};
 use crate::tools::{Tool, ToolRegistry};
 use crate::types::{Message, TokenUsage, ToolCall};
 
@@ -62,6 +63,10 @@ pub struct ToolSpec<Deps> {
     pub parameters: serde_json::Value,
     /// Async function that runs the tool.
     pub handler: ToolHandler<Deps>,
+    /// When true, the agent asks its [`Approver`] before each call,
+    /// and refuses the call when it has none. [`ToolSpec::new`] sets false;
+    /// [`ToolSpec::from_tool`] copies [`Tool::requires_approval`].
+    pub requires_approval: bool,
 }
 
 impl<Deps> ToolSpec<Deps>
@@ -89,7 +94,14 @@ where
             description: description.into(),
             parameters,
             handler,
+            requires_approval: false,
         }
+    }
+
+    /// Set whether each call of this tool needs approval.
+    pub fn with_requires_approval(mut self, requires_approval: bool) -> Self {
+        self.requires_approval = requires_approval;
+        self
     }
 
     /// Build a tool spec from a [`Tool`]. The tool is described to the model
@@ -98,6 +110,7 @@ where
     /// `AgentError::InvalidArguments` before `execute`.
     pub fn from_tool(tool: Arc<dyn Tool>) -> Self {
         let definition = tool.definition();
+        let requires_approval = tool.requires_approval();
         ToolSpec::new(
             definition.name.clone(),
             definition.description.clone(),
@@ -110,6 +123,7 @@ where
                 }
             },
         )
+        .with_requires_approval(requires_approval)
     }
 }
 
@@ -152,6 +166,7 @@ pub struct Agent<Deps, Output> {
     events: Option<EventEmitter<AgentEvent>>,
     timeout: Option<Duration>,
     cancellation: Option<CancellationToken>,
+    approver: Option<Arc<dyn Approver>>,
     _output: std::marker::PhantomData<fn() -> Output>,
 }
 
@@ -168,6 +183,7 @@ pub struct AgentBuilder<Deps, Output> {
     events: Option<EventEmitter<AgentEvent>>,
     timeout: Option<Duration>,
     cancellation: Option<CancellationToken>,
+    approver: Option<Arc<dyn Approver>>,
     _output: std::marker::PhantomData<fn() -> Output>,
 }
 
@@ -185,6 +201,7 @@ impl<Deps, Output> Default for AgentBuilder<Deps, Output> {
             events: None,
             timeout: None,
             cancellation: None,
+            approver: None,
             _output: std::marker::PhantomData,
         }
     }
@@ -496,7 +513,18 @@ where
                 .tools
                 .get(&call.name)
                 .ok_or_else(|| AgentError::ToolNotFound(call.name.clone()))?;
-            (tool.handler)(self.deps.clone(), call.arguments.clone()).await
+            let arguments = if tool.requires_approval {
+                approve_call(
+                    self.approver.as_deref(),
+                    &call.name,
+                    &tool.description,
+                    call.arguments.clone(),
+                )
+                .await?
+            } else {
+                call.arguments.clone()
+            };
+            (tool.handler)(self.deps.clone(), arguments).await
         }
         .instrument(span)
         .await
@@ -692,6 +720,15 @@ where
         self
     }
 
+    /// Set the [`Approver`] that decides on tools that need approval
+    /// ([`ToolSpec::requires_approval`]). Without one, the agent refuses each
+    /// such call with [`AgentError::ApprovalRequired`], and the model gets the
+    /// error as the tool result. Default: none.
+    pub fn approver(mut self, approver: Arc<dyn Approver>) -> Self {
+        self.approver = Some(approver);
+        self
+    }
+
     /// Build the [`Agent`].
     ///
     /// # Errors
@@ -726,6 +763,7 @@ where
             events: self.events,
             timeout: self.timeout,
             cancellation: self.cancellation,
+            approver: self.approver,
             _output: std::marker::PhantomData,
         })
     }

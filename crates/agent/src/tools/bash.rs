@@ -268,6 +268,10 @@ impl Tool for BashTool {
         "bash"
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn description(&self) -> &str {
         "Execute a bash command and return its output."
     }

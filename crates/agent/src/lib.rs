@@ -79,7 +79,9 @@ pub use llm::{
 };
 
 // Re-export security types
-pub use security::{ApprovalRequest, ApprovalResponse, SecurityPolicy, SecurityPolicyBuilder};
+pub use security::{
+    ApprovalRequest, ApprovalResponse, Approver, SecurityPolicy, SecurityPolicyBuilder,
+};
 
 // Re-export stream types
 pub use stream::{

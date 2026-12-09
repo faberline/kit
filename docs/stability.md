@@ -32,6 +32,11 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
+## Breaking changes in 0.6.0
+
+- agent: with the default `SecurityPolicy`, `bash`, `write_file` and `edit_file` do not run in `Agent` or `ToolExecutor` without an `Approver`. Set one with `AgentBuilder::approver` or `ToolExecutor::with_approver`, or use a policy whose `approval_required` list is empty (#590).
+- agent: `ToolSpec` has a new public field, `requires_approval`. Code that builds a `ToolSpec` with a struct literal must set it; `ToolSpec::new` sets it to false.
+
 ## Breaking changes in 0.5.0
 
 - agent: each timestamp field is a `time::OffsetDateTime` in UTC. Before, it was a `chrono::DateTime<Utc>`. The serialized RFC 3339 text does not change. [CHANGELOG.md](../CHANGELOG.md) names the fields.

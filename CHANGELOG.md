@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `approval_required` is enforced. `Agent` and `ToolExecutor` ask an `Approver` before they run a tool whose `Tool::requires_approval` is true, and refuse the call when they have no approver. `edit_file` joins the default list (#590).
+
 ## 0.5.0 - 2026-12-09
 
 - docs: the threat model lists each gap found in the phase 4 security review of `agent`, `agent-tools` and `kit-http`, with its issue (#515).

@@ -25,7 +25,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
 - The timeout kills the child process, and `kill_on_drop` is set (issue #68).
 - The tool keeps at most `max_output_size` bytes of each output stream in memory. It reads and discards the rest, and cuts the kept output on a character boundary with `truncate_at_char_boundary` (#588).
-- `bash` is in the default `approval_required` list. No code reads this list yet: the agent loop runs each tool without approval (#590).
+- `bash` is in the default `approval_required` list. `Agent` and `ToolExecutor` do not run a tool in this list unless an `Approver` allows the call. With no approver they refuse it with `ApprovalRequired` (#590).
 
 ### Gaps
 
@@ -61,7 +61,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The file tools open the path that `SecurityPolicy::checked_path` returns: a relative path joined to `working_directory`, where `check_path` checked it. The process current directory does not change which file is opened (issue #528).
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
 - `edit_file` and `read_file` check the file size with metadata before they read the file. `edit_file` refuses an empty `old_string` and computes the result size before it replaces text. `grep` skips each file above `max_file_bytes`, clamps `context` to 20 lines and stops at `max_file_bytes` of output with `truncated: true` (issue #589).
-- `write_file` is in the default `approval_required` list. No code reads this list yet (#590).
+- `write_file` and `edit_file` are in the default `approval_required` list, so they run only when an `Approver` allows the call (#590).
 
 ### Gaps
 
