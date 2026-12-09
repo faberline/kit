@@ -46,13 +46,21 @@ pub enum HttpError {
     #[error("Network error: {0}")]
     Network(String),
 
-    /// Generic reqwest error
+    /// Generic reqwest error. The URL is removed, so its query does not
+    /// reach a log or an error text (#603).
     #[error("HTTP error: {0}")]
-    Reqwest(#[from] reqwest::Error),
+    Reqwest(reqwest::Error),
 
     /// URL parse error
     #[error("URL parse error: {0}")]
     UrlParse(#[from] url::ParseError),
+}
+
+/// Keeps the error without its URL (#603).
+impl From<reqwest::Error> for HttpError {
+    fn from(error: reqwest::Error) -> Self {
+        HttpError::Reqwest(error.without_url())
+    }
 }
 
 /// Result type for HTTP operations

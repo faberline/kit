@@ -114,7 +114,10 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 ### Controls (code path)
 
 - `HttpClientConfig` in `crates/kit-http/src/client/config.rs` sets a total timeout of 30 seconds, a connect timeout of 10 seconds, and a maximum of 10 redirects.
-- `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. `middleware.rs` applies it.
+- `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. Retry is off by default. `HttpClient` and `RetryMiddleware` (`middleware.rs`) send a `POST` or `PATCH` request only once. `RetryMiddleware` retries an error only for a connection or timeout error (#603).
+- A `reqwest` error in `HttpError::Reqwest` has no URL (`without_url`), and `LoggingMiddleware` logs the URL without its query, fragment and user (`url_for_log`) and the error with `sanitized_message`. A token in the query does not reach a log or an error text (#603).
+- `HttpClientConfig::read_timeout` is passed to `reqwest` and ends a silent read (#603).
+- `HttpClient::send` and `send_stream` refuse a request cookie with a bad name or value (`check_cookie`, RFC 6265) before they connect. A value such as `x; admin=1` cannot add a cookie (#603).
 - TLS uses `rustls` with the system roots. The workspace `Cargo.toml` enables `rustls-tls-native-roots` in `reqwest`. The crates do not use `native-tls`.
 - `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` in `crates/agent/src/llm/` each take a base URL with `with_base_url`. The default base URL is the provider's `https` endpoint.
 - The three providers call `check_base_url` (`crates/agent/src/llm/base_url.rs`) in `with_base_url` and refuse a non-`https` base URL, except for the loopback hosts `localhost`, `127.0.0.1` and `::1`.
@@ -132,7 +135,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
 - `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue for these gaps: a stream is open-ended by design.
-- Logs and some error texts include the full URL with its query; retries do not check the method; `read_timeout` is not applied; cookie values are not checked (#603).
+- kit-http has no server. `HostConfig::limits` (`ProtocolLimits`), `CORSMiddleware` and the `secure` and `http_only` fields of `Cookie` are data for a host outside this repo, and the crate does not enforce them. That host must apply the limits, must not send `Access-Control-Allow-Origin: *` together with credentials, and must set `Secure` and `HttpOnly` on a session cookie. `Cookie::new` keeps both flags off, because the same type is also a request cookie, where the flags have no meaning (#603).
 
 ## 5. MCP client and server
 
@@ -192,8 +195,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 - The key is a `String`, not a type that clears its memory on drop.
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
-- The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. It found these, each with an issue:
-  - Error texts and logs of kit-http include the full URL (#603).
+- The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. Its findings, a handler error text in `McpServer` (#599) and the URL in kit-http errors and logs (#603), are fixed.
 - The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.
 
 ## Review

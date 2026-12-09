@@ -1,6 +1,7 @@
 mod app_host_protocol_test;
 mod client_address_test;
 mod client_body_limit_test;
+mod client_hardening_test;
 mod client_http2_test;
 mod client_redirect_test;
 mod client_retry_test;

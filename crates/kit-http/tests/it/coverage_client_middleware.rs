@@ -232,3 +232,42 @@ fn retry_middleware_name_and_default() {
     assert_eq!(config.initial_backoff_ms, 100);
     assert_eq!(config.retry_status_codes, vec![429, 500, 502, 503, 504]);
 }
+
+#[tokio::test]
+async fn retry_middleware_sends_a_post_once() {
+    let _events = enable_events();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let next = scripted_next(calls.clone(), |_| Ok(Response::new(503)));
+    let post = ExtractedRequest::from(Request::post("http://127.0.0.1/x"));
+    let response = RetryMiddleware::new(retry_config(3, vec![503]))
+        .handle(post, next)
+        .await
+        .unwrap();
+    assert_eq!(response.status_code, 503);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn retry_middleware_does_not_retry_a_bad_request() {
+    let _events = enable_events();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let next = scripted_next(calls.clone(), |_| {
+        Err(HttpError::InvalidRequest("bad".into()))
+    });
+    let result = RetryMiddleware::new(retry_config(3, vec![503]))
+        .handle(req(), next)
+        .await;
+    assert!(matches!(result, Err(HttpError::InvalidRequest(_))));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn url_for_log_drops_the_query_and_the_user() {
+    use kit_http::client::middleware::url_for_log;
+    assert_eq!(
+        url_for_log("https://u:p@api.test/v1?key=s#f"),
+        "https://api.test/v1"
+    );
+    assert_eq!(url_for_log("/v1/items?token=s#f"), "/v1/items");
+    assert_eq!(url_for_log("/v1/items"), "/v1/items");
+}

@@ -22,8 +22,8 @@
 //! assert_eq!(chain.names(), vec!["LoggingMiddleware", "RetryMiddleware"]);
 //! ```
 
-use super::error::HttpError;
-use super::request::ExtractedRequest;
+use super::error::{HttpError, HttpErrorCategory};
+use super::request::{is_retry_safe, ExtractedRequest};
 use super::response::HttpResponse;
 use std::future::Future;
 use std::pin::Pin;
@@ -119,7 +119,7 @@ impl Middleware for LoggingMiddleware {
     fn handle(&self, request: ExtractedRequest, next: Next) -> MiddlewareFuture {
         Box::pin(async move {
             let method = request.method;
-            let url = request.url.clone();
+            let url = url_for_log(&request.url);
 
             // Log request
             tracing::info!(method = %method, url = %url, "HTTP Request");
@@ -143,7 +143,7 @@ impl Middleware for LoggingMiddleware {
                     tracing::error!(
                         method = %method,
                         url = %url,
-                        error = %e,
+                        error = %e.sanitized_message(),
                         elapsed_ms = elapsed.as_millis(),
                         "HTTP Error"
                     );
@@ -156,6 +156,30 @@ impl Middleware for LoggingMiddleware {
 
     fn name(&self) -> &'static str {
         "LoggingMiddleware"
+    }
+}
+
+/// Returns `url` without its query, fragment, user name and password, for a
+/// log line. The query can hold a key or a token (#603).
+///
+/// # Examples
+///
+/// ```
+/// use kit_http::client::middleware::url_for_log;
+///
+/// assert_eq!(url_for_log("https://u:p@api.test/v1?key=s#f"), "https://api.test/v1");
+/// assert_eq!(url_for_log("/v1/items?token=s"), "/v1/items");
+/// ```
+pub fn url_for_log(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) => {
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            let _ = parsed.set_password(None);
+            let _ = parsed.set_username("");
+            parsed.to_string()
+        }
+        Err(_) => url.split(['?', '#']).next().unwrap_or_default().to_string(),
     }
 }
 
@@ -196,7 +220,9 @@ impl RetryMiddleware {
     /// Creates a retry middleware with the given configuration.
     ///
     /// The middleware calls the next step again when the response status is in
-    /// `retry_status_codes`, up to `max_retries` times. The wait grows by
+    /// `retry_status_codes`, or after a connection or timeout error, up to
+    /// `max_retries` times. It sends a `POST` or `PATCH` request only once,
+    /// because a second one can change the server state again (#603). The wait grows by
     /// `backoff_multiplier` each time, capped at `max_backoff_ms`.
     ///
     /// # Examples
@@ -224,6 +250,15 @@ impl RetryMiddleware {
     }
 }
 
+/// Returns `true` for an error that a second attempt can fix: a connection
+/// or a timeout error. A bad request or a bad response stays bad (#603).
+fn is_transient(error: &HttpError) -> bool {
+    matches!(
+        error.category(),
+        HttpErrorCategory::Connection | HttpErrorCategory::Timeout
+    )
+}
+
 impl Default for RetryMiddleware {
     fn default() -> Self {
         Self::new(RetryConfig::default())
@@ -237,7 +272,11 @@ impl Middleware for RetryMiddleware {
 
         Box::pin(async move {
             let mut attempt = 0;
-            let max_retries = config.max_retries;
+            let max_retries = if is_retry_safe(request.method) {
+                config.max_retries
+            } else {
+                0
+            };
 
             loop {
                 // Clone request for retry
@@ -267,7 +306,7 @@ impl Middleware for RetryMiddleware {
                         }
                         return result;
                     }
-                    Err(_) if attempt < max_retries => {
+                    Err(e) if attempt < max_retries && is_transient(e) => {
                         attempt += 1;
                         let backoff = config.initial_backoff_ms as f64
                             * config.backoff_multiplier.powi(attempt as i32);
