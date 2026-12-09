@@ -127,20 +127,6 @@ where
     }
 }
 
-/// Read-only context handed to dynamic system-prompt builders and other
-/// per-run helpers (#2034 — typed dependency injection). Carries a borrow of
-/// the agent's `Deps` bag plus a snapshot of the running counters so tool /
-/// prompt code can branch on "first turn vs revision N" without keeping its
-/// own state.
-pub struct RunContext<'a, Deps> {
-    /// Borrow of the agent dependency bag.
-    pub deps: &'a Deps,
-    /// Validator-feedback round number.
-    pub revision: u32,
-    /// LLM turn number.
-    pub turn: u32,
-}
-
 /// Closure type for dynamic system prompts (#2034). The closure is invoked
 /// once at the start of `run` with a borrow of the agent's `Deps` bag, so
 /// callers can interpolate per-instance configuration (user id, locale, …)

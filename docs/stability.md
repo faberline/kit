@@ -34,6 +34,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes in 0.6.0
 
+- agent: `RunContext` is removed. Nothing in the crate made or read one (#581).
 - agent-tools: `McpBridgeTool::new` and `McpBridgeTool::from_client` take a server name and return a `Result`. A bridged tool is named `mcp__<server>__<tool>`; a tool name or a server name outside `[A-Za-z0-9_-]`, a full name longer than 64 characters, or a name listed twice is refused (#596).
 - agent: `AgentBuilder::build` fails with `ConfigError` when two tools have the same name. Before, the last tool replaced the first (#596).
 - agent-tools: `spawn_stdio_client` no longer gives the child the host environment and stderr. The child gets only `DEFAULT_CHILD_ENV`, and stderr goes to the null device. Use `spawn_stdio_command` to set them (#597).

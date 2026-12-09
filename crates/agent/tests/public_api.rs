@@ -31,7 +31,6 @@ fn root_functions_exist() {
 fn root_types_exist() {
     takes::<agent::Agent<(), String>>();
     takes::<agent::AgentBuilder<(), String>>();
-    takes::<agent::RunContext<'static, ()>>();
     takes::<agent::SystemPromptFn<()>>();
     takes::<agent::ToolHandler<()>>();
     takes::<agent::ToolHandlerFuture>();
@@ -513,7 +512,6 @@ mod every_public_item {
     use agent::ReadManifestTool as _;
     use agent::RecordFindingTool as _;
     use agent::Role as _;
-    use agent::RunContext as _;
     use agent::Schema as _;
     use agent::SchemaMetadata as _;
     use agent::Score as _;
@@ -558,7 +556,6 @@ mod every_public_item {
     use agent::WriteFileTool as _;
     use agent::agent::Agent as _;
     use agent::agent::AgentBuilder as _;
-    use agent::agent::RunContext as _;
     use agent::agent::SystemPromptFn as _;
     use agent::agent::ToolHandler as _;
     use agent::agent::ToolHandlerFuture as _;
