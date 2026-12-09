@@ -1,7 +1,7 @@
 # Reference coverage
 
 Numeric rows: 415
-Not numeric rows: 198
+Not numeric rows: 226
 
 Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` lists. A numeric function needs a reference value from a Python library (numpy, scipy, pandas or statsmodels, pinned in `tools/reference/requirements.txt`), a tolerance and a test. Status `not covered` means that no reference test exists yet. `-` means not written yet. `tools/reference/check_table.sh` checks this file.
 
