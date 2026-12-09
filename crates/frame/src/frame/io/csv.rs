@@ -129,7 +129,12 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
 
     // Write header
     if options.has_header {
-        let header = df.columns().join(&delim.to_string());
+        let header: Vec<String> = df
+            .columns()
+            .iter()
+            .map(|name| quote_field(name, delim, options.quote))
+            .collect();
+        let header = header.join(&delim.to_string());
         writeln!(writer, "{}", header).map_err(|e| FrameError::IoError(e.to_string()))?;
     }
 
@@ -142,7 +147,7 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
                 df.get(col)
                     .ok()
                     .and_then(|s| s.iloc(i).ok())
-                    .map(|v| format_csv_value(v, options.quote))
+                    .map(|v| format_csv_value(v, delim, options.quote))
                     .unwrap_or_default()
             })
             .collect();
@@ -244,24 +249,28 @@ fn parse_value(s: &str) -> Value {
 }
 
 /// Format a value for CSV output.
-fn format_csv_value(value: &Value, quote: char) -> String {
+fn format_csv_value(value: &Value, delimiter: char, quote: char) -> String {
     match value {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => f.to_string(),
-        Value::String(s) => {
-            if s.contains(',') || s.contains(quote) || s.contains('\n') {
-                format!(
-                    "{}{}{}",
-                    quote,
-                    s.replace(quote, &format!("{}{}", quote, quote)),
-                    quote
-                )
-            } else {
-                s.clone()
-            }
-        }
+        Value::String(s) => quote_field(s, delimiter, quote),
+    }
+}
+
+/// Quote a field that contains the delimiter, the quote character, `\n` or
+/// `\r`. A quote character in the field becomes two quote characters.
+fn quote_field(s: &str, delimiter: char, quote: char) -> String {
+    if s.contains([delimiter, quote, '\n', '\r']) {
+        format!(
+            "{}{}{}",
+            quote,
+            s.replace(quote, &format!("{}{}", quote, quote)),
+            quote
+        )
+    } else {
+        s.to_string()
     }
 }
 
@@ -335,6 +344,38 @@ mod tests {
         write!(temp, "{}", text).unwrap();
         temp.flush().unwrap();
         temp
+    }
+
+    #[test]
+    fn round_trip_semicolon_delimiter() {
+        let df = DataFrame::from_columns(vec![
+            (
+                "a;b",
+                Series::new(vec!["x;y".to_string(), "plain".to_string()]),
+            ),
+            ("c", Series::new(vec![1i64, 2])),
+        ])
+        .unwrap();
+        let options = CsvOptions {
+            delimiter: ';',
+            ..CsvOptions::default()
+        };
+        let output = NamedTempFile::new().unwrap();
+        write_csv_with_options(&df, output.path(), options.clone()).unwrap();
+
+        let df2 = read_csv_with_options(output.path(), options).unwrap();
+        assert_eq!(df2.columns().to_vec(), vec!["a;b", "c"]);
+        assert_eq!(
+            df2.get("a;b").unwrap().values(),
+            &[
+                Value::String("x;y".to_string()),
+                Value::String("plain".to_string()),
+            ]
+        );
+        assert_eq!(
+            df2.get("c").unwrap().values(),
+            &[Value::Int(1), Value::Int(2)]
+        );
     }
 
     #[test]

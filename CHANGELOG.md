@@ -8,6 +8,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - kit-core: the default methods `HttpResponseLike::header` and `HttpRequestLike::header` find a header key in any letter case, so `content_type` and `content_length` work on `kit_http::http::Response` with a `Content-Type` key (#646).
 - kit-core: `sanitize_error` removes the values of `password`, `passwd`, `pwd` and `secret` keys and of an `Authorization:` header with any scheme, as the docs say. Before, `password=hunter2` kept `hunter2` (#648).
 - frame: `DataFrame::join` returns `FrameError::InvalidOperation` when a left column has the name `<col>_right` of a clashing right column. Before, it panicked (#650).
+- frame: `write_csv_with_options` quotes a field or a column name that contains the delimiter, the quote character, `\n` or `\r`, so the file reads back with the same options. Before, a `;` delimiter in a value or any special character in a column name was not quoted (#652).
 
 ## 1.0.0-rc.1 - 2026-12-09
 
