@@ -197,6 +197,7 @@ async fn bash_execute_truncates_stdout_exactly() {
 async fn streaming_bash_default_streams_stderr_and_stdout() {
     let mut collected: Vec<StreamOutput> = Vec::new();
     let exit_code = StreamingBashTool::default()
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
         .execute_streaming("echo out; echo err >&2", Some(5000), |output| {
             collected.push(output);
         })
@@ -225,6 +226,7 @@ async fn streaming_bash_default_streams_stderr_and_stdout() {
 async fn streaming_bash_exit_code_is_returned() {
     let mut count = 0;
     let exit_code = StreamingBashTool::new()
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
         .execute_streaming("exit 7", Some(5000), |_| count += 1)
         .await
         .unwrap();
@@ -239,6 +241,7 @@ async fn streaming_bash_invalid_utf8_on_stdout() {
     let mut collected: Vec<StreamOutput> = Vec::new();
     // One line of bytes that are not UTF-8. The stdout read stops with an error.
     let exit_code = StreamingBashTool::new()
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
         .execute_streaming("printf '\\377\\n'", Some(5000), |output| {
             collected.push(output);
         })
@@ -260,6 +263,7 @@ async fn streaming_bash_invalid_utf8_on_stderr() {
     let mut collected: Vec<StreamOutput> = Vec::new();
     // The stderr read logs the error and goes on; stdout still arrives.
     let exit_code = StreamingBashTool::new()
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
         .execute_streaming("printf '\\377\\n' >&2; echo ok", Some(5000), |output| {
             collected.push(output);
         })

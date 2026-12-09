@@ -22,6 +22,9 @@ pub(super) type ByteStream = Pin<Box<dyn Stream<Item = Result<bytes::Bytes, Http
 pub(super) struct SseFramer {
     /// Raw bytes that do not yet form a complete event.
     buf: Vec<u8>,
+    /// The length of the start of `buf` that has no separator. The next
+    /// search starts near its end, so each byte is scanned about once.
+    scanned: usize,
     max_event_bytes: usize,
     overflowed: bool,
 }
@@ -30,6 +33,7 @@ impl SseFramer {
     pub(super) fn new(max_event_bytes: usize) -> Self {
         Self {
             buf: Vec::new(),
+            scanned: 0,
             max_event_bytes,
             overflowed: false,
         }
@@ -55,12 +59,14 @@ impl SseFramer {
                 return self.overflow(out);
             }
             let mut raw: Vec<u8> = self.buf.drain(..pos + sep_len).collect();
+            self.scanned = 0;
             raw.truncate(pos);
             out.push(
                 String::from_utf8(raw)
                     .map_err(|_| AgentError::StreamingError("invalid UTF-8 in stream".to_string())),
             );
         }
+        self.scanned = self.buf.len();
         // A separator has at most 4 bytes, so the last 3 bytes can be the
         // start of one. The other bytes all belong to the next event.
         if self.buf.len().saturating_sub(3) > self.max_event_bytes {
@@ -80,9 +86,13 @@ impl SseFramer {
     }
 
     /// The earliest event separator in the buffer: its start and its length.
+    /// The search starts 3 bytes before the end of the scanned part, because a
+    /// separator that has at most 4 bytes can start there.
     fn next_separator(&self) -> Option<(usize, usize)> {
-        let crlf = find_bytes(&self.buf, b"\r\n\r\n").map(|pos| (pos, 4));
-        let lf = find_bytes(&self.buf, b"\n\n").map(|pos| (pos, 2));
+        let from = self.scanned.saturating_sub(3).min(self.buf.len());
+        let rest = &self.buf[from..];
+        let crlf = find_bytes(rest, b"\r\n\r\n").map(|pos| (from + pos, 4));
+        let lf = find_bytes(rest, b"\n\n").map(|pos| (from + pos, 2));
         match (crlf, lf) {
             (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
             (a, b) => a.or(b),
@@ -171,6 +181,21 @@ mod tests {
             MAX_SSE_EVENT_BYTES,
             kit_http::client::HttpClientConfig::default().max_body_bytes
         );
+    }
+
+    /// Each byte arrives alone. The separators are split over pushes, and
+    /// the search goes on from the scanned part, not from the start (#595).
+    #[test]
+    fn one_byte_pushes_find_split_separators_and_scan_each_byte_once() {
+        let mut framer = SseFramer::new(1000);
+        let mut got = Vec::new();
+        for byte in b"data: a\r\n\r\nb\n\nccc".iter() {
+            got.extend(events(framer.push(&[*byte])));
+            assert!(framer.scanned <= framer.buf.len());
+        }
+        assert_eq!(got, vec![Ok("data: a".to_string()), Ok("b".to_string())]);
+        assert_eq!(framer.buf, b"ccc");
+        assert_eq!(framer.scanned, 3);
     }
 
     #[test]

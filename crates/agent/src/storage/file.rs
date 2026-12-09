@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use tokio::fs;
 use tracing::debug;
 
+/// The longest session id that `FileStorage` takes.
+pub const MAX_SESSION_ID_LEN: usize = 128;
+
 /// File-based storage backend storing sessions as JSON files.
 ///
 /// Each session is stored as a separate JSON file in the specified directory.
@@ -32,8 +35,22 @@ impl FileStorage {
     }
 
     /// Get the file path for a session ID.
-    fn session_path(&self, id: &str) -> PathBuf {
-        self.directory.join(format!("{}.json", id))
+    ///
+    /// The id becomes a file name, so it must not name another place (#595):
+    /// 1 to 128 ASCII letters, digits, `-`, `_` or `.`, and not first a `.`.
+    /// Other ids give `InvalidArguments`.
+    fn session_path(&self, id: &str) -> AgentResult<PathBuf> {
+        let valid = (1..=MAX_SESSION_ID_LEN).contains(&id.len())
+            && !id.starts_with('.')
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        if !valid {
+            return Err(AgentError::InvalidArguments(format!(
+                "invalid session id {id:?}: use 1 to {MAX_SESSION_ID_LEN} ASCII letters, digits, '-', '_' or '.', not first a '.'"
+            )));
+        }
+        Ok(self.directory.join(format!("{}.json", id)))
     }
 
     /// Ensure the storage directory exists.
@@ -51,7 +68,7 @@ impl Storage for FileStorage {
     async fn save_session(&self, state: &SessionState) -> AgentResult<()> {
         self.ensure_directory().await?;
 
-        let path = self.session_path(&state.id);
+        let path = self.session_path(&state.id)?;
         let json = serde_json::to_string_pretty(state)?;
 
         let mut tmp_name = path.clone().into_os_string();
@@ -65,7 +82,7 @@ impl Storage for FileStorage {
     }
 
     async fn load_session(&self, id: &str) -> AgentResult<Option<SessionState>> {
-        let path = self.session_path(id);
+        let path = self.session_path(id)?;
 
         if !path.exists() {
             return Ok(None);
@@ -117,7 +134,7 @@ impl Storage for FileStorage {
     }
 
     async fn delete_session(&self, id: &str) -> AgentResult<()> {
-        let path = self.session_path(id);
+        let path = self.session_path(id)?;
 
         if path.exists() {
             fs::remove_file(&path).await?;
@@ -128,7 +145,7 @@ impl Storage for FileStorage {
     }
 
     async fn session_exists(&self, id: &str) -> AgentResult<bool> {
-        Ok(self.session_path(id).exists())
+        Ok(self.session_path(id)?.exists())
     }
 }
 
@@ -156,6 +173,46 @@ mod tests {
         let loaded = loaded.unwrap();
         assert_eq!(loaded.id, "test-1");
         assert_eq!(loaded.title, "Test Session");
+    }
+
+    /// An id that names another place gives an error in each method, and
+    /// no file is written outside the directory (#595).
+    #[tokio::test]
+    async fn an_id_that_leaves_the_directory_is_refused() {
+        let (storage, temp) = create_temp_storage().await;
+        let long = "a".repeat(MAX_SESSION_ID_LEN + 1);
+        for id in [
+            "../../x",
+            "a/b",
+            "..",
+            ".hidden",
+            "",
+            "a\\b",
+            "é",
+            long.as_str(),
+        ] {
+            let refused = |r: AgentResult<()>| matches!(r, Err(AgentError::InvalidArguments(_)));
+            assert!(
+                refused(storage.save_session(&SessionState::new(id)).await),
+                "{id:?}"
+            );
+            assert!(
+                refused(storage.load_session(id).await.map(|_| ())),
+                "{id:?}"
+            );
+            assert!(refused(storage.delete_session(id).await), "{id:?}");
+            assert!(
+                refused(storage.session_exists(id).await.map(|_| ())),
+                "{id:?}"
+            );
+        }
+        assert!(!temp.path().parent().unwrap().join("x.json").exists());
+
+        let ok = "a".repeat(MAX_SESSION_ID_LEN);
+        for id in ["s-1_v2.0", ok.as_str()] {
+            storage.save_session(&SessionState::new(id)).await.unwrap();
+            assert!(storage.session_exists(id).await.unwrap(), "{id:?}");
+        }
     }
 
     #[tokio::test]

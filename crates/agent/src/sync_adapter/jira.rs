@@ -48,14 +48,15 @@ impl JiraSyncAdapter {
         project_key: impl Into<String>,
         issue_type: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client().expect("default HTTP client builds");
+        let base_url = base_url.into().trim_end_matches('/').to_string();
+        let client = crate::llm::base_url::token_client(Some(&base_url))?;
 
         let credentials = format!("{}:{}", email.as_ref(), api_token.as_ref());
         let auth_header = format!("Basic {}", BASE64.encode(credentials));
 
         Ok(Self {
             client,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url,
             auth_header,
             project_key: project_key.into(),
             issue_type: issue_type.into(),

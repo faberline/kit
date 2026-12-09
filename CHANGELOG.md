@@ -5,6 +5,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 - ci: the coverage job fails when an uncovered line has no row in `docs/coverage.md`, or a row matches no uncovered line. The rows name the line by its text, not its number (#560).
+- agent: low findings of the security review (#595). `StreamingBashTool` checks each command with its `SecurityPolicy` (new `with_policy`) before the shell starts; the default policy refuses every command, like `BashTool`. `FileStorage` refuses a session id that could name a file outside its directory (`MAX_SESSION_ID_LEN`). The GitHub, GitLab, Jira, Confluence and Google Docs clients and sync adapters do not follow redirects, and a GitLab, Jira or Confluence base URL must use `https` (or `http` to a loopback host). The SSE framer does not scan the whole buffer on each push. Claude token counts stop at `u32::MAX`.
 - ci: the coverage job fails when the uncovered line count is not the value in `tools/coverage/uncovered-lines`, with no tolerance. The record only goes down (#636).
 - agent: `StreamingBashTool::execute_streaming` returns soon after the shell exits, also when a background process of the command holds stdout or stderr open. Before, it waited for the time limit and gave `CommandTimeout` (#623).
 - plotkit: each `SubplotGrid` cell draws the axis labels and annotations of its chart, like `Chart::to_svg` (#579).

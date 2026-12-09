@@ -18,7 +18,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ### Controls (code path)
 
-- `SecurityPolicy::check_command` in `crates/agent/src/security.rs` runs before each command of `BashTool` (`crates/agent/src/tools/bash.rs`). `StreamingBashTool` in the same file does not call it (#595).
+- `SecurityPolicy::check_command` in `crates/agent/src/security.rs` runs before each command of `BashTool` and `StreamingBashTool` (`crates/agent/src/tools/bash.rs`). A refused command does not start a shell (#595).
 - The default policy is deny by default: `SecurityPolicy::default` allows no command. `SecurityPolicy::permissive()` is the explicit opt-out.
 - A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
 - Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517).
@@ -62,12 +62,12 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
 - `edit_file` and `read_file` check the file size with metadata before they read the file. `edit_file` refuses an empty `old_string` and computes the result size before it replaces text. `grep` skips each file above `max_file_bytes`, clamps `context` to 20 lines and stops at `max_file_bytes` of output with `truncated: true` (issue #589).
 - `write_file` and `edit_file` are in the default `approval_required` list, so they run only when an `Approver` allows the call (#590).
+- The file storage of sessions (`crates/agent/src/storage/file.rs`) takes a session id of 1 to 128 ASCII letters, digits, `-`, `_` or `.` that does not start with `.`. Other ids fail with `InvalidArguments`, so an id cannot name a file outside the directory (#595).
 - `read_manifest`, `list_folder_summary` and `estimate_tokens` hold a `SecurityPolicy` and open the path that `checked_path` returns. Their walk (`crates/agent/src/tools/walk.rs`) does not follow a symlink, goes at most 32 levels down, visits at most 50000 entries and runs on a blocking thread. A walk that stops at a limit returns `"truncated": true` (#592).
 
 ### Gaps
 
 - A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open. No issue: a fix needs `openat`-style access, which is out of scope for kit 1.0.
-- The file storage of sessions (`crates/agent/src/storage/file.rs`) does not check the session id, so `../` in an id escapes its directory (#595).
 
 ## 3. web_fetch tool
 
@@ -90,12 +90,12 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The body is cut to the smaller of `max_fetch_bytes` and the tool's content limit.
 - Unless `allow_private_addresses` is set, `check_url` refuses an IP-literal host that is not public (loopback, private, link-local, unspecified, shared, broadcast, multicast, and the IPv4-mapped IPv6 forms), also with `allow_all_hosts`. `WebFetchTool` then connects through a client with `HttpClientConfig::block_private_addresses`: its resolver drops these addresses, so a name in `allowed_hosts` that resolves (or is changed by DNS to resolve) to such an address is not fetched. That client uses no system proxy (#607).
 - The issue clients (`crates/agent/src/integrations/`) and the sync adapters (`crates/agent/src/sync_adapter/`) check each id and path from the model before it goes into a URL path (`crates/agent/src/url_path.rs`). A GitHub or GitLab issue id must be a number, a Jira issue must be a key like `PROJ-12` or a number, and a branch or file path is encoded per segment with no empty, `.` or `..` segment. Other input fails with `InvalidArguments` before a request is sent (#593).
+- These clients do not follow redirects, so a redirect does not take the token header to another host. A base URL must use `https`; `http` is allowed only for `localhost`, `127.0.0.1` and `::1`. Other base URLs fail with `ConfigError` (`token_client` in `crates/agent/src/llm/base_url.rs`, #595).
 
 ### Gaps
 
 - `allow_all_hosts` removes the host name check. The address check stays.
 - With `allow_private_addresses` set (and in `SecurityPolicy::permissive`), a fetch can reach loopback and private addresses.
-- The GitLab and Jira clients follow redirects with the token header and accept `http://` base URLs (#595).
 
 ## 4. HTTP client and LLM providers
 
@@ -124,7 +124,8 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The `App` preflight validation (`crates/kit-http/src/app/validation.rs`) checks `uniqueItems` with a hash set of canonical values, compiles each `pattern` once for each call, and stops after `MAX_SCHEMA_ERRORS` (100) errors with a last "stopped after" line (#601).
 - `HttpClientConfig::max_body_bytes` (16 MiB by default) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
 - `execute_stream` reads the error body of a non-2xx status with the same limit (issue #519). A longer body gives `response body exceeds limit of N bytes` as the message of `HttpError::Status`.
-- The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes.
+- The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes. The framer scans each byte for a separator about once, also when the bytes arrive in small chunks (#595).
+- The Claude provider stops each token count of a response at `u32::MAX`, so a large count from the server does not overflow (#595).
 
 ### Gaps
 

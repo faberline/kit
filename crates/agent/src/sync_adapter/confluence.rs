@@ -38,15 +38,15 @@ impl ConfluenceSyncAdapter {
         api_token: impl AsRef<str>,
         space_key: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let base_url = base_url.into().trim_end_matches('/').to_string();
+        let client = crate::llm::base_url::token_client(Some(&base_url))?;
 
         let credentials = format!("{}:{}", email.as_ref(), api_token.as_ref());
         let auth_header = format!("Basic {}", BASE64.encode(credentials));
 
         Ok(Self {
             client,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url,
             auth_header,
             space_key: space_key.into(),
         })

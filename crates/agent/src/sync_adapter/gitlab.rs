@@ -40,9 +40,8 @@ impl GitLabSyncAdapter {
         base_url: impl Into<String>,
         project_id: impl Into<String>,
     ) -> AgentResult<Self> {
-        let client = HttpClient::default_client().expect("default HTTP client builds");
-
         let base_url = base_url.into().trim_end_matches('/').to_string();
+        let client = crate::llm::base_url::token_client(Some(&base_url))?;
 
         Ok(Self {
             client,
