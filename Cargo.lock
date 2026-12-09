@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-derive"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "faberline-agent",
@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "agentkit-graph"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "faberline-agent",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "agentkit-tools"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "faberline-agent",
@@ -114,7 +114,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "arraykit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "faberline-agent"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "agent-derive",
  "anyhow",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "faberline-frame"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "arraykit",
  "criterion",
@@ -780,7 +780,7 @@ dependencies = [
 
 [[package]]
 name = "faberline-kit-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -794,7 +794,7 @@ dependencies = [
 
 [[package]]
 name = "faberline-plotkit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "kit-http"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "scikit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "arraykit",
  "criterion",

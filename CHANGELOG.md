@@ -4,7 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-09
+
 - docs: the threat model lists each gap found in the phase 4 security review of `agent`, `agent-tools` and `kit-http`, with its issue (#515).
+- Each crate manifest sets `publish = false`. `cargo publish` refuses every crate; releases are git tags only. CI lists the package files of each crate (#585).
 - kit-http: `Request::timeout_secs`, `HttpClientConfig::timeout_secs` and `HttpClientConfig::connect_timeout_secs` do not panic. A negative value or NaN gives a zero timeout. A value too large for a `Duration` gives `Duration::MAX` (#580).
 - agent: `edit_file`, `read_file` and `grep` check sizes before they read or build a result (#589).
 - CI: the job "test: public API list" checks that each generated `public_api.rs` block is current (#582).
