@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-09
+
+- API: each crate has a generated `tests/public_api.rs` block that names every public item path (all features). `tools/public-api/update.py` makes it again (#572).
+- Docs: each of the ten library crates denies `missing_docs`. Each public item has a doc comment, and the main entry points have doctests (#573, #574, #575, #576, #577).
+- Examples: `arraykit` `linear_system`, `frame` `sales_report`, `scikit` `science_tour`, `plotkit` `charts` and `agent` `tool_agent`. CI runs them (#578).
+- Docs: README, `docs/stability.md`, `docs/limits.md` and `docs/release.md` match the code. Releases are git tags only (#583).
+
 ## 0.3.0 - 2026-12-09
 
 - Coverage: tests cover each reachable line with all features; `docs/coverage.md` lists the 41 lines that no test reaches, each with a reason (#561).
