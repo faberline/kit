@@ -1,9 +1,11 @@
+//! HTTP error value: [`HTTPException`] and the [`status_phrase`] table.
+
 use serde::{Deserialize, Serialize};
 
 /// @spec .score/tech_design/projects/httpkit/http-exception.md#schema
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HTTPException {
-    /// HTTP status code. Validated at construction; values outside [100,599] raise ValueError.
+    /// HTTP status code. The constructor returns `Err` for a value outside 100 to 599.
     pub status_code: u16,
     /// Human-readable error detail. Filled from the canonical status phrase when omitted by the caller.
     pub detail: String,

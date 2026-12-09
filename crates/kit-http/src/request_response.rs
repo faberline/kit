@@ -1,3 +1,8 @@
+//! Schema-driven request, response and cookie records.
+//!
+//! These types are plain data with a validating constructor. The
+//! [`crate::http`] module holds the richer wire types.
+
 use serde::{Deserialize, Serialize};
 
 /// @spec .score/tech_design/projects/httpkit/request-response.md#schema

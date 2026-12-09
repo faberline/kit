@@ -193,6 +193,20 @@ pub struct RetryMiddleware {
 }
 
 impl RetryMiddleware {
+    /// Creates a retry middleware with the given configuration.
+    ///
+    /// The middleware calls the next step again when the response status is in
+    /// `retry_status_codes`, up to `max_retries` times. The wait grows by
+    /// `backoff_multiplier` each time, capped at `max_backoff_ms`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::{RetryConfig, RetryMiddleware};
+    ///
+    /// let config = RetryConfig { max_retries: 1, ..RetryConfig::default() };
+    /// let _middleware = RetryMiddleware::new(config);
+    /// ```
     pub fn new(config: RetryConfig) -> Self {
         Self { config }
     }

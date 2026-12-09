@@ -11,15 +11,37 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
+/// One route of a router: an HTTP method and a path.
+///
+/// A route stores only the method, the path and an optional name. Use
+/// [`Endpoint`] when you need schemas, parameters or dependencies.
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#route
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
+    /// HTTP method as the caller gave it. [`Route::new`] does not change its case.
     pub method: String,
+    /// Request path. It always starts with `/`.
     pub path: String,
+    /// Optional route name. [`Endpoint::route`] sets it to the handler name.
     pub name: Option<String>,
 }
 
 impl Route {
+    /// Creates a route with no name.
+    ///
+    /// The method is kept as given. The path is trimmed and gets a leading `/`.
+    /// An empty path becomes `/`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::app::Route;
+    ///
+    /// let route = Route::new("GET", "items");
+    /// assert_eq!(route.method, "GET");
+    /// assert_eq!(route.path, "/items");
+    /// assert_eq!(route.name, None);
+    /// ```
     pub fn new(method: impl Into<String>, path: impl Into<String>) -> Self {
         Self {
             method: method.into(),
@@ -28,6 +50,7 @@ impl Route {
         }
     }
 
+    /// Returns the route with its name set to `name`.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
@@ -43,20 +66,45 @@ impl Route {
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#endpoint
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Endpoint {
+    /// HTTP method in upper case.
     pub method: String,
+    /// Request path. It always starts with `/`.
     pub path: String,
+    /// Name of the handler function, if one is set.
     pub handler_name: Option<String>,
+    /// Keys of the dependencies the handler needs, in the order they were added.
     pub dependency_keys: Vec<String>,
+    /// Non-body parameters (query and header) the endpoint accepts.
     #[serde(default)]
     pub parameters: Vec<RouteParameter>,
+    /// Name of the request body model, if one is set.
     pub request_model: Option<String>,
+    /// JSON Schema text for the request body, if one is set.
     pub request_schema: Option<String>,
+    /// Name of the response body model, if one is set.
     pub response_model: Option<String>,
+    /// JSON Schema text for the response body, if one is set.
     pub response_schema: Option<String>,
+    /// HTTP status code of a successful response. The default is 200.
     pub status_code: u16,
 }
 
 impl Endpoint {
+    /// Creates an endpoint with status code 200 and no schemas, parameters or dependencies.
+    ///
+    /// The method is trimmed and made upper case. An empty method becomes `GET`.
+    /// The path is trimmed and gets a leading `/`. An empty path becomes `/`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::app::Endpoint;
+    ///
+    /// let endpoint = Endpoint::new(" post ", "items");
+    /// assert_eq!(endpoint.method, "POST");
+    /// assert_eq!(endpoint.path, "/items");
+    /// assert_eq!(endpoint.status_code, 200);
+    /// ```
     pub fn new(method: impl Into<String>, path: impl Into<String>) -> Self {
         Self {
             method: normalize_method(&method.into()),
@@ -72,11 +120,17 @@ impl Endpoint {
         }
     }
 
+    /// Returns the endpoint with its handler name set.
+    ///
+    /// The name is trimmed. An empty name clears the handler name.
     pub fn with_handler_name(mut self, handler_name: impl Into<String>) -> Self {
         self.handler_name = non_empty(handler_name.into());
         self
     }
 
+    /// Returns the endpoint with one dependency key added.
+    ///
+    /// The key is trimmed. An empty key is ignored.
     pub fn with_dependency_key(mut self, key: impl Into<String>) -> Self {
         let key = key.into();
         let trimmed = key.trim();
@@ -86,6 +140,7 @@ impl Endpoint {
         self
     }
 
+    /// Returns the endpoint with each of `keys` added, as [`Endpoint::with_dependency_key`] does.
     pub fn with_dependency_keys<I, S>(mut self, keys: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -97,6 +152,9 @@ impl Endpoint {
         self
     }
 
+    /// Returns the endpoint with one parameter added.
+    ///
+    /// A parameter whose name is empty after trimming is ignored.
     pub fn with_parameter(mut self, parameter: RouteParameter) -> Self {
         if !parameter.name.trim().is_empty() {
             self.parameters.push(parameter);
@@ -104,6 +162,7 @@ impl Endpoint {
         self
     }
 
+    /// Returns the endpoint with each of `parameters` added, as [`Endpoint::with_parameter`] does.
     pub fn with_parameters<I>(mut self, parameters: I) -> Self
     where
         I: IntoIterator<Item = RouteParameter>,
@@ -114,31 +173,47 @@ impl Endpoint {
         self
     }
 
+    /// Returns the endpoint with the request model name set.
+    ///
+    /// The name is trimmed. An empty name clears the model.
     pub fn with_request_model(mut self, model: impl Into<String>) -> Self {
         self.request_model = non_empty(model.into());
         self
     }
 
+    /// Returns the endpoint with the request body JSON Schema set.
+    ///
+    /// The text is trimmed. Empty text clears the schema.
     pub fn with_request_schema_json(mut self, schema_json: impl Into<String>) -> Self {
         self.request_schema = non_empty(schema_json.into());
         self
     }
 
+    /// Returns the endpoint with the response model name set.
+    ///
+    /// The name is trimmed. An empty name clears the model.
     pub fn with_response_model(mut self, model: impl Into<String>) -> Self {
         self.response_model = non_empty(model.into());
         self
     }
 
+    /// Returns the endpoint with the response body JSON Schema set.
+    ///
+    /// The text is trimmed. Empty text clears the schema.
     pub fn with_response_schema_json(mut self, schema_json: impl Into<String>) -> Self {
         self.response_schema = non_empty(schema_json.into());
         self
     }
 
+    /// Returns the endpoint with the success status code set. The code is not checked.
     pub fn with_status_code(mut self, status_code: u16) -> Self {
         self.status_code = status_code;
         self
     }
 
+    /// Returns the [`Route`] of this endpoint.
+    ///
+    /// The route name is the handler name.
     pub fn route(&self) -> Route {
         let mut route = Route::new(self.method.clone(), self.path.clone());
         route.name = self.handler_name.clone();
@@ -152,23 +227,44 @@ impl Endpoint {
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouteParameter {
+    /// Parameter name, trimmed.
     pub name: String,
+    /// Where the parameter is read: `query` or `header`.
     pub location: String,
+    /// True when the request must supply the parameter.
     pub required: bool,
+    /// Human-readable description for the OpenAPI document.
     pub description: Option<String>,
+    /// Default value as JSON text. A default makes the parameter optional.
     pub default_json: Option<String>,
+    /// JSON Schema text for the value. The OpenAPI output uses `{"type": "string"}` when it is absent.
     pub schema_json: Option<String>,
 }
 
 impl RouteParameter {
+    /// Creates a required query parameter.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::app::RouteParameter;
+    ///
+    /// let parameter = RouteParameter::query("page").optional();
+    /// assert_eq!(parameter.location, "query");
+    /// assert!(!parameter.required);
+    /// ```
     pub fn query(name: impl Into<String>) -> Self {
         Self::new(name, "query")
     }
 
+    /// Creates a required header parameter.
     pub fn header(name: impl Into<String>) -> Self {
         Self::new(name, "header")
     }
 
+    /// Creates a required parameter.
+    ///
+    /// The name is trimmed. The location `header` (any case, trimmed) gives a header parameter. Any other location gives a query parameter.
     pub fn new(name: impl Into<String>, location: impl Into<String>) -> Self {
         Self {
             name: name.into().trim().to_string(),
@@ -180,21 +276,29 @@ impl RouteParameter {
         }
     }
 
+    /// Returns the parameter marked as not required.
     pub fn optional(mut self) -> Self {
         self.required = false;
         self
     }
 
+    /// Returns the parameter with the required flag set to `required`.
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
         self
     }
 
+    /// Returns the parameter with a description.
+    ///
+    /// The text is trimmed. Empty text clears the description.
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = non_empty(description.into());
         self
     }
 
+    /// Returns the parameter with a default value given as JSON text.
+    ///
+    /// The text is trimmed. A non-empty default also makes the parameter optional. Empty text clears the default and does not change the required flag.
     pub fn default_json(mut self, default_json: impl Into<String>) -> Self {
         self.default_json = non_empty(default_json.into());
         if self.default_json.is_some() {
@@ -203,22 +307,46 @@ impl RouteParameter {
         self
     }
 
+    /// Returns the parameter with a JSON Schema for its value.
+    ///
+    /// The text is trimmed. Empty text clears the schema.
     pub fn schema_json(mut self, schema_json: impl Into<String>) -> Self {
         self.schema_json = non_empty(schema_json.into());
         self
     }
 }
 
+/// A group of routes and endpoints under one path prefix.
+///
+/// # Examples
+///
+/// ```
+/// use kit_http::app::{Endpoint, Router};
+///
+/// let mut router = Router::new("/api/", vec!["items".to_string()]);
+/// router.add_endpoint(Endpoint::new("GET", "/items"));
+/// assert_eq!(router.prefix, "/api");
+/// assert_eq!(router.endpoint_count(), 1);
+/// let route = &router.routes[0];
+/// assert_eq!(router.full_path(route), "/api/items");
+/// ```
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#router
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Router {
+    /// Path prefix without a trailing `/`. It is empty for no prefix.
     pub prefix: String,
+    /// Tags that group the router in documentation.
     pub tags: Vec<String>,
+    /// All routes, including the route of each endpoint.
     pub routes: Vec<Route>,
+    /// Endpoints with full metadata, in the order they were added.
     pub endpoints: Vec<Endpoint>,
 }
 
 impl Router {
+    /// Creates an empty router.
+    ///
+    /// The prefix is trimmed and gets a leading `/`. A trailing `/` is removed. An empty prefix or `/` gives no prefix.
     pub fn new(prefix: impl Into<String>, tags: Vec<String>) -> Self {
         Self {
             prefix: normalize_prefix(&prefix.into()),
@@ -228,34 +356,65 @@ impl Router {
         }
     }
 
+    /// Adds a route that has no endpoint metadata.
     pub fn add_route(&mut self, method: impl Into<String>, path: impl Into<String>) {
         self.routes.push(Route::new(method, path));
     }
 
+    /// Adds an endpoint and its route.
     pub fn add_endpoint(&mut self, endpoint: Endpoint) {
         self.routes.push(endpoint.route());
         self.endpoints.push(endpoint);
     }
 
+    /// Returns the route path with the router prefix in front.
+    ///
+    /// With no prefix, it returns the normalized route path. A route path of `/` gives the prefix alone.
     pub fn full_path(&self, route: &Route) -> String {
         join_paths(&self.prefix, &route.path)
     }
 
+    /// Returns the number of endpoints.
     pub fn endpoint_count(&self) -> usize {
         self.endpoints.len()
     }
 }
 
+/// A route registry: metadata, a router, middleware and static mounts.
+///
+/// An `App` can build an OpenAPI document and can check a request against its
+/// endpoints without running a handler.
+///
+/// # Examples
+///
+/// ```
+/// use std::collections::HashMap;
+/// use kit_http::app::{App, Endpoint};
+///
+/// let mut app = App::new(HashMap::new());
+/// app.add_endpoint(Endpoint::new("GET", "/items"));
+/// assert_eq!(app.endpoint_count(), 1);
+/// assert_eq!(app.route_count(), 1);
+///
+/// let doc: serde_json::Value = serde_json::from_str(&app.openapi_json()).unwrap();
+/// assert_eq!(doc["openapi"], "3.1.0");
+/// assert!(doc["paths"]["/items"]["get"].is_object());
+/// ```
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#app
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
+    /// Free-form metadata. The OpenAPI output reads `title` and `version`.
     pub metadata: HashMap<String, String>,
+    /// The router that holds the routes and endpoints. It has no prefix.
     pub router: Router,
+    /// Middleware entries, in order.
     pub middleware: Vec<Middleware>,
+    /// Static file mounts.
     pub mounts: Vec<StaticFiles>,
 }
 
 impl App {
+    /// Creates an app with the given metadata and no routes, middleware or mounts.
     pub fn new(metadata: HashMap<String, String>) -> Self {
         Self {
             metadata,
@@ -265,30 +424,89 @@ impl App {
         }
     }
 
+    /// Adds a route to the app router. See [`Router::add_route`].
     pub fn add_route(&mut self, method: impl Into<String>, path: impl Into<String>) {
         self.router.add_route(method, path);
     }
 
+    /// Adds an endpoint to the app router. See [`Router::add_endpoint`].
     pub fn add_endpoint(&mut self, endpoint: Endpoint) {
         self.router.add_endpoint(endpoint);
     }
 
+    /// Returns the number of routes, including the route of each endpoint.
     pub fn route_count(&self) -> usize {
         self.router.routes.len()
     }
 
+    /// Returns the number of endpoints.
     pub fn endpoint_count(&self) -> usize {
         self.router.endpoint_count()
     }
 
+    /// Returns the endpoints in the order they were added.
     pub fn endpoints(&self) -> &[Endpoint] {
         &self.router.endpoints
     }
 
+    /// Returns an OpenAPI 3.1.0 document as JSON text.
+    ///
+    /// The `title` and `version` metadata keys fill the `info` object. The
+    /// defaults are `Kit API` and `0.1.0`. Each endpoint becomes an operation under
+    /// its path and lower-case method. Request and response models become
+    /// components, with the stored schema or an empty object schema.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::collections::HashMap;
+    /// use kit_http::app::{App, Endpoint};
+    ///
+    /// let mut metadata = HashMap::new();
+    /// metadata.insert("title".to_string(), "Shop".to_string());
+    /// let mut app = App::new(metadata);
+    /// app.add_endpoint(
+    ///     Endpoint::new("POST", "/items")
+    ///         .with_request_model("Item")
+    ///         .with_status_code(201),
+    /// );
+    /// let doc: serde_json::Value = serde_json::from_str(&app.openapi_json()).unwrap();
+    /// assert_eq!(doc["info"]["title"], "Shop");
+    /// assert_eq!(doc["info"]["version"], "0.1.0");
+    /// assert!(doc["components"]["schemas"]["Item"].is_object());
+    /// assert!(doc["paths"]["/items"]["post"]["responses"]["201"].is_object());
+    /// ```
     pub fn openapi_json(&self) -> String {
         self.openapi_value().to_string()
     }
 
+    /// Checks a request against the endpoints and returns the result as JSON text.
+    ///
+    /// This is [`App::preflight_request_json_with_context`] with no query values
+    /// and no headers. No handler runs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::collections::HashMap;
+    /// use kit_http::app::{App, Endpoint};
+    ///
+    /// let mut app = App::new(HashMap::new());
+    /// app.add_endpoint(Endpoint::new("GET", "/items").with_dependency_key("db"));
+    ///
+    /// let mut dependencies = HashMap::new();
+    /// dependencies.insert("db".to_string(), "primary".to_string());
+    /// let out = app.preflight_request_json("get", "/items", serde_json::Value::Null, dependencies);
+    /// let out: serde_json::Value = serde_json::from_str(&out).unwrap();
+    /// assert_eq!(out["matched"], true);
+    /// assert_eq!(out["status_code"], 200);
+    /// assert_eq!(out["dependencies"]["db"], "primary");
+    ///
+    /// let out = app.preflight_request_json("GET", "/nope", serde_json::Value::Null, HashMap::new());
+    /// let out: serde_json::Value = serde_json::from_str(&out).unwrap();
+    /// assert_eq!(out["matched"], false);
+    /// assert_eq!(out["status_code"], 404);
+    /// ```
     pub fn preflight_request_json(
         &self,
         method: &str,
@@ -306,6 +524,21 @@ impl App {
         )
     }
 
+    /// Checks a request against the endpoints and returns the result as JSON text.
+    ///
+    /// The method and path are normalized, then matched exactly against the
+    /// endpoints. With no match, the result has `matched` false and status code 404.
+    ///
+    /// With a match, the function checks the body against the request schema,
+    /// reads each declared query and header parameter, and looks up each
+    /// dependency key. Header names match without regard to case. The status code
+    /// is 422 when the body or a parameter is invalid, 500 when a dependency is
+    /// missing, and the endpoint status code otherwise.
+    ///
+    /// The result is a JSON object with the keys `matched`, `status_code`,
+    /// `method`, `path`, `body`, `errors` and, for a match, `request_model`,
+    /// `response_model`, `parameters`, `dependencies`, `detail` and
+    /// `dependency_errors`.
     pub fn preflight_request_json_with_context(
         &self,
         method: &str,
@@ -491,55 +724,88 @@ impl App {
     }
 }
 
+/// A middleware entry: a name and string options.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#middleware
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Middleware {
+    /// Middleware name.
     pub name: String,
+    /// Middleware options as string pairs.
     pub options: HashMap<String, String>,
 }
 
+/// CORS (cross-origin resource sharing) settings for an app.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#middleware
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CORSMiddleware {
+    /// Origins that may call the API.
     pub allow_origins: Vec<String>,
+    /// HTTP methods that cross-origin callers may use.
     pub allow_methods: Vec<String>,
+    /// Request headers that cross-origin callers may send.
     pub allow_headers: Vec<String>,
+    /// True when cross-origin requests may carry credentials.
     pub allow_credentials: bool,
 }
 
+/// A static file mount.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#static-files
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaticFiles {
+    /// Directory to serve, if one is set.
     pub directory: Option<String>,
+    /// True when the mount serves HTML files for directory paths.
     pub html: bool,
 }
 
+/// Kind of a handler parameter.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterKind {
+    /// The value comes from a dependency.
     Depends,
+    /// The value comes from the query string.
     Query,
+    /// The value comes from the request body.
     Body,
+    /// The value comes from a request header.
     Header,
 }
 
+/// Metadata of one handler parameter.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parameter {
+    /// Where the value comes from.
     pub kind: ParameterKind,
+    /// Alternative name used in the request, if any.
     pub alias: Option<String>,
+    /// True when the request must supply the value.
     pub required: bool,
 }
 
+/// A task to run after a response is sent.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#background-tasks
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundTask {
+    /// Task name, trimmed.
     pub name: String,
+    /// Task payload as JSON text, if one is set.
     pub payload_json: Option<String>,
+    /// Name of the queue for the task, if one is set.
     pub queue: Option<String>,
 }
 
 impl BackgroundTask {
+    /// Creates a task with no payload and no queue.
+    ///
+    /// The name is trimmed.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into().trim().to_string(),
@@ -548,11 +814,17 @@ impl BackgroundTask {
         }
     }
 
+    /// Returns the task with a JSON payload.
+    ///
+    /// The text is trimmed. Empty text clears the payload.
     pub fn payload_json(mut self, payload_json: impl Into<String>) -> Self {
         self.payload_json = non_empty(payload_json.into());
         self
     }
 
+    /// Returns the task with a queue name.
+    ///
+    /// The name is trimmed. An empty name clears the queue.
     pub fn queue(mut self, queue: impl Into<String>) -> Self {
         self.queue = non_empty(queue.into());
         self
@@ -572,14 +844,32 @@ impl BackgroundTask {
     }
 }
 
+/// A list of [`BackgroundTask`] values.
+///
+/// # Examples
+///
+/// ```
+/// use kit_http::app::{BackgroundTask, BackgroundTasks};
+///
+/// let mut tasks = BackgroundTasks::new();
+/// assert!(tasks.add_task(BackgroundTask::new("send_mail").queue("mail")));
+/// assert!(!tasks.add_task(BackgroundTask::new("  ")));
+/// assert_eq!(tasks.len(), 1);
+/// let drained = tasks.drain();
+/// assert_eq!(drained.len(), 1);
+/// assert!(tasks.is_empty());
+/// ```
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#background-tasks
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundTasks {
+    /// Number of tasks. It equals `tasks.len()` after each method call.
     pub task_count: usize,
+    /// The tasks, in the order they were added.
     pub tasks: Vec<BackgroundTask>,
 }
 
 impl BackgroundTasks {
+    /// Creates an empty list.
     pub fn new() -> Self {
         Self {
             task_count: 0,
@@ -587,6 +877,9 @@ impl BackgroundTasks {
         }
     }
 
+    /// Adds a task.
+    ///
+    /// Returns `false` and adds nothing when the task name is empty. Returns `true` otherwise.
     pub fn add_task(&mut self, task: BackgroundTask) -> bool {
         if task.name.is_empty() {
             return false;
@@ -596,6 +889,9 @@ impl BackgroundTasks {
         true
     }
 
+    /// Builds a task from a name, an optional payload and an optional queue, and adds it.
+    ///
+    /// Returns the result of [`BackgroundTasks::add_task`].
     pub fn add_named_task(
         &mut self,
         name: impl Into<String>,
@@ -612,24 +908,31 @@ impl BackgroundTasks {
         self.add_task(task)
     }
 
+    /// Returns the number of tasks.
     pub fn len(&self) -> usize {
         self.tasks.len()
     }
 
+    /// Returns `true` when the list has no tasks.
     pub fn is_empty(&self) -> bool {
         self.tasks.is_empty()
     }
 
+    /// Removes all tasks and returns them in order.
     pub fn drain(&mut self) -> Vec<BackgroundTask> {
         let tasks = std::mem::take(&mut self.tasks);
         self.task_count = 0;
         tasks
     }
 
+    /// Returns the tasks as a JSON array of objects with the keys `name`, `payload` and `queue`.
+    ///
+    /// A payload that is absent or not valid JSON becomes `null`.
     pub fn tasks_value(&self) -> Value {
         Value::Array(self.tasks.iter().map(BackgroundTask::to_value).collect())
     }
 
+    /// Returns [`BackgroundTasks::tasks_value`] as JSON text.
     pub fn tasks_json(&self) -> String {
         self.tasks_value().to_string()
     }
@@ -641,15 +944,24 @@ impl Default for BackgroundTasks {
     }
 }
 
+/// Marker type for the request context.
+///
+/// It holds no data.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#request-context
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestContext;
 
+/// Metadata of a streaming response.
+///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#streaming-response
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamingResponse {
+    /// HTTP status code.
     pub status_code: u16,
+    /// Media type of the stream, if one is set.
     pub media_type: Option<String>,
+    /// Response headers.
     pub headers: HashMap<String, String>,
 }
 

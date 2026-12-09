@@ -27,6 +27,24 @@ struct HttpClientInner {
 }
 
 impl HttpClient {
+    /// Creates a client from `config`.
+    ///
+    /// The client is cheap to clone. Clones share one connection pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] when the underlying transport cannot be built, for
+    /// example with an invalid TLS setup.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::{HttpClient, HttpClientConfig};
+    ///
+    /// let config = HttpClientConfig::new().base_url("https://api.example.test");
+    /// let client = HttpClient::new(config).unwrap();
+    /// assert_eq!(client.base_url(), Some("https://api.example.test"));
+    /// ```
     pub fn new(config: HttpClientConfig) -> HttpResult<Self> {
         let mut builder = reqwest::Client::builder()
             .timeout(config.timeout)
@@ -61,10 +79,25 @@ impl HttpClient {
         })
     }
 
+    /// Creates a client with the default [`HttpClientConfig`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] when the underlying transport cannot be built.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::HttpClient;
+    ///
+    /// let client = HttpClient::default_client().unwrap();
+    /// assert_eq!(client.base_url(), None);
+    /// ```
     pub fn default_client() -> HttpResult<Self> {
         Self::new(HttpClientConfig::default())
     }
 
+    /// Returns the base URL of the client, or `None` when none is set.
     pub fn base_url(&self) -> Option<&str> {
         self.inner.config.base_url.as_deref()
     }
@@ -174,34 +207,84 @@ impl HttpClient {
 
     // --- Convenience helpers ------------------------------------------------
 
+    /// Sends a `GET` request to `url` and returns the response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn get(&self, url: &str) -> HttpResult<Response> {
         self.send(Request::get(url)).await
     }
 
+    /// Sends a `POST` request to `url` with `body` as JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn post(&self, url: &str, body: serde_json::Value) -> HttpResult<Response> {
         self.send(Request::post(url).json_value(body)).await
     }
 
+    /// Sends a `PUT` request to `url` with `body` as JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn put(&self, url: &str, body: serde_json::Value) -> HttpResult<Response> {
         self.send(Request::put(url).json_value(body)).await
     }
 
+    /// Sends a `PATCH` request to `url` with `body` as JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn patch(&self, url: &str, body: serde_json::Value) -> HttpResult<Response> {
         self.send(Request::patch(url).json_value(body)).await
     }
 
+    /// Sends a `DELETE` request to `url` and returns the response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn delete(&self, url: &str) -> HttpResult<Response> {
         self.send(Request::delete(url)).await
     }
 
+    /// Sends a `HEAD` request to `url` and returns the response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn head(&self, url: &str) -> HttpResult<Response> {
         self.send(Request::head(url)).await
     }
 
+    /// Sends an `OPTIONS` request to `url` and returns the response.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`HttpError`] as [`HttpClient::send`] does.
     pub async fn options(&self, url: &str) -> HttpResult<Response> {
         self.send(Request::options(url)).await
     }
 
+    /// Creates a [`Request`] for `method` and `url`. The client does not send it.
+    ///
+    /// Pass the request to [`HttpClient::send`] to send it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::HttpClient;
+    /// use kit_http::http::HttpMethod;
+    ///
+    /// let client = HttpClient::default_client().unwrap();
+    /// let request = client.request(HttpMethod::Get, "/items").header("Accept", "text/plain");
+    /// assert_eq!(request.method, HttpMethod::Get);
+    /// assert_eq!(request.url, "/items");
+    /// ```
     pub fn request(&self, method: HttpMethod, url: &str) -> Request {
         Request::new(method, url)
     }

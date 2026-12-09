@@ -5,6 +5,8 @@
 //! the async HTTP client (`client`). Language bindings live in sibling crates
 //! such as `kit/httpkit/binding`.
 
+#![deny(missing_docs)]
+
 pub mod app;
 pub mod health;
 pub mod host;

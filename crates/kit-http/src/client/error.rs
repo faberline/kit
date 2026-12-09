@@ -35,7 +35,12 @@ pub enum HttpError {
 
     /// HTTP status error (non-2xx response)
     #[error("HTTP status {code}: {message}")]
-    Status { code: u16, message: String },
+    Status {
+        /// HTTP status code of the response.
+        code: u16,
+        /// Error text, normally the response body.
+        message: String,
+    },
 
     /// Network/IO error during streaming
     #[error("Network error: {0}")]

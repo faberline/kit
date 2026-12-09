@@ -96,6 +96,24 @@ pub struct HttpResponseBuilder {
 }
 
 impl HttpResponseBuilder {
+    /// Creates a builder with status code 200, version `HTTP/1.1`, no headers, an empty body, zero latency and an empty final URL.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::response::HttpResponseBuilder;
+    ///
+    /// let response = HttpResponseBuilder::new()
+    ///     .status_code(404)
+    ///     .header("Content-Type", "application/json")
+    ///     .body(br#"{"error":"missing"}"#.to_vec())
+    ///     .url("https://example.test/x")
+    ///     .build();
+    /// assert!(response.is_client_error());
+    /// assert!(response.is_json());
+    /// assert_eq!(response.json().unwrap()["error"], "missing");
+    /// assert_eq!(response.final_url, "https://example.test/x");
+    /// ```
     pub fn new() -> Self {
         Self {
             status_code: 200,
@@ -104,31 +122,37 @@ impl HttpResponseBuilder {
         }
     }
 
+    /// Sets the status code.
     pub fn status_code(mut self, code: u16) -> Self {
         self.status_code = code;
         self
     }
 
+    /// Sets one header. An existing header with the same name (same case) is replaced.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.insert(name.into(), value.into());
         self
     }
 
+    /// Sets the body bytes.
     pub fn body(mut self, body: Vec<u8>) -> Self {
         self.body = body;
         self
     }
 
+    /// Sets the latency in milliseconds.
     pub fn latency_ms(mut self, ms: u64) -> Self {
         self.latency_ms = ms;
         self
     }
 
+    /// Sets the final URL.
     pub fn url(mut self, url: impl Into<String>) -> Self {
         self.final_url = url.into();
         self
     }
 
+    /// Returns the [`Response`]. It has no cookies and an empty media type.
     pub fn build(self) -> Response {
         Response {
             status_code: self.status_code,
