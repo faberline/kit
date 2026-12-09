@@ -20,7 +20,7 @@ impl SvgRenderer {
         let cx = self.width / 2.0;
         let cy = self.height / 2.0;
         let radius = (self.plot_width().min(self.plot_height()) / 2.0) * 0.75;
-        let palette = crate::viz::style::default_palette();
+        let palette = style.series_palette();
 
         // Find global max across all datasets for scaling
         let global_max = datasets
@@ -126,7 +126,7 @@ impl SvgRenderer {
         let cy = self.height / 2.0;
         let outer_r = (self.plot_width().min(self.plot_height()) / 2.0) * 0.8;
         let inner_r = outer_r * hole_ratio.clamp(0.0, 0.95);
-        let palette = crate::viz::style::default_palette();
+        let palette = style.series_palette();
 
         let mut start_angle: f64 = -std::f64::consts::FRAC_PI_2;
         for (i, &val) in values.iter().enumerate() {

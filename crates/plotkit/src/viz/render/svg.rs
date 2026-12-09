@@ -11,6 +11,8 @@ pub struct SvgRenderer {
     pub(crate) height: f64,
     pub(crate) margin: Margin,
     pub(crate) elements: Vec<String>,
+    /// Font family of text elements, already escaped for XML.
+    pub(crate) font_family: String,
 }
 
 #[derive(Debug, Clone)]
@@ -40,6 +42,7 @@ impl SvgRenderer {
             height,
             margin: Margin::default(),
             elements: Vec::new(),
+            font_family: "sans-serif".into(),
         }
     }
 
@@ -59,6 +62,7 @@ impl SvgRenderer {
         style: &ChartStyle,
     ) -> String {
         self.elements.clear();
+        self.font_family = escape_xml(&style.font_family);
 
         // Background
         self.rect(
@@ -171,7 +175,7 @@ impl SvgRenderer {
         }
 
         // Legend (for multi-series charts)
-        let palette = crate::viz::style::default_palette();
+        let palette = style.series_palette();
         self.render_legend(series, style, &palette);
 
         self.build_svg()
@@ -203,12 +207,13 @@ impl SvgRenderer {
         // Axis labels
         if let Some(xl) = x_label {
             result.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="middle" font-family="sans-serif">{}</text>
+                r#"  <text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="middle" font-family="{}">{}</text>
 "#,
                 self.margin.left + self.plot_width() / 2.0,
                 self.height - 5.0,
                 style.text_color.to_hex(),
                 style.font_size,
+                self.font_family,
                 escape_xml(xl)
             ));
         }
@@ -217,11 +222,12 @@ impl SvgRenderer {
             let yx = 15.0;
             let yy = self.margin.top + self.plot_height() / 2.0;
             result.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="middle" font-family="sans-serif" transform="rotate(-90,{:.1},{:.1})">{}</text>
+                r#"  <text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="middle" font-family="{}" transform="rotate(-90,{:.1},{:.1})">{}</text>
 "#,
                 yx, yy,
                 style.text_color.to_hex(),
                 style.font_size,
+                self.font_family,
                 yx, yy,
                 escape_xml(yl)
             ));
@@ -252,6 +258,7 @@ impl SvgRenderer {
         style: &ChartStyle,
     ) {
         let color = &style.text_color.to_hex();
+        let axis_color = &style.axis_color.to_hex();
         let grid_color = &style.grid_color.to_hex();
 
         // X-axis
@@ -260,7 +267,7 @@ impl SvgRenderer {
             self.margin.top + self.plot_height(),
             self.margin.left + self.plot_width(),
             self.margin.top + self.plot_height(),
-            color,
+            axis_color,
             1.0,
         );
         // Y-axis
@@ -269,7 +276,7 @@ impl SvgRenderer {
             self.margin.top,
             self.margin.left,
             self.margin.top + self.plot_height(),
-            color,
+            axis_color,
             1.0,
         );
 
@@ -369,8 +376,8 @@ impl SvgRenderer {
         anchor: &str,
     ) {
         self.elements.push(format!(
-            r#"<text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="{}" font-family="sans-serif">{}</text>"#,
-            x, y, fill, size, anchor, escape_xml(content)
+            r#"<text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="{}" font-family="{}">{}</text>"#,
+            x, y, fill, size, anchor, self.font_family, escape_xml(content)
         ));
     }
 

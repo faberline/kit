@@ -65,11 +65,12 @@ impl SvgRenderer {
         };
 
         self.elements.push(format!(
-            r#"<text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="{}" font-family="sans-serif"{}>{}</text>"#,
+            r#"<text x="{:.1}" y="{:.1}" fill="{}" font-size="{:.1}" text-anchor="{}" font-family="{}"{}>{}</text>"#,
             px, py,
             t.color.to_hex(),
             t.font_size,
             t.anchor.as_str(),
+            self.font_family,
             rotation_attr,
             escape_xml(&t.text)
         ));

@@ -35,7 +35,10 @@ pub struct Theme {
     pub font_size: f64,
     /// Axis line color as a hex string.
     pub axis_color: String,
-    /// Series colors as hex strings, in order.
+    /// Palette as hex strings, in order. It becomes [`ChartStyle::palette`]:
+    /// the colors of pie, donut, stacked bar, violin and polar series. A line,
+    /// bar, scatter, area, histogram or box plot series uses the color of its
+    /// own style.
     pub colors: Vec<String>,
 }
 
@@ -202,7 +205,25 @@ impl Theme {
         }
     }
 
-    /// Convert this theme into a `ChartStyle`.
+    /// Convert this theme into a `ChartStyle`. The style keeps every field of
+    /// the theme: colors, font family, font size, axis color and palette.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries, Theme};
+    ///
+    /// let theme = Theme::new()
+    ///     .with_font_family("Georgia, serif")
+    ///     .with_axis_color("#123456");
+    /// let svg = Chart::new()
+    ///     .style(theme.to_chart_style())
+    ///     .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+    ///     .to_svg()
+    ///     .unwrap();
+    /// assert!(svg.contains(r#"font-family="Georgia, serif""#));
+    /// assert!(svg.contains(r##"stroke="#123456""##));
+    /// ```
     pub fn to_chart_style(&self) -> ChartStyle {
         ChartStyle {
             background: parse_hex_color(&self.background),
@@ -211,6 +232,9 @@ impl Theme {
             font_size: self.font_size,
             title_size: self.font_size + 4.0,
             show_grid: true,
+            font_family: self.font_family.clone(),
+            axis_color: parse_hex_color(&self.axis_color),
+            palette: self.palette_colors(),
         }
     }
 

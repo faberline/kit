@@ -307,6 +307,92 @@ mod tests {
             ));
         let svg = chart.to_svg().unwrap();
         assert!(svg.contains("<svg"));
+        // The Publication theme promises a serif font and black axes.
+        assert!(svg.contains(r#"font-family="Times New Roman, serif""#));
+        assert!(!svg.contains(r#"font-family="sans-serif""#));
+        assert!(svg.contains(r##"stroke="#000000""##));
+    }
+
+    #[test]
+    fn test_custom_theme_reaches_the_svg() {
+        let theme = super::super::theme::Theme::new()
+            .with_font_family("Fira Sans, serif")
+            .with_axis_color("#abcdef")
+            .with_colors(vec!["#112233".into(), "#445566".into()]);
+        let svg = Chart::new()
+            .style(theme.to_chart_style())
+            .title("T")
+            .x_label("x")
+            .y_label("y")
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .annotate(super::super::annotation::Annotation::Text(
+                super::super::annotation::TextAnnotation::new(1.0, 3.0, "note"),
+            ))
+            .to_svg()
+            .unwrap();
+        assert!(!svg.contains("sans-serif\""));
+        assert_eq!(
+            svg.matches(r#"font-family="Fira Sans, serif""#).count(),
+            svg.matches("<text").count()
+        );
+        // Two axis lines use the axis color.
+        assert_eq!(svg.matches(r##"stroke="#abcdef""##).count(), 2);
+
+        let pie = Chart::new()
+            .style(theme.to_chart_style())
+            .add_series(DataSeries::pie(
+                vec!["a".into(), "b".into(), "c".into()],
+                vec![1.0, 2.0, 3.0],
+            ))
+            .to_svg()
+            .unwrap();
+        assert_eq!(pie.matches(r##"fill="#112233""##).count(), 2);
+        assert_eq!(pie.matches(r##"fill="#445566""##).count(), 1);
+
+        let bar = Chart::new()
+            .style(theme.to_chart_style())
+            .add_series(DataSeries::bar(vec!["a".into()], vec![1.0]))
+            .to_svg()
+            .unwrap();
+        assert!(bar.contains(r##"stroke="#abcdef""##));
+    }
+
+    #[test]
+    fn test_font_family_is_escaped() {
+        let style = ChartStyle::new().with_font_family(r#"A" onload="x"#);
+        let svg = Chart::new()
+            .style(style)
+            .title("T")
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .to_svg()
+            .unwrap();
+        assert!(svg.contains(r#"font-family="A&quot; onload=&quot;x""#));
+        assert!(!svg.contains(r#"onload="x""#));
+    }
+
+    #[test]
+    fn test_style_palette_and_axis_color() {
+        use super::super::style::{default_palette, Color};
+        let style = ChartStyle::new()
+            .with_axis_color(Color::new(1, 2, 3))
+            .with_palette(vec![Color::new(9, 9, 9)]);
+        assert_eq!(style.series_palette(), vec![Color::new(9, 9, 9)]);
+        let svg = Chart::new()
+            .style(style)
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .to_svg()
+            .unwrap();
+        assert!(svg.contains(r##"stroke="#010203""##));
+
+        // An empty palette falls back to the default palette.
+        let empty = ChartStyle::new().with_palette(Vec::new());
+        assert_eq!(empty.series_palette(), default_palette());
+        let pie = Chart::new()
+            .style(empty)
+            .add_series(DataSeries::pie(vec!["a".into()], vec![1.0]))
+            .to_svg()
+            .unwrap();
+        assert!(pie.contains(&default_palette()[0].to_hex()));
     }
 
     #[test]
