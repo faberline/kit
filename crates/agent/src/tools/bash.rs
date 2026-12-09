@@ -240,15 +240,16 @@ impl BashTool {
 /// Ends the shell and, on Unix, each process in its process group: the
 /// children and grandchildren of the command, such as `sleep 30 &` (#635).
 /// The shell leads the group (`process_group(0)`), so the group id is `pid`.
-/// The group is killed with the `kill` program, so the crate needs no `libc`.
+/// `rustix::process::kill_process_group` sends `SIGKILL` to the group with a
+/// safe call; it needs no `unsafe` and no outside program.
 async fn kill_tree(child: &mut tokio::process::Child, pid: u32) {
     #[cfg(unix)]
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{pid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
+    {
+        use rustix::process::{kill_process_group, Pid, Signal};
+        // An error means that the group has already ended.
+        let group = i32::try_from(pid).ok().and_then(Pid::from_raw);
+        let _ = group.map(|group| kill_process_group(group, Signal::KILL));
+    }
     #[cfg(not(unix))]
     let _ = pid;
     let _ = child.kill().await;
