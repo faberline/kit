@@ -521,19 +521,27 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | frame | frame::frame/io/binary::to_columnar | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/binary::to_columnar_bytes | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/binary::write_columnar | I/O: reads or writes a file or a string |
+| frame | frame::frame/io/csv::new | constructor or builder |
 | frame | frame::frame/io/csv::read_csv | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/csv::read_csv | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/csv::read_csv_with_options | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/csv::to_csv | I/O: reads or writes a file or a string |
+| frame | frame::frame/io/csv::with_delimiter | constructor or builder |
+| frame | frame::frame/io/csv::with_has_header | constructor or builder |
+| frame | frame::frame/io/csv::with_quote | constructor or builder |
+| frame | frame::frame/io/csv::with_skip_blank_lines | constructor or builder |
 | frame | frame::frame/io/csv::write_csv | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/csv::write_csv_with_options | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/json::from_json | I/O: reads or writes a file or a string |
+| frame | frame::frame/io/json::new | constructor or builder |
 | frame | frame::frame/io/json::read_json | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/json::read_json | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/json::read_json_str | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/json::save_json | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/json::save_json | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/json::to_json | I/O: reads or writes a file or a string |
+| frame | frame::frame/io/json::with_orient | constructor or builder |
+| frame | frame::frame/io/json::with_pretty | constructor or builder |
 | frame | frame::frame/io/json::write_json_str | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/workbook::add_sheet | I/O: reads or writes a file or a string |
 | frame | frame::frame/io/workbook::from_string | I/O: reads or writes a file or a string |
@@ -596,6 +604,19 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | scikit | scikit::interpolate/interp::new | constructor or conversion |
 | scikit | scikit::linear_model::new | constructor or conversion |
 | scikit | scikit::linear_model::new | constructor or conversion |
+| scikit | scikit::signal/filtfilt::new | constructor or builder |
+| scikit | scikit::signal/filtfilt::with_padlen | constructor or builder |
+| scikit | scikit::signal/filtfilt::with_padtype | constructor or builder |
+| scikit | scikit::signal/peaks::new | constructor or builder |
+| scikit | scikit::signal/peaks::with_distance | constructor or builder |
+| scikit | scikit::signal/peaks::with_height | constructor or builder |
+| scikit | scikit::signal/peaks::with_prominence | constructor or builder |
+| scikit | scikit::signal/stft::with_boundary | constructor or builder |
+| scikit | scikit::signal/stft::with_noverlap | constructor or builder |
+| scikit | scikit::signal/stft::with_nperseg | constructor or builder |
+| scikit | scikit::signal/stft::with_padded | constructor or builder |
+| scikit | scikit::signal/stft::with_scaling | constructor or builder |
+| scikit | scikit::signal/stft::with_window | constructor or builder |
 | scikit | scikit::sparse/csc::from_dense | constructor or conversion |
 | scikit | scikit::sparse/csc::get | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csc::new | constructor or conversion |
@@ -626,4 +647,11 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | scikit | scikit::stats/distributions::new | constructor or conversion |
 | scikit | scikit::stats/distributions::new | constructor or conversion |
 | scikit | scikit::stats/hypothesis::new | constructor or conversion |
+| scikit | scikit::ts/acf::new | constructor or builder |
 | scikit | scikit::ts/arima::new | constructor or conversion |
+| scikit | scikit::ts/smoothing::new | constructor or builder |
+| scikit | scikit::ts/smoothing::with_alpha | constructor or builder |
+| scikit | scikit::ts/smoothing::with_beta | constructor or builder |
+| scikit | scikit::ts/smoothing::with_gamma | constructor or builder |
+| scikit | scikit::ts/smoothing::with_period | constructor or builder |
+| scikit | scikit::ts/smoothing::with_seasonal | constructor or builder |
