@@ -864,6 +864,75 @@ mod tests {
         assert_eq!(content, "Hello, Rust!");
     }
 
+    // The integration tests in `tests/it` also reach these errors. The
+    // coverage job takes each function from one test binary, so the unit
+    // tests reach every branch of `edit_file_impl` too.
+    #[tokio::test]
+    async fn edit_errors_for_a_missing_file_a_missing_text_and_a_repeated_text() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("edit.txt");
+        std::fs::write(&file_path, "a b a").unwrap();
+        let tool = EditFileTool::new().with_policy(allow_dir(dir.path()));
+
+        let missing = dir.path().join("missing.txt");
+        let result = tool
+            .execute(serde_json::json!({
+                "file_path": missing.to_string_lossy(),
+                "old_string": "a",
+                "new_string": "x"
+            }))
+            .await;
+        assert!(
+            matches!(result, Err(AgentError::FileNotFound(_))),
+            "{result:?}"
+        );
+
+        let result = tool
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "old_string": "zzz",
+                "new_string": "x"
+            }))
+            .await;
+        match result {
+            Err(AgentError::EditFailed(message)) => assert!(message.contains("'zzz'"), "{message}"),
+            other => panic!("expected EditFailed, got {other:?}"),
+        }
+
+        let result = tool
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "old_string": "a",
+                "new_string": "x"
+            }))
+            .await;
+        match result {
+            Err(AgentError::EditFailed(message)) => {
+                assert!(message.contains("2 times"), "{message}")
+            }
+            other => panic!("expected EditFailed, got {other:?}"),
+        }
+        assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "a b a");
+    }
+
+    #[tokio::test]
+    async fn grep_skips_the_files_of_another_type() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "m").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "m").unwrap();
+
+        let out = GrepTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "pattern": "m",
+                "path": dir.path().to_string_lossy(),
+                "file_type": "rust"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 1);
+    }
+
     #[tokio::test]
     async fn edit_with_long_multibyte_old_string_does_not_panic() {
         let dir = tempdir().unwrap();
