@@ -33,6 +33,7 @@ impl Default for Margin {
 }
 
 impl SvgRenderer {
+    /// Create a renderer for a canvas of `width` by `height` pixels.
     pub fn new(width: f64, height: f64) -> Self {
         Self {
             width,

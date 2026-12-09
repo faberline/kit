@@ -5,7 +5,9 @@ use super::style::Color;
 /// A named color palette.
 #[derive(Debug, Clone)]
 pub struct Palette {
+    /// Name of the palette.
     pub name: String,
+    /// Colors in order. Index lookups wrap around.
     pub colors: Vec<Color>,
 }
 
@@ -20,12 +22,25 @@ impl Palette {
         self.colors.len()
     }
 
+    /// Return `true` if the palette has no colors.
     pub fn is_empty(&self) -> bool {
         self.colors.is_empty()
     }
 }
 
 /// Default categorical palette (similar to matplotlib's tab10).
+///
+/// # Examples
+///
+/// ```
+/// use plotkit::viz::{categorical, Color};
+///
+/// let palette = categorical();
+/// assert_eq!(palette.len(), 10);
+/// assert_eq!(palette.get(0), Color::new(31, 119, 180));
+/// // Index lookups wrap around.
+/// assert_eq!(palette.get(10), palette.get(0));
+/// ```
 pub fn categorical() -> Palette {
     Palette {
         name: "categorical".into(),
@@ -80,7 +95,17 @@ pub fn diverging() -> Palette {
     }
 }
 
-/// Interpolate a sequential palette to get a color for a normalized value [0,1].
+/// Interpolate a sequential palette to get a color for a normalized value from 0.0 to 1.0.
+///
+/// # Examples
+///
+/// ```
+/// use plotkit::viz::{interpolate_color, sequential_blue};
+///
+/// let palette = sequential_blue();
+/// assert_eq!(interpolate_color(&palette, 0.0), palette.colors[0]);
+/// assert_eq!(interpolate_color(&palette, 1.0), palette.colors[palette.len() - 1]);
+/// ```
 pub fn interpolate_color(palette: &Palette, t: f64) -> Color {
     let t = t.clamp(0.0, 1.0);
     let n = palette.len();

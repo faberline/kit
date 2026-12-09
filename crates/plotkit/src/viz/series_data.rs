@@ -5,81 +5,140 @@ use super::style::{BarStyle, LineStyle, PointStyle};
 /// A data series to be plotted on a chart.
 #[derive(Debug, Clone)]
 pub enum DataSeries {
+    /// Line through `(x, y)` points.
     Line {
+        /// X values.
         x: Vec<f64>,
+        /// Y values. Same length as `x`.
         y: Vec<f64>,
+        /// Legend label.
         label: Option<String>,
+        /// Line color and width.
         style: LineStyle,
     },
+    /// Vertical bars, one for each label.
     Bar {
+        /// Category labels.
         labels: Vec<String>,
+        /// Bar heights. Same length as `labels`.
         values: Vec<f64>,
+        /// Legend label.
         label: Option<String>,
+        /// Bar color and opacity.
         style: BarStyle,
     },
+    /// Points drawn as circles.
     Scatter {
+        /// X values.
         x: Vec<f64>,
+        /// Y values. Same length as `x`.
         y: Vec<f64>,
+        /// Legend label.
         label: Option<String>,
+        /// Marker color, radius and opacity.
         style: PointStyle,
     },
+    /// Histogram of raw values.
     Histogram {
+        /// Raw values. The renderer counts them into bins.
         data: Vec<f64>,
+        /// Number of bins.
         bins: usize,
+        /// Legend label.
         label: Option<String>,
+        /// Bar color and opacity.
         style: BarStyle,
     },
+    /// Box plot with one box for each group.
     BoxPlot {
+        /// One list of values for each group.
         data: Vec<Vec<f64>>,
+        /// Group labels.
         labels: Vec<String>,
+        /// Box color and opacity.
         style: BarStyle,
     },
+    /// Color grid of a matrix. The renderer maps values to colors.
     Heatmap {
+        /// Matrix in row-major order. Row 0 is drawn at the top.
         data: Vec<Vec<f64>>,
+        /// Optional labels for the columns.
         x_labels: Option<Vec<String>>,
+        /// Optional labels for the rows.
         y_labels: Option<Vec<String>>,
     },
+    /// Pie chart with one slice for each label.
     Pie {
+        /// Slice labels.
         labels: Vec<String>,
+        /// Slice values. Same length as `labels`.
         values: Vec<f64>,
     },
+    /// Line with the area below it filled.
     Area {
+        /// X values.
         x: Vec<f64>,
+        /// Y values. Same length as `x`.
         y: Vec<f64>,
+        /// Legend label.
         label: Option<String>,
+        /// Line color and width.
         style: LineStyle,
     },
+    /// Stacked vertical bars.
     StackedBar {
+        /// Category labels, one for each stack.
         labels: Vec<String>,
+        /// Named datasets as `(name, values)`. Each `values` has one entry for each label.
         datasets: Vec<(String, Vec<f64>)>,
     },
+    /// Violin plot with one violin for each group.
     Violin {
+        /// One list of values for each group.
         data: Vec<Vec<f64>>,
+        /// Group labels.
         labels: Vec<String>,
     },
     /// Polar/Radar chart: each dataset is a named series of values
     /// matching the axis labels.
     Polar {
+        /// Names of the axes.
         axis_labels: Vec<String>,
+        /// Named datasets as `(name, values)`. Each `values` has one entry for each axis.
         datasets: Vec<(String, Vec<f64>)>,
     },
     /// Donut chart: like pie but with an inner radius hole.
     Donut {
+        /// Slice labels.
         labels: Vec<String>,
+        /// Slice values. Same length as `labels`.
         values: Vec<f64>,
         /// Inner radius as fraction of outer radius (0.0-1.0).
         hole_ratio: f64,
     },
     /// 3D surface: z values on a grid defined by x and y coordinates.
     Surface3D {
+        /// X coordinates of the columns of `z`.
         x: Vec<f64>,
+        /// Y coordinates of the rows of `z`.
         y: Vec<f64>,
+        /// Z values with `y.len()` rows and `x.len()` columns.
         z: Vec<Vec<f64>>,
     },
 }
 
 impl DataSeries {
     /// Create a line series from x and y vectors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let series = DataSeries::line(vec![1.0, 2.0, 3.0], vec![2.0, 4.0, 3.0]);
+    /// let svg = Chart::new().add_series(series).to_svg().unwrap();
+    /// assert!(svg.contains("<path"));
+    /// ```
     pub fn line(x: Vec<f64>, y: Vec<f64>) -> Self {
         DataSeries::Line {
             x,
@@ -90,6 +149,16 @@ impl DataSeries {
     }
 
     /// Create a bar series from labels and values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let series = DataSeries::bar(vec!["A".into(), "B".into()], vec![3.0, 5.0]);
+    /// let svg = Chart::new().add_series(series).to_svg().unwrap();
+    /// assert!(svg.contains("<rect"));
+    /// ```
     pub fn bar(labels: Vec<String>, values: Vec<f64>) -> Self {
         DataSeries::Bar {
             labels,
@@ -100,6 +169,16 @@ impl DataSeries {
     }
 
     /// Create a scatter series from x and y vectors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let series = DataSeries::scatter(vec![1.0, 2.0], vec![3.0, 4.0]);
+    /// let svg = Chart::new().add_series(series).to_svg().unwrap();
+    /// assert!(svg.contains("<circle"));
+    /// ```
     pub fn scatter(x: Vec<f64>, y: Vec<f64>) -> Self {
         DataSeries::Scatter {
             x,
@@ -138,6 +217,16 @@ impl DataSeries {
     }
 
     /// Create a pie chart from labels and values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let series = DataSeries::pie(vec!["A".into(), "B".into()], vec![60.0, 40.0]);
+    /// let svg = Chart::new().title("Share").add_series(series).to_svg().unwrap();
+    /// assert!(svg.contains("Share"));
+    /// ```
     pub fn pie(labels: Vec<String>, values: Vec<f64>) -> Self {
         DataSeries::Pie { labels, values }
     }

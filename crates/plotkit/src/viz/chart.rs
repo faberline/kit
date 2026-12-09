@@ -11,13 +11,21 @@ use std::path::Path;
 /// A chart that can render multiple data series.
 #[derive(Debug, Clone)]
 pub struct Chart {
+    /// Title drawn at the top of the chart.
     pub title: Option<String>,
+    /// Label of the x axis.
     pub x_label: Option<String>,
+    /// Label of the y axis.
     pub y_label: Option<String>,
+    /// Width of the SVG in pixels. The default is 800.
     pub width: f64,
+    /// Height of the SVG in pixels. The default is 600.
     pub height: f64,
+    /// Data series in drawing order.
     pub series: Vec<DataSeries>,
+    /// Colors, font sizes and grid setting.
     pub style: ChartStyle,
+    /// Annotations drawn over the series.
     pub annotations: Vec<Annotation>,
 }
 
@@ -28,6 +36,20 @@ impl Default for Chart {
 }
 
 impl Chart {
+    /// Create an empty chart of 800 by 600 pixels with the default style.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let chart = Chart::new().add_series(DataSeries::line(vec![0.0, 1.0], vec![0.0, 1.0]));
+    /// let svg = chart.to_svg().unwrap();
+    /// assert!(svg.contains("<svg"));
+    ///
+    /// // A chart with no series cannot render.
+    /// assert!(Chart::new().to_svg().is_err());
+    /// ```
     pub fn new() -> Self {
         Self {
             title: None,
@@ -41,23 +63,39 @@ impl Chart {
         }
     }
 
+    /// Set the chart title.
     pub fn title(mut self, title: &str) -> Self {
         self.title = Some(title.to_string());
         self
     }
 
+    /// Set the width and height in pixels.
     pub fn size(mut self, width: f64, height: f64) -> Self {
         self.width = width;
         self.height = height;
         self
     }
 
+    /// Replace the chart style.
     pub fn style(mut self, style: ChartStyle) -> Self {
         self.style = style;
         self
     }
 
     /// Apply a named theme to this chart.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries, ThemeName};
+    ///
+    /// let svg = Chart::new()
+    ///     .theme(ThemeName::Dark)
+    ///     .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+    ///     .to_svg()
+    ///     .unwrap();
+    /// assert!(svg.contains("#1e1e2e"));
+    /// ```
     pub fn theme(mut self, name: ThemeName) -> Self {
         let theme = super::theme::Theme::from_name(name);
         self.style = theme.to_chart_style();
@@ -76,18 +114,52 @@ impl Chart {
         self
     }
 
+    /// Add a data series. The renderer draws series in the order of addition.
     pub fn add_series(mut self, series: DataSeries) -> Self {
         self.series.push(series);
         self
     }
 
     /// Add an annotation overlay.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::annotation::{Annotation, ReferenceLineAnnotation};
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let svg = Chart::new()
+    ///     .add_series(DataSeries::line(vec![1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0]))
+    ///     .annotate(Annotation::ReferenceLine(
+    ///         ReferenceLineAnnotation::horizontal(2.0).label("limit"),
+    ///     ))
+    ///     .to_svg()
+    ///     .unwrap();
+    /// assert!(svg.contains("limit"));
+    /// assert!(svg.contains("stroke-dasharray"));
+    /// ```
     pub fn annotate(mut self, annotation: Annotation) -> Self {
         self.annotations.push(annotation);
         self
     }
 
     /// Render to SVG string.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries};
+    ///
+    /// let svg = Chart::new()
+    ///     .title("Demo")
+    ///     .size(400.0, 300.0)
+    ///     .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+    ///     .to_svg()
+    ///     .unwrap();
+    /// assert!(svg.starts_with("<svg"));
+    /// assert!(svg.contains("Demo"));
+    /// assert!(svg.trim_end().ends_with("</svg>"));
+    /// ```
     pub fn to_svg(&self) -> Result<String> {
         if self.series.is_empty() {
             return Err(VizError::EmptyData("no data series added".into()));
