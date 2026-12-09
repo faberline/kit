@@ -19,14 +19,39 @@ use std::time::Duration;
 
 use crate::client::error::{HttpError, HttpResult};
 
+/// An HTTP request, for the server side and for the client side.
+///
+/// Build one with a constructor such as [`Request::get`] and the chained
+/// methods. The methods only fill the fields. They do not send anything.
+///
+/// # Examples
+///
+/// ```
+/// use kit_http::http::{Request, RequestBody};
+/// use kit_http::http::HttpMethod;
+///
+/// let request = Request::post("https://example.test/items")
+///     .query("page", "2")
+///     .bearer_auth("token")
+///     .json_value(serde_json::json!({"name": "pen"}));
+/// assert_eq!(request.method, HttpMethod::Post);
+/// assert_eq!(request.query_params["page"], "2");
+/// assert_eq!(request.headers["Content-Type"], "application/json");
+/// assert!(matches!(request.body, RequestBody::Json(_)));
+/// ```
 #[derive(Debug, Clone)]
 pub struct Request {
+    /// HTTP method.
     pub method: HttpMethod,
     /// Absolute URL on the client side, path-only on the server side.
     pub url: String,
+    /// Request headers. Names keep the case the caller gave.
     pub headers: HashMap<String, String>,
+    /// Query parameters, one value for each name.
     pub query_params: HashMap<String, String>,
+    /// Cookies of the request.
     pub cookies: Vec<Cookie>,
+    /// Request body.
     pub body: RequestBody,
     /// Populated by the router on the server side; empty on the client side.
     pub path_params: HashMap<String, String>,
@@ -37,6 +62,7 @@ pub struct Request {
 }
 
 impl Request {
+    /// Creates a request with no headers, no query parameters, no cookies, no body, no authentication and no timeout.
     pub fn new(method: HttpMethod, url: impl Into<String>) -> Self {
         Self {
             method,
@@ -51,59 +77,100 @@ impl Request {
         }
     }
 
+    /// Creates a `GET` request for `url`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::http::Request;
+    /// use kit_http::http::HttpMethod;
+    ///
+    /// let request = Request::get("https://example.test/").header("Accept", "text/html");
+    /// assert_eq!(request.method, HttpMethod::Get);
+    /// assert_eq!(request.url, "https://example.test/");
+    /// assert_eq!(request.headers["Accept"], "text/html");
+    /// ```
     pub fn get(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Get, url)
     }
 
+    /// Creates a `POST` request for `url`.
     pub fn post(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Post, url)
     }
 
+    /// Creates a `PUT` request for `url`.
     pub fn put(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Put, url)
     }
 
+    /// Creates a `PATCH` request for `url`.
     pub fn patch(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Patch, url)
     }
 
+    /// Creates a `DELETE` request for `url`.
     pub fn delete(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Delete, url)
     }
 
+    /// Creates a `HEAD` request for `url`.
     pub fn head(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Head, url)
     }
 
+    /// Creates an `OPTIONS` request for `url`.
     pub fn options(url: impl Into<String>) -> Self {
         Self::new(HttpMethod::Options, url)
     }
 
+    /// Sets one header. An existing header with the same name (same case) is replaced.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.insert(name.into(), value.into());
         self
     }
 
+    /// Adds all of `headers`. Existing headers with the same name are replaced.
     pub fn headers(mut self, headers: HashMap<String, String>) -> Self {
         self.headers.extend(headers);
         self
     }
 
+    /// Sets one query parameter. An existing value for the same name is replaced.
     pub fn query(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.query_params.insert(name.into(), value.into());
         self
     }
 
+    /// Adds all of `params` as query parameters. Existing values for the same names are replaced.
     pub fn query_params(mut self, params: HashMap<String, String>) -> Self {
         self.query_params.extend(params);
         self
     }
 
+    /// Adds a cookie.
     pub fn cookie(mut self, cookie: Cookie) -> Self {
         self.cookies.push(cookie);
         self
     }
 
+    /// Sets the body to the JSON form of `body` and sets `Content-Type` to `application/json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError::Json`] when `body` cannot be serialized.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::http::{Request, RequestBody};
+    ///
+    /// let request = Request::post("/items").json(&vec![1, 2]).unwrap();
+    /// match request.body {
+    ///     RequestBody::Json(value) => assert_eq!(value, serde_json::json!([1, 2])),
+    ///     _ => panic!("expected a JSON body"),
+    /// }
+    /// ```
     pub fn json<T: Serialize>(mut self, body: &T) -> HttpResult<Self> {
         let value = serde_json::to_value(body)
             .map_err(|e| HttpError::Json(format!("Failed to serialize JSON: {}", e)))?;
@@ -113,6 +180,7 @@ impl Request {
         Ok(self)
     }
 
+    /// Sets the body to a JSON value and sets `Content-Type` to `application/json`.
     pub fn json_value(mut self, body: serde_json::Value) -> Self {
         self.body = RequestBody::Json(body);
         self.headers
@@ -120,6 +188,7 @@ impl Request {
         self
     }
 
+    /// Sets the body to URL-encoded form pairs and sets `Content-Type` to `application/x-www-form-urlencoded`.
     pub fn form(mut self, data: HashMap<String, String>) -> Self {
         self.body = RequestBody::Form(data);
         self.headers.insert(
@@ -129,16 +198,19 @@ impl Request {
         self
     }
 
+    /// Sets the body to multipart fields. This method does not set `Content-Type`.
     pub fn multipart(mut self, fields: Vec<MultipartField>) -> Self {
         self.body = RequestBody::Multipart(fields);
         self
     }
 
+    /// Sets the body to raw bytes. This method does not set `Content-Type`.
     pub fn bytes(mut self, data: Vec<u8>) -> Self {
         self.body = RequestBody::Bytes(data);
         self
     }
 
+    /// Sets the body to plain text and sets `Content-Type` to `text/plain`.
     pub fn text(mut self, data: impl Into<String>) -> Self {
         self.body = RequestBody::Text(data.into());
         self.headers
@@ -146,6 +218,7 @@ impl Request {
         self
     }
 
+    /// Sets HTTP Basic authentication. The client side uses it.
     pub fn basic_auth(mut self, username: impl Into<String>, password: impl Into<String>) -> Self {
         self.auth = Auth::Basic {
             username: username.into(),
@@ -154,16 +227,34 @@ impl Request {
         self
     }
 
+    /// Sets Bearer authentication with `token`. The client side uses it.
     pub fn bearer_auth(mut self, token: impl Into<String>) -> Self {
         self.auth = Auth::Bearer(token.into());
         self
     }
 
+    /// Sets the timeout for this request.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
     }
 
+    /// Sets the timeout for this request, in seconds.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `secs` is negative, not finite, or too large for a
+    /// [`Duration`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use kit_http::http::Request;
+    ///
+    /// let request = Request::get("/").timeout_secs(1.5);
+    /// assert_eq!(request.timeout, Some(Duration::from_millis(1500)));
+    /// ```
     pub fn timeout_secs(mut self, secs: f64) -> Self {
         self.timeout = Some(Duration::from_secs_f64(secs));
         self

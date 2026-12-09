@@ -6,29 +6,54 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Wire protocol of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HttpProtocol {
+    /// HTTP/1.1.
     Http1,
+    /// HTTP/2.
     Http2,
 }
 
+/// How the body of a message arrives or leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BodyMode {
+    /// The message has no body.
     Empty,
+    /// The body is held in memory as a whole.
     Buffered,
+    /// The body moves in chunks.
     Streaming,
 }
 
+/// The normalized head of a request: protocol, method, path, query and headers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeRequestHead {
+    /// Wire protocol of the request.
     pub protocol: HttpProtocol,
+    /// HTTP method, as the caller gave it.
     pub method: String,
+    /// Request path, without the query string.
     pub path: String,
+    /// Raw query string without the leading `?`, if any.
     pub query_string: Option<String>,
+    /// Request headers.
     pub headers: HashMap<String, String>,
 }
 
 impl NativeRequestHead {
+    /// Creates a head with no query string and no headers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::protocol::{HttpProtocol, NativeRequestHead};
+    ///
+    /// let head = NativeRequestHead::new(HttpProtocol::Http1, "GET", "/items");
+    /// assert_eq!(head.method, "GET");
+    /// assert_eq!(head.query_string, None);
+    /// assert!(head.headers.is_empty());
+    /// ```
     pub fn new(protocol: HttpProtocol, method: impl Into<String>, path: impl Into<String>) -> Self {
         Self {
             protocol,
@@ -40,14 +65,29 @@ impl NativeRequestHead {
     }
 }
 
+/// The normalized head of a response: status code, headers and body mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeResponseHead {
+    /// HTTP status code.
     pub status_code: u16,
+    /// Response headers.
     pub headers: HashMap<String, String>,
+    /// How the body leaves the host.
     pub body_mode: BodyMode,
 }
 
 impl NativeResponseHead {
+    /// Creates a head with no headers and an empty body.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::protocol::{BodyMode, NativeResponseHead};
+    ///
+    /// let head = NativeResponseHead::new(204);
+    /// assert_eq!(head.status_code, 204);
+    /// assert_eq!(head.body_mode, BodyMode::Empty);
+    /// ```
     pub fn new(status_code: u16) -> Self {
         Self {
             status_code,
@@ -57,10 +97,16 @@ impl NativeResponseHead {
     }
 }
 
+/// Size limits for requests.
+///
+/// The default is 64 KiB of headers, 16 MiB of body and a 1 MiB stream window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtocolLimits {
+    /// Limit in bytes for the request head.
     pub max_header_bytes: usize,
+    /// Limit in bytes for a request body.
     pub max_body_bytes: usize,
+    /// Size in bytes of the window for a streaming body.
     pub stream_window_bytes: usize,
 }
 

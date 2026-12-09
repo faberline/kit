@@ -1,12 +1,19 @@
+//! Health status model: a status, a named check and a list of checks.
+//!
+//! The types here hold data only. They do not run any check.
+
 /// Aggregate health of a component. Ordered most- to least-healthy.
 /// @spec .score/tech_design/projects/httpkit/health.md#schema
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum HealthStatus {
     #[serde(rename = "healthy")]
+    /// The component works as expected.
     Healthy,
     #[serde(rename = "degraded")]
+    /// The component works with reduced quality.
     Degraded,
     #[serde(rename = "unhealthy")]
+    /// The component does not work.
     Unhealthy,
 }
 
@@ -43,6 +50,7 @@ use serde::{Deserialize, Serialize};
 pub struct HealthCheck {
     /// Identifier for the check (e.g. "db", "cache").
     pub name: String,
+    /// Status that the check reports.
     pub status: HealthStatus,
     /// Free-form detail shown alongside the status.
     #[serde(default)]

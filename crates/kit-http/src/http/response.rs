@@ -11,11 +11,32 @@ use std::time::Duration;
 
 use crate::client::error::{HttpError, HttpResult};
 
+/// An HTTP response, for the server side and for the client side.
+///
+/// Handlers build one with [`Response::new`]. A client returns one with the
+/// metrics fields filled.
+///
+/// # Examples
+///
+/// ```
+/// use kit_http::http::Response;
+///
+/// let mut response = Response::new(200);
+/// response.body = br#"{"ok":true}"#.to_vec();
+/// response.headers.insert("Content-Type".into(), "application/json".into());
+/// assert!(response.is_success());
+/// assert!(response.is_json());
+/// assert_eq!(response.json().unwrap()["ok"], true);
+/// ```
 #[derive(Debug, Clone)]
 pub struct Response {
+    /// HTTP status code.
     pub status_code: u16,
+    /// Response headers.
     pub headers: HashMap<String, String>,
+    /// Response body bytes.
     pub body: Vec<u8>,
+    /// Cookies of the response.
     pub cookies: Vec<Cookie>,
     /// Content-Type the server is announcing. Mirrors the `content-type`
     /// header but kept as a separate field for the server-builder ergonomics
@@ -23,12 +44,16 @@ pub struct Response {
     pub media_type: String,
 
     // Client-side metrics (zero on server-constructed Response).
+    /// Round-trip time in milliseconds. It is 0 for a response that a handler builds.
     pub latency_ms: u64,
+    /// URL of the response after redirects. It is empty for a response that a handler builds.
     pub final_url: String,
+    /// Protocol version text, for example `HTTP/2`. It is empty for a response that a handler builds.
     pub version: String,
 }
 
 impl Response {
+    /// Creates a response with the given status code, no headers, an empty body, no cookies, an empty media type and zero metrics.
     pub fn new(status_code: u16) -> Self {
         Self {
             status_code,
@@ -42,61 +67,113 @@ impl Response {
         }
     }
 
+    /// Returns the status code as an [`HttpStatus`].
     pub fn status(&self) -> HttpStatus {
         HttpStatus(self.status_code)
     }
 
+    /// Returns `true` for a status code from 200 to 299.
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status_code)
     }
 
+    /// Returns `true` for a status code from 400 to 499.
     pub fn is_client_error(&self) -> bool {
         (400..500).contains(&self.status_code)
     }
 
+    /// Returns `true` for a status code from 500 to 599.
     pub fn is_server_error(&self) -> bool {
         (500..600).contains(&self.status_code)
     }
 
+    /// Returns `true` for a status code from 300 to 399.
     pub fn is_redirect(&self) -> bool {
         (300..400).contains(&self.status_code)
     }
 
+    /// Returns the body as text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError::ResponseError`] when the body is not valid UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::http::Response;
+    ///
+    /// let mut response = Response::new(200);
+    /// response.body = b"hello".to_vec();
+    /// assert_eq!(response.text().unwrap(), "hello");
+    /// response.body = vec![0xff];
+    /// assert!(response.text().is_err());
+    /// ```
     pub fn text(&self) -> HttpResult<String> {
         String::from_utf8(self.body.clone())
             .map_err(|e| HttpError::ResponseError(format!("Invalid UTF-8 in response: {}", e)))
     }
 
+    /// Parses the body as a JSON value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError::Json`] when the body is not valid JSON.
     pub fn json(&self) -> HttpResult<serde_json::Value> {
         serde_json::from_slice(&self.body)
             .map_err(|e| HttpError::Json(format!("Failed to parse JSON: {}", e)))
     }
 
+    /// Parses the body as JSON into the type `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError::Json`] when the body is not valid JSON or does not match `T`.
     pub fn json_as<T: serde::de::DeserializeOwned>(&self) -> HttpResult<T> {
         serde_json::from_slice(&self.body)
             .map_err(|e| HttpError::Json(format!("Failed to deserialize JSON: {}", e)))
     }
 
+    /// Returns the body bytes.
     pub fn bytes(&self) -> &[u8] {
         &self.body
     }
 
+    /// Returns the length of the body in bytes.
     pub fn content_length(&self) -> usize {
         self.body.len()
     }
 
+    /// Returns `latency_ms` as a [`Duration`].
     pub fn latency(&self) -> Duration {
         Duration::from_millis(self.latency_ms)
     }
 
+    /// Returns the protocol version text.
     pub fn protocol_version(&self) -> &str {
         &self.version
     }
 
+    /// Returns `true` when the version text is exactly `HTTP/2`.
     pub fn is_http2(&self) -> bool {
         self.version == "HTTP/2"
     }
 
+    /// Returns the value of the header `name`, or `None`.
+    ///
+    /// The name match ignores case. When two headers match, the result is
+    /// either one of them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::http::Response;
+    ///
+    /// let mut response = Response::new(200);
+    /// response.headers.insert("Content-Type".into(), "text/plain".into());
+    /// assert_eq!(response.header("content-type"), Some("text/plain"));
+    /// assert_eq!(response.header("x-missing"), None);
+    /// ```
     pub fn header(&self, name: &str) -> Option<&str> {
         let lower = name.to_lowercase();
         self.headers
@@ -105,10 +182,12 @@ impl Response {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Returns the `content-type` header value, or `None`.
     pub fn content_type(&self) -> Option<&str> {
         self.header("content-type")
     }
 
+    /// Returns `true` when the `content-type` header contains `application/json`.
     pub fn is_json(&self) -> bool {
         self.content_type()
             .map(|ct| ct.contains("application/json"))

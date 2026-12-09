@@ -5,7 +5,7 @@ use std::time::Duration;
 /// Configuration for HTTP client
 #[derive(Debug, Clone)]
 pub struct HttpClientConfig {
-    /// Base URL for all requests (e.g., "https://api.example.com")
+    /// Base URL for all requests (for example `https://api.example.com`)
     pub base_url: Option<String>,
 
     /// Total request timeout

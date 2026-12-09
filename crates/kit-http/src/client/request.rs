@@ -36,29 +36,52 @@ fn to_reqwest_method(method: HttpMethod) -> reqwest::Method {
 /// middlewares appending auth/tracing headers behave predictably.
 #[derive(Debug, Clone)]
 pub struct ExtractedRequest {
+    /// HTTP method.
     pub method: HttpMethod,
+    /// Absolute URL, or a path that the client joins to its base URL.
     pub url: String,
+    /// Headers in order. Names can repeat.
     pub headers: Vec<(String, String)>,
+    /// Query parameters in order.
     pub query_params: Vec<(String, String)>,
+    /// Request body.
     pub body: ExtractedBody,
+    /// Authentication.
     pub auth: ExtractedAuth,
+    /// Timeout in milliseconds for this request, if one is set.
     pub timeout_ms: Option<u64>,
 }
 
+/// Body of an [`ExtractedRequest`]. It mirrors [`RequestBody`], with form pairs in a `Vec`.
 #[derive(Debug, Clone)]
 pub enum ExtractedBody {
+    /// No body.
     None,
+    /// A JSON value.
     Json(serde_json::Value),
+    /// URL-encoded form pairs.
     Form(Vec<(String, String)>),
+    /// Multipart form fields.
     Multipart(Vec<MultipartField>),
+    /// Raw bytes.
     Bytes(Vec<u8>),
+    /// Plain text.
     Text(String),
 }
 
+/// Authentication of an [`ExtractedRequest`]. It mirrors [`Auth`].
 #[derive(Debug, Clone)]
 pub enum ExtractedAuth {
+    /// No authentication.
     None,
-    Basic { username: String, password: String },
+    /// HTTP Basic authentication.
+    Basic {
+        /// User name.
+        username: String,
+        /// Password.
+        password: String,
+    },
+    /// Bearer token authentication. The value is the token.
     Bearer(String),
 }
 
@@ -104,6 +127,31 @@ impl From<Request> for ExtractedRequest {
 
 impl ExtractedRequest {
     /// Build a reqwest `RequestBuilder` from the extracted shape.
+    ///
+    /// A relative `url` joins the base URL after the base loses its trailing
+    /// `/`. A `url` that starts with `http://` or `https://` stays as it is.
+    /// This function does not send the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError::InvalidRequest`] when a multipart field has an
+    /// invalid MIME type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::request::ExtractedRequest;
+    /// use kit_http::http::Request;
+    ///
+    /// let extracted: ExtractedRequest = Request::get("/items").query("page", "2").into();
+    /// let client = reqwest::Client::new();
+    /// let built = extracted
+    ///     .build_reqwest(&client, Some("https://api.example.test/"))
+    ///     .unwrap()
+    ///     .build()
+    ///     .unwrap();
+    /// assert_eq!(built.url().as_str(), "https://api.example.test/items?page=2");
+    /// ```
     pub fn build_reqwest(
         &self,
         client: &reqwest::Client,
