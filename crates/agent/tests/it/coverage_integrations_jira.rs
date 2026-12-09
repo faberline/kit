@@ -262,8 +262,12 @@ async fn get_comments_maps_fields() {
     assert_eq!(comments[0].author, "Cy");
     assert_eq!(comments[0].body, "Hi");
     assert_eq!(
-        comments[0].created_at.to_rfc3339(),
-        "2024-02-01T00:00:00+00:00"
+        comments[0].created_at,
+        time::OffsetDateTime::parse(
+            "2024-02-01T00:00:00Z",
+            &time::format_description::well_known::Rfc3339
+        )
+        .unwrap()
     );
 
     // No route: the server answers 404 with `{}`.

@@ -34,3 +34,4 @@ mod gemini_key_header;
 mod gemini_stream;
 mod openai_stream;
 mod provider_base_url;
+mod timestamp_compat;

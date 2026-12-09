@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// Unique identifier for an agent
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -91,8 +91,9 @@ pub struct Message {
     pub metadata: HashMap<String, serde_json::Value>,
 
     /// Time the message was created, in UTC.
-    #[serde(default = "Utc::now")]
-    pub timestamp: DateTime<Utc>,
+    #[serde(default = "OffsetDateTime::now_utc")]
+    #[serde(with = "crate::timestamp")]
+    pub timestamp: OffsetDateTime,
 }
 
 impl Message {
@@ -105,7 +106,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: None,
             metadata: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
         }
     }
 
@@ -129,7 +130,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: None,
             metadata: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
         }
     }
 
@@ -142,7 +143,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: None,
             metadata: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
         }
     }
 
@@ -155,7 +156,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: Some(tool_call_id.into()),
             metadata: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
         }
     }
 

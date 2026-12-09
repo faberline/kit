@@ -633,7 +633,6 @@ impl<I: crate::integrations::PlatformIntegration + 'static> Tool for PostComment
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         use crate::integrations::{format_clarification_comment, ClarificationQuestionOption};
         use crate::storage::{ClarificationOption, PendingClarification};
-        use chrono::Utc;
 
         let args: PostCommentArgs = serde_json::from_value(arguments)?;
         let multi_select = args.multi_select.unwrap_or(false);
@@ -675,7 +674,7 @@ impl<I: crate::integrations::PlatformIntegration + 'static> Tool for PostComment
                 })
                 .collect(),
             multi_select,
-            requested_at: Utc::now(),
+            requested_at: time::OffsetDateTime::now_utc(),
         };
 
         // Update session state

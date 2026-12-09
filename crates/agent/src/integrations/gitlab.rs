@@ -7,10 +7,10 @@ use super::{
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
 use serde::Deserialize;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 /// GitLab integration for fetching issues.
 pub struct GitLabIntegration {
@@ -345,8 +345,10 @@ struct GitLabIssue {
     assignees: Option<Vec<GitLabUser>>,
     milestone: Option<GitLabMilestone>,
     weight: Option<u32>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    created_at: OffsetDateTime,
+    #[serde(with = "crate::timestamp")]
+    updated_at: OffsetDateTime,
     web_url: String,
 }
 
@@ -366,7 +368,8 @@ struct GitLabNote {
     author: GitLabUser,
     body: String,
     system: bool,
-    created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    created_at: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]

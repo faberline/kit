@@ -122,7 +122,6 @@ impl From<&IssueSummary> for IssueProtocol {
 mod tests {
     use super::*;
     use crate::integrations::{Issue, IssueState};
-    use chrono::Utc;
 
     fn make_issue() -> Issue {
         Issue {
@@ -133,8 +132,8 @@ mod tests {
             author: "alice".to_string(),
             labels: vec!["bug".to_string(), "P0".to_string()],
             assignees: vec![],
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: time::OffsetDateTime::now_utc(),
+            updated_at: time::OffsetDateTime::now_utc(),
             url: "https://github.com/org/repo/issues/42".to_string(),
             comments: vec![],
             metadata: serde_json::json!({}),

@@ -7,10 +7,10 @@ use super::{
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
 use serde::Deserialize;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 const USER_AGENT: &str = "kit-agent";
 
@@ -395,8 +395,10 @@ struct GitHubIssue {
     labels: Vec<GitHubLabel>,
     assignees: Vec<GitHubUser>,
     milestone: Option<GitHubMilestone>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    created_at: OffsetDateTime,
+    #[serde(with = "crate::timestamp")]
+    updated_at: OffsetDateTime,
     html_url: String,
 }
 
@@ -420,7 +422,8 @@ struct GitHubComment {
     id: u64,
     user: GitHubUser,
     body: String,
-    created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    created_at: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -887,8 +890,8 @@ mod coverage_tests {
         assert_eq!(comments[0].author, "c1");
         assert_eq!(comments[0].body, "hi");
         assert_eq!(
-            comments[0].created_at.to_rfc3339(),
-            "2024-02-01T00:00:00+00:00"
+            crate::timestamp::format(comments[0].created_at),
+            "2024-02-01T00:00:00Z"
         );
     }
 

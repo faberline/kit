@@ -25,7 +25,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 futures.workspace = true
 bytes.workspace = true
-chrono.workspace = true
+time.workspace = true
 
 # Concurrent data structures
 dashmap = "5"

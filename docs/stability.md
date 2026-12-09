@@ -31,3 +31,7 @@ The tested Rust version is `1.99.1`, the version in `rust-toolchain.toml`. No `r
 ## How a breaking change is made
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
+
+## Breaking changes in 0.5.0
+
+- agent: each timestamp field is a `time::OffsetDateTime` in UTC. Before, it was a `chrono::DateTime<Utc>`. The serialized RFC 3339 text does not change. [CHANGELOG.md](../CHANGELOG.md) names the fields.

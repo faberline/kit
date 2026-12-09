@@ -127,8 +127,22 @@ async fn get_issue_maps_all_fields() {
     assert_eq!(issue.labels, vec!["bug", "p1"]);
     assert_eq!(issue.assignees, vec!["al", "bo"]);
     assert_eq!(issue.url, "http://gitlab.invalid/g/p/-/issues/7");
-    assert_eq!(issue.created_at.to_rfc3339(), "2024-01-02T03:04:05+00:00");
-    assert_eq!(issue.updated_at.to_rfc3339(), "2024-01-03T03:04:05+00:00");
+    assert_eq!(
+        issue.created_at,
+        time::OffsetDateTime::parse(
+            "2024-01-02T03:04:05Z",
+            &time::format_description::well_known::Rfc3339
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        issue.updated_at,
+        time::OffsetDateTime::parse(
+            "2024-01-03T03:04:05Z",
+            &time::format_description::well_known::Rfc3339
+        )
+        .unwrap()
+    );
     assert_eq!(issue.comments.len(), 2);
     assert_eq!(issue.comments[0].id, "101");
     assert_eq!(issue.comments[0].author, "cy");

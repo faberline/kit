@@ -27,6 +27,7 @@ pub mod stream;
 /// JSON Schema validation and structured-output helpers for LLM calls.
 pub mod structured;
 pub mod sync_adapter;
+mod timestamp;
 /// Token counting and truncation for different model families.
 pub mod tokenizer;
 pub mod tools;
