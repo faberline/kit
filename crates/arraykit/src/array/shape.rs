@@ -3,6 +3,17 @@
 use super::error::{ArrayError, Result};
 
 /// Shape descriptor for N-dimensional arrays.
+///
+/// A public `Shape` always has row-major (C-style) strides, because
+/// [`NdArray`](crate::NdArray) stores its data in row-major order. Only the
+/// crate's own views build a shape with other strides, so code outside the
+/// crate cannot give an array strides that do not match its data:
+///
+/// ```compile_fail
+/// use arraykit::Shape;
+///
+/// let shape = Shape::with_strides(vec![2, 2], vec![2, 2]);
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shape {
     dims: Vec<usize>,
@@ -16,8 +27,10 @@ impl Shape {
         Self { dims, strides }
     }
 
-    /// Create a shape with custom strides.
-    pub fn with_strides(dims: Vec<usize>, strides: Vec<usize>) -> Result<Self> {
+    /// Create a shape with custom strides. Only views use this, so it is not
+    /// public: an `NdArray` with strides that are not row-major reads the
+    /// wrong cell or panics.
+    pub(crate) fn with_strides(dims: Vec<usize>, strides: Vec<usize>) -> Result<Self> {
         if dims.len() != strides.len() {
             return Err(ArrayError::ShapeMismatch {
                 expected: dims.clone(),
@@ -156,5 +169,29 @@ impl From<Vec<usize>> for Shape {
 impl From<&[usize]> for Shape {
     fn from(dims: &[usize]) -> Self {
         Shape::new(dims.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_strides_length_mismatch_is_error() {
+        let error = Shape::with_strides(vec![2, 3], vec![1]).unwrap_err();
+        assert_eq!(
+            error,
+            ArrayError::ShapeMismatch {
+                expected: vec![2, 3],
+                got: vec![1]
+            }
+        );
+    }
+
+    #[test]
+    fn with_strides_keeps_the_given_strides() {
+        let shape = Shape::with_strides(vec![2, 3], vec![1, 2]).unwrap();
+        assert_eq!(shape.dims(), &[2, 3]);
+        assert_eq!(shape.strides(), &[1, 2]);
     }
 }

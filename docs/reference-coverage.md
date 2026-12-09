@@ -457,7 +457,6 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | arraykit | arraykit::array/shape::offset | accessor, returns stored data or metadata |
 | arraykit | arraykit::array/shape::size | accessor, returns stored data or metadata |
 | arraykit | arraykit::array/shape::strides | accessor, returns stored data or metadata |
-| arraykit | arraykit::array/shape::with_strides | constructor or conversion |
 | arraykit | arraykit::array/slice::new | constructor or conversion |
 | arraykit | arraykit::array/slice::normalize | shape, slice or view metadata |
 | arraykit | arraykit::array/slice::normalize_all | shape, slice or view metadata |

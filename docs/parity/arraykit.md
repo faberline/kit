@@ -171,7 +171,6 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `shuffle` | `numpy.random.Generator.shuffle` | has | crates/arraykit/src/array/random.rs |
 | `RandomExt` (`rand_uniform`, `rand_normal`, `rand_int`, `rand_binomial`, `rand_poisson`) | `numpy.random.Generator` (array draws) | partial; `f64` result only | crates/arraykit/src/array/random.rs |
 | `Shape::new` | `numpy.ndarray.shape` | has | crates/arraykit/src/array/shape.rs |
-| `with_strides` | `numpy.ndarray.strides` | has | crates/arraykit/src/array/shape.rs |
 | `ndim` | `numpy.ndarray.ndim` | has | crates/arraykit/src/array/shape.rs |
 | `dims` | `numpy.ndarray.shape` | has | crates/arraykit/src/array/shape.rs |
 | `strides` | `numpy.ndarray.strides` | has | crates/arraykit/src/array/shape.rs |

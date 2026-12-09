@@ -81,15 +81,19 @@ fn ref_div_operator() {
 // ---- shape.rs ----
 
 #[test]
-fn shape_with_strides_length_mismatch() {
-    let error = expect_err(Shape::with_strides(vec![2, 3], vec![1]));
-    assert_eq!(
-        error,
-        ArrayError::ShapeMismatch {
-            expected: vec![2, 3],
-            got: vec![1]
-        }
-    );
+fn public_shapes_are_row_major_so_get_matches_data() {
+    // Each public way to build a Shape gives row-major strides, so `get`
+    // reads the same cell as `data()` and never indexes past the buffer.
+    for shape in [
+        Shape::new(vec![2, 2]),
+        Shape::from(vec![2, 2]),
+        Shape::from(&[2usize, 2][..]),
+    ] {
+        assert_eq!(shape.strides(), &[2, 1]);
+        let a = NdArray::new(vec![1, 2, 3, 4], shape).unwrap();
+        assert_eq!(a.get(&[0, 1]).unwrap(), a.data()[1]);
+        assert_eq!(a.get(&[1, 1]).unwrap(), 4);
+    }
 }
 
 #[test]
