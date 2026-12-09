@@ -133,6 +133,8 @@ jobs:
           else
             python3 tools/coverage/check_uncovered.py "$RUNNER_TEMP/coverage-summary.json" tools/coverage/uncovered-lines
           fi
+      - name: Each uncovered line is in docs/coverage.md (#560)
+        run: python3 tools/coverage/uncovered_lines.py "$RUNNER_TEMP/coverage-summary.json" target/llvm-cov-target docs/coverage.md
 
   test-bench:
     name: "test: benchmarks (regression gate)"
