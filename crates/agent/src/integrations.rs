@@ -14,8 +14,8 @@ pub use jira::JiraIntegration;
 use crate::error::{AgentError, AgentResult};
 use crate::tools::Tool;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// An issue from an external platform.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,9 +35,11 @@ pub struct Issue {
     /// Assigned users.
     pub assignees: Vec<String>,
     /// When the issue was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
     /// When the issue was last updated.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub updated_at: OffsetDateTime,
     /// URL to the issue.
     pub url: String,
     /// Comments on the issue.
@@ -73,7 +75,8 @@ pub struct IssueComment {
     /// Comment body.
     pub body: String,
     /// When the comment was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Summary information about an issue for listing.
@@ -88,7 +91,8 @@ pub struct IssueSummary {
     /// Labels.
     pub labels: Vec<String>,
     /// When the issue was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
     /// URL to the issue.
     pub url: String,
 }
@@ -422,8 +426,8 @@ mod tests {
             author: "user".to_string(),
             labels: vec!["bug".to_string()],
             assignees: vec![],
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
             url: "https://example.com/issue/123".to_string(),
             comments: vec![],
             metadata: serde_json::json!({}),

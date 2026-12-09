@@ -7,10 +7,10 @@ use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use chrono::{DateTime, Utc};
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
 use serde::Deserialize;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 /// Jira integration for fetching issues.
 pub struct JiraIntegration {
@@ -377,8 +377,10 @@ struct JiraFields {
     labels: Vec<String>,
     reporter: Option<JiraUser>,
     assignee: Option<JiraUser>,
-    created: DateTime<Utc>,
-    updated: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    created: OffsetDateTime,
+    #[serde(with = "crate::timestamp")]
+    updated: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -437,7 +439,8 @@ struct JiraComment {
     id: String,
     author: JiraUser,
     body: serde_json::Value,
-    created: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    created: OffsetDateTime,
 }
 
 // Jira tools

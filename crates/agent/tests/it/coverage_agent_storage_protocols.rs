@@ -7,8 +7,8 @@ use agent::{
     IssueStatus, IssueSummary, MemoryStorage, Message, Platform, ProjectProtocol, SessionInfo,
     SessionState, SessionStatus, SpecFormat, SpecProtocol, Storage,
 };
-use chrono::Utc;
 use serde_json::json;
+use time::OffsetDateTime;
 
 // ---- Protocols -----------------------------------------------------------
 
@@ -19,7 +19,7 @@ fn protocols_issue_from_summary() {
         title: "T".into(),
         state: IssueState::Wontfix,
         labels: vec!["a".to_string()],
-        created_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
         url: "https://example.test/7".into(),
     };
     let proto = IssueProtocol::from(&summary);
@@ -311,11 +311,11 @@ async fn file_storage_list_sorted_newest_first() {
     let storage = FileStorage::new(dir.path());
 
     let mut old = SessionState::new("old");
-    old.updated_at = Utc::now() - chrono::Duration::hours(1);
+    old.updated_at = OffsetDateTime::now_utc() - time::Duration::hours(1);
     storage.save_session(&old).await.unwrap();
 
     let mut new = SessionState::new("new");
-    new.updated_at = Utc::now();
+    new.updated_at = OffsetDateTime::now_utc();
     storage.save_session(&new).await.unwrap();
 
     let ids: Vec<String> = storage

@@ -11,9 +11,9 @@ pub use memory::MemoryStorage;
 use crate::error::AgentResult;
 use crate::types::Message;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// Session state containing all data for an analysis session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,10 +25,12 @@ pub struct SessionState {
     pub title: String,
 
     /// When the session was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
 
     /// When the session was last updated.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub updated_at: OffsetDateTime,
 
     /// Current session status.
     pub status: SessionStatus,
@@ -67,7 +69,8 @@ pub struct PendingClarification {
     /// Whether multiple options can be selected.
     pub multi_select: bool,
     /// When the clarification was requested.
-    pub requested_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub requested_at: OffsetDateTime,
 }
 
 /// An option in a clarification question.
@@ -82,7 +85,7 @@ pub struct ClarificationOption {
 impl SessionState {
     /// Create a new session with the given ID.
     pub fn new(id: impl Into<String>) -> Self {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         Self {
             id: id.into(),
             title: String::new(),
@@ -109,60 +112,60 @@ impl SessionState {
         self.notes.push(Note {
             content: content.into(),
             category,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         });
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Add a finding to the session.
     pub fn add_finding(&mut self, finding: Finding) {
         self.findings.push(finding);
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Set metadata value.
     pub fn set_metadata(&mut self, key: impl Into<String>, value: serde_json::Value) {
         self.metadata.insert(key.into(), value);
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Mark session as completed.
     pub fn complete(&mut self) {
         self.status = SessionStatus::Completed;
         self.pending_clarification = None;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Mark session as paused.
     pub fn pause(&mut self) {
         self.status = SessionStatus::Paused;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Pause session with a pending clarification request.
     pub fn pause_for_clarification(&mut self, clarification: PendingClarification) {
         self.status = SessionStatus::Paused;
         self.pending_clarification = Some(clarification);
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Resume session from paused state.
     pub fn resume(&mut self) {
         self.status = SessionStatus::Active;
         self.pending_clarification = None;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Set the message history.
     pub fn set_messages(&mut self, messages: Vec<Message>) {
         self.messages = messages;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Add a message to the history.
     pub fn add_message(&mut self, message: Message) {
         self.messages.push(message);
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 }
 
@@ -188,7 +191,8 @@ pub struct Note {
     /// Optional category for organizing notes.
     pub category: Option<String>,
     /// When the note was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
 }
 
 /// A finding or conclusion from the analysis.
@@ -203,7 +207,8 @@ pub struct Finding {
     /// Source references.
     pub sources: Vec<String>,
     /// When the finding was recorded.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
 }
 
 impl Finding {
@@ -218,7 +223,7 @@ impl Finding {
             description: description.into(),
             severity,
             sources: Vec::new(),
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         }
     }
 
@@ -255,9 +260,11 @@ pub struct SessionInfo {
     /// Session status.
     pub status: SessionStatus,
     /// When the session was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub created_at: OffsetDateTime,
     /// When the session was last updated.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "crate::timestamp")]
+    pub updated_at: OffsetDateTime,
     /// Number of notes.
     pub note_count: usize,
     /// Number of findings.
@@ -380,7 +387,7 @@ mod tests {
                 },
             ],
             multi_select: false,
-            requested_at: Utc::now(),
+            requested_at: OffsetDateTime::now_utc(),
         };
 
         session.pause_for_clarification(clarification);
