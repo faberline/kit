@@ -9,6 +9,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::protocols::{
     ChangeProtocol, CodeIndexProtocol, IssuePriority, IssueProtocol, IssueStatus, SpecProtocol,
 };
+use crate::url_path;
 use async_trait::async_trait;
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
 use serde::Deserialize;
@@ -127,7 +128,7 @@ impl SyncAdapter for GitLabSyncAdapter {
     }
 
     async fn pull_issue(&self, external_id: &str) -> AgentResult<IssueProtocol> {
-        let url = self.api_url(&format!("issues/{}", external_id));
+        let url = self.api_url(&format!("issues/{}", url_path::issue_number(external_id)?));
         let gl: GitLabIssueResponse = self.get(&url).await?;
 
         Ok(IssueProtocol {

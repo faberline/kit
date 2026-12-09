@@ -8,6 +8,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::protocols::{
     ChangeProtocol, CodeIndexProtocol, IssuePriority, IssueProtocol, IssueStatus, SpecProtocol,
 };
+use crate::url_path;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
@@ -143,7 +144,7 @@ impl SyncAdapter for JiraSyncAdapter {
     }
 
     async fn pull_issue(&self, external_id: &str) -> AgentResult<IssueProtocol> {
-        let url = self.api_url(&format!("issue/{}", external_id));
+        let url = self.api_url(&format!("issue/{}", url_path::jira_issue(external_id)?));
         let jira: JiraIssue = self.get(&url).await?;
 
         let description = jira

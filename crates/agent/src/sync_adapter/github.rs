@@ -9,6 +9,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::protocols::{
     ChangeProtocol, CodeIndexProtocol, IssuePriority, IssueProtocol, IssueStatus, SpecProtocol,
 };
+use crate::url_path;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
@@ -143,7 +144,7 @@ impl SyncAdapter for GitHubSyncAdapter {
     }
 
     async fn pull_issue(&self, external_id: &str) -> AgentResult<IssueProtocol> {
-        let url = self.api_url(&format!("issues/{}", external_id));
+        let url = self.api_url(&format!("issues/{}", url_path::issue_number(external_id)?));
         let gh: GitHubIssueResponse = self.get(&url).await?;
 
         Ok(IssueProtocol {
@@ -188,7 +189,7 @@ impl SyncAdapter for GitHubSyncAdapter {
     }
 
     async fn pull_code_index(&self, path: &str) -> AgentResult<CodeIndexProtocol> {
-        let url = self.api_url(&format!("contents/{}", path));
+        let url = self.api_url(&format!("contents/{}", url_path::segments(path)?));
 
         let req = RequestBuilder::new(HttpMethod::Get, &url)
             .header("Authorization", format!("Bearer {}", self.token))

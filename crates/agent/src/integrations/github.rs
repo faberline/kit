@@ -6,6 +6,7 @@ use super::{
 };
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
+use crate::url_path;
 use async_trait::async_trait;
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
 use serde::Deserialize;
@@ -82,7 +83,7 @@ impl GitHubIntegration {
         if git_ref.len() == 40 && git_ref.chars().all(|c| c.is_ascii_hexdigit()) {
             return Ok(git_ref.to_string());
         }
-        let url = self.api_url(&format!("git/refs/heads/{}", git_ref));
+        let url = self.api_url(&format!("git/refs/heads/{}", url_path::segments(git_ref)?));
         let data: GitHubRef = self.get(&url).await?;
         Ok(data.object.sha)
     }
@@ -157,7 +158,7 @@ impl PlatformIntegration for GitHubIntegration {
     }
 
     async fn get_issue(&self, id: &str) -> AgentResult<Issue> {
-        let url = self.api_url(&format!("issues/{}", id));
+        let url = self.api_url(&format!("issues/{}", url_path::issue_number(id)?));
         let gh_issue: GitHubIssue = self.get(&url).await?;
 
         // Fetch comments
@@ -240,7 +241,10 @@ impl PlatformIntegration for GitHubIntegration {
     }
 
     async fn get_comments(&self, issue_id: &str) -> AgentResult<Vec<IssueComment>> {
-        let url = self.api_url(&format!("issues/{}/comments", issue_id));
+        let url = self.api_url(&format!(
+            "issues/{}/comments",
+            url_path::issue_number(issue_id)?
+        ));
         let comments: Vec<GitHubComment> = self.get(&url).await?;
 
         Ok(comments
@@ -255,7 +259,10 @@ impl PlatformIntegration for GitHubIntegration {
     }
 
     async fn post_comment(&self, issue_id: &str, body: &str) -> AgentResult<PostedComment> {
-        let url = self.api_url(&format!("issues/{}/comments", issue_id));
+        let url = self.api_url(&format!(
+            "issues/{}/comments",
+            url_path::issue_number(issue_id)?
+        ));
         let request_body = serde_json::json!({
             "body": body
         });
@@ -293,7 +300,8 @@ impl PlatformIntegration for GitHubIntegration {
         files: &[CommitFile],
     ) -> AgentResult<CreatedCommit> {
         // 1. Get the current commit SHA on the branch.
-        let ref_url = self.api_url(&format!("git/refs/heads/{}", branch));
+        let branch_path = url_path::segments(branch)?;
+        let ref_url = self.api_url(&format!("git/refs/heads/{}", branch_path));
         let ref_data: GitHubRef = self.get(&ref_url).await?;
         let parent_sha = ref_data.object.sha.clone();
 
@@ -337,7 +345,7 @@ impl PlatformIntegration for GitHubIntegration {
         let new_commit: GitHubCommitCreated = self.post(&commits_url, commit_body).await?;
 
         // 6. Update the branch ref.
-        let patch_url = self.api_url(&format!("git/refs/heads/{}", branch));
+        let patch_url = self.api_url(&format!("git/refs/heads/{}", branch_path));
         let patch_body = serde_json::json!({ "sha": new_commit.sha });
         self.patch::<serde_json::Value>(&patch_url, patch_body)
             .await?;
