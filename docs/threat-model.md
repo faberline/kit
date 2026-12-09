@@ -56,6 +56,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - An absolute path outside the working directory is refused unless `allow_absolute_paths` is set.
 - The file tools open the path that `SecurityPolicy::checked_path` returns: a relative path joined to `working_directory`, where `check_path` checked it. The process current directory does not change which file is opened (issue #528).
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
+- `edit_file` and `read_file` check the file size with metadata before they read the file. `edit_file` refuses an empty `old_string` and computes the result size before it replaces text. `grep` skips each file above `max_file_bytes`, clamps `context` to 20 lines and stops at `max_file_bytes` of output with `truncated: true` (issue #589).
 - `write_file` requires approval by default.
 
 ### Gaps
