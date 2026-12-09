@@ -36,6 +36,7 @@ pub struct Edge {
 /// Graph wiring + execution errors. Surfaced via `AgentError::ConfigError`
 /// when leaving the graph crate.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum GraphError {
     /// A node with this name exists already.
     #[error("graph: duplicate node `{0}`")]

@@ -36,10 +36,7 @@ fn svg_of_all(series: Vec<DataSeries>) -> String {
 }
 
 fn no_grid() -> ChartStyle {
-    ChartStyle {
-        show_grid: false,
-        ..ChartStyle::default()
-    }
+    ChartStyle::new().with_show_grid(false)
 }
 
 fn count(svg: &str, pattern: &str) -> usize {

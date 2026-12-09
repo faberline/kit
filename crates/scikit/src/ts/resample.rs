@@ -9,6 +9,7 @@ use super::error::{Result, TsError};
 /// `Mean`, `Sum` and `Median` give NaN for a group that has a NaN.
 /// `Min` and `Max` skip NaN, as `f64::min` and `f64::max` do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AggMethod {
     /// Mean of the group.
     Mean,
@@ -28,6 +29,7 @@ pub enum AggMethod {
 
 /// Interpolation method for upsampling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum InterpMethod {
     /// Linear interpolation between the two neighbor points.
     Linear,

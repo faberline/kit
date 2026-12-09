@@ -12,6 +12,7 @@ use super::error::{Result, TsError};
 
 /// Simple exponential smoothing result.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SesResult {
     /// Smoothed value at each input point, same length as the data.
     pub fitted: Vec<f64>,
@@ -75,6 +76,7 @@ impl SesResult {
 
 /// Result of Holt's linear trend method.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HoltResult {
     /// Fitted value (level plus trend) at each input point, same length as the data.
     pub fitted: Vec<f64>,
@@ -147,6 +149,7 @@ pub enum HwSeasonal {
 
 /// Holt-Winters parameters.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HoltWintersParams {
     /// Level smoothing factor, in `[0, 1]`.
     pub alpha: f64,
@@ -160,8 +163,54 @@ pub struct HoltWintersParams {
     pub seasonal: HwSeasonal,
 }
 
+impl HoltWintersParams {
+    /// Build parameters from the three smoothing factors, the seasonal
+    /// period and the seasonal model. The type has no default because the
+    /// period depends on the data.
+    pub fn new(alpha: f64, beta: f64, gamma: f64, period: usize, seasonal: HwSeasonal) -> Self {
+        Self {
+            alpha,
+            beta,
+            gamma,
+            period,
+            seasonal,
+        }
+    }
+
+    /// Set [`Self::alpha`].
+    pub fn with_alpha(mut self, alpha: f64) -> Self {
+        self.alpha = alpha;
+        self
+    }
+
+    /// Set [`Self::beta`].
+    pub fn with_beta(mut self, beta: f64) -> Self {
+        self.beta = beta;
+        self
+    }
+
+    /// Set [`Self::gamma`].
+    pub fn with_gamma(mut self, gamma: f64) -> Self {
+        self.gamma = gamma;
+        self
+    }
+
+    /// Set [`Self::period`].
+    pub fn with_period(mut self, period: usize) -> Self {
+        self.period = period;
+        self
+    }
+
+    /// Set [`Self::seasonal`].
+    pub fn with_seasonal(mut self, seasonal: HwSeasonal) -> Self {
+        self.seasonal = seasonal;
+        self
+    }
+}
+
 /// Result of Holt-Winters smoothing.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HoltWintersResult {
     /// One-step fitted value at each input point, same length as the data.
     pub fitted: Vec<f64>,

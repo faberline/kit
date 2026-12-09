@@ -9,6 +9,7 @@ use super::ndarray::NdArray;
 use super::shape::Shape;
 
 /// Result of unique() with optional return arrays.
+#[non_exhaustive]
 pub struct UniqueResult<T: ArrayElement> {
     /// The sorted unique values.
     pub values: NdArray<T>,

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 /// Aggregation function type for pivot_table.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum AggFunc {
     /// Sum of the values in the group.
     Sum,

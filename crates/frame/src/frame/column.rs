@@ -6,6 +6,7 @@ use super::value::Value;
 /// Both vectors have the same length. A null slot holds a placeholder
 /// (`false`, `0`, `0.0`, `""`) that nobody may read as a value.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Column {
     /// Boolean values and the null mask.
     Bool(Vec<bool>, Vec<bool>),

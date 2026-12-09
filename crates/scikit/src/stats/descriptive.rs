@@ -280,6 +280,7 @@ pub fn median_abs_deviation(data: &[f64]) -> f64 {
 
 /// Describe basic statistics of a dataset.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DescribeResult {
     /// Number of values in the data, NaN values included.
     pub count: usize,

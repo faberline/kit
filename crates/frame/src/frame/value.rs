@@ -5,6 +5,7 @@ use std::hash::{Hash, Hasher};
 
 /// A value that can be stored in a DataFrame cell.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub enum Value {
     /// Null/missing value.
     #[default]

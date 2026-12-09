@@ -33,6 +33,7 @@ impl From<&str> for AgentId {
 /// Message role in the conversation
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Role {
     /// Instructions that set the behavior of the model.
     System,
@@ -207,6 +208,7 @@ impl TokenUsage {
 /// SDD pipeline a given agent fills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum AgentRole {
     /// Product manager.
     PM,

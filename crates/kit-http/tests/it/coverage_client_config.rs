@@ -13,12 +13,10 @@ fn secs(v: u64) -> Duration {
 }
 
 fn retry_with(backoff: BackoffStrategy) -> RetryConfig {
-    RetryConfig {
-        initial_delay: ms(100),
-        max_delay: secs(5),
-        backoff,
-        ..RetryConfig::default()
-    }
+    RetryConfig::new()
+        .with_initial_delay(ms(100))
+        .with_max_delay(secs(5))
+        .with_backoff(backoff)
 }
 
 #[test]

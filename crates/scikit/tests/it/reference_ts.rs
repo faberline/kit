@@ -228,11 +228,7 @@ fn is_significant_follows_the_pvalue_rule() {
     let alphas = reference("is_significant_alpha");
     let expected = reference("is_significant_expected");
     for ((p, alpha), want) in p_values.iter().zip(&alphas).zip(&expected) {
-        let r = LjungBoxResult {
-            statistic: 0.0,
-            p_value: *p,
-            lags: 1,
-        };
+        let r = LjungBoxResult::new(0.0, *p, 1);
         assert_eq!(
             r.is_significant(*alpha),
             *want == 1.0,
@@ -571,13 +567,7 @@ fn holt_winters_matches_statsmodels() {
         (HwSeasonal::Multiplicative, "hw_mul"),
     ];
     for (seasonal, tag) in cases {
-        let params = HoltWintersParams {
-            alpha: 0.4,
-            beta: 0.1,
-            gamma: 0.3,
-            period: 12,
-            seasonal,
-        };
+        let params = HoltWintersParams::new(0.4, 0.1, 0.3, 12, seasonal);
         let r = holt_winters(&y, &params).unwrap();
         check_vec(&r.fitted, &format!("{tag}_fitted"));
         assert_close_list(
@@ -596,13 +586,7 @@ fn holt_winters_forecast_matches_statsmodels() {
         (HwSeasonal::Multiplicative, "hw_mul"),
     ];
     for (seasonal, tag) in cases {
-        let params = HoltWintersParams {
-            alpha: 0.4,
-            beta: 0.1,
-            gamma: 0.3,
-            period: 12,
-            seasonal,
-        };
+        let params = HoltWintersParams::new(0.4, 0.1, 0.3, 12, seasonal);
         let r = holt_winters(&y, &params).unwrap();
         check_vec(&r.forecast(14), &format!("{tag}_forecast14"));
     }

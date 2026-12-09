@@ -765,6 +765,7 @@ pub struct StaticFiles {
 ///
 /// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ParameterKind {
     /// The value comes from a dependency.
     Depends,

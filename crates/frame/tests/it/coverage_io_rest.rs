@@ -143,10 +143,7 @@ fn write_csv_reports_a_header_longer_than_the_buffer_that_does_not_fit() {
 fn write_csv_reports_rows_that_do_not_fit() {
     // The rows fill the 8 KiB buffer, so a row write reaches the file.
     let df = DataFrame::from_columns(vec![("a", Series::new(vec![123_456_789; 5_000]))]).unwrap();
-    let options = CsvOptions {
-        has_header: false,
-        ..CsvOptions::default()
-    };
+    let options = CsvOptions::new().with_has_header(false);
     assert_io_error(write_csv_with_options(&df, "/dev/full", options));
 }
 
@@ -162,10 +159,7 @@ fn write_csv_reports_a_final_flush_that_does_not_fit() {
 fn write_csv_without_header_writes_only_rows() {
     let df = DataFrame::from_columns(vec![("a", Series::new(vec![1, 2]))]).unwrap();
     let path = temp_file("write_csv_no_header");
-    let options = CsvOptions {
-        has_header: false,
-        ..CsvOptions::default()
-    };
+    let options = CsvOptions::new().with_has_header(false);
     write_csv_with_options(&df, &path, options).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     let _ = std::fs::remove_file(&path);

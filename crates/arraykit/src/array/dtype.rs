@@ -16,6 +16,7 @@ use std::fmt;
 /// assert_eq!(DType::Bool.to_string(), "bool");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DType {
     /// 32-bit floating point (`f32`).
     Float32,

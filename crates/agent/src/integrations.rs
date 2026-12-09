@@ -51,6 +51,7 @@ pub struct Issue {
 /// Issue state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum IssueState {
     /// The issue is open.
     #[default]
@@ -112,6 +113,7 @@ impl From<&Issue> for IssueSummary {
 
 /// Filter for listing issues.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IssueFilter {
     /// Filter by state.
     pub state: Option<IssueState>,

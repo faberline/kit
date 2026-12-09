@@ -57,6 +57,7 @@ use serde_json::{json, Map, Number, Value};
 /// shape (e.g. an empty `required` list is omitted; `items` is recursive)
 /// without leaking the internal layout.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Schema {
     /// JSON string.
     String,

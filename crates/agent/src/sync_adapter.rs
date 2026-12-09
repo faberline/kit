@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 /// The action taken during a sync operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SyncAction {
     /// A new resource was created on the platform.
     Created,

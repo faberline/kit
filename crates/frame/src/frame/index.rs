@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 /// Index type - can be integer-based or label-based.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Index {
     /// Range-based integer index (0..n).
     Range(usize),

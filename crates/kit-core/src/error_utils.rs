@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 
 /// Error categories for better error handling
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ErrorCategory {
     /// Connection-related errors (network, DNS, etc.)
     Connection,

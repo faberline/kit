@@ -5,6 +5,7 @@ use crate::fft::{fft, Complex};
 
 /// Result of the Short-Time Fourier Transform.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct StftResult {
     /// Frequency bins (Hz). Length = window_size / 2 + 1.
     pub frequencies: Vec<f64>,
@@ -19,6 +20,7 @@ pub struct StftResult {
 /// The window of an STFT. Each one is periodic, as SciPy's `get_window` with
 /// `fftbins=True` builds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StftWindow {
     /// Periodic Hann window.
     Hann,
@@ -40,6 +42,7 @@ pub enum StftScaling {
 /// The options of [`stft_with`]. [`StftOptions::new`] gives the defaults of
 /// `scipy.signal.stft`.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct StftOptions {
     /// Samples per segment (`nperseg`).
     pub nperseg: usize,
@@ -53,6 +56,51 @@ pub struct StftOptions {
     pub padded: bool,
     /// The scaling of the spectrum.
     pub scaling: StftScaling,
+}
+
+impl StftOptions {
+    /// Set [`Self::nperseg`].
+    pub fn with_nperseg(mut self, nperseg: usize) -> Self {
+        self.nperseg = nperseg;
+        self
+    }
+
+    /// Set [`Self::noverlap`] to `Some(noverlap)`.
+    pub fn with_noverlap(mut self, noverlap: usize) -> Self {
+        self.noverlap = Some(noverlap);
+        self
+    }
+
+    /// Set [`Self::window`].
+    pub fn with_window(mut self, window: StftWindow) -> Self {
+        self.window = window;
+        self
+    }
+
+    /// Set [`Self::boundary`].
+    pub fn with_boundary(mut self, boundary: bool) -> Self {
+        self.boundary = boundary;
+        self
+    }
+
+    /// Set [`Self::padded`].
+    pub fn with_padded(mut self, padded: bool) -> Self {
+        self.padded = padded;
+        self
+    }
+
+    /// Set [`Self::scaling`].
+    pub fn with_scaling(mut self, scaling: StftScaling) -> Self {
+        self.scaling = scaling;
+        self
+    }
+}
+
+impl Default for StftOptions {
+    /// The SciPy defaults with `nperseg = 256`, as `StftOptions::new(256)`.
+    fn default() -> Self {
+        Self::new(256)
+    }
 }
 
 impl StftOptions {
@@ -137,7 +185,7 @@ pub fn stft(x: &[f64], window_size: usize, hop_size: usize, fs: f64) -> StftResu
 /// use scikit::signal::{stft_with, StftOptions, StftWindow};
 ///
 /// let x: Vec<f64> = (0..256).map(|i| (i as f64 * 0.3).sin()).collect();
-/// let options = StftOptions { window: StftWindow::Hamming, ..StftOptions::new(64) };
+/// let options = StftOptions::new(64).with_window(StftWindow::Hamming);
 /// let result = stft_with(&x, 100.0, &options);
 /// assert_eq!(result.frequencies.len(), 33); // 64/2 + 1
 /// ```

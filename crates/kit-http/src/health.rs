@@ -5,6 +5,7 @@
 /// Aggregate health of a component. Ordered most- to least-healthy.
 /// @spec .score/tech_design/projects/httpkit/health.md#schema
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub enum HealthStatus {
     #[serde(rename = "healthy")]
     /// The component works as expected.

@@ -4,6 +4,7 @@ use super::error::{OptimizeError, Result};
 
 /// Result of curve fitting.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CurveFitResult {
     /// Fitted parameters.
     pub params: Vec<f64>,

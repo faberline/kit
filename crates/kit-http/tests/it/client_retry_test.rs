@@ -51,11 +51,9 @@ async fn start_server(responses: Vec<(u16, Option<&'static str>)>) -> (String, A
 }
 
 fn retry_client() -> HttpClient {
-    let retry = RetryConfig {
-        max_retries: 2,
-        initial_delay: Duration::from_millis(10),
-        ..RetryConfig::default()
-    };
+    let retry = RetryConfig::new()
+        .with_max_retries(2)
+        .with_initial_delay(Duration::from_millis(10));
     HttpClient::new(HttpClientConfig::new().retry(retry)).unwrap()
 }
 

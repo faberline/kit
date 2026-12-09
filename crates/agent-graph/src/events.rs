@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 /// flat tag.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum GraphEvent {
     /// A walk starts.
     WalkStarted {

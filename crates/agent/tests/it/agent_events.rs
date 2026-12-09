@@ -130,6 +130,7 @@ async fn happy_run_emits_typed_event_stream() {
             AgentEvent::ValidationFailed { .. } => "validation_failed",
             AgentEvent::RunCompleted { .. } => "run_completed",
             AgentEvent::RunFailed { .. } => "run_failed",
+            _ => "other",
         })
         .collect();
 

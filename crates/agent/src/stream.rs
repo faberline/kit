@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Events emitted during agent execution
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum StreamEvent {
     /// The run started.
     Started,

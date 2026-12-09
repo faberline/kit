@@ -4,6 +4,7 @@ use std::time::Duration;
 
 /// Configuration for HTTP client
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HttpClientConfig {
     /// Base URL for all requests (for example `https://api.example.com`)
     pub base_url: Option<String>,
@@ -188,6 +189,12 @@ impl HttpClientConfig {
         self
     }
 
+    /// Accept TLS certificates whose host name does not match (dangerous).
+    pub fn danger_accept_invalid_hostnames(mut self, accept: bool) -> Self {
+        self.danger_accept_invalid_hostnames = accept;
+        self
+    }
+
     /// Enable/disable gzip compression
     pub fn gzip(mut self, enabled: bool) -> Self {
         self.gzip = enabled;
@@ -230,6 +237,7 @@ impl HttpClientConfig {
 
 /// HTTP protocol behavior for the underlying transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HttpProtocolPolicy {
     /// Preserve reqwest defaults: HTTP/1.1 for cleartext, ALPN negotiation for
     /// HTTPS when the server supports it.
@@ -241,6 +249,7 @@ pub enum HttpProtocolPolicy {
 
 /// Retry configuration
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RetryConfig {
     /// Maximum number of retries
     pub max_retries: u32,
@@ -262,6 +271,55 @@ pub struct RetryConfig {
 
     /// Whether to retry on connection error
     pub retry_on_connection_error: bool,
+}
+
+impl RetryConfig {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::max_retries`].
+    pub fn with_max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = max_retries;
+        self
+    }
+
+    /// Set [`Self::initial_delay`].
+    pub fn with_initial_delay(mut self, initial_delay: Duration) -> Self {
+        self.initial_delay = initial_delay;
+        self
+    }
+
+    /// Set [`Self::max_delay`].
+    pub fn with_max_delay(mut self, max_delay: Duration) -> Self {
+        self.max_delay = max_delay;
+        self
+    }
+
+    /// Set [`Self::backoff`].
+    pub fn with_backoff(mut self, backoff: BackoffStrategy) -> Self {
+        self.backoff = backoff;
+        self
+    }
+
+    /// Set [`Self::retry_on_status`].
+    pub fn with_retry_on_status(mut self, retry_on_status: Vec<u16>) -> Self {
+        self.retry_on_status = retry_on_status;
+        self
+    }
+
+    /// Set [`Self::retry_on_timeout`].
+    pub fn with_retry_on_timeout(mut self, retry_on_timeout: bool) -> Self {
+        self.retry_on_timeout = retry_on_timeout;
+        self
+    }
+
+    /// Set [`Self::retry_on_connection_error`].
+    pub fn with_retry_on_connection_error(mut self, retry_on_connection_error: bool) -> Self {
+        self.retry_on_connection_error = retry_on_connection_error;
+        self
+    }
 }
 
 impl Default for RetryConfig {
@@ -293,6 +351,7 @@ impl RetryConfig {
 
 /// Backoff strategy for retries
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BackoffStrategy {
     /// Constant delay between retries
     Constant,

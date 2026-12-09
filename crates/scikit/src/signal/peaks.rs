@@ -2,6 +2,7 @@
 
 /// A detected peak.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Peak {
     /// Index of the peak in the input array.
     pub index: usize,
@@ -13,6 +14,7 @@ pub struct Peak {
 
 /// Options for peak detection.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct PeakOptions {
     /// Minimum height for a peak.
     pub height: Option<f64>,
@@ -20,6 +22,31 @@ pub struct PeakOptions {
     pub distance: Option<usize>,
     /// Minimum prominence.
     pub prominence: Option<f64>,
+}
+
+impl PeakOptions {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::height`] to `Some(height)`.
+    pub fn with_height(mut self, height: f64) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Set [`Self::distance`] to `Some(distance)`.
+    pub fn with_distance(mut self, distance: usize) -> Self {
+        self.distance = Some(distance);
+        self
+    }
+
+    /// Set [`Self::prominence`] to `Some(prominence)`.
+    pub fn with_prominence(mut self, prominence: f64) -> Self {
+        self.prominence = Some(prominence);
+        self
+    }
 }
 
 /// Find peaks in a 1D signal.

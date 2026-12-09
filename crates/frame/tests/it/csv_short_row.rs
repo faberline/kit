@@ -46,10 +46,7 @@ fn short_row_after_a_full_row_is_shape_mismatch() {
 fn short_row_without_header_is_not_padded() {
     let path = temp_file("short_row_without_header_is_not_padded");
     std::fs::write(&path, "1,2,3\n4,5\n").unwrap();
-    let options = CsvOptions {
-        has_header: false,
-        ..CsvOptions::default()
-    };
+    let options = CsvOptions::new().with_has_header(false);
     let result = read_csv_with_options(&path, options);
     std::fs::remove_file(&path).unwrap();
     assert!(matches!(

@@ -20,6 +20,7 @@ pub type Result<T> = std::result::Result<T, KitError>;
 /// assert_eq!(err.to_string(), "Deadlock detected: deadlock detected");
 /// ```
 #[derive(Error, Debug, Clone)]
+#[non_exhaustive]
 pub enum KitError {
     /// A MongoDB operation failed.
     #[error("MongoDB error: {0}")]

@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// HTTP-specific errors
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum HttpError {
     /// Connection failed (DNS, TCP, TLS)
     #[error("Connection error: {0}")]
@@ -68,6 +69,7 @@ pub type HttpResult<T> = Result<T, HttpError>;
 
 /// Error category for classification
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HttpErrorCategory {
     /// Connection-related errors (DNS, TCP, TLS)
     Connection,

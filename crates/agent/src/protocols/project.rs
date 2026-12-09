@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 /// Hosting platform for a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Platform {
     /// GitHub.
     GitHub,

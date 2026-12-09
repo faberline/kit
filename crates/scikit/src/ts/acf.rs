@@ -96,6 +96,7 @@ pub fn pacf_from_acf(acf_vals: &[f64]) -> Result<Vec<f64>> {
 
 /// Result of the Ljung-Box test.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LjungBoxResult {
     /// The Q test statistic.
     pub statistic: f64,
@@ -106,6 +107,15 @@ pub struct LjungBoxResult {
 }
 
 impl LjungBoxResult {
+    /// Build a result from its parts, for example to test code that reads one.
+    pub fn new(statistic: f64, p_value: f64, lags: usize) -> Self {
+        Self {
+            statistic,
+            p_value,
+            lags,
+        }
+    }
+
     /// Returns `true` if `p_value` is below `alpha`. Then the test rejects the no-autocorrelation hypothesis.
     pub fn is_significant(&self, alpha: f64) -> bool {
         self.p_value < alpha

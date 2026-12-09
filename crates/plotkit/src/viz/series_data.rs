@@ -4,6 +4,7 @@ use super::style::{BarStyle, LineStyle, PointStyle};
 
 /// A data series to be plotted on a chart.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum DataSeries {
     /// Line through `(x, y)` points.
     Line {

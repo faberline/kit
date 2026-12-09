@@ -4,6 +4,7 @@ use std::f64::consts::PI;
 
 /// Filter type for design functions.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum FilterType {
     /// Passes frequencies below the cutoff.
     Lowpass,

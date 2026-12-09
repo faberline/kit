@@ -378,10 +378,7 @@ fn chart_style_without_grid_draws_fewer_lines() {
     };
     let grid_on = Chart::new().add_series(bars());
     let grid_off = Chart::new()
-        .style(ChartStyle {
-            show_grid: false,
-            ..ChartStyle::default()
-        })
+        .style(ChartStyle::new().with_show_grid(false))
         .add_series(bars());
     assert!(!grid_off.style.show_grid);
     let lines_on = grid_on.to_svg().unwrap().matches("<line").count();

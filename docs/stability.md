@@ -36,6 +36,41 @@ Change the item, make the public API block again in the same pull request, and a
 
 - scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>`. They refuse a row or column index out of range, an `indptr` that does not start at 0, decreases or does not end at the entry count, and input arrays of different lengths. Before, an out-of-range index put a value into the wrong cell or panicked, and a length mismatch panicked (#654).
 
+- all crates: the public config structs, the public error enums, most other public enums and the result structs that the library builds are `#[non_exhaustive]` (#667). A later minor version can add a field or a variant without a break. Code outside the crate can no longer build such a struct with a literal, not even with `..Default::default()`, and a `match` on such an enum needs a `_` arm. Each config struct has `new()` (and `Default` where a default makes sense) and a setter for each public field. `Display` and `source()` of the error enums do not change.
+
+  Before:
+
+  ```rust
+  let retry = RetryConfig { max_retries: 2, ..RetryConfig::default() };
+  let options = CsvOptions { has_header: false, ..CsvOptions::default() };
+
+  let label = match error {
+      KitError::Timeout(_) => "timeout",
+      KitError::Validation(_) => "validation",
+      // ... one arm for each other variant
+  };
+  ```
+
+  After:
+
+  ```rust
+  let retry = RetryConfig::new().with_max_retries(2);
+  let options = CsvOptions::new().with_has_header(false);
+
+  let label = match error {
+      KitError::Timeout(_) => "timeout",
+      KitError::Validation(_) => "validation",
+      _ => "other",
+  };
+  ```
+
+  The changed types:
+
+  - Config structs (with `new()` and setters): kit-http `HttpClientConfig`, `client::config::RetryConfig`, `client::RetryConfig`, `host::KeepAliveConfig`, `host::HostConfig`, `protocol::ProtocolLimits`; agent `SecurityPolicy` (setters on `SecurityPolicyBuilder`), `ToolSpec`, `IssueFilter`; frame `CsvOptions`, `JsonOptions`; scikit `PeakOptions`, `StftOptions`, `FiltfiltOptions`, `HoltWintersParams`; plotkit `LineStyle`, `BarStyle`, `PointStyle`, `ChartStyle`, `Axis`, `Theme`. `ToolSpec` and `HoltWintersParams` have no `Default`: a tool needs a handler, and the seasonal period depends on the data. `ToolSpec::new` and `HoltWintersParams::new` take the required values.
+  - Error enums: kit-core `KitError`, `ErrorCategory`; kit-http `HttpError`, `HttpErrorCategory`; agent `AgentError`; agent-graph `GraphError`; arraykit `ArrayError`; frame `FrameError`; plotkit `VizError`; scikit `LinearModelError`, `OptimizeError`, `Interp2dError`, `SparseError`, `TsError`.
+  - Other enums: kit-core `HttpMethod`; kit-http `HttpProtocolPolicy`, `BackoffStrategy`, `HealthStatus`, `HttpProtocol`, `BodyMode`, `Auth`, `ParameterKind`, `ExtractedBody`, `ExtractedAuth`, `RequestBody`; agent `Role`, `AgentRole`, `AgentEvent`, `StreamEvent`, `TraceRecordKind`, `ApprovalResponse`, `Schema`, `IssueState`, `SyncAction`, `SessionStatus`, `FindingSeverity`, `SpecFormat`, `ChangeStatus`, `Platform`, `IssueStatus`, `IssuePriority`; agent-graph `GraphEvent`; arraykit `DType`, `AxisSlice`, `IndexMode`, `AxisIndex`; frame `Value`, `Column`, `Index`, `JoinType`, `AggFunc`, `JsonOrient`; plotkit `ThemeName`, `DataSeries`, `Annotation`, `ExportFormat`, `ColumnValues`; scikit `OdeSolver`, `InterpKind`, `AggMethod`, `InterpMethod`, `FiltfiltPad`, `StftWindow`, `FilterType`.
+  - Result structs that the library builds: arraykit `QrResult`, `EigResult`, `SvdResult`, `LstsqResult`, `UniqueResult`, `NormalizedSlice`; scikit `OdeResult`, `QuadResult`, `CurveFitResult`, `LinprogResult`, `MinimizeResult`, `Peak`, `StftResult`, `DescribeResult`, `TestResult`, `LjungBoxResult` (new `LjungBoxResult::new`), `DecomposeResult`, `SesResult`, `HoltResult`, `HoltWintersResult`.
+
 ## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).
@@ -49,6 +84,25 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: with the default `SecurityPolicy`, `bash`, `write_file` and `edit_file` do not run in `Agent` or `ToolExecutor` without an `Approver`. Set one with `AgentBuilder::approver` or `ToolExecutor::with_approver`, or use a policy whose `approval_required` list is empty (#590).
 - agent: `ToolSpec` has a new public field, `requires_approval`. Code that builds a `ToolSpec` with a struct literal must set it; `ToolSpec::new` sets it to false.
 - agent: the bash tools no longer pass the whole host environment to the shell. A command that reads another variable must name it with `BashTool::with_inherited_env` (#591).
+
+## Types without #[non_exhaustive]
+
+These public types stay exhaustive, because they never get a new variant or field:
+
+- plotkit `Color` (`r`, `g`, `b`) and scikit `fft::Complex` (`re`, `im`): the fields are the value.
+- scikit `SosSection` (`b`, `a`): the coefficients of one second-order section, fixed by the definition.
+- scikit `CsrMatrix` and `CscMatrix`: the fields are the three arrays and the shape of the CSR and CSC formats.
+- scikit `Normal`, `Uniform`, `Exponential`, `Gamma`, `Beta`, `StudentT`, `ChiSquared`, `FDistribution`, `Binomial`, `Poisson`, `Geometric`: the fields are the parameters that define the distribution.
+- scikit `ArimaOrder` (`p`, `d`, `q`): the order of an ARIMA model, fixed by the definition.
+- scikit `Neighbor` (`index`, `distance`) and agent-graph `Edge` (`from`, `to`): a pair whose two parts are its meaning.
+- agent `StreamOutput` (`Stdout`, `Stderr`): a process has these two output streams.
+- plotkit `TextAnchor` (`Start`, `Middle`, `End`): the values of the SVG `text-anchor` attribute.
+- plotkit `RefLineDirection` (`Horizontal`, `Vertical`): a reference line on a 2D chart has these two directions.
+- scikit `DecomposeModel` and `HwSeasonal` (`Additive`, `Multiplicative`): the two seasonal models of classical decomposition and Holt-Winters.
+- scikit `ConvolveMode` (`Full`, `Same`, `Valid`): the three output sizes of a convolution, as in NumPy and SciPy.
+- scikit `StftScaling` (`Spectrum`, `Density`): the two scalings of `scipy.signal.stft`.
+
+The data records that users build with a struct literal are not changed in this step, because most of them have no constructor for each field yet. Examples are `Message`, `ToolCall`, `CompletionRequest` and `CompletionResponse` in agent, the request and response types and the `app` route types of kit-http, and the plotkit `Chart`, `SubplotGrid`, `Palette` and annotation structs. A new field in one of them is a breaking change.
 
 ## Breaking changes in 0.5.0
 

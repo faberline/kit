@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// Authoring format of a specification file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SpecFormat {
     /// OpenRPC JSON — for MCP tool interface definitions.
     OpenRpc,

@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Frame-specific errors.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum FrameError {
     /// Column not found in DataFrame.
     #[error("column not found: {0}")]

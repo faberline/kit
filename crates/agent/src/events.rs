@@ -38,6 +38,7 @@ pub const EVENT_BUS_CAPACITY: usize = 1024;
 /// happened without re-reading the conversation transcript.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AgentEvent {
     /// The run started.
     RunStarted {

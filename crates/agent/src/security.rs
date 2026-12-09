@@ -6,6 +6,7 @@ use std::time::Duration;
 
 /// Security policy for the coding agent
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SecurityPolicy {
     /// Directories that file tools can reach. A path is allowed only under one of them, unless `allow_all_paths` is set.
     pub allowed_paths: Vec<PathBuf>,
@@ -89,6 +90,11 @@ impl Default for SecurityPolicy {
 }
 
 impl SecurityPolicy {
+    /// Return the default policy. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Create a new security policy builder
     pub fn builder() -> SecurityPolicyBuilder {
         SecurityPolicyBuilder::default()
@@ -439,6 +445,30 @@ impl SecurityPolicyBuilder {
         self
     }
 
+    /// Set the time limit for a file operation.
+    pub fn with_file_timeout(mut self, timeout: Duration) -> Self {
+        self.policy.file_timeout = timeout;
+        self
+    }
+
+    /// Set whether `check_path` allows every path that is not blocked.
+    pub fn allow_all_paths(mut self, allow: bool) -> Self {
+        self.policy.allow_all_paths = allow;
+        self
+    }
+
+    /// Set whether `check_command` allows every command that is not blocked.
+    pub fn allow_all_commands(mut self, allow: bool) -> Self {
+        self.policy.allow_all_commands = allow;
+        self
+    }
+
+    /// Set whether `check_url` allows every host.
+    pub fn allow_all_hosts(mut self, allow: bool) -> Self {
+        self.policy.allow_all_hosts = allow;
+        self
+    }
+
     /// Set the directory against which relative paths are resolved.
     pub fn with_working_directory(mut self, dir: PathBuf) -> Self {
         self.policy.working_directory = dir;
@@ -472,6 +502,7 @@ pub struct ApprovalRequest {
 
 /// User's response to an approval request
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ApprovalResponse {
     /// The user approves the call.
     Approved,

@@ -10,6 +10,7 @@ use std::path::Path;
 
 /// CSV parsing options.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CsvOptions {
     /// Delimiter character.
     pub delimiter: char,
@@ -19,6 +20,37 @@ pub struct CsvOptions {
     pub quote: char,
     /// Skip blank lines.
     pub skip_blank_lines: bool,
+}
+
+impl CsvOptions {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::delimiter`].
+    pub fn with_delimiter(mut self, delimiter: char) -> Self {
+        self.delimiter = delimiter;
+        self
+    }
+
+    /// Set [`Self::has_header`].
+    pub fn with_has_header(mut self, has_header: bool) -> Self {
+        self.has_header = has_header;
+        self
+    }
+
+    /// Set [`Self::quote`].
+    pub fn with_quote(mut self, quote: char) -> Self {
+        self.quote = quote;
+        self
+    }
+
+    /// Set [`Self::skip_blank_lines`].
+    pub fn with_skip_blank_lines(mut self, skip_blank_lines: bool) -> Self {
+        self.skip_blank_lines = skip_blank_lines;
+        self
+    }
 }
 
 impl Default for CsvOptions {

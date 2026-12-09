@@ -19,6 +19,7 @@ pub struct MultipartField {
 /// `.multipart`, `.bytes`, `.text`) populate this and also set
 /// `Content-Type` where appropriate.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub enum RequestBody {
     #[default]
     /// No body.

@@ -185,6 +185,7 @@ pub fn url_for_log(url: &str) -> String {
 
 /// Configuration for retry middleware
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RetryConfig {
     /// Maximum number of retries (0 = no retries)
     pub max_retries: u32,
@@ -196,6 +197,43 @@ pub struct RetryConfig {
     pub max_backoff_ms: u64,
     /// HTTP status codes that should trigger a retry
     pub retry_status_codes: Vec<u16>,
+}
+
+impl RetryConfig {
+    /// Return the default value. It equals [`Self::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::max_retries`].
+    pub fn with_max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = max_retries;
+        self
+    }
+
+    /// Set [`Self::initial_backoff_ms`].
+    pub fn with_initial_backoff_ms(mut self, initial_backoff_ms: u64) -> Self {
+        self.initial_backoff_ms = initial_backoff_ms;
+        self
+    }
+
+    /// Set [`Self::backoff_multiplier`].
+    pub fn with_backoff_multiplier(mut self, backoff_multiplier: f64) -> Self {
+        self.backoff_multiplier = backoff_multiplier;
+        self
+    }
+
+    /// Set [`Self::max_backoff_ms`].
+    pub fn with_max_backoff_ms(mut self, max_backoff_ms: u64) -> Self {
+        self.max_backoff_ms = max_backoff_ms;
+        self
+    }
+
+    /// Set [`Self::retry_status_codes`].
+    pub fn with_retry_status_codes(mut self, retry_status_codes: Vec<u16>) -> Self {
+        self.retry_status_codes = retry_status_codes;
+        self
+    }
 }
 
 impl Default for RetryConfig {
@@ -230,7 +268,7 @@ impl RetryMiddleware {
     /// ```
     /// use kit_http::client::{RetryConfig, RetryMiddleware};
     ///
-    /// let config = RetryConfig { max_retries: 1, ..RetryConfig::default() };
+    /// let config = RetryConfig::new().with_max_retries(1);
     /// let _middleware = RetryMiddleware::new(config);
     /// ```
     pub fn new(config: RetryConfig) -> Self {

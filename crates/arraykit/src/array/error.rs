@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors that array operations return.
 #[derive(Error, Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ArrayError {
     /// The shape of an input does not match the shape that the operation needs.
     #[error("Shape mismatch: expected {expected:?}, got {got:?}")]
