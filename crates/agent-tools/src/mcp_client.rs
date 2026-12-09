@@ -112,6 +112,9 @@ pub struct McpToolCallResult {
 pub struct McpClient {
     transport: Box<dyn McpTransport>,
     next_id: Mutex<u64>,
+    /// Held from the send of a request to its response, so two tasks that
+    /// share the client do not read each other's response (#599).
+    exchange: tokio::sync::Mutex<()>,
 }
 
 impl McpClient {
@@ -122,6 +125,7 @@ impl McpClient {
         Self {
             transport: Box::new(transport),
             next_id: Mutex::new(1),
+            exchange: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -133,6 +137,7 @@ impl McpClient {
     }
 
     async fn request(&self, method: &str, params: Value) -> AgentResult<Value> {
+        let _exchange = self.exchange.lock().await;
         let id = self.next_request_id();
         let envelope = json!({
             "jsonrpc": JSONRPC_VERSION,
@@ -308,6 +313,50 @@ mod tests {
     /// envelope it observed; each `recv()` returns the next canned
     /// response. Lets tests drive the full JSON-RPC roundtrip
     /// without spawning a child process.
+    /// A server that answers the newest open request first. `recv` yields
+    /// once before it answers, so another task can run in between.
+    struct NewestFirstTransport {
+        open: StdMutex<Vec<Value>>,
+    }
+
+    #[async_trait]
+    impl McpTransport for NewestFirstTransport {
+        async fn send(&self, message: Value) -> AgentResult<()> {
+            self.open.lock().unwrap().push(message["id"].clone());
+            Ok(())
+        }
+
+        async fn recv(&self) -> AgentResult<Value> {
+            tokio::task::yield_now().await;
+            let id = self.open.lock().unwrap().pop();
+            match id {
+                Some(id) => Ok(json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": id })),
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// Two tasks that share one client each get their own response. Without
+    /// one lock across send and recv, each task read and dropped the other's
+    /// response, and both waited forever (#599).
+    #[tokio::test(flavor = "current_thread")]
+    async fn two_tasks_that_share_a_client_get_their_own_responses() {
+        let client = McpClient::new(NewestFirstTransport {
+            open: StdMutex::new(Vec::new()),
+        });
+        let both = async {
+            tokio::join!(
+                client.request("a", json!({})),
+                client.request("b", json!({}))
+            )
+        };
+        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(5), both)
+            .await
+            .expect("the requests hang");
+        assert_eq!(a.unwrap(), json!(1));
+        assert_eq!(b.unwrap(), json!(2));
+    }
+
     struct ScriptedTransport {
         sent: Arc<StdMutex<Vec<Value>>>,
         responses: StdMutex<VecDeque<Value>>,

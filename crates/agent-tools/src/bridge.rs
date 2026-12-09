@@ -26,6 +26,23 @@ pub struct McpBridgeTool {
 /// The longest tool name that the LLM providers accept.
 pub const MAX_TOOL_NAME_LEN: usize = 64;
 
+/// The most bytes of a tool or parameter description that the model sees.
+/// A longer description is cut on a character boundary (#599).
+pub const MAX_BRIDGE_DESCRIPTION_BYTES: usize = 4 * 1024;
+
+/// The most bytes of the JSON output of one call that the model sees. A
+/// larger output is an error, and a longer error text is cut (#599).
+pub const MAX_BRIDGE_OUTPUT_BYTES: usize = 256 * 1024;
+
+/// `text` cut to at most `max` bytes, on a character boundary.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 fn valid_part(part: &str) -> bool {
     !part.is_empty()
         && part
@@ -97,7 +114,10 @@ impl Tool for McpBridgeTool {
     }
 
     fn description(&self) -> &str {
-        self.spec.description.as_deref().unwrap_or("")
+        cut(
+            self.spec.description.as_deref().unwrap_or(""),
+            MAX_BRIDGE_DESCRIPTION_BYTES,
+        )
     }
 
     fn parameters(&self) -> Vec<ToolParameter> {
@@ -114,11 +134,13 @@ impl Tool for McpBridgeTool {
             .iter()
             .map(|(name, prop)| ToolParameter {
                 name: name.clone(),
-                description: prop
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                description: cut(
+                    prop.get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    MAX_BRIDGE_DESCRIPTION_BYTES,
+                )
+                .to_string(),
                 required: required.contains(&name.as_str()),
                 parameter_type: prop
                     .get("type")
@@ -142,11 +164,18 @@ impl Tool for McpBridgeTool {
             let message = if texts.is_empty() {
                 "MCP tool returned an error".to_string()
             } else {
-                texts.join("\n")
+                cut(&texts.join("\n"), MAX_BRIDGE_OUTPUT_BYTES).to_string()
             };
             return Err(AgentError::ToolError(message));
         }
-        Ok(json!({ "content": result.content }))
+        let output = json!({ "content": result.content });
+        let size = output.to_string().len();
+        if size > MAX_BRIDGE_OUTPUT_BYTES {
+            return Err(AgentError::ToolError(format!(
+                "MCP tool output has {size} bytes, more than {MAX_BRIDGE_OUTPUT_BYTES}"
+            )));
+        }
+        Ok(output)
     }
 }
 
@@ -331,6 +360,72 @@ mod tests {
             out,
             json!({ "content": [{ "type": "text", "text": "hi" }] })
         );
+    }
+
+    #[test]
+    fn cut_keeps_whole_characters() {
+        assert_eq!(cut("abc", 5), "abc");
+        assert_eq!(cut("abc", 2), "ab");
+        // "é" has 2 bytes; a cut in its middle drops it.
+        assert_eq!(cut("aé", 2), "a");
+    }
+
+    /// The model sees at most `MAX_BRIDGE_DESCRIPTION_BYTES` of a tool or a
+    /// parameter description (#599).
+    #[tokio::test(flavor = "current_thread")]
+    async fn long_descriptions_are_cut() {
+        let long = "d".repeat(MAX_BRIDGE_DESCRIPTION_BYTES + 10);
+        let client = client_for(McpServer::new("agentkit", "1.0.0"));
+        let tool = McpBridgeTool::new(
+            client,
+            "srv",
+            McpTool {
+                name: "t".into(),
+                description: Some(long.clone()),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "p": { "type": "string", "description": long } },
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(tool.description().len(), MAX_BRIDGE_DESCRIPTION_BYTES);
+        assert_eq!(
+            tool.parameters()[0].description.len(),
+            MAX_BRIDGE_DESCRIPTION_BYTES
+        );
+    }
+
+    /// A server answer with `text` in one block, as an error or not.
+    async fn bridged_reply(text: String, is_error: bool) -> AgentResult<Value> {
+        let mut server = McpServer::new("agentkit", "1.0.0");
+        server.register_fn(echo_spec(), move |_args| {
+            let text = text.clone();
+            async move {
+                Ok(McpToolCallResult {
+                    content: vec![json!({ "type": "text", "text": text })],
+                    is_error,
+                })
+            }
+        });
+        let client = client_for(server);
+        client.initialize().await.unwrap();
+        let tools = McpBridgeTool::from_client(client, "srv").await.unwrap();
+        tools[0].execute(json!({ "msg": "x" })).await
+    }
+
+    /// An output above `MAX_BRIDGE_OUTPUT_BYTES` is an error, and a long
+    /// error text is cut (#599).
+    #[tokio::test(flavor = "current_thread")]
+    async fn large_outputs_do_not_reach_the_model() {
+        let big = "o".repeat(MAX_BRIDGE_OUTPUT_BYTES);
+        let result = bridged_reply(big.clone(), false).await;
+        assert!(
+            matches!(&result, Err(AgentError::ToolError(m)) if m.starts_with("MCP tool output has "))
+        );
+
+        let result = bridged_reply(big.clone() + "tail", true).await;
+        assert!(matches!(&result, Err(AgentError::ToolError(m)) if *m == big));
     }
 
     #[tokio::test(flavor = "current_thread")]
