@@ -8,6 +8,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - agent-tools: a bridged MCP tool is named `mcp__<server>__<tool>`, so a server cannot take the name of a built-in tool. Bad names and names listed twice are refused. `AgentBuilder::build` refuses two tools with the same name (#596).
 - agent-tools: `spawn_stdio_client` gives the child only the variables in `DEFAULT_CHILD_ENV` and sends its stderr to the null device. New `spawn_stdio_command` takes a `Command` for full control (#597).
 - agent-tools: `McpClient::list_tools` limits the tool count, the size of one tool entry and the total size across pages (`MAX_MCP_TOOLS`, `MAX_MCP_TOOL_BYTES`, `MAX_MCP_TOOL_LIST_BYTES`, `MAX_MCP_TOOL_PAGES`) (#598).
+- kit-http: `HttpClient` follows a redirect only to the same origin (scheme, host and port). For another origin, or an `https` to `http` hop, it returns the 3xx response, so custom secret headers do not go to another host (#600).
 - agent: `ReadManifestTool`, `ListFolderSummaryTool` and `EstimateTokensTool` check the path with a `SecurityPolicy` (`with_policy`), do not follow symlinks, stop at a depth and an entry limit, and walk on a blocking thread (#592).
 - agent: the GitHub, GitLab and Jira clients and sync adapters refuse an issue id or a path that could change the API path. Issue ids must be numbers (Jira: a key or a number), and branch and file paths are encoded per segment (#593).
 
