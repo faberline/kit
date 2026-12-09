@@ -116,6 +116,7 @@ mod every_public_item {
     use kit_http::client::middleware::Next as _;
     use kit_http::client::middleware::RetryConfig as _;
     use kit_http::client::middleware::RetryMiddleware as _;
+    use kit_http::client::middleware::url_for_log as _;
     use kit_http::client::request::Auth as _;
     use kit_http::client::request::ExtractedAuth as _;
     use kit_http::client::request::ExtractedBody as _;
@@ -125,6 +126,7 @@ mod every_public_item {
     use kit_http::client::request::Request as _;
     use kit_http::client::request::RequestBody as _;
     use kit_http::client::request::RequestBuilder as _;
+    use kit_http::client::request::check_cookie as _;
     use kit_http::client::response::HttpResponse as _;
     use kit_http::client::response::HttpResponseBuilder as _;
     use kit_http::client::response::Response as _;

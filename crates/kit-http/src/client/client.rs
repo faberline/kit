@@ -7,7 +7,7 @@
 use super::address::{is_blocked_address, literal_address, PublicOnlyResolver};
 use super::config::{HttpClientConfig, HttpProtocolPolicy};
 use super::error::{HttpError, HttpResult};
-use super::request::ExtractedRequest;
+use super::request::{check_cookie, is_retry_safe, ExtractedRequest};
 use super::response::from_reqwest_limited;
 use crate::http::{HttpMethod, Request, Response};
 use bytes::Bytes;
@@ -85,6 +85,10 @@ impl HttpClient {
 
         builder = builder.gzip(config.gzip).brotli(config.brotli);
 
+        if let Some(read_timeout) = config.read_timeout {
+            builder = builder.read_timeout(read_timeout);
+        }
+
         if config.danger_accept_invalid_certs {
             builder = builder.danger_accept_invalid_certs(true);
         }
@@ -151,6 +155,7 @@ impl HttpClient {
             if let Some(cfg) = &self.inner.config.retry {
                 if cfg.retry_on_status.contains(&response.status_code)
                     && retries_done < cfg.max_retries
+                    && is_retry_safe(request.method)
                 {
                     let delay = cfg.delay_for(retries_done, retry_after(&response));
                     tracing::warn!(
@@ -170,7 +175,13 @@ impl HttpClient {
     }
 
     /// Execute the unified request shape. Preferred entry point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError::InvalidRequest`] for a cookie with a bad name or
+    /// value (see [`check_cookie`]), before the request is sent.
     pub async fn send(&self, request: Request) -> HttpResult<Response> {
+        request.cookies.iter().try_for_each(check_cookie)?;
         self.execute(request.into()).await
     }
 
@@ -214,7 +225,7 @@ impl HttpClient {
         Ok(Box::pin(futures::StreamExt::map(
             stream,
             |result: Result<Bytes, reqwest::Error>| {
-                result.map_err(|e: reqwest::Error| HttpError::Network(e.to_string()))
+                result.map_err(|e: reqwest::Error| HttpError::Network(e.without_url().to_string()))
             },
         )))
     }
@@ -224,6 +235,7 @@ impl HttpClient {
         &self,
         request: Request,
     ) -> HttpResult<Pin<Box<dyn Stream<Item = Result<Bytes, HttpError>> + Send>>> {
+        request.cookies.iter().try_for_each(check_cookie)?;
         self.execute_stream(request.into()).await
     }
 
@@ -334,7 +346,8 @@ impl HttpClient {
         self.inner.client.execute(request).await.map_err(|err| {
             if self.inner.config.protocol_policy == HttpProtocolPolicy::RequireHttp2 {
                 HttpError::Connection(format!(
-                    "HTTP/2 required by HttpProtocolPolicy::RequireHttp2; request could not negotiate or complete HTTP/2: {err}"
+                    "HTTP/2 required by HttpProtocolPolicy::RequireHttp2; request could not negotiate or complete HTTP/2: {}",
+                    err.without_url()
                 ))
             } else {
                 err.into()

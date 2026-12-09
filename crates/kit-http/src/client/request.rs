@@ -9,6 +9,7 @@ pub use crate::http::{Auth, MultipartField, Request, RequestBody};
 pub use kit_core::http::HttpMethod;
 
 use super::error::{HttpError, HttpResult};
+use crate::http::Cookie;
 use std::time::Duration;
 
 /// Back-compat alias for the user-facing builder. New code should prefer
@@ -119,6 +120,51 @@ impl std::fmt::Debug for ExtractedAuth {
                 .finish(),
             ExtractedAuth::Bearer(_) => f.debug_tuple("Bearer").field(&REDACTED).finish(),
         }
+    }
+}
+
+/// Returns `true` for a method that a client can send again after a failed
+/// attempt: `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`. `POST` and `PATCH`
+/// can change the server state twice, so a retry skips them (#603).
+pub(crate) fn is_retry_safe(method: HttpMethod) -> bool {
+    !matches!(method, HttpMethod::Post | HttpMethod::Patch)
+}
+
+/// Checks that a request cookie has a valid name and value (RFC 6265).
+///
+/// The name must be a non-empty token. The value must not hold a space, `"`,
+/// `,`, `;`, `\` or a control character. A value such as `x; admin=1` would
+/// otherwise add a second cookie to the `Cookie` header (#603).
+///
+/// # Errors
+///
+/// Returns [`HttpError::InvalidRequest`] that names the cookie.
+///
+/// # Examples
+///
+/// ```
+/// use kit_http::client::request::check_cookie;
+/// use kit_http::http::Cookie;
+///
+/// assert!(check_cookie(&Cookie::new("sid", "abc")).is_ok());
+/// assert!(check_cookie(&Cookie::new("sid", "x; admin=1")).is_err());
+/// ```
+pub fn check_cookie(cookie: &Cookie) -> Result<(), HttpError> {
+    let token = |b: u8| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b);
+    let octet = |b: u8| b.is_ascii_graphic() && !b"\",;\\".contains(&b);
+    let value = cookie.value.as_bytes();
+    let value = match value {
+        [b'"', inner @ .., b'"'] => inner,
+        _ => value,
+    };
+    if !cookie.name.is_empty() && cookie.name.bytes().all(token) && value.iter().all(|&b| octet(b))
+    {
+        Ok(())
+    } else {
+        Err(HttpError::InvalidRequest(format!(
+            "cookie {:?} has a bad name or value",
+            cookie.name
+        )))
     }
 }
 
