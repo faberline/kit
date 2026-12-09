@@ -41,6 +41,10 @@ integrate = []
 serde = ["dep:serde"]
 parallel = ["dep:rayon"]
 
+[[example]]
+name = "science_tour"
+required-features = ["stats", "fft", "interpolate", "integrate", "optimize", "linear_model"]
+
 [[bench]]
 name = "scikit"
 harness = false

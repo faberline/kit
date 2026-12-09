@@ -73,6 +73,13 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - run: cargo test --workspace --locked --all-features
+      - name: Run the examples
+        run: |
+          cargo run --locked -p arraykit --example linear_system
+          cargo run --locked -p faberline-frame --example sales_report
+          cargo run --locked -p scikit --all-features --example science_tour
+          cargo run --locked -p faberline-plotkit --example charts
+          cargo run --locked -p faberline-agent --example tool_agent
 
   test-macos:
     name: "test: agent, agent-tools, kit-http (macOS)"
