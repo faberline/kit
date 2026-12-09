@@ -992,6 +992,8 @@ mod tests {
                 "http://127.0.0.1:8080/",
                 "http://[::1]/",
                 "http://169.254.169.254/",
+                "http://[64:ff9b::a9fe:a9fe]/",
+                "http://[2002:7f00:1::]/",
             ] {
                 let err = policy.check_url(url).unwrap_err();
                 assert!(
