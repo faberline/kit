@@ -309,8 +309,13 @@ mod tests {
 
     #[test]
     fn test_bfgs_rejects_empty_start_point() {
-        let err = bfgs(|_| 0.0, |_| vec![], &[], 10, 1e-8).unwrap_err();
+        let f = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
+        let grad = |x: &[f64]| x.iter().map(|v| 2.0 * v).collect::<Vec<f64>>();
+        let err = bfgs(f, grad, &[], 10, 1e-8).unwrap_err();
         assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty x0"));
+        // The same functions converge to 0 from a non-empty start point
+        let result = bfgs(f, grad, &[1.5], 100, 1e-10).unwrap();
+        assert!(result.x[0].abs() < 1e-6, "{:?}", result.x);
     }
 
     #[test]

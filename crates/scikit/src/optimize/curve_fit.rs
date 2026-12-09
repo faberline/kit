@@ -231,6 +231,17 @@ mod tests {
         assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty input"));
         let err = curve_fit(model, &[1.0], &[2.0], &[], 10, 1e-8).unwrap_err();
         assert!(matches!(err, OptimizeError::InvalidInput(ref m) if m == "empty input"));
+        // The same model fits when the input is not empty: y = 2 x
+        let fit = curve_fit(
+            model,
+            &[1.0, 2.0, 3.0],
+            &[2.0, 4.0, 6.0],
+            &[1.0],
+            100,
+            1e-10,
+        )
+        .unwrap();
+        assert!((fit.params[0] - 2.0).abs() < 1e-6, "{:?}", fit.params);
     }
 
     #[test]

@@ -1149,4 +1149,72 @@ mod tests {
         // delta = 0, so the shift is d - sqrt(|b c|) = 2 - 3
         assert_eq!(wilkinson_shift(2.0, 3.0, 3.0, 2.0), -1.0);
     }
+
+    // The tests below drive the remaining paths in this unit-test binary.
+    // llvm-cov counts a function by its best copy, and the unit-test copy
+    // is a different copy from the one the integration tests use.
+
+    #[test]
+    fn cholesky_rejects_non_2d_and_non_square_input() {
+        let v = NdArray::new(vec![1.0, 2.0], vec![2]).unwrap();
+        assert_eq!(
+            v.cholesky().unwrap_err(),
+            ArrayError::ShapeMismatch {
+                expected: vec![2],
+                got: vec![1],
+            }
+        );
+        let r = NdArray::new(vec![1.0; 6], vec![2, 3]).unwrap();
+        assert_eq!(
+            r.cholesky().unwrap_err(),
+            ArrayError::ShapeMismatch {
+                expected: vec![2, 2],
+                got: vec![2, 3],
+            }
+        );
+    }
+
+    #[test]
+    fn lstsq_rejects_bad_shapes() {
+        let a = NdArray::new(vec![1.0, 0.0, 0.0, 1.0], vec![2, 2]).unwrap();
+        let b2 = NdArray::new(vec![1.0; 4], vec![2, 2]).unwrap();
+        assert_eq!(
+            a.lstsq(&b2).err().unwrap(),
+            ArrayError::ShapeMismatch {
+                expected: vec![2, 1],
+                got: vec![2, 2],
+            }
+        );
+        let b3 = NdArray::new(vec![1.0; 3], vec![3]).unwrap();
+        assert_eq!(
+            a.lstsq(&b3).err().unwrap(),
+            ArrayError::ShapeMismatch {
+                expected: vec![2],
+                got: vec![3],
+            }
+        );
+    }
+
+    #[test]
+    fn eig_of_a_defective_matrix_uses_the_fallback_eigenvector() {
+        // np.linalg.eig(np.array([[1.,1.,0.],[0.,1.,0.],[0.,0.,2.]])): values [1, 1, 2].
+        // The repeated value 1 has one eigenvector, [1, 0, 0].
+        let data = vec![1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0];
+        let a = NdArray::new(data.clone(), vec![3, 3]).unwrap();
+        let r = a.eig().unwrap();
+        for (got, want) in r.values.iter().zip([1.0, 1.0, 2.0]) {
+            assert!((got - want).abs() <= 1e-9, "value {got} != {want}");
+        }
+        for (k, &lambda) in r.values.iter().enumerate() {
+            let v: Vec<f64> = (0..3).map(|i| r.vectors.data[i * 3 + k]).collect();
+            assert!(residual(&data, 3, lambda, &v) <= 1e-9);
+        }
+    }
+
+    #[test]
+    fn wilkinson_shift_unequal_diagonal() {
+        // delta = 1 and b c = 1: 2 - 1 / (1 + sqrt(2)) = 3 - sqrt(2)
+        let got = wilkinson_shift(4.0, 1.0, 1.0, 2.0);
+        assert!((got - (3.0 - 2.0_f64.sqrt())).abs() < 1e-15, "{got}");
+    }
 }

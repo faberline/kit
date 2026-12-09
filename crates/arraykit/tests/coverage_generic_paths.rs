@@ -454,3 +454,34 @@ fn view_data_ptr_f64_covers_empty_and_non_empty_views() {
     let e = f(vec![], vec![0]);
     assert_eq!(e.view().data_ptr(), e.data().as_ptr());
 }
+
+// ============================================================================
+// math.rs
+// ============================================================================
+
+#[test]
+fn linspace_f64_covers_zero_one_and_many_values() {
+    assert_eq!(NdArray::<f64>::linspace(0.0, 1.0, 0).dims(), &[0]);
+    assert_eq!(NdArray::<f64>::linspace(3.0, 9.0, 1).data(), &[3.0]);
+    assert_eq!(
+        NdArray::<f64>::linspace(0.0, 1.0, 5).data(),
+        &[0.0, 0.25, 0.5, 0.75, 1.0]
+    );
+}
+
+#[test]
+fn where_cond_f64_checks_the_sizes_and_selects() {
+    let a = f(vec![1.0, 2.0, 3.0], vec![3]);
+    let b = f(vec![10.0, 20.0, 30.0], vec![3]);
+    assert!(matches!(
+        a.where_cond(&[true], &b),
+        Err(ArrayError::ShapeMismatch { .. })
+    ));
+    let short = f(vec![10.0], vec![1]);
+    assert!(matches!(
+        a.where_cond(&[true, false, true], &short),
+        Err(ArrayError::ShapeMismatch { .. })
+    ));
+    let r = a.where_cond(&[true, false, true], &b).unwrap();
+    assert_eq!(r.data(), &[1.0, 20.0, 3.0]);
+}

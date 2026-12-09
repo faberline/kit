@@ -317,4 +317,21 @@ mod tests {
         assert_eq!(resample_to_len(&[4.0], 3).unwrap(), vec![4.0]);
         assert_eq!(resample_to_len(&[4.0, 5.0, 6.0], 1).unwrap(), vec![4.0]);
     }
+
+    #[test]
+    fn upsample_bfill_and_nearest_fill_between_points() {
+        assert_eq!(
+            upsample(&[1.0, 2.0], 2, InterpMethod::BackwardFill).unwrap(),
+            vec![1.0, 2.0, 2.0, 2.0]
+        );
+        // t = 0 takes the left point; t = 0.5 takes the right point
+        assert_eq!(
+            upsample(&[1.0, 2.0], 2, InterpMethod::Nearest).unwrap(),
+            vec![1.0, 2.0, 2.0]
+        );
+        assert_eq!(
+            upsample(&[1.0, 2.0, 3.0], 4, InterpMethod::Nearest).unwrap(),
+            vec![1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0]
+        );
+    }
 }

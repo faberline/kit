@@ -413,4 +413,14 @@ mod tests {
         sorted.sort();
         assert_eq!(sorted, original);
     }
+
+    #[test]
+    fn binomial_covers_the_edge_probabilities_and_the_flip() {
+        let mut rng = KitRng::new(7);
+        assert_eq!(rng.binomial(40, 0.0), 0);
+        assert_eq!(rng.binomial(40, 1.0), 40);
+        // p above 0.5 counts the failures and returns n minus them
+        let value = rng.binomial(1000, 0.99);
+        assert!((950..=1000).contains(&value), "{value}");
+    }
 }

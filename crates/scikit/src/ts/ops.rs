@@ -267,6 +267,13 @@ mod tests {
     }
 
     #[test]
+    fn series_ewm_of_non_numeric_values_uses_zeros() {
+        // A string Series does not convert to f64, so each value counts as 0.0
+        let s = Series::new(vec!["a", "b", "c"]);
+        assert_eq!(series_values(s.ewm(0.5)), vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
     fn ewma_of_empty_slice_is_empty() {
         assert!(ewma(&[], 0.5).is_empty());
     }

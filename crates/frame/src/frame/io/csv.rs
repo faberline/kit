@@ -151,7 +151,10 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
             .map_err(|e| FrameError::IoError(e.to_string()))?;
     }
 
-    Ok(())
+    // Drop of a BufWriter ignores a write error, so flush explicitly.
+    writer
+        .flush()
+        .map_err(|e| FrameError::IoError(e.to_string()))
 }
 
 /// Split CSV text into records. A newline inside a quoted field stays in the
