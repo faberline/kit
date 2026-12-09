@@ -8,8 +8,8 @@ use std::sync::Mutex as StdMutex;
 
 use agent::{AgentError, AgentResult};
 use agentkit_tools::{
-    serve_stdio, spawn_stdio_client, McpClient, McpServer, McpTransport, StdioTransport,
-    JSONRPC_VERSION,
+    serve_stdio, spawn_stdio_client, spawn_stdio_command, McpClient, McpServer, McpTransport,
+    StdioTransport, JSONRPC_VERSION,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -51,6 +51,56 @@ async fn spawn_stdio_client_round_trips_through_cat() {
     assert_eq!(transport.recv().await.unwrap(), json!({ "a": 1 }));
 
     child.kill().await.unwrap();
+}
+
+/// A shell child that prints one JSON line about its environment.
+const PRINT_ENV: &str = r#"printf '{"cargo":"%s","home":"%s","stderr":"%s"}\n' "${CARGO_MANIFEST_DIR-unset}" "${HOME:+set}" "$(echo noise >&2; echo ok)""#;
+
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_stdio_client_gives_only_the_default_env() {
+    // cargo sets CARGO_MANIFEST_DIR for this test process; the child must not see it.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let (transport, mut child) = spawn_stdio_client("sh", &["-c", PRINT_ENV]).unwrap();
+    assert_eq!(
+        transport.recv().await.unwrap(),
+        json!({ "cargo": "unset", "home": "set", "stderr": "ok" })
+    );
+    assert!(child.stderr.is_none());
+    child.wait().await.unwrap();
+    assert!(agentkit_tools::DEFAULT_CHILD_ENV.contains(&"HOME"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_stdio_command_keeps_the_callers_env_and_stderr() {
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.args(["-c", PRINT_ENV])
+        .env_clear()
+        .env("CARGO_MANIFEST_DIR", "given")
+        .stderr(std::process::Stdio::piped());
+    let (transport, mut child) = spawn_stdio_command(cmd).unwrap();
+    assert_eq!(
+        transport.recv().await.unwrap(),
+        json!({ "cargo": "given", "home": "", "stderr": "ok" })
+    );
+    let mut err = String::new();
+    tokio::io::AsyncReadExt::read_to_string(child.stderr.as_mut().unwrap(), &mut err)
+        .await
+        .unwrap();
+    assert_eq!(err, "noise\n");
+    child.wait().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_stdio_command_missing_program_errors() {
+    let cmd = tokio::process::Command::new("agentkit-no-such-command-xyz");
+    match spawn_stdio_command(cmd) {
+        Err(AgentError::ConfigError(m)) => assert!(
+            m.starts_with("MCP stdio: cannot start agentkit-no-such-command-xyz: "),
+            "{m}"
+        ),
+        Err(other) => panic!("expected config error, got {other:?}"),
+        Ok(_) => panic!("a missing command must not start"),
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

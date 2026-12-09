@@ -146,19 +146,59 @@ fn missing_pipe(which: &str) -> AgentError {
     AgentError::ConfigError(format!("MCP stdio: no {which} pipe"))
 }
 
+/// The host environment variables that [`spawn_stdio_client`] gives the child.
+/// Every other variable, such as an API key, stays in this process (#597).
+pub const DEFAULT_CHILD_ENV: &[&str] = &[
+    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR",
+];
+
 /// Start `command` with piped stdin and stdout and return a client transport
 /// on those pipes, with the child process.
+///
+/// The child starts with an empty environment plus the host values of
+/// [`DEFAULT_CHILD_ENV`], and its stderr goes to the null device, so a
+/// third-party server binary does not get the secrets of this process. To set
+/// the environment or stderr yourself, use [`spawn_stdio_command`].
+///
+/// # Errors
+///
+/// Returns [`AgentError::ConfigError`] when the command cannot start.
 pub fn spawn_stdio_client(
     command: &str,
     args: &[&str],
 ) -> AgentResult<(StdioTransport, tokio::process::Child)> {
-    let mut child = tokio::process::Command::new(command)
-        .args(args)
+    let mut cmd = tokio::process::Command::new(command);
+    cmd.args(args).env_clear().stderr(Stdio::null());
+    for name in DEFAULT_CHILD_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    spawn_stdio_command(cmd)
+}
+
+/// Start `command` with piped stdin and stdout and return a client transport
+/// on those pipes, with the child process. The caller sets the program, the
+/// arguments, the environment and stderr; this function does not change them.
+/// The child is killed when the returned `Child` is dropped.
+///
+/// # Errors
+///
+/// Returns [`AgentError::ConfigError`] when the command cannot start.
+pub fn spawn_stdio_command(
+    mut command: tokio::process::Command,
+) -> AgentResult<(StdioTransport, tokio::process::Child)> {
+    let program = command
+        .as_std()
+        .get_program()
+        .to_string_lossy()
+        .into_owned();
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| AgentError::ConfigError(format!("MCP stdio: cannot start {command}: {e}")))?;
+        .map_err(|e| AgentError::ConfigError(format!("MCP stdio: cannot start {program}: {e}")))?;
     let stdin = child.stdin.take().ok_or(missing_pipe("stdin"))?;
     let stdout = child.stdout.take().ok_or(missing_pipe("stdout"))?;
     Ok((StdioTransport::new(stdout, stdin), child))
