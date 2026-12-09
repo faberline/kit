@@ -9,6 +9,15 @@ cargo llvm-cov --workspace --all-features --locked --json --summary-only
 The `line` value in `aw.toml` is a ratchet. It only goes up.
 The target is 100%.
 
+The shared check of `line` allows 0.1 points of tolerance, so it does not see a
+loss of a few lines. Kit also checks the count with no tolerance (#636):
+`tools/coverage/uncovered-lines` holds the uncovered line count, and
+`tools/coverage/check_uncovered.py` fails the job when the count is not that value.
+
+- More uncovered lines fail. Add tests.
+- Fewer uncovered lines also fail. Write the new count to the file in the same change.
+- The file value only goes down. A pull request that raises it fails.
+
 ## Rules
 
 - No line is excluded from the measure. Kit uses no `#[coverage(off)]`,

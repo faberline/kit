@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- ci: the coverage job fails when the uncovered line count is not the value in `tools/coverage/uncovered-lines`, with no tolerance. The record only goes down (#636).
 - plotkit: each `SubplotGrid` cell draws the axis labels and annotations of its chart, like `Chart::to_svg` (#579).
 - agent: `TiktokenTokenizer::cl100k_base` and `o200k_base` return `ConfigError` and do not panic when the vocabulary fails to load. The unused public `RunContext` is removed (#581).
 - kit-http: `Debug` of the auth, request, response and cookie types prints `[REDACTED]` for a password, a token, a cookie value and a secret header value. Header maps print sorted by name (#602).
