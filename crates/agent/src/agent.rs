@@ -603,7 +603,8 @@ where
         self
     }
 
-    /// Register a tool. A tool with the same name replaces the earlier one.
+    /// Registers a tool. A second tool with the same name makes
+    /// [`build`](Self::build) fail with [`AgentError::ConfigError`] (#596).
     ///
     /// # Examples
     ///
@@ -621,9 +622,6 @@ where
     /// assert_eq!(spec.name, "echo");
     /// let _builder = Agent::<(), String>::builder().tool(spec);
     /// ```
-    ///
-    /// A second tool with the same name makes [`build`](Self::build) fail, so a
-    /// tool cannot replace another one (#596).
     pub fn tool(mut self, spec: ToolSpec<Deps>) -> Self {
         if self.tools.contains_key(&spec.name) {
             self.duplicate_tools.push(spec.name.clone());
