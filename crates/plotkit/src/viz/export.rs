@@ -14,9 +14,13 @@ use std::path::Path;
 /// Supported export formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
+    /// Scalable Vector Graphics file.
     Svg,
+    /// HTML file with an embedded SVG.
     Html,
+    /// PNG image. Export returns an error because this format is not available yet.
     Png,
+    /// PDF file. Export returns an error because this format is not available yet.
     Pdf,
 }
 
@@ -50,6 +54,22 @@ pub fn export_chart<P: AsRef<Path>>(chart: &Chart, path: P) -> Result<()> {
 }
 
 /// Export a chart to the given path with an explicit format.
+///
+/// # Examples
+///
+/// ```
+/// use plotkit::viz::export::{export_chart_as, ExportFormat};
+/// use plotkit::viz::{Chart, DataSeries};
+///
+/// let chart = Chart::new().add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]));
+/// let dir = tempfile::tempdir().unwrap();
+/// let path = dir.path().join("chart.svg");
+/// export_chart_as(&chart, &path, ExportFormat::Svg).unwrap();
+/// assert!(std::fs::read_to_string(&path).unwrap().contains("<svg"));
+///
+/// // PNG export is not available yet.
+/// assert!(export_chart_as(&chart, dir.path().join("chart.png"), ExportFormat::Png).is_err());
+/// ```
 pub fn export_chart_as<P: AsRef<Path>>(chart: &Chart, path: P, format: ExportFormat) -> Result<()> {
     match format {
         ExportFormat::Svg => chart.save_svg(path),
@@ -64,6 +84,20 @@ pub fn export_chart_as<P: AsRef<Path>>(chart: &Chart, path: P, format: ExportFor
 }
 
 /// Generate interactive HTML with embedded SVG and JavaScript tooltips.
+///
+/// # Examples
+///
+/// ```
+/// use plotkit::viz::export::to_html;
+/// use plotkit::viz::{Chart, DataSeries};
+///
+/// let chart = Chart::new()
+///     .title("Page")
+///     .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]));
+/// let html = to_html(&chart).unwrap();
+/// assert!(html.contains("<!DOCTYPE html>"));
+/// assert!(html.contains("<svg"));
+/// ```
 pub fn to_html(chart: &Chart) -> Result<String> {
     let svg = chart.to_svg()?;
     let title = chart.title.as_deref().unwrap_or("Chart");

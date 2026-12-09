@@ -3,9 +3,13 @@
 /// Axis configuration.
 #[derive(Debug, Clone)]
 pub struct Axis {
+    /// Optional axis label text.
     pub label: Option<String>,
+    /// Optional lower limit of the axis, in data units.
     pub min: Option<f64>,
+    /// Optional upper limit of the axis, in data units.
     pub max: Option<f64>,
+    /// Wanted number of tick intervals. The default is 5.
     pub tick_count: usize,
 }
 
@@ -23,9 +27,13 @@ impl Default for Axis {
 /// Computed tick positions and labels for rendering.
 #[derive(Debug, Clone)]
 pub struct TickInfo {
+    /// Lower bound of the axis after rounding to a nice value.
     pub min: f64,
+    /// Upper bound of the axis after rounding to a nice value.
     pub max: f64,
+    /// Tick positions from `min` to `max`, in steps of `step`. The list is empty if the input is not finite.
     pub ticks: Vec<f64>,
+    /// Distance between two ticks. The value is 1, 2 or 5 times a power of ten.
     pub step: f64,
 }
 
@@ -33,6 +41,16 @@ pub struct TickInfo {
 ///
 /// Based on the Wilkinson algorithm: finds a "nice" step size (1, 2, 5 × 10^k)
 /// and rounds min/max to nice boundaries.
+///
+/// # Examples
+///
+/// ```
+/// use plotkit::viz::axis::nice_ticks;
+///
+/// let info = nice_ticks(0.0, 100.0, 5);
+/// assert_eq!(info.step, 20.0);
+/// assert_eq!(info.ticks, vec![0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
+/// ```
 pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
     if (data_max - data_min).abs() < 1e-15 {
         // Constant data
@@ -94,6 +112,16 @@ fn clean(v: f64, step: f64) -> f64 {
 }
 
 /// Format a tick value for display.
+///
+/// # Examples
+///
+/// ```
+/// use plotkit::viz::axis::format_tick;
+///
+/// assert_eq!(format_tick(0.0), "0");
+/// assert_eq!(format_tick(100.0), "100");
+/// assert_eq!(format_tick(3.5), "3.5");
+/// ```
 pub fn format_tick(val: f64) -> String {
     if val.abs() < 1e-10 {
         "0".to_string()

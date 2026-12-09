@@ -9,10 +9,15 @@ use super::render::SvgRenderer;
 /// A grid of subplots, each cell holding an optional `Chart`.
 #[derive(Debug, Clone)]
 pub struct SubplotGrid {
+    /// Number of grid rows.
     pub rows: usize,
+    /// Number of grid columns.
     pub cols: usize,
+    /// Cells in row-major order. The length is `rows * cols`. An empty cell is `None`.
     pub charts: Vec<Option<Chart>>,
+    /// Total SVG width in pixels. The default is 1000.
     pub width: f64,
+    /// Total SVG height in pixels. The default is 800.
     pub height: f64,
 }
 
@@ -55,6 +60,19 @@ impl SubplotGrid {
     }
 
     /// Render the entire subplot grid to a single SVG string.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Chart, DataSeries, SubplotGrid};
+    ///
+    /// let mut grid = SubplotGrid::new(1, 2).size(800.0, 400.0);
+    /// let chart = Chart::new().add_series(DataSeries::line(vec![1.0, 2.0], vec![1.0, 2.0]));
+    /// grid.set(0, 0, chart);
+    /// let svg = grid.to_svg();
+    /// assert!(svg.starts_with("<svg"));
+    /// assert!(svg.contains("<g transform="));
+    /// ```
     pub fn to_svg(&self) -> String {
         let cell_w = self.width / self.cols as f64;
         let cell_h = self.height / self.rows as f64;

@@ -8,26 +8,47 @@ use super::style::{ChartStyle, Color};
 /// Named theme presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeName {
+    /// White background, dark gray text.
     Light,
+    /// Dark background (`#1e1e2e`) with light text.
     Dark,
+    /// White background with light grid lines and a short gray palette.
     Minimal,
+    /// White background, black text and a serif font.
     Publication,
 }
 
 /// A complete visual theme for charts.
 #[derive(Debug, Clone)]
 pub struct Theme {
+    /// Background color as a hex string.
     pub background: String,
+    /// Text color as a hex string.
     pub text_color: String,
+    /// Grid line color as a hex string.
     pub grid_color: String,
+    /// CSS font family list.
     pub font_family: String,
+    /// Base font size in pixels.
     pub font_size: f64,
+    /// Axis line color as a hex string.
     pub axis_color: String,
+    /// Series colors as hex strings, in order.
     pub colors: Vec<String>,
 }
 
 impl Theme {
     /// Create a theme from a preset name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::{Theme, ThemeName};
+    ///
+    /// let theme = Theme::from_name(ThemeName::Dark);
+    /// assert_eq!(theme.background, "#1e1e2e");
+    /// assert_eq!(theme.to_chart_style().show_grid, true);
+    /// ```
     pub fn from_name(name: ThemeName) -> Self {
         match name {
             ThemeName::Light => Self::light(),

@@ -23,11 +23,17 @@ pub enum Annotation {
 /// Text annotation at a data or pixel position.
 #[derive(Debug, Clone)]
 pub struct TextAnnotation {
+    /// X position, in data units, or in pixels if `pixel_coords` is true.
     pub x: f64,
+    /// Y position, in data units, or in pixels if `pixel_coords` is true.
     pub y: f64,
+    /// Text to draw. The renderer escapes XML characters.
     pub text: String,
+    /// Font size in pixels.
     pub font_size: f64,
+    /// Text color.
     pub color: Color,
+    /// Horizontal alignment of the text relative to the position.
     pub anchor: TextAnchor,
     /// If true, x/y are pixel coordinates; otherwise data coordinates.
     pub pixel_coords: bool,
@@ -50,26 +56,31 @@ impl TextAnnotation {
         }
     }
 
+    /// Set the font size in pixels.
     pub fn font_size(mut self, size: f64) -> Self {
         self.font_size = size;
         self
     }
 
+    /// Set the text color.
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }
 
+    /// Set the text anchor.
     pub fn anchor(mut self, anchor: TextAnchor) -> Self {
         self.anchor = anchor;
         self
     }
 
+    /// Set the rotation in degrees around the text position.
     pub fn rotation(mut self, degrees: f64) -> Self {
         self.rotation = Some(degrees);
         self
     }
 
+    /// Treat the x and y values as pixel coordinates instead of data coordinates.
     pub fn pixel_coords(mut self) -> Self {
         self.pixel_coords = true;
         self
@@ -79,12 +90,16 @@ impl TextAnnotation {
 /// Text anchor position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextAnchor {
+    /// Text starts at the position.
     Start,
+    /// Text is centered on the position.
     Middle,
+    /// Text ends at the position.
     End,
 }
 
 impl TextAnchor {
+    /// Return the SVG `text-anchor` value: `"start"`, `"middle"` or `"end"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             TextAnchor::Start => "start",
@@ -97,18 +112,28 @@ impl TextAnchor {
 /// Arrow annotation from one point to another.
 #[derive(Debug, Clone)]
 pub struct ArrowAnnotation {
+    /// X of the arrow start, in data units.
     pub x1: f64,
+    /// Y of the arrow start, in data units.
     pub y1: f64,
+    /// X of the arrow tip, in data units.
     pub x2: f64,
+    /// Y of the arrow tip, in data units.
     pub y2: f64,
+    /// Color of the shaft and the head.
     pub color: Color,
+    /// Shaft stroke width in pixels.
     pub width: f64,
+    /// Length of the arrow head in pixels.
     pub head_size: f64,
     /// Optional text label near the arrow head.
     pub label: Option<String>,
 }
 
 impl ArrowAnnotation {
+    /// Create an arrow from `(x1, y1)` to `(x2, y2)` in data units.
+    ///
+    /// The defaults are a dark gray color, width 1.5, head size 8 and no label.
     pub fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
         Self {
             x1,
@@ -122,16 +147,19 @@ impl ArrowAnnotation {
         }
     }
 
+    /// Set the arrow color.
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }
 
+    /// Set the shaft stroke width in pixels.
     pub fn width(mut self, w: f64) -> Self {
         self.width = w;
         self
     }
 
+    /// Set the text label. The renderer draws it near the arrow tip.
     pub fn label(mut self, text: &str) -> Self {
         self.label = Some(text.to_string());
         self
@@ -141,22 +169,31 @@ impl ArrowAnnotation {
 /// Horizontal or vertical reference line.
 #[derive(Debug, Clone)]
 pub struct ReferenceLineAnnotation {
+    /// Whether the line is horizontal or vertical.
     pub direction: RefLineDirection,
+    /// Position in data units: a y value for a horizontal line, an x value for a vertical line.
     pub value: f64,
+    /// Line color.
     pub color: Color,
+    /// Stroke width in pixels.
     pub width: f64,
+    /// SVG `stroke-dasharray` value, or `None` for a solid line.
     pub dash: Option<String>,
+    /// Optional text label drawn near the end of the line.
     pub label: Option<String>,
 }
 
 /// Direction of a reference line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefLineDirection {
+    /// Line across the plot at a y value.
     Horizontal,
+    /// Line down the plot at an x value.
     Vertical,
 }
 
 impl ReferenceLineAnnotation {
+    /// Create a dashed red horizontal line at `y_value` (data units).
     pub fn horizontal(y_value: f64) -> Self {
         Self {
             direction: RefLineDirection::Horizontal,
@@ -168,6 +205,7 @@ impl ReferenceLineAnnotation {
         }
     }
 
+    /// Create a dashed red vertical line at `x_value` (data units).
     pub fn vertical(x_value: f64) -> Self {
         Self {
             direction: RefLineDirection::Vertical,
@@ -179,21 +217,25 @@ impl ReferenceLineAnnotation {
         }
     }
 
+    /// Set the line color.
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
     }
 
+    /// Set the stroke width in pixels.
     pub fn width(mut self, w: f64) -> Self {
         self.width = w;
         self
     }
 
+    /// Remove the dash pattern so that the line is solid.
     pub fn solid(mut self) -> Self {
         self.dash = None;
         self
     }
 
+    /// Set the text label.
     pub fn label(mut self, text: &str) -> Self {
         self.label = Some(text.to_string());
         self
@@ -203,16 +245,26 @@ impl ReferenceLineAnnotation {
 /// Rectangle shape annotation.
 #[derive(Debug, Clone)]
 pub struct RectAnnotation {
+    /// X of one corner, in data units.
     pub x: f64,
+    /// Y of that corner, in data units. The rectangle extends from this y down to `y - height`.
     pub y: f64,
+    /// Width in data units.
     pub width: f64,
+    /// Height in data units.
     pub height: f64,
+    /// Fill color.
     pub fill: Color,
+    /// Fill opacity from 0.0 to 1.0.
     pub opacity: f64,
+    /// Optional outline color. The outline is 1 pixel wide.
     pub stroke: Option<Color>,
 }
 
 impl RectAnnotation {
+    /// Create a rectangle at `(x, y)` with the given size, all in data units.
+    ///
+    /// The defaults are a light gray fill, opacity 0.3 and no outline.
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
         Self {
             x,
@@ -225,16 +277,19 @@ impl RectAnnotation {
         }
     }
 
+    /// Set the fill color.
     pub fn fill(mut self, color: Color) -> Self {
         self.fill = color;
         self
     }
 
+    /// Set the fill opacity from 0.0 to 1.0.
     pub fn opacity(mut self, o: f64) -> Self {
         self.opacity = o;
         self
     }
 
+    /// Set the outline color.
     pub fn stroke(mut self, color: Color) -> Self {
         self.stroke = Some(color);
         self
@@ -244,15 +299,24 @@ impl RectAnnotation {
 /// Circle shape annotation.
 #[derive(Debug, Clone)]
 pub struct CircleAnnotation {
+    /// X of the center, in data units.
     pub cx: f64,
+    /// Y of the center, in data units.
     pub cy: f64,
+    /// Radius in pixels.
     pub radius: f64,
+    /// Fill color.
     pub fill: Color,
+    /// Fill opacity from 0.0 to 1.0.
     pub opacity: f64,
+    /// Optional outline color. The outline is 1 pixel wide.
     pub stroke: Option<Color>,
 }
 
 impl CircleAnnotation {
+    /// Create a circle with its center at `(cx, cy)` in data units and a radius in pixels.
+    ///
+    /// The defaults are a light gray fill, opacity 0.3 and no outline.
     pub fn new(cx: f64, cy: f64, radius: f64) -> Self {
         Self {
             cx,
@@ -264,16 +328,19 @@ impl CircleAnnotation {
         }
     }
 
+    /// Set the fill color.
     pub fn fill(mut self, color: Color) -> Self {
         self.fill = color;
         self
     }
 
+    /// Set the fill opacity from 0.0 to 1.0.
     pub fn opacity(mut self, o: f64) -> Self {
         self.opacity = o;
         self
     }
 
+    /// Set the outline color.
     pub fn stroke(mut self, color: Color) -> Self {
         self.stroke = Some(color);
         self

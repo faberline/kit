@@ -42,11 +42,29 @@ pub struct ColumnData {
 /// Column value types.
 #[derive(Debug, Clone)]
 pub enum ColumnValues {
+    /// A column of numbers.
     Float(Vec<f64>),
+    /// A column of strings.
     Text(Vec<String>),
 }
 
 impl ColumnData {
+    /// Create a store with no columns.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use plotkit::viz::dataframe::{ColumnData, DataFramePlotter};
+    ///
+    /// let data = ColumnData::new()
+    ///     .add_f64("x", vec![1.0, 2.0, 3.0])
+    ///     .add_f64("y", vec![2.0, 4.0, 8.0]);
+    /// let chart = DataFramePlotter::new(&data).line("x", "y").unwrap();
+    /// assert!(chart.to_svg().unwrap().contains("<path"));
+    ///
+    /// // A missing column gives `None`.
+    /// assert!(DataFramePlotter::new(&data).line("x", "nope").is_none());
+    /// ```
     pub fn new() -> Self {
         Self {
             columns: Vec::new(),
