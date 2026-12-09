@@ -6,6 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - kit-http: `Request::timeout_secs`, `HttpClientConfig::timeout_secs` and `HttpClientConfig::connect_timeout_secs` do not panic. A negative value or NaN gives a zero timeout. A value too large for a `Duration` gives `Duration::MAX` (#580).
 - agent: `edit_file`, `read_file` and `grep` check sizes before they read or build a result (#589).
+- CI: the job "test: public API list" checks that each generated `public_api.rs` block is current (#582).
 
 ## 0.4.0 - 2026-12-09
 

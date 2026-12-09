@@ -20,7 +20,7 @@ RUSTDOCFLAGS="-Z unstable-options --output-format json" \
 python3 tools/public-api/update.py "${CARGO_TARGET_DIR:-target}/doc"
 ```
 
-The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing. CI does not run `--check` yet.
+The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing. The CI job "test: public API list" runs `--check` with a pinned nightly, and `gate` needs it.
 
 Cargo feature names and package names are public API too. [release.md](release.md) lists the package names.
 
