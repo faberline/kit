@@ -1351,10 +1351,9 @@ mod tests {
             .tool(named("other"))
             .tool(named("bash"))
             .build();
-        assert!(
-            matches!(&result, Err(AgentError::ConfigError(m)) if m == "Agent: tool registered twice: bash"),
-            "{:?}",
-            result.err()
+        assert_eq!(
+            result.err().map(|e| e.to_string()),
+            Some(AgentError::ConfigError("Agent: tool registered twice: bash".into()).to_string())
         );
 
         let ok = Agent::<(), serde_json::Value>::builder()
@@ -1365,5 +1364,12 @@ mod tests {
             .tool(named("other"))
             .build();
         assert!(ok.is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_named_test_tool_echoes_its_arguments() {
+        let args = serde_json::json!({"a": 1});
+        let out = (named("echo").handler)((), args.clone()).await.unwrap();
+        assert_eq!(out, args);
     }
 }
