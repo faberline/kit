@@ -15,6 +15,7 @@ fn compile_fail_diagnostics() {
     t.compile_fail("tests/compile_fail/reference_field.rs");
     t.compile_fail("tests/compile_fail/tool_missing_attr.rs");
     t.compile_fail("tests/compile_fail/output_tool_attr.rs");
+    t.compile_fail("tests/compile_fail/serde_flatten.rs");
 }
 
 // HANDWRITE-END

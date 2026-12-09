@@ -1,0 +1,5 @@
+error: AgentSchema does not support `#[serde(flatten)]`: the schema cannot show the JSON shape it gives
+  --> tests/compile_fail/serde_flatten.rs:12:13
+   |
+12 |     #[serde(flatten)]
+   |             ^^^^^^^
