@@ -11,7 +11,12 @@ pub enum FrameError {
 
     /// Index out of bounds.
     #[error("index out of bounds: {index} (length: {length})")]
-    IndexOutOfBounds { index: usize, length: usize },
+    IndexOutOfBounds {
+        /// The position that the caller gave.
+        index: usize,
+        /// The length of the container.
+        length: usize,
+    },
 
     /// Label not found in index.
     #[error("label not found in index: {0}")]
@@ -19,7 +24,12 @@ pub enum FrameError {
 
     /// Shape mismatch between Series.
     #[error("shape mismatch: expected {expected}, got {actual}")]
-    ShapeMismatch { expected: usize, actual: usize },
+    ShapeMismatch {
+        /// The length that the operation needs.
+        expected: usize,
+        /// The length that the caller gave.
+        actual: usize,
+    },
 
     /// Type mismatch in operation.
     #[error("type mismatch: {0}")]

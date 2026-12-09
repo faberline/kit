@@ -35,8 +35,11 @@ use crate::mcp_client::{McpTool, McpToolCallResult, JSONRPC_VERSION, MCP_PROTOCO
 
 /// JSON-RPC error codes we emit (matching the JSON-RPC 2.0 spec for
 /// the cases that have a standard code).
+/// JSON-RPC error code for an unknown method or an unknown tool (`-32601`).
 pub const ERR_METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC error code for invalid parameters (`-32602`).
 pub const ERR_INVALID_PARAMS: i64 = -32602;
+/// JSON-RPC error code for an internal error (`-32603`).
 pub const ERR_INTERNAL: i64 = -32603;
 
 /// Future returned by an [`McpToolHandler`].
@@ -47,6 +50,7 @@ pub type McpHandlerFuture =
 /// the JSON arguments passed in `tools/call` and returns either a
 /// successful [`McpToolCallResult`] or a typed [`AgentError`].
 pub trait McpToolHandler: Send + Sync {
+    /// Run the tool with the JSON `arguments` of a `tools/call` request.
     fn invoke(&self, arguments: Value) -> McpHandlerFuture;
 }
 
@@ -70,6 +74,38 @@ struct Registered {
 }
 
 /// MCP server. Holds a tool catalog and dispatches JSON-RPC envelopes.
+///
+/// # Examples
+///
+/// ```
+/// use agentkit_tools::{McpServer, McpTool, McpToolCallResult};
+/// use serde_json::json;
+///
+/// let mut server = McpServer::new("demo", "0.1.0");
+/// server.register_fn(
+///     McpTool {
+///         name: "echo".into(),
+///         description: Some("Echo the arguments.".into()),
+///         input_schema: json!({ "type": "object" }),
+///     },
+///     |args| async move {
+///         Ok(McpToolCallResult {
+///             content: vec![json!({ "type": "text", "text": args.to_string() })],
+///             is_error: false,
+///         })
+///     },
+/// );
+///
+/// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+/// let reply = rt.block_on(server.handle_request(json!({
+///     "jsonrpc": "2.0",
+///     "id": 1,
+///     "method": "tools/call",
+///     "params": { "name": "echo", "arguments": { "a": 1 } },
+/// })));
+/// assert_eq!(reply["id"], 1);
+/// assert_eq!(reply["result"]["isError"], false);
+/// ```
 pub struct McpServer {
     name: String,
     version: String,

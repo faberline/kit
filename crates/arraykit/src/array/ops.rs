@@ -21,6 +21,20 @@ impl NumericOps for i64 {}
 
 impl<T: NumericOps> NdArray<T> {
     /// Element-wise addition with broadcasting.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the two shapes cannot broadcast to a common shape.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    ///
+    /// let a = NdArray::new(vec![1, 2, 3, 4], vec![2, 2]).unwrap();
+    /// let b = NdArray::new(vec![10, 20], vec![2]).unwrap();
+    /// assert_eq!(a.add(&b).unwrap().data(), &[11, 22, 13, 24]);
+    /// ```
     pub fn add(&self, other: &NdArray<T>) -> Result<NdArray<T>> {
         self.binary_op(other, |a, b| a + b)
     }

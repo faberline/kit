@@ -5,12 +5,27 @@
 use std::fmt;
 
 /// Data type descriptor for array elements.
+///
+/// # Examples
+///
+/// ```
+/// use arraykit::DType;
+///
+/// assert_eq!(DType::Float64.size(), 8);
+/// assert_eq!(DType::Int32.numpy_str(), "int32");
+/// assert_eq!(DType::Bool.to_string(), "bool");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DType {
+    /// 32-bit floating point (`f32`).
     Float32,
+    /// 64-bit floating point (`f64`).
     Float64,
+    /// 32-bit signed integer (`i32`).
     Int32,
+    /// 64-bit signed integer (`i64`).
     Int64,
+    /// Boolean (`bool`).
     Bool,
 }
 
@@ -46,9 +61,12 @@ impl fmt::Display for DType {
 
 /// Trait for types that can be stored in an NdArray.
 pub trait ArrayElement: Clone + Copy + Default + PartialEq + fmt::Debug + 'static {
+    /// The [`DType`] that describes this element type.
     const DTYPE: DType;
 
+    /// The additive identity of the type (`0`, `0.0` or `false`).
     fn zero() -> Self;
+    /// The multiplicative identity of the type (`1`, `1.0` or `true`).
     fn one() -> Self;
 }
 

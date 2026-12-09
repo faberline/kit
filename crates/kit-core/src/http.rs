@@ -5,14 +5,32 @@ use std::fmt;
 use std::str::FromStr;
 
 /// HTTP request methods.
+///
+/// # Examples
+///
+/// ```
+/// use kit_core::HttpMethod;
+///
+/// let method: HttpMethod = "post".parse().unwrap();
+/// assert_eq!(method, HttpMethod::Post);
+/// assert_eq!(method.as_str(), "POST");
+/// assert!("FETCH".parse::<HttpMethod>().is_err());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HttpMethod {
+    /// The `GET` method.
     Get,
+    /// The `POST` method.
     Post,
+    /// The `PUT` method.
     Put,
+    /// The `PATCH` method.
     Patch,
+    /// The `DELETE` method.
     Delete,
+    /// The `HEAD` method.
     Head,
+    /// The `OPTIONS` method.
     Options,
 }
 
@@ -55,23 +73,46 @@ impl FromStr for HttpMethod {
 }
 
 /// HTTP status code wrapper with helper methods.
+///
+/// # Examples
+///
+/// ```
+/// use kit_core::HttpStatus;
+///
+/// assert!(HttpStatus::OK.is_success());
+/// assert!(HttpStatus(404).is_client_error());
+/// assert_eq!(HttpStatus::NOT_FOUND.code(), 404);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HttpStatus(pub u16);
 
 impl HttpStatus {
     // Common status codes
+    /// Status code 200.
     pub const OK: Self = Self(200);
+    /// Status code 201.
     pub const CREATED: Self = Self(201);
+    /// Status code 204.
     pub const NO_CONTENT: Self = Self(204);
+    /// Status code 400.
     pub const BAD_REQUEST: Self = Self(400);
+    /// Status code 401.
     pub const UNAUTHORIZED: Self = Self(401);
+    /// Status code 403.
     pub const FORBIDDEN: Self = Self(403);
+    /// Status code 404.
     pub const NOT_FOUND: Self = Self(404);
+    /// Status code 405.
     pub const METHOD_NOT_ALLOWED: Self = Self(405);
+    /// Status code 409.
     pub const CONFLICT: Self = Self(409);
+    /// Status code 422.
     pub const UNPROCESSABLE_ENTITY: Self = Self(422);
+    /// Status code 500.
     pub const INTERNAL_SERVER_ERROR: Self = Self(500);
+    /// Status code 502.
     pub const BAD_GATEWAY: Self = Self(502);
+    /// Status code 503.
     pub const SERVICE_UNAVAILABLE: Self = Self(503);
 
     /// Returns the status code as u16.

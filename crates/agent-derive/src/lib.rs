@@ -26,6 +26,8 @@
 //! `HashMap<K,V>` / `BTreeMap<K,V>` and additional `#[schema(...)]`
 //! customization stay tracked under follow-ups (P6+).
 //!
+
+#![deny(missing_docs)]
 //
 // HANDWRITE-BEGIN reason: codegen has no proc-macro generator. Closing
 // this gap requires (a) a section type "rust-proc-macro-derive" and
@@ -42,6 +44,28 @@ use syn::{
     Ident, Lit, Meta, PathArguments, Type, TypePath,
 };
 
+/// Derives `AgentSchema` for a struct with named fields.
+///
+/// The macro adds `pub fn schema() -> ::agent::Schema` to the struct. The
+/// schema lists each field with its type, and a field of type `Option<T>`
+/// is not required. A field can carry `#[schema(description = "...",
+/// min_length = 2, max_length = 120, ge = 0, le = 100)]`.
+///
+/// Compile errors: the macro rejects tuple structs, unit structs, enums and
+/// unsupported field types (see the crate docs).
+///
+/// # Example
+///
+/// ```text
+/// #[derive(AgentSchema)]
+/// struct Person {
+///     #[schema(description = "Full name", min_length = 2)]
+///     name: String,
+///     nickname: Option<String>,
+/// }
+///
+/// let schema = Person::schema();
+/// ```
 #[proc_macro_derive(AgentSchema, attributes(schema))]
 pub fn derive_agent_schema(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

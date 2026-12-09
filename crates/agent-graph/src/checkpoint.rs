@@ -51,6 +51,22 @@ where
 /// In-process checkpoint backed by an `RwLock<HashMap>`. Useful for tests
 /// and short-lived sessions where durability is not required. `State` is
 /// stored by `Clone` so callers can keep reading without holding the lock.
+///
+/// # Examples
+///
+/// ```
+/// use agentkit_graph::{Checkpoint, MemoryCheckpoint};
+///
+/// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+/// rt.block_on(async {
+///     let cp: MemoryCheckpoint<String> = MemoryCheckpoint::new();
+///     cp.save("thread-1", &"draft".to_string()).await.unwrap();
+///     assert_eq!(cp.load("thread-1").await.unwrap(), Some("draft".to_string()));
+///     assert_eq!(cp.load("missing").await.unwrap(), None);
+///     cp.delete("thread-1").await.unwrap();
+///     assert!(cp.list().await.unwrap().is_empty());
+/// });
+/// ```
 pub struct MemoryCheckpoint<State> {
     inner: Arc<RwLock<HashMap<String, State>>>,
 }
@@ -62,6 +78,7 @@ impl<State> Default for MemoryCheckpoint<State> {
 }
 
 impl<State> MemoryCheckpoint<State> {
+    /// Create an empty in-memory checkpoint store.
     pub fn new() -> Self {
         Self {
             inner: Arc::new(RwLock::new(HashMap::new())),

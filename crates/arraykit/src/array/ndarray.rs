@@ -16,6 +16,24 @@ pub struct NdArray<T: ArrayElement> {
 
 impl<T: ArrayElement> NdArray<T> {
     /// Create an array from data and shape.
+    ///
+    /// The data is in row-major order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrayError::DataLengthMismatch`] if `data.len()` is not the
+    /// number of elements that `shape` needs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    ///
+    /// let a = NdArray::new(vec![1.0, 2.0, 3.0, 4.0], vec![2, 2]).unwrap();
+    /// assert_eq!(a.dims(), &[2, 2]);
+    /// assert_eq!(a.get(&[1, 0]).unwrap(), 3.0);
+    /// assert!(NdArray::new(vec![1.0, 2.0, 3.0], vec![2, 2]).is_err());
+    /// ```
     pub fn new(data: Vec<T>, shape: impl Into<Shape>) -> Result<Self> {
         let shape = shape.into();
         let expected = shape.size();
@@ -30,6 +48,16 @@ impl<T: ArrayElement> NdArray<T> {
     }
 
     /// Create an array filled with zeros.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    ///
+    /// let z = NdArray::<f64>::zeros(vec![2, 3]);
+    /// assert_eq!(z.size(), 6);
+    /// assert!(z.data().iter().all(|&x| x == 0.0));
+    /// ```
     pub fn zeros(shape: impl Into<Shape>) -> Self {
         let shape = shape.into();
         let size = shape.size();
@@ -40,6 +68,15 @@ impl<T: ArrayElement> NdArray<T> {
     }
 
     /// Create an array filled with ones.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    ///
+    /// let o = NdArray::<i32>::ones(vec![3]);
+    /// assert_eq!(o.data(), &[1, 1, 1]);
+    /// ```
     pub fn ones(shape: impl Into<Shape>) -> Self {
         let shape = shape.into();
         let size = shape.size();
@@ -198,6 +235,24 @@ impl<T: ArrayElement> NdArray<T> {
     }
 
     /// Reshape the array (must have same total size).
+    ///
+    /// Returns a new array. The data is copied.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrayError::ShapeMismatch`] if the new shape has a different
+    /// number of elements.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    ///
+    /// let a = NdArray::arange(0, 6, 1).unwrap();
+    /// let b = a.reshape(vec![2, 3]).unwrap();
+    /// assert_eq!(b.dims(), &[2, 3]);
+    /// assert!(a.reshape(vec![4]).is_err());
+    /// ```
     pub fn reshape(&self, new_shape: impl Into<Shape>) -> Result<Self> {
         let new_shape = new_shape.into();
         if new_shape.size() != self.size() {

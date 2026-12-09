@@ -169,6 +169,15 @@ pub fn sanitize_error_message(error_msg: &str) -> String {
 ///
 /// # Returns
 /// ErrorCategory indicating the type of error
+///
+/// # Examples
+///
+/// ```
+/// use kit_core::{categorize_error, ErrorCategory};
+///
+/// assert_eq!(categorize_error("request timed out"), ErrorCategory::Timeout);
+/// assert_eq!(categorize_error("something else"), ErrorCategory::Unknown);
+/// ```
 pub fn categorize_error(error_msg: &str) -> ErrorCategory {
     let lowercase = error_msg.to_lowercase();
 

@@ -35,6 +35,19 @@ impl Series {
     }
 
     /// Create a new Series from values.
+    ///
+    /// The index is the range `0..len`. The series has no name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use frame::Series;
+    ///
+    /// let s = Series::new(vec![1, 2, 3]);
+    /// assert_eq!(s.len(), 3);
+    /// assert_eq!(s.sum().unwrap(), 6.0);
+    /// assert_eq!(s.name(), None);
+    /// ```
     pub fn new<V: Into<Value>>(data: Vec<V>) -> Self {
         let data: Vec<Value> = data.into_iter().map(|v| v.into()).collect();
         let len = data.len();
@@ -42,6 +55,16 @@ impl Series {
     }
 
     /// Create a Series with a name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use frame::Series;
+    ///
+    /// let s = Series::with_name(vec![1.5, 2.5], "price");
+    /// assert_eq!(s.name(), Some("price"));
+    /// assert_eq!(s.mean().unwrap(), 2.0);
+    /// ```
     pub fn with_name<V: Into<Value>>(data: Vec<V>, name: impl Into<String>) -> Self {
         let mut series = Self::new(data);
         series.name = Some(name.into());
@@ -153,6 +176,14 @@ impl Series {
     }
 
     /// Sum of numeric values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use frame::Series;
+    ///
+    /// assert_eq!(Series::new(vec![1.5, 2.5]).sum().unwrap(), 4.0);
+    /// ```
     pub fn sum(&self) -> Result<f64> {
         Ok(crate::frame::value::sum_f64(&self.non_null_f64()?))
     }
