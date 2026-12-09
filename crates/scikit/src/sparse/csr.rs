@@ -42,6 +42,21 @@ impl CsrMatrix {
     }
 
     /// Create a CSR matrix from dense row-major data.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dense.len()` is not `nrows * ncols`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use scikit::sparse::CsrMatrix;
+    ///
+    /// let m = CsrMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
+    /// assert_eq!(m.nnz(), 2);
+    /// assert_eq!(m.get(1, 1), 2.0);
+    /// assert_eq!(m.dot(&[1.0, 1.0]), vec![1.0, 2.0]);
+    /// ```
     pub fn from_dense(dense: &[f64], nrows: usize, ncols: usize) -> Self {
         assert_eq!(dense.len(), nrows * ncols, "dense data size mismatch");
         let mut indptr = vec![0usize];

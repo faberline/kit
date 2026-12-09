@@ -3,8 +3,11 @@
 /// Interpolation method.
 #[derive(Debug, Clone, Copy)]
 pub enum InterpKind {
+    /// Piecewise linear interpolation.
     Linear,
+    /// Cubic spline interpolation.
     CubicSpline,
+    /// Value of the nearest data point.
     Nearest,
 }
 
@@ -12,6 +15,22 @@ pub enum InterpKind {
 ///
 /// `x` and `y` are the known data points (must be sorted by x).
 /// `x_new` are the query points.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::interpolate::{interp1d, InterpKind};
+///
+/// let x = [0.0, 1.0, 2.0];
+/// let y = [0.0, 10.0, 20.0];
+/// let out = interp1d(&x, &y, &[0.5, 1.5], InterpKind::Linear);
+/// assert!((out[0] - 5.0).abs() < 1e-12);
+/// assert!((out[1] - 15.0).abs() < 1e-12);
+/// ```
+///
+/// # Panics
+///
+/// Panics if `x` and `y` differ in length, or if they hold fewer than two points.
 pub fn interp1d(x: &[f64], y: &[f64], x_new: &[f64], kind: InterpKind) -> Vec<f64> {
     assert_eq!(x.len(), y.len(), "x and y must have same length");
     assert!(x.len() >= 2, "need at least 2 data points");

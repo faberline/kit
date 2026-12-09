@@ -281,15 +281,25 @@ pub fn median_abs_deviation(data: &[f64]) -> f64 {
 /// Describe basic statistics of a dataset.
 #[derive(Debug, Clone)]
 pub struct DescribeResult {
+    /// Number of values in the data, NaN values included.
     pub count: usize,
+    /// Arithmetic mean. NaN for empty data.
     pub mean: f64,
+    /// Sample standard deviation (divisor `n - 1`). NaN for fewer than two values.
     pub std: f64,
+    /// Smallest value. NaN for empty data or when the data holds a NaN.
     pub min: f64,
+    /// First quartile (25th percentile, linear interpolation).
     pub q1: f64,
+    /// Median (50th percentile).
     pub median: f64,
+    /// Third quartile (75th percentile, linear interpolation).
     pub q3: f64,
+    /// Largest value. NaN for empty data or when the data holds a NaN.
     pub max: f64,
+    /// Skewness, as returned by [`skew`].
     pub skewness: f64,
+    /// Excess kurtosis, as returned by [`kurtosis`].
     pub kurtosis: f64,
 }
 
@@ -297,6 +307,21 @@ pub struct DescribeResult {
 ///
 /// A NaN in the data gives NaN for every field except `count`, as
 /// `scipy.stats.describe` does by default.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::stats::describe;
+///
+/// let d = describe(&[1.0, 2.0, 3.0, 4.0, 5.0]);
+/// assert_eq!(d.count, 5);
+/// assert!((d.mean - 3.0).abs() < 1e-12);
+/// assert!((d.median - 3.0).abs() < 1e-12);
+/// assert!((d.min - 1.0).abs() < 1e-12);
+/// assert!((d.max - 5.0).abs() < 1e-12);
+/// // Sample standard deviation: sqrt(10 / 4).
+/// assert!((d.std - 2.5_f64.sqrt()).abs() < 1e-12);
+/// ```
 pub fn describe(data: &[f64]) -> DescribeResult {
     let n = data.len() as f64;
 

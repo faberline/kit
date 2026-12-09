@@ -5,20 +5,26 @@ use std::f64::consts::PI;
 /// A complex number (re, im).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Complex {
+    /// Real part.
     pub re: f64,
+    /// Imaginary part.
     pub im: f64,
 }
 
 impl Complex {
+    /// Creates a complex number from a real part and an imaginary part.
     pub fn new(re: f64, im: f64) -> Self {
         Self { re, im }
     }
+    /// Returns the complex number `0 + 0i`.
     pub fn zero() -> Self {
         Self { re: 0.0, im: 0.0 }
     }
+    /// Returns the magnitude `sqrt(re^2 + im^2)`.
     pub fn norm(&self) -> f64 {
         (self.re * self.re + self.im * self.im).sqrt()
     }
+    /// Returns the complex conjugate (the imaginary part changes sign).
     pub fn conj(&self) -> Self {
         Self {
             re: self.re,
@@ -71,6 +77,24 @@ impl std::ops::Mul<f64> for Complex {
 ///
 /// Powers of two use radix-2 Cooley-Tukey. Other lengths use the exact
 /// length-n DFT, so the output has the same length as the input.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::fft::{fft, Complex};
+///
+/// let x: Vec<Complex> = [1.0, 0.0, 0.0, 0.0]
+///     .iter()
+///     .map(|&v| Complex::new(v, 0.0))
+///     .collect();
+/// let spectrum = fft(&x);
+/// // The transform of a unit impulse is flat.
+/// assert_eq!(spectrum.len(), 4);
+/// for c in &spectrum {
+///     assert!((c.re - 1.0).abs() < 1e-12);
+///     assert!(c.im.abs() < 1e-12);
+/// }
+/// ```
 pub fn fft(input: &[Complex]) -> Vec<Complex> {
     let n = input.len();
     if n == 0 {

@@ -16,6 +16,18 @@ use frame::frame::Value;
 /// Higher alpha gives more weight to recent observations.
 ///
 /// Formula: `ewma[0] = x[0]; ewma[t] = alpha * x[t] + (1 - alpha) * ewma[t-1]`
+///
+/// # Examples
+///
+/// ```
+/// use scikit::ts::ewma;
+///
+/// let out = ewma(&[10.0, 20.0, 30.0], 0.5);
+/// assert_eq!(out.len(), 3);
+/// assert!((out[0] - 10.0).abs() < 1e-12);
+/// assert!((out[1] - 15.0).abs() < 1e-12);
+/// assert!((out[2] - 22.5).abs() < 1e-12);
+/// ```
 pub fn ewma(data: &[f64], alpha: f64) -> Vec<f64> {
     if data.is_empty() {
         return Vec::new();

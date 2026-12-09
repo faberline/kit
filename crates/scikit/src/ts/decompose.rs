@@ -8,18 +8,26 @@ use super::error::{Result, TsError};
 /// Decomposition model type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecomposeModel {
+    /// The series is trend + seasonal + residual.
     Additive,
+    /// The series is trend * seasonal * residual.
     Multiplicative,
 }
 
 /// Result of seasonal decomposition.
 #[derive(Debug, Clone)]
 pub struct DecomposeResult {
+    /// The input series.
     pub observed: Vec<f64>,
+    /// Trend component. It holds NaN where the centered moving average has no full window.
     pub trend: Vec<f64>,
+    /// Seasonal component, the same pattern repeated every `period` points.
     pub seasonal: Vec<f64>,
+    /// Residual component. It holds NaN where the trend is NaN.
     pub residual: Vec<f64>,
+    /// The model used for the decomposition.
     pub model: DecomposeModel,
+    /// The seasonal period.
     pub period: usize,
 }
 
@@ -195,10 +203,12 @@ fn compute_residual(
         .collect()
 }
 
-/// Compute the strength of trend: `1 - Var(residual) / Var(trend + residual)`
-/// (additive), or `1 - Var(residual) / Var(trend * residual)` (multiplicative).
-/// This is the published definition (Wang, Smith and Hyndman 2006).
 impl DecomposeResult {
+    /// Computes the strength of the trend: `1 - Var(residual) / Var(trend + residual)`
+    /// (additive), or `1 - Var(residual) / Var(trend * residual)` (multiplicative).
+    ///
+    /// This is the published definition (Wang, Smith and Hyndman 2006).
+    /// NaN values are skipped. The result is at least 0. It is 0 when the variance is near zero.
     pub fn trend_strength(&self) -> f64 {
         let trend_plus_residual: Vec<f64> = self
             .trend
@@ -228,6 +238,10 @@ impl DecomposeResult {
         }
     }
 
+    /// Computes the strength of the seasonality: `1 - Var(residual) / Var(residual + seasonal)`
+    /// (additive), or the same with `residual * seasonal` (multiplicative).
+    ///
+    /// NaN residuals are skipped. The result is at least 0. It is 0 when the variance is near zero.
     pub fn seasonal_strength(&self) -> f64 {
         let resid_plus_seasonal: Vec<f64> = self
             .residual

@@ -13,14 +13,33 @@ use super::error::{Result, TsError};
 /// Simple exponential smoothing result.
 #[derive(Debug, Clone)]
 pub struct SesResult {
+    /// Smoothed value at each input point, same length as the data.
     pub fitted: Vec<f64>,
+    /// The smoothing factor used.
     pub alpha: f64,
+    /// Final level. [`SesResult::forecast`] repeats it.
     pub level: f64,
 }
 
 /// Simple exponential smoothing.
 ///
 /// `alpha` ∈ (0, 1] controls the smoothing. Higher = more reactive.
+///
+/// # Errors
+///
+/// Returns an error if `alpha` is outside `[0, 1]` or if `data` is empty.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::ts::ses;
+///
+/// let r = ses(&[10.0, 20.0, 30.0], 0.5).unwrap();
+/// assert_eq!(r.fitted.len(), 3);
+/// // level: 10 -> 15 -> 22.5
+/// assert!((r.level - 22.5).abs() < 1e-12);
+/// assert_eq!(r.forecast(2), vec![r.level, r.level]);
+/// ```
 pub fn ses(data: &[f64], alpha: f64) -> Result<SesResult> {
     validate_alpha(alpha, "alpha")?;
     if data.is_empty() {
@@ -57,10 +76,15 @@ impl SesResult {
 /// Result of Holt's linear trend method.
 #[derive(Debug, Clone)]
 pub struct HoltResult {
+    /// Fitted value (level plus trend) at each input point, same length as the data.
     pub fitted: Vec<f64>,
+    /// The level smoothing factor used.
     pub alpha: f64,
+    /// The trend smoothing factor used.
     pub beta: f64,
+    /// Final level.
     pub level: f64,
+    /// Final trend (change per step).
     pub trend: f64,
 }
 
@@ -115,27 +139,39 @@ impl HoltResult {
 /// Holt-Winters seasonal model type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HwSeasonal {
+    /// Seasonal effect is added to the level and trend.
     Additive,
+    /// Seasonal effect multiplies the level and trend. The data must be positive.
     Multiplicative,
 }
 
 /// Holt-Winters parameters.
 #[derive(Debug, Clone)]
 pub struct HoltWintersParams {
+    /// Level smoothing factor, in `[0, 1]`.
     pub alpha: f64,
+    /// Trend smoothing factor, in `[0, 1]`.
     pub beta: f64,
+    /// Seasonal smoothing factor, in `[0, 1]`.
     pub gamma: f64,
+    /// Seasonal period, at least 2.
     pub period: usize,
+    /// Additive or multiplicative seasonality.
     pub seasonal: HwSeasonal,
 }
 
 /// Result of Holt-Winters smoothing.
 #[derive(Debug, Clone)]
 pub struct HoltWintersResult {
+    /// One-step fitted value at each input point, same length as the data.
     pub fitted: Vec<f64>,
+    /// The parameters used.
     pub params: HoltWintersParams,
+    /// Final level.
     pub level: f64,
+    /// Final trend (change per step).
     pub trend: f64,
+    /// Final seasonal components, `period` values.
     pub seasonal_components: Vec<f64>,
 }
 

@@ -9,11 +9,17 @@ use super::error::{Result, TsError};
 /// An ARIMA(p, d, q) model.
 #[derive(Debug, Clone)]
 pub struct ArimaModel {
+    /// Order of the autoregressive part.
     pub p: usize,
+    /// Number of times the series is differenced.
     pub d: usize,
+    /// Order of the moving-average part.
     pub q: usize,
+    /// AR coefficients, `p` values.
     pub ar_coeffs: Vec<f64>,
+    /// MA coefficients, `q` values.
     pub ma_coeffs: Vec<f64>,
+    /// Mean of the differenced series.
     pub intercept: f64,
     diff_mean: f64,
 }
@@ -21,12 +27,16 @@ pub struct ArimaModel {
 /// ARIMA order specification.
 #[derive(Debug, Clone, Copy)]
 pub struct ArimaOrder {
+    /// Order of the autoregressive part.
     pub p: usize,
+    /// Number of times the series is differenced.
     pub d: usize,
+    /// Order of the moving-average part.
     pub q: usize,
 }
 
 impl ArimaOrder {
+    /// Creates an order from `p`, `d` and `q`.
     pub fn new(p: usize, d: usize, q: usize) -> Self {
         Self { p, d, q }
     }
@@ -34,6 +44,22 @@ impl ArimaOrder {
 
 impl ArimaModel {
     /// Fit an ARIMA(p,d,q) model to the data.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TsError::InsufficientData`] if `data` has fewer than `p + d + q + 2`
+    /// values. Other errors come from the coefficient estimation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use scikit::ts::{ArimaModel, ArimaOrder};
+    ///
+    /// let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
+    /// let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 0)).unwrap();
+    /// assert_eq!(model.ar_coeffs.len(), 1);
+    /// assert_eq!(model.forecast(&data, 3).len(), 3);
+    /// ```
     pub fn fit(data: &[f64], order: ArimaOrder) -> Result<Self> {
         let n = data.len();
         let min_needed = order.p + order.d + order.q + 2;
