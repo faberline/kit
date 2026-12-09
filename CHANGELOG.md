@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-graph: `FileCheckpoint` encodes a key reversibly in the file name: each byte outside `[A-Za-z0-9_-]` becomes `%XX`. Different keys (for example `a/b` and `a_b`) now use different files, and `list()` returns the saved keys. `list()` skips a file whose name is not the encoding of a key, for example a file of the old scheme with a `.` in its name. Before, `/`, `\` and `:` became `_`, so keys overwrote each other and `list()` returned the changed names (#664).
 - agent-tools: `McpBridgeTool` sends the full MCP input schema to the model, so `items` of an array, `enum` and nested objects stay. Each description in it is cut to `MAX_BRIDGE_DESCRIPTION_BYTES`. The new default method `Tool::input_schema` gives this schema, and `ToolSpec::from_tool` uses it when it is `Some`. Before, the bridge sent only flat parameters, so an array parameter had no `items` (#662).
 - agent: the doc of `AgentBuilder::tool` says that a second tool with the same name makes `build` fail with `ConfigError`. Before, it said that the second tool replaces the first (#660).
 - agent-derive: `#[derive(AgentSchema)]` uses the serde names of the fields: `#[serde(rename)]` on a field and `#[serde(rename_all)]` on the struct. A serde attribute that changes the JSON shape (for example `flatten` or `tag`) gives a compile error. Before, the schema used the Rust field names, so a reply that followed the schema did not deserialize (#658).
