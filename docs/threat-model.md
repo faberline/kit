@@ -62,11 +62,11 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `max_file_bytes` limits reads and writes. The default is 1 MiB.
 - `edit_file` and `read_file` check the file size with metadata before they read the file. `edit_file` refuses an empty `old_string` and computes the result size before it replaces text. `grep` skips each file above `max_file_bytes`, clamps `context` to 20 lines and stops at `max_file_bytes` of output with `truncated: true` (issue #589).
 - `write_file` and `edit_file` are in the default `approval_required` list, so they run only when an `Approver` allows the call (#590).
+- `read_manifest`, `list_folder_summary` and `estimate_tokens` hold a `SecurityPolicy` and open the path that `checked_path` returns. Their walk (`crates/agent/src/tools/walk.rs`) does not follow a symlink, goes at most 32 levels down, visits at most 50000 entries and runs on a blocking thread. A walk that stops at a limit returns `"truncated": true` (#592).
 
 ### Gaps
 
 - A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open. No issue: a fix needs `openat`-style access, which is out of scope for kit 1.0.
-- `read_manifest`, `list_folder_summary` and `estimate_tokens` (`crates/agent/src/tools/`) hold no `SecurityPolicy`, and their walks follow symlinked directories (#592).
 - The file storage of sessions (`crates/agent/src/storage/file.rs`) does not check the session id, so `../` in an id escapes its directory (#595).
 
 ## 3. web_fetch tool

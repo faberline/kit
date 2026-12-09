@@ -12,6 +12,7 @@ mod registry;
 pub mod set_grouping;
 mod text;
 mod tool;
+mod walk;
 
 // Coding tools
 pub use bash::{BashTool, StreamOutput, StreamingBashTool};

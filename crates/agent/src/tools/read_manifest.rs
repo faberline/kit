@@ -7,18 +7,34 @@
 //! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
 
 use crate::error::AgentResult;
+use crate::security::SecurityPolicy;
 use crate::tools::tool::{Tool, ToolParameter};
+use crate::tools::walk::{self, Kind};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Tool that reads workspace manifest files and extracts component information.
-pub struct ReadManifestTool;
+///
+/// The path must pass `SecurityPolicy::checked_path`. A manifest that is a
+/// symbolic link is not read (#592).
+pub struct ReadManifestTool {
+    policy: Arc<SecurityPolicy>,
+}
 
 impl ReadManifestTool {
-    /// Create the tool.
+    /// Create the tool with the default [`SecurityPolicy`].
     pub fn new() -> Self {
-        Self
+        Self {
+            policy: Arc::new(SecurityPolicy::default()),
+        }
+    }
+
+    /// Set the security policy that checks the path.
+    pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
+        self.policy = policy;
+        self
     }
 }
 
@@ -49,6 +65,10 @@ impl Tool for ReadManifestTool {
         true
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn parameters(&self) -> Vec<ToolParameter> {
         vec![ToolParameter {
             name: "path".to_string(),
@@ -60,13 +80,13 @@ impl Tool for ReadManifestTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: ReadManifestArgs = serde_json::from_value(arguments)?;
-        let base = Path::new(&args.path);
+        let base = self.policy.checked_path(Path::new(&args.path))?;
 
         let mut manifests: Vec<serde_json::Value> = Vec::new();
 
         // --- Cargo.toml ---
         let cargo_path = base.join("Cargo.toml");
-        if cargo_path.exists() {
+        if walk::kind(&cargo_path) != Kind::Other {
             let content = tokio::fs::read_to_string(&cargo_path).await?;
             let entry = parse_cargo_toml(&content)
                 .unwrap_or_else(|e| serde_json::json!({ "file": "Cargo.toml", "error": e }));
@@ -75,7 +95,7 @@ impl Tool for ReadManifestTool {
 
         // --- package.json ---
         let pkg_path = base.join("package.json");
-        if pkg_path.exists() {
+        if walk::kind(&pkg_path) != Kind::Other {
             let content = tokio::fs::read_to_string(&pkg_path).await?;
             let entry = parse_package_json(&content)
                 .unwrap_or_else(|e| serde_json::json!({ "file": "package.json", "error": e }));
@@ -84,7 +104,7 @@ impl Tool for ReadManifestTool {
 
         // --- pyproject.toml ---
         let py_path = base.join("pyproject.toml");
-        if py_path.exists() {
+        if walk::kind(&py_path) != Kind::Other {
             let content = tokio::fs::read_to_string(&py_path).await?;
             let entry = parse_pyproject_toml(&content)
                 .unwrap_or_else(|e| serde_json::json!({ "file": "pyproject.toml", "error": e }));
@@ -311,7 +331,7 @@ version = "1.0.0"
 
     #[tokio::test]
     async fn test_execute_no_manifests() {
-        let tool = ReadManifestTool::new();
+        let tool = ReadManifestTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
         let dir = tempfile::tempdir().unwrap();
 
         let result = tool
@@ -321,5 +341,53 @@ version = "1.0.0"
         let manifests = result["manifests"].as_array().unwrap();
         assert!(manifests.is_empty());
         assert!(result["message"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn the_default_policy_refuses_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = ReadManifestTool::new()
+            .execute(serde_json::json!({ "path": dir.path() }))
+            .await;
+        assert!(
+            matches!(result, Err(crate::error::AgentError::PathNotAllowed(_))),
+            "{result:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_manifest_is_not_read() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(
+            outside.path().join("Cargo.toml"),
+            "[package]\nname = \"x\"\n",
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("Cargo.toml"),
+            dir.path().join("Cargo.toml"),
+        )
+        .unwrap();
+
+        let result = ReadManifestTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .execute(serde_json::json!({ "path": dir.path() }))
+            .await
+            .unwrap();
+        assert!(result["manifests"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_tool_follows_the_approval_list() {
+        let mut policy = SecurityPolicy::permissive();
+        assert!(!ReadManifestTool::new()
+            .with_policy(Arc::new(policy.clone()))
+            .requires_approval());
+        policy.approval_required.insert("read_manifest".into());
+        assert!(ReadManifestTool::new()
+            .with_policy(Arc::new(policy))
+            .requires_approval());
     }
 }

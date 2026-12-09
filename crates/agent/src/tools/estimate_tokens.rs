@@ -7,22 +7,38 @@
 //! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
 
 use crate::error::AgentResult;
+use crate::security::SecurityPolicy;
 use crate::tools::tool::{Tool, ToolParameter};
+use crate::tools::walk::{self, Budget, MAX_DEPTH, MAX_ENTRIES};
 use async_trait::async_trait;
 use serde::Deserialize;
-use std::io::BufRead as _;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Heuristic multiplier: tokens per line.
 const TOKENS_PER_LINE: u64 = 3;
 
 /// Tool that returns an estimated token count for a path.
-pub struct EstimateTokensTool;
+///
+/// The path must pass `SecurityPolicy::checked_path`. The walk does not follow
+/// a symbolic link and stops at a depth and an entry limit; then the result has
+/// `"truncated": true` (#592).
+pub struct EstimateTokensTool {
+    policy: Arc<SecurityPolicy>,
+}
 
 impl EstimateTokensTool {
-    /// Create the tool.
+    /// Create the tool with the default [`SecurityPolicy`].
     pub fn new() -> Self {
-        Self
+        Self {
+            policy: Arc::new(SecurityPolicy::default()),
+        }
+    }
+
+    /// Set the security policy that checks the path.
+    pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
+        self.policy = policy;
+        self
     }
 }
 
@@ -53,6 +69,10 @@ impl Tool for EstimateTokensTool {
         true
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn parameters(&self) -> Vec<ToolParameter> {
         vec![ToolParameter {
             name: "path".to_string(),
@@ -64,7 +84,7 @@ impl Tool for EstimateTokensTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: EstimateTokensArgs = serde_json::from_value(arguments)?;
-        let path = Path::new(&args.path);
+        let path = self.policy.checked_path(Path::new(&args.path))?;
 
         if !path.exists() {
             return Ok(serde_json::json!({
@@ -73,7 +93,12 @@ impl Tool for EstimateTokensTool {
             }));
         }
 
-        let (file_count, line_count) = count_recursive(path);
+        let ((file_count, line_count), truncated) = walk::blocking(move || {
+            let mut budget = Budget::new(MAX_ENTRIES);
+            let counts = walk::count(&path, MAX_DEPTH, &mut budget);
+            (counts, budget.truncated)
+        })
+        .await?;
         let estimated_tokens = line_count * TOKENS_PER_LINE;
 
         Ok(serde_json::json!({
@@ -81,47 +106,10 @@ impl Tool for EstimateTokensTool {
             "file_count": file_count,
             "line_count": line_count,
             "estimated_tokens": estimated_tokens,
-            "heuristic": format!("lines × {}", TOKENS_PER_LINE)
+            "heuristic": format!("lines × {}", TOKENS_PER_LINE),
+            "truncated": truncated
         }))
     }
-}
-
-// ============================================================
-// Helpers
-// ============================================================
-
-/// Recursively count files and total lines.
-/// Skips hidden entries (dot-prefixed names).
-fn count_recursive(path: &Path) -> (u64, u64) {
-    if path.is_file() {
-        return (1, count_lines(path));
-    }
-
-    let mut files: u64 = 0;
-    let mut lines: u64 = 0;
-
-    if let Ok(entries) = std::fs::read_dir(path) {
-        for entry in entries.flatten() {
-            let fname = entry.file_name();
-            if fname.to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let (f, l) = count_recursive(&entry.path());
-            files += f;
-            lines += l;
-        }
-    }
-
-    (files, lines)
-}
-
-/// Count lines in a single file using a buffered reader.
-/// Returns 0 for binary or unreadable files.
-fn count_lines(path: &Path) -> u64 {
-    let Ok(file) = std::fs::File::open(path) else {
-        return 0;
-    };
-    std::io::BufReader::new(file).lines().count() as u64
 }
 
 // ============================================================
@@ -131,57 +119,21 @@ fn count_lines(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::AgentError;
     use std::fs;
     use tempfile::TempDir;
 
-    #[test]
-    fn test_count_lines_single_file() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("test.rs");
-        fs::write(&path, "a\nb\nc\n").unwrap();
-        assert_eq!(count_lines(&path), 3);
-    }
-
-    #[test]
-    fn test_count_recursive_file() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("test.rs");
-        fs::write(&path, "line1\nline2\n").unwrap();
-        let (files, lines) = count_recursive(&path);
-        assert_eq!(files, 1);
-        assert_eq!(lines, 2);
-    }
-
-    #[test]
-    fn test_count_recursive_directory() {
-        let dir = TempDir::new().unwrap();
-        let src = dir.path().join("src");
-        fs::create_dir(&src).unwrap();
-        fs::write(src.join("a.rs"), "1\n2\n3\n").unwrap();
-        fs::write(src.join("b.rs"), "x\n").unwrap();
-
-        let (files, lines) = count_recursive(dir.path());
-        assert_eq!(files, 2);
-        assert_eq!(lines, 4);
-    }
-
-    #[test]
-    fn test_hidden_files_skipped() {
-        let dir = TempDir::new().unwrap();
-        fs::write(dir.path().join(".hidden"), "secret\n").unwrap();
-        fs::write(dir.path().join("visible.rs"), "pub fn foo() {}\n").unwrap();
-        let (files, lines) = count_recursive(dir.path());
-        assert_eq!(files, 1);
-        assert_eq!(lines, 1);
+    fn tool() -> EstimateTokensTool {
+        EstimateTokensTool::new().with_policy(Arc::new(SecurityPolicy::permissive()))
     }
 
     #[tokio::test]
     async fn test_execute_returns_estimate() {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("main.rs"), "fn main() {}\nfn foo() {}\n").unwrap();
+        fs::write(dir.path().join(".hidden"), "secret\n").unwrap();
 
-        let tool = EstimateTokensTool::new();
-        let result = tool
+        let result = tool()
             .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
             .await
             .unwrap();
@@ -189,12 +141,12 @@ mod tests {
         assert_eq!(result["file_count"], 1);
         assert_eq!(result["line_count"], 2);
         assert_eq!(result["estimated_tokens"], 6); // 2 × 3
+        assert_eq!(result["truncated"], false);
     }
 
     #[tokio::test]
     async fn test_execute_nonexistent_path() {
-        let tool = EstimateTokensTool::new();
-        let result = tool
+        let result = tool()
             .execute(serde_json::json!({ "path": "/nonexistent/xyz/abc" }))
             .await
             .unwrap();
@@ -207,8 +159,7 @@ mod tests {
         let file = dir.path().join("code.py");
         fs::write(&file, "def foo():\n    pass\n").unwrap();
 
-        let tool = EstimateTokensTool::new();
-        let result = tool
+        let result = tool()
             .execute(serde_json::json!({ "path": file.to_str().unwrap() }))
             .await
             .unwrap();
@@ -218,24 +169,36 @@ mod tests {
         assert_eq!(result["estimated_tokens"], 6);
     }
 
-    #[test]
-    fn count_lines_missing_file_is_zero() {
+    #[tokio::test]
+    async fn the_default_policy_refuses_the_path() {
         let dir = TempDir::new().unwrap();
-        assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
+        let result = EstimateTokensTool::new()
+            .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
+            .await;
+        assert!(
+            matches!(result, Err(AgentError::PathNotAllowed(_))),
+            "{result:?}"
+        );
     }
-}
 
-#[cfg(all(test, unix))]
-mod unreadable_dir_tests {
-    use super::*;
-    use tempfile::TempDir;
+    #[tokio::test]
+    async fn a_parent_dir_component_is_refused() {
+        let result = tool()
+            .execute(serde_json::json!({ "path": "a/../../etc" }))
+            .await;
+        assert!(
+            matches!(result, Err(AgentError::PathNotAllowed(_))),
+            "{result:?}"
+        );
+    }
 
     #[test]
-    fn count_recursive_unreadable_dir_is_zero() {
-        let dir = TempDir::new().unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink("missing-target", &link).unwrap();
-
-        assert_eq!(count_recursive(&link), (0, 0));
+    fn the_tool_follows_the_approval_list() {
+        assert!(!tool().requires_approval());
+        let mut policy = SecurityPolicy::permissive();
+        policy.approval_required.insert("estimate_tokens".into());
+        assert!(EstimateTokensTool::new()
+            .with_policy(Arc::new(policy))
+            .requires_approval());
     }
 }
