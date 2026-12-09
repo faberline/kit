@@ -18,6 +18,7 @@ use std::path::Path;
 pub struct ListFolderSummaryTool;
 
 impl ListFolderSummaryTool {
+    /// Create the tool.
     pub fn new() -> Self {
         Self
     }

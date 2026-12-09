@@ -22,6 +22,7 @@ use tokio::sync::RwLock;
 pub struct AskUserTool;
 
 impl AskUserTool {
+    /// Create the tool.
     pub fn new() -> Self {
         Self
     }

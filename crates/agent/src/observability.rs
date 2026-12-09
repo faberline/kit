@@ -40,17 +40,37 @@ use crate::events::AgentEvent;
 /// Shared identifiers and labels attached to exported trace records.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TraceContext {
+    /// Identifier of the trace. All records of one trace share it.
     pub trace_id: String,
+    /// Identifier of the agent run.
     pub run_id: String,
+    /// Optional identifier of the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
+    /// Optional identifier of the session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Extra key-value data. Serialization skips an empty map.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub metadata: Map<String, Value>,
 }
 
 impl TraceContext {
+    /// Create a context with a trace identifier and a run identifier.
+    ///
+    /// The user identifier, the session identifier and the metadata start empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::TraceContext;
+    ///
+    /// let context = TraceContext::new("trace-1", "run-1").with_user_id("u1");
+    /// assert_eq!(context.trace_id, "trace-1");
+    /// assert_eq!(context.run_id, "run-1");
+    /// assert_eq!(context.user_id.as_deref(), Some("u1"));
+    /// assert!(context.session_id.is_none());
+    /// ```
     pub fn new(trace_id: impl Into<String>, run_id: impl Into<String>) -> Self {
         Self {
             trace_id: trace_id.into(),
@@ -61,16 +81,19 @@ impl TraceContext {
         }
     }
 
+    /// Set the user identifier.
     pub fn with_user_id(mut self, user_id: impl Into<String>) -> Self {
         self.user_id = Some(user_id.into());
         self
     }
 
+    /// Set the session identifier.
     pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
         self.session_id = Some(session_id.into());
         self
     }
 
+    /// Add one metadata entry. An existing entry with the same key is replaced.
     pub fn with_metadata(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
         self.metadata.insert(key.into(), value.into());
         self
@@ -81,31 +104,46 @@ impl TraceContext {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TraceRecordKind {
+    /// A whole run.
     Trace,
+    /// An LLM call.
     Generation,
+    /// A tool call.
     Tool,
+    /// Any other event, such as a validation failure.
     Event,
 }
 
 /// Langfuse-style neutral trace envelope for agent events.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TraceRecord {
+    /// Identifier of the trace.
     pub trace_id: String,
+    /// Identifier of the agent run.
     pub run_id: String,
+    /// Optional identifier of the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
+    /// Optional identifier of the session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Observation family of the record.
     pub kind: TraceRecordKind,
+    /// Name of the record, for example `llm.call`.
     pub name: String,
+    /// Time of the event in milliseconds since the Unix epoch, when the event has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp_ms: Option<u64>,
+    /// Input data of the observation, when it has any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<Value>,
+    /// Output data of the observation, when it has any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<Value>,
+    /// Extra key-value data about the event. Serialization skips an empty map.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub metadata: Map<String, Value>,
+    /// Error text, when the event reports a failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

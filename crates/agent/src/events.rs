@@ -39,47 +39,89 @@ pub const EVENT_BUS_CAPACITY: usize = 1024;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum AgentEvent {
+    /// The run started.
     RunStarted {
+        /// Model name of the agent.
         model: String,
+        /// Start time, in milliseconds since the Unix epoch.
         timestamp_ms: u64,
     },
+    /// The agent starts a call to the LLM provider.
     LlmCallStarted {
+        /// Turn number, counted from 1 over the whole run.
         turn: u32,
+        /// Number of messages that the agent sends.
         message_count: usize,
     },
+    /// An LLM call finished.
     LlmCallCompleted {
+        /// Turn number, counted from 1 over the whole run.
         turn: u32,
+        /// Number of tool calls in the reply.
         tool_calls: usize,
     },
+    /// The agent starts to run a tool.
     ToolCallStarted {
+        /// Name of the tool.
         tool: String,
+        /// Identifier of the tool call.
         call_id: String,
     },
+    /// A tool call finished without an error.
     ToolCallCompleted {
+        /// Name of the tool.
         tool: String,
+        /// Identifier of the tool call.
         call_id: String,
     },
+    /// A tool call failed. The model gets the error as the tool result.
     ToolCallFailed {
+        /// Name of the tool.
         tool: String,
+        /// Identifier of the tool call.
         call_id: String,
+        /// Error text.
         error: String,
     },
+    /// The final reply failed validation.
     ValidationFailed {
+        /// Number of feedback rounds used before this failure.
         revision: u32,
+        /// Error text.
         error: String,
     },
+    /// The run ended with a result.
     RunCompleted {
+        /// Number of LLM turns that the run used.
         turns_used: u32,
+        /// Number of feedback rounds that the run used.
         revisions: u32,
     },
+    /// The run ended with an error.
     RunFailed {
+        /// Number of LLM turns that the run used.
         turns_used: u32,
+        /// Number of feedback rounds that the run used.
         revisions: u32,
+        /// Error text.
         error: String,
     },
 }
 
 impl AgentEvent {
+    /// Create a [`AgentEvent::RunStarted`] event for `model`. The timestamp is the current time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::AgentEvent;
+    ///
+    /// let event = AgentEvent::run_started("my-model");
+    /// match event {
+    ///     AgentEvent::RunStarted { model, .. } => assert_eq!(model, "my-model"),
+    ///     _ => unreachable!(),
+    /// }
+    /// ```
     pub fn run_started(model: impl Into<String>) -> Self {
         Self::RunStarted {
             model: model.into(),

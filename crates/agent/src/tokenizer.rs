@@ -4,7 +4,9 @@ use tiktoken_rs::CoreBPE;
 
 /// Trait for token counting strategies
 pub trait Tokenizer: Send + Sync {
+    /// Count the tokens in `text`.
     fn count(&self, text: &str) -> u32;
+    /// Cut `text` so that it holds at most `max_tokens` tokens. Return `text` unchanged when it already fits.
     fn truncate(&self, text: &str, max_tokens: u32) -> String;
 }
 
@@ -14,6 +16,11 @@ pub struct TiktokenTokenizer {
 }
 
 impl TiktokenTokenizer {
+    /// Load the BPE vocabulary that tiktoken uses for `model`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::ConfigError`] when tiktoken does not know the model.
     pub fn for_model(model: &str) -> AgentResult<Self> {
         let bpe = tiktoken_rs::get_bpe_from_model(model).map_err(|e| {
             AgentError::ConfigError(format!(
@@ -24,11 +31,21 @@ impl TiktokenTokenizer {
         Ok(Self { bpe })
     }
 
+    /// Create a tokenizer with the `cl100k_base` vocabulary.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the embedded vocabulary fails to load.
     pub fn cl100k_base() -> AgentResult<Self> {
         let bpe = tiktoken_rs::cl100k_base().expect("embedded cl100k_base vocabulary loads");
         Ok(Self { bpe })
     }
 
+    /// Create a tokenizer with the `o200k_base` vocabulary.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the embedded vocabulary fails to load.
     pub fn o200k_base() -> AgentResult<Self> {
         let bpe = tiktoken_rs::o200k_base().expect("embedded o200k_base vocabulary loads");
         Ok(Self { bpe })
@@ -57,6 +74,7 @@ pub struct EstimateTokenizer {
 }
 
 impl EstimateTokenizer {
+    /// Create an estimator that counts one token for each 4 bytes.
     pub fn new() -> Self {
         Self { chars_per_token: 4 }
     }

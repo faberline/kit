@@ -7,10 +7,12 @@ use std::collections::HashMap;
 pub struct AgentId(pub String);
 
 impl AgentId {
+    /// Create an agent identifier from any string-like value.
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
     }
 
+    /// Return the identifier as a string slice.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -32,51 +34,69 @@ impl From<&str> for AgentId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
+    /// Instructions that set the behavior of the model.
     System,
+    /// Input from the user.
     User,
+    /// Reply from the model.
     Assistant,
+    /// Result of a tool call.
     Tool,
 }
 
 /// Tool call request from LLM
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCall {
+    /// Identifier of the call. The tool result message repeats it.
     pub id: String,
+    /// Name of the tool to call.
     pub name: String,
+    /// Arguments of the call, as JSON.
     pub arguments: serde_json::Value,
 }
 
 /// Tool call result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolResult {
+    /// Identifier of the call that this result answers.
     pub tool_call_id: String,
+    /// Value the tool returned.
     pub output: serde_json::Value,
+    /// Error text when the tool failed. `None` on success.
     pub error: Option<String>,
 }
 
 /// Message in the conversation
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
+    /// Author role of the message.
     pub role: Role,
+    /// Text of the message.
     pub content: String,
 
+    /// Optional name of the author.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 
+    /// Tool calls that an assistant message asks for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
 
+    /// For a tool message, the identifier of the call that it answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
 
+    /// Extra data attached to the message, keyed by name.
     #[serde(default)]
     pub metadata: HashMap<String, serde_json::Value>,
 
+    /// Time the message was created, in UTC.
     #[serde(default = "Utc::now")]
     pub timestamp: DateTime<Utc>,
 }
 
 impl Message {
+    /// Create a message with the [`Role::System`] role.
     pub fn system(content: impl Into<String>) -> Self {
         Self {
             role: Role::System,
@@ -89,6 +109,18 @@ impl Message {
         }
     }
 
+    /// Create a message with the [`Role::User`] role.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::types::{Message, Role};
+    ///
+    /// let message = Message::user("Hello");
+    /// assert_eq!(message.role, Role::User);
+    /// assert_eq!(message.content, "Hello");
+    /// assert!(message.tool_calls.is_none());
+    /// ```
     pub fn user(content: impl Into<String>) -> Self {
         Self {
             role: Role::User,
@@ -101,6 +133,7 @@ impl Message {
         }
     }
 
+    /// Create a message with the [`Role::Assistant`] role.
     pub fn assistant(content: impl Into<String>) -> Self {
         Self {
             role: Role::Assistant,
@@ -113,6 +146,7 @@ impl Message {
         }
     }
 
+    /// Create a message with the [`Role::Tool`] role that answers the call `tool_call_id`.
     pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: Role::Tool,
@@ -125,16 +159,19 @@ impl Message {
         }
     }
 
+    /// Set the author name.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
 
+    /// Set the tool calls of an assistant message.
     pub fn with_tool_calls(mut self, tool_calls: Vec<ToolCall>) -> Self {
         self.tool_calls = Some(tool_calls);
         self
     }
 
+    /// Add one metadata entry. An existing entry with the same key is replaced.
     pub fn with_metadata(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
         self.metadata.insert(key.into(), value);
         self
@@ -144,8 +181,11 @@ impl Message {
 /// Token usage statistics
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TokenUsage {
+    /// Tokens in the prompt.
     pub prompt_tokens: u32,
+    /// Tokens in the reply.
     pub completion_tokens: u32,
+    /// Total tokens, as the provider reports it.
     pub total_tokens: u32,
 }
 
@@ -167,11 +207,17 @@ impl TokenUsage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentRole {
+    /// Product manager.
     PM,
+    /// Designer.
     Designer,
+    /// Developer.
     Dev,
+    /// Data engineer or analyst.
     Data,
+    /// Quality assurance.
     QA,
+    /// Release manager.
     Release,
 }
 
@@ -180,6 +226,7 @@ pub enum AgentRole {
 /// for end-to-end Prompt-to-Governed-App execution (#1545).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentTeam {
+    /// Roles of the team, in order.
     pub roles: Vec<AgentRole>,
 }
 
@@ -189,13 +236,21 @@ pub struct AgentTeam {
 /// required by #1545 acceptance criterion #3.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewTicket {
+    /// Workspace that the run belongs to.
     pub workspace: String,
+    /// Application that the run touches.
     pub app: String,
+    /// Resource that needs review.
     pub resource: String,
+    /// Risk description.
     pub risk: String,
+    /// Environment of the run.
     pub environment: String,
+    /// Scope of the data that the run reads or writes.
     pub data_scope: String,
+    /// Output that the run produces.
     pub output: String,
+    /// Reason for the review request.
     pub rationale: String,
 }
 

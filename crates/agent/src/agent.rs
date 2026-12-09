@@ -54,9 +54,13 @@ pub type ToolHandler<Deps> =
 /// Tool descriptor bundled with its handler — the unit the [`Agent`] builder
 /// stores per registered tool.
 pub struct ToolSpec<Deps> {
+    /// Tool name that the model uses in a tool call.
     pub name: String,
+    /// Description that tells the model what the tool does.
     pub description: String,
+    /// JSON Schema of the tool arguments.
     pub parameters: serde_json::Value,
+    /// Async function that runs the tool.
     pub handler: ToolHandler<Deps>,
 }
 
@@ -115,8 +119,11 @@ where
 /// prompt code can branch on "first turn vs revision N" without keeping its
 /// own state.
 pub struct RunContext<'a, Deps> {
+    /// Borrow of the agent dependency bag.
     pub deps: &'a Deps,
+    /// Validator-feedback round number.
     pub revision: u32,
+    /// LLM turn number.
     pub turn: u32,
 }
 
@@ -188,6 +195,11 @@ where
     Deps: Clone + Send + Sync + 'static,
     Output: DeserializeOwned + Send + 'static,
 {
+    /// Start an [`AgentBuilder`] with default limits.
+    ///
+    /// The defaults are 10 turns, 2 revisions, no timeout and no cancellation token.
+    /// Set the provider, the model and the deps before you call
+    /// [`build`](AgentBuilder::build).
     pub fn builder() -> AgentBuilder<Deps, Output> {
         AgentBuilder::default()
     }
@@ -199,6 +211,59 @@ where
     /// On validation failure, the agent feeds the error back to the LLM and
     /// asks for a corrected reply, up to [`max_revisions`](AgentBuilder::max_revisions)
     /// attempts (#2033 — validator + retry-with-feedback).
+    ///
+    /// # Errors
+    ///
+    /// Returns the first hard failure: [`AgentError::MaxTurnsReached`],
+    /// [`AgentError::MaxRevisionsExceeded`], [`AgentError::Timeout`],
+    /// [`AgentError::Cancelled`], or an error from the provider.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use agent::llm::{
+    ///     CompletionRequest, CompletionResponse, LLMProvider, StreamResponse,
+    /// };
+    /// use agent::types::TokenUsage;
+    /// use agent::{Agent, AgentError, AgentResult};
+    /// use async_trait::async_trait;
+    ///
+    /// struct Canned;
+    ///
+    /// #[async_trait]
+    /// impl LLMProvider for Canned {
+    ///     fn provider_name(&self) -> &str {
+    ///         "canned"
+    ///     }
+    ///     fn supported_models(&self) -> Vec<String> {
+    ///         vec!["m".to_string()]
+    ///     }
+    ///     async fn complete(&self, _r: CompletionRequest) -> AgentResult<CompletionResponse> {
+    ///         Ok(CompletionResponse {
+    ///             content: "hello".to_string(),
+    ///             tool_calls: None,
+    ///             finish_reason: "stop".to_string(),
+    ///             usage: TokenUsage::default(),
+    ///             model: "m".to_string(),
+    ///             metadata: Default::default(),
+    ///         })
+    ///     }
+    ///     async fn complete_stream(&self, _r: CompletionRequest) -> AgentResult<StreamResponse> {
+    ///         Err(AgentError::NotSupported("stream".to_string()))
+    ///     }
+    /// }
+    ///
+    /// let agent: Agent<(), String> = Agent::builder()
+    ///     .provider(Arc::new(Canned))
+    ///     .model("m")
+    ///     .deps(())
+    ///     .build()
+    ///     .unwrap();
+    /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    /// let reply = rt.block_on(agent.run("Say hello")).unwrap();
+    /// assert_eq!(reply, "hello");
+    /// ```
     pub async fn run(&self, input: impl Into<String>) -> AgentResult<Output> {
         self.run_with_usage(input).await.map(|(out, _usage)| out)
     }
@@ -486,16 +551,19 @@ where
     Deps: Clone + Send + Sync + 'static,
     Output: DeserializeOwned + Send + 'static,
 {
+    /// Set the LLM provider. Required.
     pub fn provider(mut self, provider: Arc<dyn LLMProvider>) -> Self {
         self.provider = Some(provider);
         self
     }
 
+    /// Set the model name that the agent sends in each request. Required.
     pub fn model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
         self
     }
 
+    /// Set a fixed system prompt. It replaces any previous static or dynamic prompt.
     pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.system_prompt = Some(SystemPrompt::Static(prompt.into()));
         self
@@ -513,11 +581,30 @@ where
         self
     }
 
+    /// Set the dependency bag. Each tool handler gets a clone of it. Required.
     pub fn deps(mut self, deps: Deps) -> Self {
         self.deps = Some(deps);
         self
     }
 
+    /// Register a tool. A tool with the same name replaces the earlier one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::{AgentError, ToolSpec};
+    /// use agent::Agent;
+    /// use serde_json::json;
+    ///
+    /// let spec = ToolSpec::<()>::new(
+    ///     "echo",
+    ///     "Return the arguments",
+    ///     json!({"type": "object"}),
+    ///     |_deps, args| async move { Ok::<_, AgentError>(args) },
+    /// );
+    /// assert_eq!(spec.name, "echo");
+    /// let _builder = Agent::<(), String>::builder().tool(spec);
+    /// ```
     pub fn tool(mut self, spec: ToolSpec<Deps>) -> Self {
         self.tools.insert(spec.name.clone(), spec);
         self
@@ -536,11 +623,36 @@ where
         self
     }
 
+    /// Set the schema that the final reply must match.
+    ///
+    /// The agent sends the schema to the provider and validates the reply against it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::{Agent, AgentSchema};
+    /// use serde::Deserialize;
+    ///
+    /// #[derive(AgentSchema, Deserialize)]
+    /// struct Weather {
+    ///     city: String,
+    ///     temp_c: i32,
+    /// }
+    ///
+    /// let schema = Weather::schema();
+    /// let json = schema.to_json_schema();
+    /// assert_eq!(json["type"], "object");
+    /// assert!(schema
+    ///     .validate(&serde_json::json!({"city": "Taipei", "temp_c": 24}))
+    ///     .is_ok());
+    /// let _builder = Agent::<(), Weather>::builder().output_schema(schema);
+    /// ```
     pub fn output_schema(mut self, schema: Schema) -> Self {
         self.output_schema = Some(schema);
         self
     }
 
+    /// Set the limit of LLM calls in one run. The default is 10.
     pub fn max_turns(mut self, max_turns: u32) -> Self {
         self.max_turns = max_turns;
         self
@@ -580,6 +692,21 @@ where
         self
     }
 
+    /// Build the [`Agent`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::ConfigError`] when the provider, the model or the deps
+    /// are not set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::{Agent, AgentError};
+    ///
+    /// let result = Agent::<(), String>::builder().build();
+    /// assert!(matches!(result, Err(AgentError::ConfigError(_))));
+    /// ```
     pub fn build(self) -> AgentResult<Agent<Deps, Output>> {
         Ok(Agent {
             provider: self

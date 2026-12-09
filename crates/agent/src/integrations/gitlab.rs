@@ -25,7 +25,7 @@ impl GitLabIntegration {
     ///
     /// # Arguments
     /// * `token` - GitLab personal access token
-    /// * `base_url` - GitLab instance URL (e.g., "https://gitlab.com")
+    /// * `base_url` - GitLab instance URL (e.g., `https://gitlab.com`)
     /// * `project_id` - Project ID or URL-encoded path (e.g., "group/project")
     pub fn new(
         token: impl Into<String>,

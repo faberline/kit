@@ -5,43 +5,71 @@ use serde::{Deserialize, Serialize};
 /// Events emitted during agent execution
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum StreamEvent {
+    /// The run started.
     Started,
+    /// The model starts to think.
     Thinking {
+        /// Model name.
         model: String,
     },
+    /// The model sent a piece of reply text.
     TextChunk {
+        /// The text of this piece.
         content: String,
     },
+    /// The model asks for a tool call.
     ToolCallRequested {
+        /// Name of the tool.
         tool_name: String,
+        /// Arguments of the call, as JSON.
         arguments: serde_json::Value,
     },
+    /// A tool starts to run.
     ToolExecutionStarted {
+        /// Name of the tool.
         tool_name: String,
     },
+    /// A tool finished.
     ToolExecutionCompleted {
+        /// Name of the tool.
         tool_name: String,
+        /// Value that the tool returned.
         result: serde_json::Value,
+        /// Run time of the tool, in milliseconds.
         duration_ms: u64,
     },
+    /// A tool failed.
     ToolExecutionFailed {
+        /// Name of the tool.
         tool_name: String,
+        /// Error text.
         error: String,
     },
+    /// A tool needs user approval.
     ApprovalRequested {
+        /// Name of the tool.
         tool_name: String,
+        /// Description of the call.
         description: String,
     },
+    /// The user answered an approval request.
     ApprovalReceived {
+        /// `true` when the user approved.
         approved: bool,
     },
+    /// One turn is complete.
     TurnCompleted {
+        /// Number of the turn.
         turn_number: u32,
     },
+    /// The run finished with a reply.
     Completed {
+        /// Text of the final reply.
         content: String,
     },
+    /// The run failed.
     Error {
+        /// Error text.
         message: String,
     },
 }
@@ -49,8 +77,14 @@ pub enum StreamEvent {
 /// Handler for stream events
 #[async_trait]
 pub trait StreamHandler: Send + Sync {
+    /// Handle one event.
+    ///
+    /// # Errors
+    ///
+    /// A handler returns an error when it cannot process the event.
     async fn on_event(&self, event: StreamEvent) -> AgentResult<()>;
 
+    /// Return `true` to ask the caller to stop the run. The default returns `false`.
     fn should_cancel(&self) -> bool {
         false
     }
@@ -72,12 +106,29 @@ pub struct CollectingHandler {
 }
 
 impl CollectingHandler {
+    /// Create a handler with an empty event list.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::stream::{CollectingHandler, StreamEvent, StreamHandler};
+    ///
+    /// let handler = CollectingHandler::new();
+    /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    /// rt.block_on(handler.on_event(StreamEvent::Started)).unwrap();
+    /// assert_eq!(handler.events().len(), 1);
+    /// ```
     pub fn new() -> Self {
         Self {
             events: std::sync::Mutex::new(Vec::new()),
         }
     }
 
+    /// Return a copy of the events that the handler received, in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the internal lock is poisoned.
     pub fn events(&self) -> Vec<StreamEvent> {
         self.events.lock().unwrap().clone()
     }
@@ -103,6 +154,7 @@ pub struct PrintHandler {
 }
 
 impl PrintHandler {
+    /// Create a handler. With `verbose` set to `true` it also prints tool and other events.
     pub fn new(verbose: bool) -> Self {
         Self { verbose }
     }
@@ -165,6 +217,7 @@ impl<F> CallbackHandler<F>
 where
     F: Fn(StreamEvent) + Send + Sync,
 {
+    /// Create a handler that calls `callback` for each event.
     pub fn new(callback: F) -> Self {
         Self { callback }
     }

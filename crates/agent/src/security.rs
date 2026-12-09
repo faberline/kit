@@ -7,13 +7,21 @@ use std::time::Duration;
 /// Security policy for the coding agent
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityPolicy {
+    /// Directories that file tools can reach. A path is allowed only under one of them, unless `allow_all_paths` is set.
     pub allowed_paths: Vec<PathBuf>,
+    /// Directories that file tools can never reach. This list wins over the allowed paths.
     pub blocked_paths: Vec<PathBuf>,
+    /// Names of the tools that need user approval before they run.
     pub approval_required: HashSet<String>,
+    /// Command patterns that are always refused. The match ignores case and the run length of whitespace.
     pub blocked_commands: Vec<String>,
+    /// Time limit for a shell command.
     pub shell_timeout: Duration,
+    /// Time limit for a file operation.
     pub file_timeout: Duration,
+    /// When true, an absolute path outside the working directory is not refused for being absolute.
     pub allow_absolute_paths: bool,
+    /// Directory against which relative paths are resolved.
     pub working_directory: PathBuf,
     /// When true, `check_path` allows every path that is not blocked.
     pub allow_all_paths: bool,
@@ -314,61 +322,73 @@ pub struct SecurityPolicyBuilder {
 }
 
 impl SecurityPolicyBuilder {
+    /// Set the directories that file tools can reach.
     pub fn with_allowed_paths(mut self, paths: Vec<PathBuf>) -> Self {
         self.policy.allowed_paths = paths;
         self
     }
 
+    /// Set the commands that the agent can run. A command is allowed by its first word.
     pub fn with_allowed_commands(mut self, commands: Vec<String>) -> Self {
         self.policy.allowed_commands = commands;
         self
     }
 
+    /// Set the largest file that a file tool reads or writes, in bytes.
     pub fn with_max_file_bytes(mut self, bytes: usize) -> Self {
         self.policy.max_file_bytes = bytes;
         self
     }
 
+    /// Set the largest body that a web fetch reads, in bytes.
     pub fn with_max_fetch_bytes(mut self, bytes: usize) -> Self {
         self.policy.max_fetch_bytes = bytes;
         self
     }
 
+    /// Set the hosts that a web fetch can reach.
     pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
         self.policy.allowed_hosts = hosts;
         self
     }
 
+    /// Set the directories that file tools can never reach.
     pub fn with_blocked_paths(mut self, paths: Vec<PathBuf>) -> Self {
         self.policy.blocked_paths = paths;
         self
     }
 
+    /// Set the names of the tools that need user approval.
     pub fn with_approval_required(mut self, tools: HashSet<String>) -> Self {
         self.policy.approval_required = tools;
         self
     }
 
+    /// Set the command patterns that are always refused.
     pub fn with_blocked_commands(mut self, commands: Vec<String>) -> Self {
         self.policy.blocked_commands = commands;
         self
     }
 
+    /// Set the time limit for a shell command.
     pub fn with_shell_timeout(mut self, timeout: Duration) -> Self {
         self.policy.shell_timeout = timeout;
         self
     }
 
+    /// Set the directory against which relative paths are resolved.
     pub fn with_working_directory(mut self, dir: PathBuf) -> Self {
         self.policy.working_directory = dir;
         self
     }
 
+    /// Set whether an absolute path outside the working directory is accepted.
     pub fn allow_absolute_paths(mut self, allow: bool) -> Self {
         self.policy.allow_absolute_paths = allow;
         self
     }
 
+    /// Return the finished [`SecurityPolicy`].
     pub fn build(self) -> SecurityPolicy {
         self.policy
     }
@@ -377,19 +397,36 @@ impl SecurityPolicyBuilder {
 /// Request for user approval
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApprovalRequest {
+    /// Name of the tool that asks for approval.
     pub tool_name: String,
+    /// Arguments of the tool call.
     pub arguments: serde_json::Value,
+    /// Description of what the call does.
     pub description: String,
+    /// Risks that the user must know before approval.
     pub risks: Vec<String>,
 }
 
 /// User's response to an approval request
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ApprovalResponse {
+    /// The user approves the call.
     Approved,
-    Denied { reason: Option<String> },
-    ApprovedWithModifications { modifications: serde_json::Value },
+    /// The user denies the call.
+    Denied {
+        /// Optional reason that the user gives.
+        reason: Option<String>,
+    },
+    /// The user approves the call with changed arguments.
+    ApprovedWithModifications {
+        /// The changed arguments, as JSON.
+        modifications: serde_json::Value,
+    },
+    /// The user approves the call and wants to approve this tool every time.
+    /// The crate only carries this answer. The caller must apply it.
     AlwaysApprove,
+    /// The user denies the call and wants to deny this tool every time.
+    /// The crate only carries this answer. The caller must apply it.
     AlwaysDeny,
 }
 

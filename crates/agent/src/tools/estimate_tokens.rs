@@ -20,6 +20,7 @@ const TOKENS_PER_LINE: u64 = 3;
 pub struct EstimateTokensTool;
 
 impl EstimateTokensTool {
+    /// Create the tool.
     pub fn new() -> Self {
         Self
     }
