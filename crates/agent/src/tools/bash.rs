@@ -61,7 +61,8 @@ impl BashTool {
         self
     }
 
-    /// Set the default time limit of a command.
+    /// Set the default time limit of a command. The `shell_timeout` of the
+    /// policy caps it, and caps the `timeout` argument of each call.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.default_timeout = timeout;
         self
@@ -80,13 +81,19 @@ impl BashTool {
         self
     }
 
+    /// The time limit of one command: `requested_ms`, or the default when it is
+    /// `None`, but never more than `shell_timeout` of the policy (#594).
+    fn time_limit(&self, requested_ms: Option<u64>) -> Duration {
+        requested_ms
+            .map(Duration::from_millis)
+            .unwrap_or(self.default_timeout)
+            .min(self.policy.shell_timeout)
+    }
+
     async fn execute_impl(&self, args: BashArgs) -> AgentResult<serde_json::Value> {
         self.policy.check_command(&args.command)?;
 
-        let timeout_ms = args
-            .timeout
-            .unwrap_or(self.default_timeout.as_millis() as u64);
-        let timeout_duration = Duration::from_millis(timeout_ms);
+        let timeout_duration = self.time_limit(args.timeout);
 
         debug!("Executing command: {}", args.command);
 
@@ -126,7 +133,7 @@ impl BashTool {
                 let _ = child.kill().await;
                 out_task.abort();
                 err_task.abort();
-                return Err(AgentError::CommandTimeout(timeout_ms / 1000));
+                return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
             }
         };
         let status = status
@@ -286,7 +293,8 @@ impl Tool for BashTool {
             },
             ToolParameter {
                 name: "timeout".to_string(),
-                description: "Timeout in milliseconds".to_string(),
+                description: "Timeout in milliseconds. The policy sets the largest value."
+                    .to_string(),
                 required: false,
                 parameter_type: "integer".to_string(),
             },
@@ -320,7 +328,8 @@ impl StreamingBashTool {
     /// cuts a longer line on a character boundary and discards the rest of it.
     ///
     /// Returns the exit code of the shell, or -1 when a signal ended the process.
-    /// `timeout_ms` overrides the default time limit.
+    /// `timeout_ms` overrides the default time limit. The limit is never more than
+    /// `shell_timeout` of the default [`SecurityPolicy`].
     ///
     /// # Errors
     ///
@@ -335,9 +344,7 @@ impl StreamingBashTool {
     where
         F: FnMut(StreamOutput) + Send,
     {
-        let timeout_duration = Duration::from_millis(
-            timeout_ms.unwrap_or(self.inner.default_timeout.as_millis() as u64),
-        );
+        let timeout_duration = self.inner.time_limit(timeout_ms);
 
         let mut cmd = Command::new(&self.inner.shell);
         cmd.arg("-c").arg(command);
@@ -540,6 +547,53 @@ mod tests {
         assert!(
             pid_gone_within_2s(pid).await,
             "child {pid} is still running after the timeout"
+        );
+    }
+
+    fn capped_policy(secs: u64) -> Arc<SecurityPolicy> {
+        let mut policy = SecurityPolicy::permissive();
+        policy.shell_timeout = Duration::from_secs(secs);
+        Arc::new(policy)
+    }
+
+    #[test]
+    fn time_limit_is_capped_by_the_policy() {
+        let tool = BashTool::new()
+            .with_timeout(Duration::from_secs(60))
+            .with_policy(capped_policy(5));
+        // The default and a larger argument are cut to shell_timeout (#594).
+        assert_eq!(tool.time_limit(None), Duration::from_secs(5));
+        assert_eq!(tool.time_limit(Some(u64::MAX)), Duration::from_secs(5));
+        // A smaller argument or default stays.
+        assert_eq!(tool.time_limit(Some(1500)), Duration::from_millis(1500));
+        let short = BashTool::new()
+            .with_timeout(Duration::from_secs(2))
+            .with_policy(capped_policy(5));
+        assert_eq!(short.time_limit(None), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn streaming_time_limit_is_capped_by_the_default_policy() {
+        let tool = StreamingBashTool::new();
+        let cap = SecurityPolicy::default().shell_timeout;
+        assert_eq!(tool.inner.time_limit(Some(u64::MAX)), cap);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_large_timeout_argument_does_not_pass_the_policy_limit() {
+        let started = std::time::Instant::now();
+        let err = BashTool::new()
+            .with_policy(capped_policy(1))
+            .execute(serde_json::json!({ "command": "sleep 30", "timeout": 3_600_000 }))
+            .await
+            .unwrap_err();
+
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(5), "timeout took {elapsed:?}");
+        assert!(
+            matches!(err, AgentError::CommandTimeout(1)),
+            "expected CommandTimeout(1), got {err:?}"
         );
     }
 
