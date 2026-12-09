@@ -21,3 +21,6 @@
 
 # Reference generator virtualenv.
 .venv-reference/
+
+# Coverage data that a test child process writes in its working directory.
+*.profraw
