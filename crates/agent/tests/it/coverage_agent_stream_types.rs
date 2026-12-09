@@ -299,7 +299,7 @@ fn estimate_tokenizer_truncate() {
 fn tiktoken_truncate_inside_multibyte_char_gives_empty() {
     let tokenizer = TiktokenTokenizer::cl100k_base().unwrap();
     // The emoji is two tokens. Keeping one of them cuts a UTF-8 character in
-    // half, the decode fails, and truncate gives an empty string.
+    // half. No whole character fits, so truncate gives an empty string.
     assert_eq!(tokenizer.count("\u{1f642}"), 2);
     assert_eq!(tokenizer.truncate("\u{1f642}", 1), "");
 }
@@ -496,4 +496,47 @@ fn review_ticket_roundtrip() {
     assert_eq!(back.data_scope, "none");
     assert_eq!(back.output, "o");
     assert_eq!(back.rationale, "why");
+}
+
+#[test]
+fn tiktoken_truncate_inside_multibyte_char_keeps_valid_prefix() {
+    // The cut falls inside the last character: the result is the text before
+    // that character, not an empty string.
+    let o200k = TiktokenTokenizer::o200k_base().unwrap();
+    let cl100k = TiktokenTokenizer::cl100k_base().unwrap();
+    for tokenizer in [&o200k, &cl100k] {
+        let text = "hello \u{1f980}";
+        let n = tokenizer.count(text);
+        assert!(
+            tokenizer.count("hello ") < n - 1,
+            "the emoji must span tokens"
+        );
+        assert_eq!(tokenizer.truncate(text, n - 1), "hello ");
+    }
+    // Rare CJK characters also span several byte-level tokens.
+    let text = "\u{4f60}\u{597d}\u{9c7b}\u{9f98}";
+    let n = cl100k.count(text);
+    assert!(n > 4);
+    let cut = cl100k.truncate(text, n - 1);
+    assert!(!cut.is_empty());
+    assert!(text.starts_with(&cut));
+    assert!(cut.len() < text.len());
+}
+
+#[test]
+fn tiktoken_truncate_gives_prefix_within_limit() {
+    // For every limit, the result is a prefix of the input, has at most `max`
+    // tokens, and does not get shorter when the limit grows.
+    let tokenizer = TiktokenTokenizer::o200k_base().unwrap();
+    let text = "ab \u{1f980}\u{1f642} \u{4f60}\u{597d}\u{9c7b}\u{9f98} \u{e9}t\u{e9}";
+    let n = tokenizer.count(text);
+    let mut previous = 0;
+    for max in 0..=n {
+        let cut = tokenizer.truncate(text, max);
+        assert!(text.starts_with(&cut), "max {max}: {cut:?}");
+        assert!(tokenizer.count(&cut) <= max, "max {max}: {cut:?}");
+        assert!(cut.len() >= previous, "max {max}: {cut:?}");
+        previous = cut.len();
+    }
+    assert_eq!(tokenizer.truncate(text, n), text);
 }
