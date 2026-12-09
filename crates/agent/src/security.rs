@@ -209,9 +209,16 @@ impl SecurityPolicy {
     /// When `allow_all_commands` is set, every other command is allowed.
     /// Otherwise (deny by default):
     ///
+    /// - A command that has a character that is not printable ASCII is
+    ///   refused. Only space, tab and newline are allowed as other
+    ///   characters. This refuses Unicode whitespace (for example U+00A0),
+    ///   `\r`, `\x0b` and `\x0c`, which the shell does not split on (#587).
     /// - The command is split on the shell control operators `;`, `&`, `|`
-    ///   and newline (this covers `&&`, `||` and `|&`). The first word of
-    ///   each part must be in `allowed_commands`.
+    ///   and newline (this covers `&&`, `||` and `|&`). Each part is split
+    ///   into words on space and tab only, as the shell does. The first word
+    ///   of each part must be a plain command name (only `A-Z`, `a-z`, `0-9`,
+    ///   `.`, `_`, `+` and `-`, so no `/`), and it must be in
+    ///   `allowed_commands`.
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     ///
@@ -242,9 +249,19 @@ impl SecurityPolicy {
             )));
         }
 
+        if let Some(bad) = command
+            .chars()
+            .find(|&c| !matches!(c, ' '..='~' | '\t' | '\n'))
+        {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Command contains character {:?}, which is not printable ASCII: {:?}",
+                bad, command
+            )));
+        }
+
         let mut words = command
             .split([';', '&', '|', '\n'])
-            .filter_map(|part| part.split_whitespace().next())
+            .filter_map(|part| part.split([' ', '\t']).find(|word| !word.is_empty()))
             .peekable();
         if words.peek().is_none() {
             return Err(AgentError::CommandNotAllowed(
@@ -252,6 +269,12 @@ impl SecurityPolicy {
             ));
         }
         for word in words {
+            if !is_plain_command_name(word) {
+                return Err(AgentError::CommandNotAllowed(format!(
+                    "Command '{}' is not a plain command name",
+                    word
+                )));
+            }
             if !self.allowed_commands.iter().any(|c| c == word) {
                 return Err(AgentError::CommandNotAllowed(format!(
                     "Command '{}' is not in the allowed list",
@@ -286,6 +309,12 @@ impl SecurityPolicy {
 
         Ok(resolve(&normalized))
     }
+}
+
+/// True when `word` has only `A-Z`, `a-z`, `0-9`, `.`, `_`, `+` and `-` (#587).
+fn is_plain_command_name(word: &str) -> bool {
+    word.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
 }
 
 /// Replace each run of whitespace with one space (issue #517).
@@ -686,6 +715,75 @@ mod tests {
                 "{command:?}: {err:?}"
             );
         }
+    }
+
+    /// Each case passed before issue #587: `split_whitespace` split the first
+    /// word on a character that the shell does not split on.
+    #[test]
+    fn non_ascii_and_odd_whitespace_are_refused() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into()])
+            .build();
+
+        for command in [
+            "echo\u{a0}/../../bin/sh -c id",
+            "echo\u{2028}/../../bin/sh -c id",
+            "echo\u{85}/../../bin/sh -c id",
+            "echo\r/../../bin/sh -c id",
+            "echo\x0b/../../bin/sh -c id",
+            "echo\x0c/../../bin/sh -c id",
+            "echo h\u{e9}llo",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.contains("which is not printable ASCII")),
+                "{command:?}: {err:?}"
+            );
+        }
+
+        // The permissive policy allows them.
+        assert!(SecurityPolicy::permissive()
+            .check_command("echo h\u{e9}llo")
+            .is_ok());
+    }
+
+    #[test]
+    fn words_are_split_on_space_and_tab_only() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into()])
+            .build();
+
+        assert!(policy.check_command("echo\thi").is_ok());
+        assert!(policy.check_command("\t echo  hi\tthere").is_ok());
+        assert!(policy.check_command("echo hi;\techo there").is_ok());
+    }
+
+    #[test]
+    fn first_word_must_be_a_plain_command_name() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into(), "/bin/echo".into(), "./echo".into()])
+            .build();
+
+        for (command, word) in [
+            ("/bin/echo hi", "/bin/echo"),
+            ("./echo hi", "./echo"),
+            ("echo/../../bin/sh -c id", "echo/../../bin/sh"),
+            ("echo hi; /bin/echo x", "/bin/echo"),
+            ("$HOME hi", "$HOME"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if *m == format!("Command '{word}' is not a plain command name")),
+                "{command:?}: {err:?}"
+            );
+        }
+
+        let names = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["g++".into(), "python3.12".into(), "my_tool-2".into()])
+            .build();
+        assert!(names.check_command("g++ -v").is_ok());
+        assert!(names.check_command("python3.12 -V").is_ok());
+        assert!(names.check_command("my_tool-2").is_ok());
     }
 
     #[test]
