@@ -174,7 +174,12 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let transport = StdioTransport::new(reader, writer);
+    serve_transport(server, &StdioTransport::new(reader, writer)).await
+}
+
+/// The loop of [`serve_stdio`]. It is not generic, so each test of the loop
+/// counts for the same code.
+async fn serve_transport(server: &McpServer, transport: &StdioTransport) -> AgentResult<()> {
     loop {
         let message = match transport.recv().await {
             Ok(message) => message,

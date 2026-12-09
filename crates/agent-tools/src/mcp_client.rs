@@ -342,33 +342,24 @@ mod tests {
             open: StdMutex::new(Vec::new()),
         });
         // Poll `a` before `b` in each round. `tokio::join!` changes the order.
+        // With the lock, `a` ends first, and the round in which `b` ends is
+        // the last one.
         let mut a = std::pin::pin!(client.request("a", json!({})));
         let mut b = std::pin::pin!(client.request("b", json!({})));
-        let (mut ra, mut rb) = (None, None);
+        let mut ra = None;
         let both = std::future::poll_fn(|cx| {
             use std::future::Future as _;
-            use std::task::Poll;
             if ra.is_none() {
-                if let Poll::Ready(r) = a.as_mut().poll(cx) {
+                if let std::task::Poll::Ready(r) = a.as_mut().poll(cx) {
                     ra = Some(r);
                 }
             }
-            if rb.is_none() {
-                if let Poll::Ready(r) = b.as_mut().poll(cx) {
-                    rb = Some(r);
-                }
-            }
-            if ra.is_some() && rb.is_some() {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
+            b.as_mut().poll(cx).map(|rb| (ra.take(), rb))
         });
-        tokio::time::timeout(std::time::Duration::from_secs(5), both)
+        let (ra, b) = tokio::time::timeout(std::time::Duration::from_secs(5), both)
             .await
             .expect("the requests hang");
-        let (a, b) = (ra.unwrap(), rb.unwrap());
-        assert_eq!(a.unwrap(), json!(1));
+        assert_eq!(ra.expect("a ends first").unwrap(), json!(1));
         assert_eq!(b.unwrap(), json!(2));
     }
 
