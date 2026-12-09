@@ -4,6 +4,7 @@
 //! `kit_http::http::Response`. Internally, requests are converted to
 //! `ExtractedRequest` for the middleware/reqwest path.
 
+use super::address::{is_blocked_address, literal_address, PublicOnlyResolver};
 use super::config::{HttpClientConfig, HttpProtocolPolicy};
 use super::error::{HttpError, HttpResult};
 use super::request::ExtractedRequest;
@@ -93,6 +94,12 @@ impl HttpClient {
 
         if config.protocol_policy == HttpProtocolPolicy::RequireHttp2 {
             builder = builder.http2_prior_knowledge();
+        }
+
+        if config.block_private_addresses {
+            builder = builder
+                .dns_resolver(Arc::new(PublicOnlyResolver))
+                .no_proxy();
         }
 
         let client = builder.build()?;
@@ -316,7 +323,15 @@ impl HttpClient {
         &self,
         request: reqwest::RequestBuilder,
     ) -> HttpResult<reqwest::Response> {
-        request.send().await.map_err(|err| {
+        let request = request.build()?;
+        if self.inner.config.block_private_addresses {
+            if let Some(ip) = literal_address(request.url()).filter(|ip| is_blocked_address(*ip)) {
+                return Err(HttpError::InvalidRequest(format!(
+                    "address not allowed: {ip}"
+                )));
+            }
+        }
+        self.inner.client.execute(request).await.map_err(|err| {
             if self.inner.config.protocol_policy == HttpProtocolPolicy::RequireHttp2 {
                 HttpError::Connection(format!(
                     "HTTP/2 required by HttpProtocolPolicy::RequireHttp2; request could not negotiate or complete HTTP/2: {err}"

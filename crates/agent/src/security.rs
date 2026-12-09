@@ -38,6 +38,11 @@ pub struct SecurityPolicy {
     pub allowed_hosts: Vec<String>,
     /// When true, `check_url` allows every host.
     pub allow_all_hosts: bool,
+    /// When true, a web fetch may reach a loopback, private, link-local or
+    /// other non-public address (see `kit_http::client::is_blocked_address`).
+    /// When false, `check_url` refuses such an IP literal, and `WebFetchTool`
+    /// refuses a host name that resolves only to such addresses (#607).
+    pub allow_private_addresses: bool,
 }
 
 impl Default for SecurityPolicy {
@@ -51,6 +56,7 @@ impl Default for SecurityPolicy {
             max_fetch_bytes: 1_048_576,
             allowed_hosts: vec![],
             allow_all_hosts: false,
+            allow_private_addresses: false,
             blocked_paths: vec![
                 PathBuf::from("/etc"),
                 PathBuf::from("/var"),
@@ -106,6 +112,7 @@ impl SecurityPolicy {
             max_fetch_bytes: 1_048_576,
             allowed_hosts: vec![],
             allow_all_hosts: true,
+            allow_private_addresses: true,
         }
     }
 
@@ -114,6 +121,11 @@ impl SecurityPolicy {
     /// Deny by default: the scheme must be `http` or `https`, and the host
     /// must equal one of `allowed_hosts` (compared without case), or
     /// `allow_all_hosts` must be set. The port is not checked.
+    ///
+    /// Unless `allow_private_addresses` is set, an IP-literal host that is not
+    /// public is refused, also with `allow_all_hosts`. A host name is not
+    /// resolved here: `WebFetchTool` checks the resolved address when it
+    /// connects (#607).
     pub fn check_url(&self, url: &str) -> AgentResult<url::Url> {
         let parsed = url::Url::parse(url)
             .map_err(|e| AgentError::SecurityViolation(format!("invalid URL: {e}")))?;
@@ -123,6 +135,19 @@ impl SecurityPolicy {
                 "scheme not allowed: {}",
                 parsed.scheme()
             )));
+        }
+
+        if !self.allow_private_addresses {
+            let literal = match parsed.host() {
+                Some(url::Host::Ipv4(ip)) => Some(std::net::IpAddr::V4(ip)),
+                Some(url::Host::Ipv6(ip)) => Some(std::net::IpAddr::V6(ip)),
+                _ => None,
+            };
+            if let Some(ip) = literal.filter(|ip| kit_http::client::is_blocked_address(*ip)) {
+                return Err(AgentError::SecurityViolation(format!(
+                    "address not allowed: {ip}"
+                )));
+            }
         }
 
         if self.allow_all_hosts {
@@ -380,6 +405,13 @@ impl SecurityPolicyBuilder {
     /// Set the hosts that a web fetch can reach.
     pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
         self.policy.allowed_hosts = hosts;
+        self
+    }
+
+    /// Set whether a web fetch may reach a non-public address. See
+    /// [`SecurityPolicy::allow_private_addresses`].
+    pub fn allow_private_addresses(mut self, allow: bool) -> Self {
+        self.policy.allow_private_addresses = allow;
         self
     }
 
@@ -891,6 +923,37 @@ mod tests {
         assert!(policy.check_url("https://evil.example.com/").is_err());
         assert!(policy.check_url("ftp://example.com/").is_err());
         assert!(policy.check_url("not a url").is_err());
+    }
+
+    #[test]
+    fn check_url_refuses_non_public_ip_literals_unless_allowed() {
+        let all = SecurityPolicy::builder()
+            .with_allowed_hosts(vec!["127.0.0.1".into(), "[::1]".into(), "8.8.8.8".into()])
+            .build();
+        let mut all_hosts = all.clone();
+        all_hosts.allow_all_hosts = true;
+        for policy in [&all, &all_hosts] {
+            for url in [
+                "http://127.0.0.1:8080/",
+                "http://[::1]/",
+                "http://169.254.169.254/",
+            ] {
+                let err = policy.check_url(url).unwrap_err();
+                assert!(
+                    matches!(&err, AgentError::SecurityViolation(m) if m.starts_with("address not allowed: ")),
+                    "{url}: {err:?}"
+                );
+            }
+            assert!(policy.check_url("http://8.8.8.8/").is_ok());
+        }
+        let open = SecurityPolicy::builder()
+            .with_allowed_hosts(vec!["127.0.0.1".into(), "[::1]".into()])
+            .allow_private_addresses(true)
+            .build();
+        assert!(open.check_url("http://127.0.0.1:8080/").is_ok());
+        assert!(open.check_url("http://[::1]/").is_ok());
+        assert!(SecurityPolicy::permissive().allow_private_addresses);
+        assert!(!SecurityPolicy::default().allow_private_addresses);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! crate under `kit.http`.
 
 // The public path kit_http::client::client must stay, so the lint is allowed here.
+pub mod address;
 #[allow(clippy::module_inception)]
 pub mod client;
 pub mod config;
@@ -16,6 +17,7 @@ pub mod middleware;
 pub mod request;
 pub mod response;
 
+pub use address::is_blocked_address;
 pub use client::HttpClient;
 pub use config::{HttpClientConfig, HttpProtocolPolicy};
 pub use error::{HttpError, HttpResult};

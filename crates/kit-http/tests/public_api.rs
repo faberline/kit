@@ -96,6 +96,7 @@ mod every_public_item {
     use kit_http::client::RequestBuilder as _;
     use kit_http::client::RetryConfig as _;
     use kit_http::client::RetryMiddleware as _;
+    use kit_http::client::address::is_blocked_address as _;
     use kit_http::client::client::HttpClient as _;
     use kit_http::client::config::BackoffStrategy as _;
     use kit_http::client::config::HttpClientConfig as _;
@@ -105,6 +106,7 @@ mod every_public_item {
     use kit_http::client::error::HttpErrorCategory as _;
     use kit_http::client::error::HttpResult as _;
     use kit_http::client::error::sanitize_error_message as _;
+    use kit_http::client::is_blocked_address as _;
     use kit_http::client::middleware::AuthMiddleware as _;
     use kit_http::client::middleware::LoggingMiddleware as _;
     use kit_http::client::middleware::Middleware as _;
