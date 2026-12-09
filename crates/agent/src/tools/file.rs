@@ -61,7 +61,7 @@ impl ReadFileTool {
         let limit = args.limit.unwrap_or(self.default_line_limit);
 
         let start = offset.min(lines.len());
-        let end = (start + limit).min(lines.len());
+        let end = start.saturating_add(limit).min(lines.len());
         let selected_lines = &lines[start..end];
 
         let formatted: String = selected_lines
@@ -255,18 +255,25 @@ impl EditFileTool {
     async fn edit_file_impl(&self, args: EditFileArgs) -> AgentResult<serde_json::Value> {
         let path = self.policy.checked_path(Path::new(&args.file_path))?;
 
+        if args.old_string.is_empty() {
+            return Err(AgentError::InvalidArguments(
+                "old_string must not be empty".to_string(),
+            ));
+        }
+
         if !path.exists() {
             return Err(AgentError::FileNotFound(args.file_path));
         }
 
-        let content = tokio::fs::read_to_string(&path).await?;
-        if content.len() > self.policy.max_file_bytes {
+        let size = tokio::fs::metadata(&path).await?.len();
+        if size > self.policy.max_file_bytes as u64 {
             return Err(AgentError::InvalidArguments(format!(
                 "Content too large: {} bytes (max: {} bytes)",
-                content.len(),
-                self.policy.max_file_bytes
+                size, self.policy.max_file_bytes
             )));
         }
+
+        let content = tokio::fs::read_to_string(&path).await?;
         let occurrences = content.matches(&args.old_string).count();
 
         if occurrences == 0 {
@@ -288,19 +295,27 @@ impl EditFileTool {
             )));
         }
 
+        // Compute the result size before the replace. The matches do not
+        // overlap, so `replaced * old_string.len()` is at most `content.len()`.
+        let replaced = if args.replace_all.unwrap_or(false) {
+            occurrences
+        } else {
+            1
+        };
+        let new_len = (content.len() - replaced * args.old_string.len())
+            .saturating_add(replaced.saturating_mul(args.new_string.len()));
+        if new_len > self.policy.max_file_bytes {
+            return Err(AgentError::InvalidArguments(format!(
+                "Content too large: {} bytes (max: {} bytes)",
+                new_len, self.policy.max_file_bytes
+            )));
+        }
+
         let new_content = if args.replace_all.unwrap_or(false) {
             content.replace(&args.old_string, &args.new_string)
         } else {
             content.replacen(&args.old_string, &args.new_string, 1)
         };
-
-        if new_content.len() > self.policy.max_file_bytes {
-            return Err(AgentError::InvalidArguments(format!(
-                "Content too large: {} bytes (max: {} bytes)",
-                new_content.len(),
-                self.policy.max_file_bytes
-            )));
-        }
 
         tokio::fs::write(&path, &new_content).await?;
 
@@ -503,11 +518,20 @@ impl Tool for GlobTool {
     }
 }
 
+/// The largest number of context lines that [`GrepTool`] gives before and
+/// after each match. A larger `context` argument is clamped to this value.
+const MAX_GREP_CONTEXT: usize = 20;
+
 /// Tool for searching file contents with regex.
 ///
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
+///
+/// The tool skips each file larger than `SecurityPolicy::max_file_bytes`.
+/// The `context` argument is clamped to 20 lines. The text of the matches and
+/// their context lines is limited to `max_file_bytes` in total; when the tool
+/// stops at this limit, the result has `truncated: true`.
 pub struct GrepTool {
     max_matches: usize,
     default_context: usize,
@@ -543,8 +567,14 @@ impl GrepTool {
 
         let root = self.policy.checked_path(Path::new(base_path))?;
 
-        let context = args.context.unwrap_or(self.default_context);
+        let context = args
+            .context
+            .unwrap_or(self.default_context)
+            .min(MAX_GREP_CONTEXT);
+        let max_bytes = self.policy.max_file_bytes;
         let mut matches = Vec::new();
+        let mut output_bytes = 0usize;
+        let mut truncated = false;
 
         let walker = WalkDir::new(&root)
             .follow_links(false)
@@ -555,7 +585,7 @@ impl GrepTool {
 
         let type_filter = args.file_type.as_ref();
 
-        for entry in walker {
+        'files: for entry in walker {
             if matches.len() >= self.max_matches {
                 break;
             }
@@ -569,13 +599,24 @@ impl GrepTool {
                 }
             }
 
+            if !entry.metadata().is_ok_and(|m| m.len() <= max_bytes as u64) {
+                continue;
+            }
+
             if let Ok(content) = tokio::fs::read_to_string(path).await {
                 let lines: Vec<&str> = content.lines().collect();
 
                 for (i, line) in lines.iter().enumerate() {
                     if regex.is_match(line) {
                         let start = i.saturating_sub(context);
-                        let end = (i + context + 1).min(lines.len());
+                        let end = i.saturating_add(context).saturating_add(1).min(lines.len());
+                        let bytes =
+                            lines[start..end].iter().map(|l| l.len()).sum::<usize>() + line.len();
+                        if output_bytes.saturating_add(bytes) > max_bytes {
+                            truncated = true;
+                            break 'files;
+                        }
+                        output_bytes += bytes;
 
                         let context_lines: Vec<_> = lines[start..end]
                             .iter()
@@ -609,7 +650,7 @@ impl GrepTool {
         Ok(serde_json::json!({
             "matches": matches,
             "count": matches.len(),
-            "truncated": matches.len() >= self.max_matches
+            "truncated": truncated || matches.len() >= self.max_matches
         }))
     }
 
@@ -942,5 +983,197 @@ mod tests {
             std::fs::read_to_string(&file_path).unwrap(),
             "Hello, world!"
         );
+    }
+
+    fn limited(dir: &std::path::Path, max_file_bytes: usize) -> Arc<SecurityPolicy> {
+        Arc::new(
+            SecurityPolicy::builder()
+                .with_allowed_paths(vec![dir.to_path_buf()])
+                .with_max_file_bytes(max_file_bytes)
+                .build(),
+        )
+    }
+
+    #[tokio::test]
+    async fn edit_file_empty_old_string_refused() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("edit.txt");
+        std::fs::write(&file_path, "abc").unwrap();
+
+        let result = EditFileTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "old_string": "",
+                "new_string": "x".repeat(1000),
+                "replace_all": true
+            }))
+            .await;
+
+        assert!(
+            matches!(&result, Err(AgentError::InvalidArguments(m)) if m.contains("empty")),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "abc");
+    }
+
+    #[tokio::test]
+    async fn edit_file_result_over_limit_refused_and_file_unchanged() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("edit.txt");
+        std::fs::write(&file_path, "aaaa").unwrap();
+        let tool = EditFileTool::new().with_policy(limited(dir.path(), 20));
+
+        // 4 matches of 1 byte become 4 * 6 = 24 bytes, over the 20-byte limit.
+        let result = tool
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "old_string": "a",
+                "new_string": "xxxxxx",
+                "replace_all": true
+            }))
+            .await;
+        assert!(
+            matches!(&result, Err(AgentError::InvalidArguments(m)) if m.contains("24 bytes")),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "aaaa");
+
+        // A result of exactly 20 bytes is allowed.
+        tool.execute(serde_json::json!({
+            "file_path": file_path.to_string_lossy(),
+            "old_string": "a",
+            "new_string": "xxxxx",
+            "replace_all": true
+        }))
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "x".repeat(20));
+    }
+
+    #[tokio::test]
+    async fn edit_file_over_limit_refused_before_read() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("big.txt");
+        // Bytes that are not UTF-8: a read would give an IoError, not this error.
+        std::fs::write(&file_path, [0xffu8; 20]).unwrap();
+
+        let result = EditFileTool::new()
+            .with_policy(limited(dir.path(), 10))
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "old_string": "a",
+                "new_string": "b"
+            }))
+            .await;
+
+        assert!(
+            matches!(&result, Err(AgentError::InvalidArguments(m)) if m == "Content too large: 20 bytes (max: 10 bytes)"),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn grep_huge_context_is_clamped() {
+        let dir = tempdir().unwrap();
+        let text: Vec<String> = (0..50)
+            .map(|n| {
+                if n == 25 {
+                    "needle".to_string()
+                } else {
+                    format!("line {n}")
+                }
+            })
+            .collect();
+        std::fs::write(dir.path().join("a.txt"), text.join("\n")).unwrap();
+
+        let result = GrepTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "pattern": "needle",
+                "path": dir.path().to_string_lossy(),
+                "context": u64::MAX
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["count"], 1);
+        let context = result["matches"][0]["context"].as_array().unwrap();
+        assert_eq!(context.len(), 2 * MAX_GREP_CONTEXT + 1);
+        assert_eq!(context[0]["line_number"], 26 - MAX_GREP_CONTEXT);
+        assert_eq!(result["truncated"], false);
+    }
+
+    #[tokio::test]
+    async fn grep_skips_over_size_file() {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("big.txt"),
+            format!("needle{}", "x".repeat(20)),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("small.txt"), "needle").unwrap();
+
+        let result = GrepTool::new()
+            .with_policy(limited(dir.path(), 20))
+            .execute(serde_json::json!({
+                "pattern": "needle",
+                "path": dir.path().to_string_lossy()
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["count"], 1);
+        assert!(result["matches"][0]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("small.txt"));
+    }
+
+    #[tokio::test]
+    async fn grep_output_limit_marks_truncated() {
+        let dir = tempdir().unwrap();
+        // 10 lines of 1 byte: 19 bytes on disk, under the 30-byte limit.
+        std::fs::write(dir.path().join("a.txt"), ["a"; 10].join("\n")).unwrap();
+
+        // Each match gives 10 context bytes and 1 match byte. Two matches use
+        // 22 bytes; a third would use 33, over the limit.
+        let result = GrepTool::new()
+            .with_policy(limited(dir.path(), 30))
+            .execute(serde_json::json!({
+                "pattern": "a",
+                "path": dir.path().to_string_lossy(),
+                "context": 20
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["count"], 2);
+        assert_eq!(result["truncated"], true);
+    }
+
+    #[tokio::test]
+    async fn read_file_huge_limit_with_offset() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("test.txt");
+        std::fs::write(&file_path, "line 1\nline 2\nline 3").unwrap();
+
+        let result = ReadFileTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "offset": 1,
+                "limit": u64::MAX
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["offset"], 1);
+        assert_eq!(result["limit"], 2);
+        assert_eq!(result["truncated"], false);
+        assert!(result["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("     2\tline 2"));
     }
 }
