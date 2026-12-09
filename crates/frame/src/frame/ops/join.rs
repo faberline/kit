@@ -1,7 +1,7 @@
 //! Join operations for DataFrame.
 
 use crate::frame::dataframe::DataFrame;
-use crate::frame::error::Result;
+use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
 use crate::frame::value::Value;
 use std::collections::HashMap;
@@ -45,6 +45,16 @@ pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> 
         .filter(|c| !on.contains(&c.as_str()))
         .map(|s| s.as_str())
         .collect();
+
+    // A new `<col>_right` name must not be a left column name.
+    if let Some(col) = right_cols
+        .iter()
+        .find(|c| left_cols.contains(&format!("{}_right", c).as_str()))
+    {
+        return Err(FrameError::InvalidOperation(format!(
+            "join: right column '{col}' becomes '{col}_right', but the left frame already has a column '{col}_right'"
+        )));
+    }
 
     // Build result data
     let mut result_data: HashMap<String, Vec<Value>> = HashMap::new();
@@ -429,5 +439,26 @@ mod tests {
         let names: Vec<String> = result.columns().to_vec();
 
         assert_eq!(names, vec!["id", "l", "r_right"]);
+    }
+
+    #[test]
+    fn suffix_name_clash_is_an_error() {
+        let left = DataFrame::from_columns(vec![
+            ("id", Series::new(vec![1, 2])),
+            ("r_right", Series::new(vec![10, 20])),
+        ])
+        .unwrap();
+        for how in [
+            JoinType::Inner,
+            JoinType::Left,
+            JoinType::Right,
+            JoinType::Outer,
+        ] {
+            let err = left.join(&key_right(), &["id"], how).unwrap_err();
+            assert!(
+                matches!(&err, FrameError::InvalidOperation(m) if m.contains("r_right")),
+                "{how:?}: {err:?}"
+            );
+        }
     }
 }
