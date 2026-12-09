@@ -8,19 +8,35 @@
 //! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
 
 use crate::error::AgentResult;
+use crate::security::SecurityPolicy;
 use crate::tools::tool::{Tool, ToolParameter};
+use crate::tools::walk::{self, Budget, Kind, MAX_DEPTH, MAX_ENTRIES};
 use async_trait::async_trait;
 use serde::Deserialize;
-use std::io::BufRead as _;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Tool that returns a folder tree summary up to a given depth.
-pub struct ListFolderSummaryTool;
+///
+/// The path must pass `SecurityPolicy::checked_path`. The walk does not follow
+/// a symbolic link, uses a `depth` of at most 32, and stops at a depth and an
+/// entry limit; then the result has `"truncated": true` (#592).
+pub struct ListFolderSummaryTool {
+    policy: Arc<SecurityPolicy>,
+}
 
 impl ListFolderSummaryTool {
-    /// Create the tool.
+    /// Create the tool with the default [`SecurityPolicy`].
     pub fn new() -> Self {
-        Self
+        Self {
+            policy: Arc::new(SecurityPolicy::default()),
+        }
+    }
+
+    /// Set the security policy that checks the path.
+    pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
+        self.policy = policy;
+        self
     }
 }
 
@@ -63,6 +79,10 @@ impl Tool for ListFolderSummaryTool {
         true
     }
 
+    fn requires_approval(&self) -> bool {
+        self.policy.requires_approval(self.name())
+    }
+
     fn parameters(&self) -> Vec<ToolParameter> {
         vec![
             ToolParameter {
@@ -82,8 +102,8 @@ impl Tool for ListFolderSummaryTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: ListFolderSummaryArgs = serde_json::from_value(arguments)?;
-        let depth = args.depth.unwrap_or(2);
-        let base = Path::new(&args.path);
+        let depth = args.depth.unwrap_or(2).min(MAX_DEPTH);
+        let base = self.policy.checked_path(Path::new(&args.path))?;
 
         if !base.exists() {
             return Ok(serde_json::json!({
@@ -93,7 +113,7 @@ impl Tool for ListFolderSummaryTool {
         }
 
         if !base.is_dir() {
-            let line_count = count_lines(base);
+            let line_count = walk::count_lines(&base);
             return Ok(serde_json::json!({
                 "path": args.path,
                 "is_dir": false,
@@ -102,15 +122,19 @@ impl Tool for ListFolderSummaryTool {
             }));
         }
 
-        let node = build_tree(base, 0, depth);
-        let total_files = node.file_count;
-        let total_lines = node.line_count;
+        let (node, truncated) = walk::blocking(move || {
+            let mut budget = Budget::new(MAX_ENTRIES);
+            let node = build_tree(&base, 0, depth, &mut budget);
+            (node, budget.truncated)
+        })
+        .await?;
 
         Ok(serde_json::json!({
             "path": args.path,
             "depth": depth,
-            "total_file_count": total_files,
-            "total_line_count": total_lines,
+            "total_file_count": node.file_count,
+            "total_line_count": node.line_count,
+            "truncated": truncated,
             "tree": node
         }))
     }
@@ -120,60 +144,45 @@ impl Tool for ListFolderSummaryTool {
 // Tree builder
 // ============================================================
 
-/// Recursively build a `TreeNode` for the given path up to `max_depth`.
+/// Build a `TreeNode` for `path` up to `max_depth`.
 ///
 /// At `max_depth`, directories are still counted (file_count / line_count)
-/// but children are not expanded.
-fn build_tree(path: &Path, current_depth: u32, max_depth: u32) -> TreeNode {
+/// but children are not expanded. Symbolic links are not followed.
+fn build_tree(path: &Path, current_depth: u32, max_depth: u32, budget: &mut Budget) -> TreeNode {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
-
     let path_str = path.to_string_lossy().to_string();
 
-    if path.is_file() {
-        let lines = count_lines(path);
+    let kind = walk::kind(path);
+    if kind != Kind::Dir {
+        let (file_count, line_count) = walk::count(path, 0, budget);
         return TreeNode {
             name,
             path: path_str,
             is_dir: false,
-            file_count: 1,
-            line_count: lines,
+            file_count,
+            line_count,
             children: vec![],
         };
     }
 
-    // Directory
     let mut children: Vec<TreeNode> = Vec::new();
     let mut total_files: u64 = 0;
     let mut total_lines: u64 = 0;
 
-    if let Ok(entries) = std::fs::read_dir(path) {
-        let mut sorted_entries: Vec<_> = entries.flatten().collect();
-        sorted_entries.sort_by_key(|e| e.file_name());
-
-        for entry in sorted_entries {
-            let entry_path = entry.path();
-
-            // Skip hidden files/dirs (dot-prefixed) except at root
-            let fname = entry.file_name();
-            let fname_str = fname.to_string_lossy();
-            if fname_str.starts_with('.') {
-                continue;
-            }
-
-            if current_depth < max_depth {
-                let child = build_tree(&entry_path, current_depth + 1, max_depth);
-                total_files += child.file_count;
-                total_lines += child.line_count;
-                children.push(child);
-            } else {
-                // At max depth: count recursively but don't expand
-                let (fc, lc) = count_recursive(&entry_path);
-                total_files += fc;
-                total_lines += lc;
-            }
+    for entry_path in walk::entries(path, budget) {
+        if current_depth < max_depth {
+            let child = build_tree(&entry_path, current_depth + 1, max_depth, budget);
+            total_files += child.file_count;
+            total_lines += child.line_count;
+            children.push(child);
+        } else {
+            // At max depth: count, but do not expand.
+            let (fc, lc) = walk::count(&entry_path, MAX_DEPTH - current_depth, budget);
+            total_files += fc;
+            total_lines += lc;
         }
     }
 
@@ -187,42 +196,6 @@ fn build_tree(path: &Path, current_depth: u32, max_depth: u32) -> TreeNode {
     }
 }
 
-/// Count files and lines recursively without building a tree structure.
-fn count_recursive(path: &Path) -> (u64, u64) {
-    if path.is_file() {
-        return (1, count_lines(path));
-    }
-
-    let mut files: u64 = 0;
-    let mut lines: u64 = 0;
-
-    if let Ok(entries) = std::fs::read_dir(path) {
-        for entry in entries.flatten() {
-            let entry_path = entry.path();
-            let fname = entry.file_name();
-            let fname_str = fname.to_string_lossy();
-            if fname_str.starts_with('.') {
-                continue;
-            }
-            let (f, l) = count_recursive(&entry_path);
-            files += f;
-            lines += l;
-        }
-    }
-
-    (files, lines)
-}
-
-/// Count the number of lines in a file efficiently using a buffered reader.
-/// Returns 0 for binary or unreadable files.
-fn count_lines(path: &Path) -> u64 {
-    let Ok(file) = std::fs::File::open(path) else {
-        return 0;
-    };
-    let reader = std::io::BufReader::new(file);
-    reader.lines().count() as u64
-}
-
 // ============================================================
 // Tests
 // ============================================================
@@ -230,8 +203,17 @@ fn count_lines(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::AgentError;
     use std::fs;
     use tempfile::TempDir;
+
+    fn tool() -> ListFolderSummaryTool {
+        ListFolderSummaryTool::new().with_policy(Arc::new(SecurityPolicy::permissive()))
+    }
+
+    fn tree(path: &Path, max_depth: u32) -> TreeNode {
+        build_tree(path, 0, max_depth, &mut Budget::new(MAX_ENTRIES))
+    }
 
     fn make_temp_tree() -> TempDir {
         let dir = TempDir::new().unwrap();
@@ -255,26 +237,18 @@ mod tests {
     }
 
     #[test]
-    fn test_count_lines() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("test.rs");
-        fs::write(&path, "line1\nline2\nline3\n").unwrap();
-        assert_eq!(count_lines(&path), 3);
-    }
-
-    #[test]
-    fn test_count_recursive() {
+    fn test_build_tree_depth_0() {
         let dir = make_temp_tree();
-        let (files, lines) = count_recursive(dir.path());
-        assert_eq!(files, 3);
-        // main.rs=3, lib.rs=2, README.md=1
-        assert_eq!(lines, 6);
+        let node = tree(dir.path(), 0);
+        assert_eq!(node.file_count, 3);
+        assert_eq!(node.line_count, 6);
+        assert!(node.children.is_empty());
     }
 
     #[test]
     fn test_build_tree_depth_1() {
         let dir = make_temp_tree();
-        let node = build_tree(dir.path(), 0, 1);
+        let node = tree(dir.path(), 1);
         assert!(node.is_dir);
         assert_eq!(node.file_count, 3);
         assert_eq!(node.line_count, 6);
@@ -290,18 +264,16 @@ mod tests {
     #[test]
     fn test_build_tree_depth_2() {
         let dir = make_temp_tree();
-        let node = build_tree(dir.path(), 0, 2);
+        let node = tree(dir.path(), 2);
         let src = node.children.iter().find(|c| c.name == "src").unwrap();
         // At depth 2, src children ARE expanded
-        assert!(!src.children.is_empty());
         assert_eq!(src.children.len(), 2);
     }
 
     #[tokio::test]
     async fn test_execute_returns_summary() {
         let dir = make_temp_tree();
-        let tool = ListFolderSummaryTool::new();
-        let result = tool
+        let result = tool()
             .execute(serde_json::json!({
                 "path": dir.path().to_str().unwrap(),
                 "depth": 2
@@ -312,12 +284,26 @@ mod tests {
         assert_eq!(result["total_file_count"], 3);
         assert_eq!(result["total_line_count"], 6);
         assert_eq!(result["depth"], 2);
+        assert_eq!(result["truncated"], false);
+    }
+
+    #[tokio::test]
+    async fn a_large_depth_is_capped() {
+        let dir = make_temp_tree();
+        let result = tool()
+            .execute(serde_json::json!({
+                "path": dir.path().to_str().unwrap(),
+                "depth": u32::MAX
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result["depth"], MAX_DEPTH);
+        assert_eq!(result["total_file_count"], 3);
     }
 
     #[tokio::test]
     async fn test_execute_nonexistent_path() {
-        let tool = ListFolderSummaryTool::new();
-        let result = tool
+        let result = tool()
             .execute(serde_json::json!({ "path": "/nonexistent/path/xyz" }))
             .await
             .unwrap();
@@ -330,8 +316,7 @@ mod tests {
         let file_path = dir.path().join("test.rs");
         fs::write(&file_path, "a\nb\nc\n").unwrap();
 
-        let tool = ListFolderSummaryTool::new();
-        let result = tool
+        let result = tool()
             .execute(serde_json::json!({ "path": file_path.to_str().unwrap() }))
             .await
             .unwrap();
@@ -341,10 +326,28 @@ mod tests {
         assert_eq!(result["line_count"], 3);
     }
 
+    #[tokio::test]
+    async fn the_default_policy_refuses_the_path() {
+        let dir = make_temp_tree();
+        let result = ListFolderSummaryTool::new()
+            .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
+            .await;
+        assert!(
+            matches!(result, Err(AgentError::PathNotAllowed(_))),
+            "{result:?}"
+        );
+    }
+
     #[test]
-    fn count_lines_missing_file_is_zero() {
-        let dir = TempDir::new().unwrap();
-        assert_eq!(count_lines(&dir.path().join("missing.txt")), 0);
+    fn the_tool_follows_the_approval_list() {
+        assert!(!tool().requires_approval());
+        let mut policy = SecurityPolicy::permissive();
+        policy
+            .approval_required
+            .insert("list_folder_summary".into());
+        assert!(ListFolderSummaryTool::new()
+            .with_policy(Arc::new(policy))
+            .requires_approval());
     }
 
     #[test]
@@ -353,7 +356,7 @@ mod tests {
         fs::write(dir.path().join(".hidden.txt"), "x\n").unwrap();
         fs::write(dir.path().join("a.txt"), "1\n2\n").unwrap();
 
-        let node = build_tree(dir.path(), 0, 1);
+        let node = tree(dir.path(), 1);
         assert_eq!(node.file_count, 1);
         assert_eq!(node.line_count, 2);
         assert_eq!(node.children.len(), 1);
@@ -361,46 +364,25 @@ mod tests {
     }
 
     #[test]
-    fn count_recursive_skips_hidden_entries() {
-        let dir = TempDir::new().unwrap();
-        fs::write(dir.path().join(".hidden.txt"), "x\n").unwrap();
-        fs::write(dir.path().join("a.txt"), "1\n2\n").unwrap();
-
-        assert_eq!(count_recursive(dir.path()), (1, 2));
-    }
-}
-
-#[cfg(all(test, unix))]
-mod unreadable_dir_tests {
-    use super::*;
-    use tempfile::TempDir;
-
-    #[test]
-    fn build_tree_unreadable_dir_is_empty() {
-        let dir = TempDir::new().unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink("missing-target", &link).unwrap();
-
-        let node = build_tree(&link, 0, 1);
-        assert_eq!(node.file_count, 0);
-        assert_eq!(node.line_count, 0);
-        assert!(node.children.is_empty());
-    }
-
-    #[test]
     fn build_tree_path_without_file_name_uses_full_path() {
         // `x/..` has no file name, so the node name is the full path.
-        let node = build_tree(Path::new("does-not-exist/.."), 0, 1);
+        let node = tree(Path::new("does-not-exist/.."), 1);
         assert_eq!(node.name, "does-not-exist/..");
         assert_eq!(node.file_count, 0);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn count_recursive_unreadable_dir_is_zero() {
-        let dir = TempDir::new().unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink("missing-target", &link).unwrap();
+    fn build_tree_does_not_follow_links() {
+        let dir = make_temp_tree();
+        std::os::unix::fs::symlink(".", dir.path().join("loop")).unwrap();
+        std::os::unix::fs::symlink("missing-target", dir.path().join("dangling")).unwrap();
 
-        assert_eq!(count_recursive(&link), (0, 0));
+        let node = tree(dir.path(), 3);
+        assert_eq!(node.file_count, 3);
+        assert_eq!(node.line_count, 6);
+        let link = node.children.iter().find(|c| c.name == "loop").unwrap();
+        assert!(!link.is_dir);
+        assert_eq!(link.file_count, 0);
     }
 }

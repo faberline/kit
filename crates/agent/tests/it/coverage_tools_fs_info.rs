@@ -4,7 +4,16 @@
 use std::fs;
 use std::path::Path;
 
-use agent::{AgentError, EstimateTokensTool, ListFolderSummaryTool, ReadManifestTool, Tool};
+use std::sync::Arc;
+
+use agent::{
+    AgentError, EstimateTokensTool, ListFolderSummaryTool, ReadManifestTool, SecurityPolicy, Tool,
+};
+
+/// A policy that allows the temp dirs of these tests.
+fn open() -> Arc<SecurityPolicy> {
+    Arc::new(SecurityPolicy::permissive())
+}
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -22,6 +31,7 @@ fn put(path: &Path, body: &str) {
 
 async fn run_manifest(dir: &Path) -> serde_json::Value {
     ReadManifestTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(dir) }))
         .await
         .unwrap()
@@ -61,7 +71,10 @@ fn list_folder_summary_metadata() {
     );
     assert!(!params[1].required);
     assert_eq!(params[1].parameter_type, "integer");
-    assert_eq!(ListFolderSummaryTool::new().name(), "list_folder_summary");
+    assert_eq!(
+        ListFolderSummaryTool::new().with_policy(open()).name(),
+        "list_folder_summary"
+    );
 }
 
 #[test]
@@ -84,7 +97,10 @@ fn read_manifest_metadata() {
     );
     assert!(params[0].required);
     assert_eq!(params[0].parameter_type, "string");
-    assert_eq!(ReadManifestTool::new().name(), "read_manifest");
+    assert_eq!(
+        ReadManifestTool::new().with_policy(open()).name(),
+        "read_manifest"
+    );
 }
 
 #[test]
@@ -107,20 +123,27 @@ fn estimate_tokens_metadata() {
     );
     assert!(params[0].required);
     assert_eq!(params[0].parameter_type, "string");
-    assert_eq!(EstimateTokensTool::new().name(), "estimate_tokens");
+    assert_eq!(
+        EstimateTokensTool::new().with_policy(open()).name(),
+        "estimate_tokens"
+    );
 }
 
 // ---------- bad arguments ----------
 
 #[tokio::test]
 async fn list_folder_summary_missing_path() {
-    let result = ListFolderSummaryTool::new().execute(json!({})).await;
+    let result = ListFolderSummaryTool::new()
+        .with_policy(open())
+        .execute(json!({}))
+        .await;
     assert!(matches!(&result, Err(AgentError::SerializationError(_))));
 }
 
 #[tokio::test]
 async fn list_folder_summary_bad_depth_type() {
     let result = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": "x", "depth": "two" }))
         .await;
     assert!(matches!(&result, Err(AgentError::SerializationError(_))));
@@ -128,13 +151,19 @@ async fn list_folder_summary_bad_depth_type() {
 
 #[tokio::test]
 async fn read_manifest_missing_path() {
-    let result = ReadManifestTool::new().execute(json!({})).await;
+    let result = ReadManifestTool::new()
+        .with_policy(open())
+        .execute(json!({}))
+        .await;
     assert!(matches!(&result, Err(AgentError::SerializationError(_))));
 }
 
 #[tokio::test]
 async fn estimate_tokens_missing_path() {
-    let result = EstimateTokensTool::new().execute(json!({})).await;
+    let result = EstimateTokensTool::new()
+        .with_policy(open())
+        .execute(json!({}))
+        .await;
     assert!(matches!(&result, Err(AgentError::SerializationError(_))));
 }
 
@@ -277,6 +306,7 @@ async fn read_manifest_unreadable_cargo_is_io_error() {
     let dir = tempdir().unwrap();
     fs::create_dir(dir.path().join("Cargo.toml")).unwrap();
     let result = ReadManifestTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
         .await;
     assert!(matches!(&result, Err(AgentError::IoError(_))));
@@ -287,6 +317,7 @@ async fn read_manifest_unreadable_package_json_is_io_error() {
     let dir = tempdir().unwrap();
     fs::create_dir(dir.path().join("package.json")).unwrap();
     let result = ReadManifestTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
         .await;
     assert!(matches!(&result, Err(AgentError::IoError(_))));
@@ -297,6 +328,7 @@ async fn read_manifest_unreadable_pyproject_is_io_error() {
     let dir = tempdir().unwrap();
     fs::create_dir(dir.path().join("pyproject.toml")).unwrap();
     let result = ReadManifestTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
         .await;
     assert!(matches!(&result, Err(AgentError::IoError(_))));
@@ -315,6 +347,7 @@ async fn list_folder_summary_skips_hidden_entries() {
     put(&root.join("top.txt"), "t\n");
 
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(root), "depth": 1 }))
         .await
         .unwrap();
@@ -335,6 +368,7 @@ async fn list_folder_summary_default_depth_is_two() {
     put(&root.join("a/b/c.txt"), "1\n2\n");
 
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(root) }))
         .await
         .unwrap();
@@ -355,6 +389,7 @@ async fn list_folder_summary_depth_zero() {
     put(&root.join("a/b/c.txt"), "1\n2\n");
 
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(root), "depth": 0 }))
         .await
         .unwrap();
@@ -367,6 +402,7 @@ async fn list_folder_summary_missing_path_exact_error() {
     let dir = tempdir().unwrap();
     let missing = dir.path().join("missing");
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(&missing) }))
         .await
         .unwrap();
@@ -386,6 +422,7 @@ async fn list_folder_summary_single_file() {
     put(&file, "a\nb\n");
 
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(&file) }))
         .await
         .unwrap();
@@ -404,6 +441,7 @@ async fn list_folder_summary_single_file() {
 async fn list_folder_summary_empty_dir() {
     let dir = tempdir().unwrap();
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
         .await
         .unwrap();
@@ -424,6 +462,7 @@ async fn estimate_tokens_exact_result() {
     put(&root.join(".h"), "y\n");
 
     let r = EstimateTokensTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(root) }))
         .await
         .unwrap();
@@ -439,6 +478,7 @@ async fn estimate_tokens_missing_path_exact_error() {
     let dir = tempdir().unwrap();
     let missing = dir.path().join("missing");
     let r = EstimateTokensTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(&missing) }))
         .await
         .unwrap();
@@ -455,6 +495,7 @@ async fn estimate_tokens_missing_path_exact_error() {
 async fn estimate_tokens_empty_dir() {
     let dir = tempdir().unwrap();
     let r = EstimateTokensTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
         .await
         .unwrap();
@@ -522,6 +563,7 @@ async fn list_folder_summary_hidden_entry_below_depth_is_skipped() {
     put(&root.join("sub").join("a.txt"), "1\n2\n3\n");
 
     let r = ListFolderSummaryTool::new()
+        .with_policy(open())
         .execute(json!({ "path": p(&root), "depth": 0 }))
         .await
         .unwrap();
