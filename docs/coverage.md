@@ -13,6 +13,9 @@ The shared check of `line` allows 0.1 points of tolerance, so it does not see a
 loss of a few lines. Kit also checks the count with no tolerance (#636):
 `tools/coverage/uncovered-lines` holds the uncovered line count, and
 `tools/coverage/check_uncovered.py` fails the job when the count is not that value.
+It reads the summary that the shared action writes after it merges the line
+coverage of all test binaries (`coverage-summary.json`), so the count is the one
+that the job report shows.
 
 - More uncovered lines fail. Add tests.
 - Fewer uncovered lines also fail. Write the new count to the file in the same change.

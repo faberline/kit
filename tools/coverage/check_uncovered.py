@@ -2,7 +2,9 @@
 
 Usage: check_uncovered.py SUMMARY_JSON RECORD [BASE_RECORD]
 
-SUMMARY_JSON is the output of `cargo llvm-cov --json --summary-only`.
+SUMMARY_JSON is the coverage summary of the shared coverage action
+(`$RUNNER_TEMP/coverage-summary.json`): the line coverage of all test binaries,
+merged. It has the format of `cargo llvm-cov --json --summary-only`.
 RECORD holds one number: the uncovered line count of the workspace.
 BASE_RECORD, if given, is RECORD on the base branch.
 
