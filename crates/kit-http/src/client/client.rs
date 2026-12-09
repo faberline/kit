@@ -6,7 +6,7 @@
 
 use super::address::{is_blocked_address, literal_address, PublicOnlyResolver};
 use super::config::{HttpClientConfig, HttpProtocolPolicy};
-use super::error::{HttpError, HttpResult};
+use super::error::{HttpError, HttpErrorCategory, HttpResult};
 use super::request::{check_cookie, is_retry_safe, ExtractedRequest};
 use super::response::from_reqwest_limited;
 use crate::http::{HttpMethod, Request, Response};
@@ -146,7 +146,23 @@ impl HttpClient {
             let reqwest_builder =
                 request.build_reqwest(&self.inner.client, self.inner.config.base_url.as_deref())?;
 
-            let response = self.send_reqwest(reqwest_builder).await?;
+            let response = match self.send_reqwest(reqwest_builder).await {
+                Ok(response) => response,
+                Err(err) => match self.error_retry_delay(&err, &request, retries_done) {
+                    Some(delay) => {
+                        tracing::warn!(
+                            category = ?err.category(),
+                            retry = retries_done + 1,
+                            delay_ms = delay.as_millis() as u64,
+                            "retrying request after error"
+                        );
+                        tokio::time::sleep(delay).await;
+                        retries_done += 1;
+                        continue;
+                    }
+                    None => return Err(err),
+                },
+            };
             let latency_ms = start.elapsed().as_millis() as u64;
             let response =
                 from_reqwest_limited(response, latency_ms, self.inner.config.max_body_bytes)
@@ -172,6 +188,27 @@ impl HttpClient {
 
             return Ok(response);
         }
+    }
+
+    /// Returns the delay before a retry of `request` after the transport
+    /// error `err`, or `None` when the client must not retry. The client
+    /// retries a timeout when `retry_on_timeout` is set and a connection error
+    /// when `retry_on_connection_error` is set, only for a retry-safe method
+    /// and only `max_retries` times.
+    fn error_retry_delay(
+        &self,
+        err: &HttpError,
+        request: &ExtractedRequest,
+        retries_done: u32,
+    ) -> Option<Duration> {
+        let cfg = self.inner.config.retry.as_ref()?;
+        let enabled = match err.category() {
+            HttpErrorCategory::Timeout => cfg.retry_on_timeout,
+            HttpErrorCategory::Connection => cfg.retry_on_connection_error,
+            _ => false,
+        };
+        (enabled && retries_done < cfg.max_retries && is_retry_safe(request.method))
+            .then(|| cfg.delay_for(retries_done, None))
     }
 
     /// Execute the unified request shape. Preferred entry point.

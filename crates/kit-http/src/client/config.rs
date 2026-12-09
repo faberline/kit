@@ -213,7 +213,9 @@ impl HttpClientConfig {
         self
     }
 
-    /// Retry responses whose status is in `retry_on_status`, with backoff.
+    /// Retry responses whose status is in `retry_on_status`, and timeout or
+    /// connection errors as the flags of `retry` say, with backoff. Only a
+    /// retry-safe method is retried.
     pub fn retry(mut self, retry: RetryConfig) -> Self {
         self.retry = Some(retry);
         self
@@ -266,10 +268,10 @@ pub struct RetryConfig {
     /// HTTP status codes to retry on
     pub retry_on_status: Vec<u16>,
 
-    /// Whether to retry on timeout
+    /// Whether to retry a retry-safe request after a timeout error
     pub retry_on_timeout: bool,
 
-    /// Whether to retry on connection error
+    /// Whether to retry a retry-safe request after a connection error
     pub retry_on_connection_error: bool,
 }
 
