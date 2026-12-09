@@ -69,7 +69,8 @@ impl BashTool {
     /// The shell process for `command`: an empty environment plus the
     /// inherited variables, the working directory, piped output, and
     /// `kill_on_drop`, so a child that is still alive when the handle drops
-    /// is killed, not left running.
+    /// is killed, not left running. On Unix the shell leads a new process
+    /// group, so a time limit can end its children too (#635).
     fn shell_command(&self, command: &str) -> Command {
         let mut cmd = Command::new(&self.shell);
         cmd.arg("-c").arg(command);
@@ -85,6 +86,8 @@ impl BashTool {
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         cmd.kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         cmd
     }
 
@@ -156,6 +159,7 @@ impl BashTool {
             .shell_command(&args.command)
             .spawn()
             .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
+        let pid = child.id();
 
         let mut stdout_pipe = child.stdout.take().unwrap();
         let mut stderr_pipe = child.stderr.take().unwrap();
@@ -197,7 +201,7 @@ impl BashTool {
         let status = match timeout(timeout_duration, run).await {
             Ok(status) => status,
             Err(_) => {
-                let _ = child.kill().await;
+                kill_tree(&mut child, pid).await;
                 return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
             }
         };
@@ -230,6 +234,25 @@ impl BashTool {
             "stderr_truncated": stderr_truncated
         }))
     }
+}
+
+/// Ends the shell and, on Unix, each process in its process group: the
+/// children and grandchildren of the command, such as `sleep 30 &` (#635).
+/// The shell leads the group (`process_group(0)`), so the group id is `pid`.
+/// The group is killed with the `kill` program, so the crate needs no `libc`.
+async fn kill_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+    let _ = child.kill().await;
 }
 
 impl Default for BashTool {
@@ -418,6 +441,7 @@ impl StreamingBashTool {
             self.inner.shell_command(command).spawn().map_err(|e| {
                 AgentError::CommandFailed(format!("Failed to spawn command: {}", e))
             })?;
+        let pid = child.id();
 
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
@@ -468,7 +492,7 @@ impl StreamingBashTool {
         let status = match timeout(timeout_duration, run).await {
             Ok(status) => status,
             Err(_) => {
-                let _ = child.kill().await;
+                kill_tree(&mut child, pid).await;
                 return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
             }
         };
@@ -693,7 +717,12 @@ mod tests {
     async fn timeout_kills_the_child() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let command = format!("echo $$ > {}; sleep 30", pid_file.display());
+        let bg_file = dir.path().join("bg");
+        let command = format!(
+            "sleep 30 & echo $! > {}; echo $$ > {}; wait",
+            bg_file.display(),
+            pid_file.display()
+        );
 
         // The command needs redirection, so the test uses the permissive policy.
         let started = std::time::Instant::now();
@@ -714,6 +743,13 @@ mod tests {
         assert!(
             pid_gone_within_2s(pid).await,
             "child {pid} is still running after the timeout"
+        );
+        // The time limit ends the whole process group (#635).
+        let bg = std::fs::read_to_string(&bg_file).unwrap();
+        let bg = bg.trim();
+        assert!(
+            pid_gone_within_2s(bg).await,
+            "background child {bg} is still running"
         );
     }
 
@@ -791,7 +827,12 @@ mod tests {
     async fn streaming_timeout_kills_the_child() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let command = format!("echo $$ > {}; sleep 30", pid_file.display());
+        let bg_file = dir.path().join("bg");
+        let command = format!(
+            "sleep 30 & echo $! > {}; echo $$ > {}; wait",
+            bg_file.display(),
+            pid_file.display()
+        );
 
         let started = std::time::Instant::now();
         let err = StreamingBashTool::new()
@@ -811,6 +852,13 @@ mod tests {
         assert!(
             pid_gone_within_2s(pid).await,
             "child {pid} is still running after the timeout"
+        );
+        // The time limit ends the whole process group (#635).
+        let bg = std::fs::read_to_string(&bg_file).unwrap();
+        let bg = bg.trim();
+        assert!(
+            pid_gone_within_2s(bg).await,
+            "background child {bg} is still running"
         );
     }
 

@@ -23,7 +23,8 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
 - Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517).
 - Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
-- The timeout kills the child process, and `kill_on_drop` is set (issue #68).
+- The timeout kills the child process, and `kill_on_drop` is set (issue #68). On Unix the shell leads its own process group, and the timeout kills the whole group, so a background child such as `sleep 30 &` ends too (#635).
+- The tool returns soon after the shell exits (`EXIT_DRAIN`), also when a background process keeps the output pipes open (#623, #635).
 - `SecurityPolicy::shell_timeout` caps the default time limit and the `timeout` argument from the model (#594).
 - The shell starts with an empty environment plus the variables in `DEFAULT_INHERITED_ENV` (`PATH`, `HOME`, locale, `TERM`, `TMPDIR`), or the list from `BashTool::with_inherited_env`. A key in the host environment does not reach the command, so `echo $KEY` prints nothing (#591).
 - The tool keeps at most `max_output_size` bytes of each output stream in memory. It reads and discards the rest, and cuts the kept output on a character boundary with `truncate_at_char_boundary` (#588).
@@ -35,7 +36,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
 - The working directory is not a sandbox. A command can read or write any path that the host user can reach.
 - No issue for these gaps: they are limits of a text check, not defects. A real sandbox is out of scope for kit 1.0.
-- The timeout kills the shell, not its background children (#595).
+- When the shell exits before the time limit, a background child of the command keeps running. A process can also leave the group (`setsid`). Use a sandbox when this matters.
 
 ## 2. Agent file tools
 
