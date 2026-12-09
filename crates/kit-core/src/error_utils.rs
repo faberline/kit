@@ -67,6 +67,20 @@ fn internal_ip_regex() -> &'static Regex {
     })
 }
 
+/// Regex for matching an `Authorization:` header with any scheme
+fn authorization_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"(?i)(authorization:)\s*\S+(\s+\S+)?").expect("valid regex"))
+}
+
+/// Regex for matching password and secret values (`password=...`, `secret: ...`)
+fn secret_value_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)(password|passwd|pwd|secret)\s*[:=]\s*\S+").expect("valid regex")
+    })
+}
+
 /// Regex for matching auth headers and tokens
 fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
@@ -94,7 +108,8 @@ fn auth_header_regex() -> &'static Regex {
 /// - Connection strings (mongodb://..., mongodb+srv://..., https://...)
 /// - Credentials (username:password)
 /// - IP addresses and ports
-/// - Authentication tokens and headers
+/// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`)
+/// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers
 ///
 /// # Example
 /// ```
@@ -135,6 +150,16 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
     // Remove regular IP addresses
     sanitized = ip_address_regex()
         .replace_all(&sanitized, "[IP_REDACTED]")
+        .to_string();
+
+    // Remove Authorization headers with any scheme (Basic, Bearer, ...)
+    sanitized = authorization_regex()
+        .replace_all(&sanitized, "$1 [REDACTED]")
+        .to_string();
+
+    // Remove password and secret values
+    sanitized = secret_value_regex()
+        .replace_all(&sanitized, "$1=[REDACTED]")
         .to_string();
 
     // Remove auth headers and tokens
@@ -251,6 +276,54 @@ mod tests {
         let sanitized = sanitize_error(error, false);
         assert!(!sanitized.contains("secret-token-123"));
         assert!(sanitized.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn test_sanitize_readme_example_removes_password_value() {
+        let sanitized = sanitize_error("connect failed: password=hunter2", false);
+        assert!(!sanitized.contains("hunter2"));
+        assert_eq!(sanitized, "connect failed: [PASSWORD_REDACTED]=[REDACTED]");
+    }
+
+    #[test]
+    fn test_sanitize_secret_key_values() {
+        for (error, value) in [
+            ("login failed: Password: hunter2", "hunter2"),
+            ("db error passwd=s3cr3t", "s3cr3t"),
+            ("db error PWD = abc123", "abc123"),
+            ("oauth failed: client_secret=xyz789", "xyz789"),
+            ("config secret: topsecret", "topsecret"),
+        ] {
+            let sanitized = sanitize_error(error, false);
+            assert!(!sanitized.contains(value), "{error} -> {sanitized}");
+            assert!(sanitized.contains("[REDACTED]"), "{error} -> {sanitized}");
+        }
+    }
+
+    #[test]
+    fn test_sanitize_token_and_api_key_values() {
+        for (error, value) in [
+            ("request failed: token=tok-123", "tok-123"),
+            ("request failed: api_key: key-456", "key-456"),
+            ("request failed: API-KEY=key-789", "key-789"),
+        ] {
+            let sanitized = sanitize_error(error, false);
+            assert!(!sanitized.contains(value), "{error} -> {sanitized}");
+            assert!(sanitized.contains("[REDACTED]"), "{error} -> {sanitized}");
+        }
+    }
+
+    #[test]
+    fn test_sanitize_authorization_header_with_any_scheme() {
+        for (error, value) in [
+            ("401 with Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+            ("401 with authorization: Digest abc", "abc"),
+            ("401 with Authorization: rawtoken42", "rawtoken42"),
+        ] {
+            let sanitized = sanitize_error(error, false);
+            assert!(!sanitized.contains(value), "{error} -> {sanitized}");
+            assert!(sanitized.contains("[REDACTED]"), "{error} -> {sanitized}");
+        }
     }
 
     #[test]
