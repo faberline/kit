@@ -12,7 +12,8 @@ const BLUE: Color = Color::new(0, 0, 255);
 #[test]
 fn line_style_sets_every_field() {
     let style = LineStyle::new().with_color(RED).with_width(3.5);
-    assert_eq!(style.color, RED);
+    assert_eq!(style.color, Some(RED));
+    assert_eq!(LineStyle::new().color, None);
     assert_eq!(style.width, 3.5);
     assert_eq!(
         format!("{:?}", LineStyle::new()),
@@ -23,7 +24,8 @@ fn line_style_sets_every_field() {
 #[test]
 fn bar_style_sets_every_field() {
     let style = BarStyle::new().with_color(GREEN).with_opacity(0.4);
-    assert_eq!(style.color, GREEN);
+    assert_eq!(style.color, Some(GREEN));
+    assert_eq!(BarStyle::new().color, None);
     assert_eq!(style.opacity, 0.4);
     assert_eq!(
         format!("{:?}", BarStyle::new()),
@@ -37,7 +39,8 @@ fn point_style_sets_every_field() {
         .with_color(BLUE)
         .with_radius(6.0)
         .with_opacity(0.3);
-    assert_eq!(style.color, BLUE);
+    assert_eq!(style.color, Some(BLUE));
+    assert_eq!(PointStyle::new().color, None);
     assert_eq!(style.radius, 6.0);
     assert_eq!(style.opacity, 0.3);
     assert_eq!(

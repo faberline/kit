@@ -3,7 +3,7 @@
 use crate::viz::annotation::Annotation;
 use crate::viz::axis::{format_tick, TickInfo};
 use crate::viz::series_data::DataSeries;
-use crate::viz::style::{ChartStyle, Color};
+use crate::viz::style::{series_color, ChartStyle, Color};
 
 /// SVG renderer that builds an SVG string from chart elements.
 pub struct SvgRenderer {
@@ -92,14 +92,16 @@ impl SvgRenderer {
             self.draw_axes(&a.x.ticks, &a.y.ticks, &a.x, &a.y, style);
         }
 
-        // Render each series
-        for s in series {
+        // Render each series. A series without a style color takes the
+        // palette color of its position in `series`.
+        let palette = style.series_palette();
+        for (i, s) in series.iter().enumerate() {
             match s {
                 DataSeries::Line {
                     x, y, style: ls, ..
                 } => {
                     if let Some(a) = &axes {
-                        self.render_line(x, y, &ls.color, ls.width, a);
+                        self.render_line(x, y, &series_color(ls.color, &palette, i), ls.width, a);
                     }
                 }
                 DataSeries::Bar {
@@ -108,13 +110,26 @@ impl SvgRenderer {
                     style: bs,
                     ..
                 } => {
-                    self.render_bar(labels, values, &bs.color, bs.opacity, style);
+                    self.render_bar(
+                        labels,
+                        values,
+                        &series_color(bs.color, &palette, i),
+                        bs.opacity,
+                        style,
+                    );
                 }
                 DataSeries::Scatter {
                     x, y, style: ps, ..
                 } => {
                     if let Some(a) = &axes {
-                        self.render_scatter(x, y, &ps.color, ps.radius, ps.opacity, a);
+                        self.render_scatter(
+                            x,
+                            y,
+                            &series_color(ps.color, &palette, i),
+                            ps.radius,
+                            ps.opacity,
+                            a,
+                        );
                     }
                 }
                 DataSeries::Histogram {
@@ -123,14 +138,20 @@ impl SvgRenderer {
                     style: bs,
                     ..
                 } => {
-                    self.render_histogram(data, *bins, &bs.color, bs.opacity, style);
+                    self.render_histogram(
+                        data,
+                        *bins,
+                        &series_color(bs.color, &palette, i),
+                        bs.opacity,
+                        style,
+                    );
                 }
                 DataSeries::BoxPlot {
                     data,
                     labels,
                     style: bs,
                 } => {
-                    self.render_box_plot(data, labels, &bs.color, style);
+                    self.render_box_plot(data, labels, &series_color(bs.color, &palette, i), style);
                 }
                 DataSeries::Heatmap {
                     data,
@@ -143,7 +164,7 @@ impl SvgRenderer {
                     x, y, style: ls, ..
                 } => {
                     if let Some(a) = &axes {
-                        self.render_area(x, y, &ls.color, ls.width, a);
+                        self.render_area(x, y, &series_color(ls.color, &palette, i), ls.width, a);
                     }
                 }
                 DataSeries::Pie { labels, values } => {
@@ -175,7 +196,6 @@ impl SvgRenderer {
         }
 
         // Legend (for multi-series charts)
-        let palette = style.series_palette();
         self.render_legend(series, style, &palette);
 
         self.build_svg()
@@ -797,7 +817,7 @@ mod tests {
         let bs = crate::viz::style::BarStyle::default();
         let marker = format!(
             r#"fill="{}" opacity="{:.2}" />"#,
-            bs.color.to_hex(),
+            crate::viz::style::BLUE.to_hex(),
             bs.opacity
         );
         svg.match_indices(&marker)

@@ -36,9 +36,9 @@ pub struct Theme {
     /// Axis line color as a hex string.
     pub axis_color: String,
     /// Palette as hex strings, in order. It becomes [`ChartStyle::palette`]:
-    /// the colors of pie, donut, stacked bar, violin and polar series. A line,
-    /// bar, scatter, area, histogram or box plot series uses the color of its
-    /// own style.
+    /// the color of each series whose style color is `None`, in series
+    /// order, and the colors of pie, donut, stacked bar, violin and polar
+    /// series. A series with an explicit style color keeps it.
     pub colors: Vec<String>,
 }
 

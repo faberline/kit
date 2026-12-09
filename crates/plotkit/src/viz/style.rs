@@ -63,8 +63,9 @@ pub fn default_palette() -> Vec<Color> {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LineStyle {
-    /// Line color.
-    pub color: Color,
+    /// Line color. `None`, the default, takes the color of the series
+    /// position from [`ChartStyle::palette`].
+    pub color: Option<Color>,
     /// Line width in pixels.
     pub width: f64,
 }
@@ -75,9 +76,9 @@ impl LineStyle {
         Self::default()
     }
 
-    /// Set [`Self::color`].
+    /// Set [`Self::color`] to `Some(color)`.
     pub fn with_color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 
@@ -91,7 +92,7 @@ impl LineStyle {
 impl Default for LineStyle {
     fn default() -> Self {
         Self {
-            color: BLUE,
+            color: None,
             width: 2.0,
         }
     }
@@ -101,8 +102,9 @@ impl Default for LineStyle {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct BarStyle {
-    /// Bar fill color.
-    pub color: Color,
+    /// Bar fill color. `None`, the default, takes the color of the series
+    /// position from [`ChartStyle::palette`].
+    pub color: Option<Color>,
     /// Bar opacity from 0.0 to 1.0.
     pub opacity: f64,
 }
@@ -113,9 +115,9 @@ impl BarStyle {
         Self::default()
     }
 
-    /// Set [`Self::color`].
+    /// Set [`Self::color`] to `Some(color)`.
     pub fn with_color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 
@@ -129,7 +131,7 @@ impl BarStyle {
 impl Default for BarStyle {
     fn default() -> Self {
         Self {
-            color: BLUE,
+            color: None,
             opacity: 0.8,
         }
     }
@@ -139,8 +141,9 @@ impl Default for BarStyle {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct PointStyle {
-    /// Marker color.
-    pub color: Color,
+    /// Marker color. `None`, the default, takes the color of the series
+    /// position from [`ChartStyle::palette`].
+    pub color: Option<Color>,
     /// Marker radius in pixels.
     pub radius: f64,
     /// Marker opacity from 0.0 to 1.0.
@@ -153,9 +156,9 @@ impl PointStyle {
         Self::default()
     }
 
-    /// Set [`Self::color`].
+    /// Set [`Self::color`] to `Some(color)`.
     pub fn with_color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 
@@ -175,7 +178,7 @@ impl PointStyle {
 impl Default for PointStyle {
     fn default() -> Self {
         Self {
-            color: BLUE,
+            color: None,
             radius: 4.0,
             opacity: 0.7,
         }
@@ -203,11 +206,17 @@ pub struct ChartStyle {
     pub font_family: String,
     /// Color of the x and y axis lines and of the bar chart base line.
     pub axis_color: Color,
-    /// Colors, in order, of the series kinds that draw one color for each
-    /// value or dataset (pie, donut, stacked bar, violin and polar) and of
-    /// their legend entries. A line, bar, scatter, area, histogram or box plot
-    /// series uses the color of its own style. An empty list uses
-    /// [`default_palette`].
+    /// Series colors, in order. An empty list uses [`default_palette`].
+    ///
+    /// A line, bar, scatter, area, histogram or box plot series whose style
+    /// color is `None` takes `palette[i % palette.len()]`, where `i` is the
+    /// position of the series in the chart (0 for the first series). The
+    /// position counts every series, so an explicit color on one series does
+    /// not change the colors of the other series. A series with an explicit
+    /// style color keeps it. The series kinds that draw one color for each
+    /// value or dataset (pie, donut, stacked bar, violin and polar) take the
+    /// colors from the start of the palette. The legend entries use the same
+    /// colors.
     pub palette: Vec<Color>,
 }
 
@@ -280,6 +289,12 @@ impl ChartStyle {
             self.palette.clone()
         }
     }
+}
+
+/// The color of the series at position `index`: `color` when it is set,
+/// otherwise the palette color of that position. `palette` must not be empty.
+pub(crate) fn series_color(color: Option<Color>, palette: &[Color], index: usize) -> Color {
+    color.unwrap_or_else(|| palette[index % palette.len()])
 }
 
 impl Default for ChartStyle {
