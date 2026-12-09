@@ -295,6 +295,8 @@ mod every_public_item {
     use scikit::sparse::CscMatrix as _;
     #[cfg(feature = "sparse")]
     use scikit::sparse::CsrMatrix as _;
+    #[cfg(feature = "sparse")]
+    use scikit::sparse::SparseError as _;
     #[cfg(feature = "spatial")]
     use scikit::spatial::KdTree as _;
     #[cfg(feature = "spatial")]

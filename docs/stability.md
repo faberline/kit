@@ -32,6 +32,10 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
+## Breaking changes since 1.0.0-rc.1
+
+- scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>`. They refuse a row or column index out of range, an `indptr` that does not start at 0, decreases or does not end at the entry count, and input arrays of different lengths. Before, an out-of-range index put a value into the wrong cell or panicked, and a length mismatch panicked (#654).
+
 ## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).

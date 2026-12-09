@@ -6,6 +6,8 @@
 
 mod csc;
 mod csr;
+mod error;
 
 pub use csc::CscMatrix;
 pub use csr::CsrMatrix;
+pub use error::SparseError;

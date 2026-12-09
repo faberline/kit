@@ -9,6 +9,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - kit-core: `sanitize_error` removes the values of `password`, `passwd`, `pwd` and `secret` keys and of an `Authorization:` header with any scheme, as the docs say. Before, `password=hunter2` kept `hunter2` (#648).
 - frame: `DataFrame::join` returns `FrameError::InvalidOperation` when a left column has the name `<col>_right` of a clashing right column. Before, it panicked (#650).
 - frame: `write_csv_with_options` quotes a field or a column name that contains the delimiter, the quote character, `\n` or `\r`, so the file reads back with the same options. Before, a `;` delimiter in a value or any special character in a column name was not quoted (#652).
+- scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>` and refuse a row or column index out of range. Before, `to_dense` put such a value into the wrong cell or panicked (#654).
 
 ## 1.0.0-rc.1 - 2026-12-09
 

@@ -1,6 +1,7 @@
 //! Compressed Sparse Row (CSR) matrix format.
 
 use super::csc::CscMatrix;
+use super::error::{check_compressed, Minor, SparseError};
 
 /// A sparse matrix in Compressed Sparse Row (CSR) format.
 ///
@@ -23,22 +24,42 @@ pub struct CsrMatrix {
 
 impl CsrMatrix {
     /// Create a CSR matrix from raw components.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SparseError::LengthMismatch`] if `indptr` does not have
+    /// `nrows + 1` entries or `indices` and `data` differ in length,
+    /// [`SparseError::InvalidIndptr`] if `indptr` does not start at 0,
+    /// decreases or does not end at `indices.len()`, and
+    /// [`SparseError::ColumnOutOfRange`] if a column index is not less than
+    /// `ncols`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use scikit::sparse::{CsrMatrix, SparseError};
+    ///
+    /// let m = CsrMatrix::new(2, 2, vec![0, 1, 2], vec![0, 1], vec![1.0, 2.0]).unwrap();
+    /// assert_eq!(m.to_dense(), vec![1.0, 0.0, 0.0, 2.0]);
+    ///
+    /// let err = CsrMatrix::new(2, 2, vec![0, 1, 2], vec![0, 2], vec![1.0, 2.0]).unwrap_err();
+    /// assert_eq!(err, SparseError::ColumnOutOfRange { index: 2, ncols: 2 });
+    /// ```
     pub fn new(
         nrows: usize,
         ncols: usize,
         indptr: Vec<usize>,
         indices: Vec<usize>,
         data: Vec<f64>,
-    ) -> Self {
-        assert_eq!(indptr.len(), nrows + 1, "indptr length mismatch");
-        assert_eq!(indices.len(), data.len(), "indices/data length mismatch");
-        Self {
+    ) -> Result<Self, SparseError> {
+        check_compressed(nrows, ncols, Minor::Columns, &indptr, &indices, &data)?;
+        Ok(Self {
             nrows,
             ncols,
             indptr,
             indices,
             data,
-        }
+        })
     }
 
     /// Create a CSR matrix from dense row-major data.
@@ -87,15 +108,34 @@ impl CsrMatrix {
     ///
     /// The values of a duplicate `(row, col)` are summed, as in SciPy. An
     /// entry whose value is exactly `0.0` is not stored; NaN is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SparseError::LengthMismatch`] if `rows`, `cols` and
+    /// `values` differ in length, [`SparseError::RowOutOfRange`] if a row
+    /// index is not less than `nrows`, and [`SparseError::ColumnOutOfRange`]
+    /// if a column index is not less than `ncols`.
     pub fn from_coo(
         nrows: usize,
         ncols: usize,
         rows: &[usize],
         cols: &[usize],
         values: &[f64],
-    ) -> Self {
-        assert_eq!(rows.len(), cols.len(), "rows/cols length mismatch");
-        assert_eq!(rows.len(), values.len(), "rows/values length mismatch");
+    ) -> Result<Self, SparseError> {
+        if rows.len() != cols.len() || rows.len() != values.len() {
+            return Err(SparseError::LengthMismatch(format!(
+                "rows has {} entries, cols has {} and values has {}",
+                rows.len(),
+                cols.len(),
+                values.len()
+            )));
+        }
+        if let Some(&index) = rows.iter().find(|&&r| r >= nrows) {
+            return Err(SparseError::RowOutOfRange { index, nrows });
+        }
+        if let Some(&index) = cols.iter().find(|&&c| c >= ncols) {
+            return Err(SparseError::ColumnOutOfRange { index, ncols });
+        }
 
         // Sort by row then column
         let mut entries: Vec<(usize, usize, f64)> = rows
@@ -132,13 +172,13 @@ impl CsrMatrix {
             indptr[i] += indptr[i - 1];
         }
 
-        Self {
+        Ok(Self {
             nrows,
             ncols,
             indptr,
             indices,
             data,
-        }
+        })
     }
 
     /// Number of nonzero entries.
@@ -209,26 +249,38 @@ impl CsrMatrix {
             indptr.push(data.len());
         }
 
-        CsrMatrix::new(self.nrows, self.ncols, indptr, indices, data)
+        CsrMatrix {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            indptr,
+            indices,
+            data,
+        }
     }
 
     /// Scalar multiplication: B = alpha * A.
     pub fn scale(&self, alpha: f64) -> CsrMatrix {
         let data: Vec<f64> = self.data.iter().map(|&v| v * alpha).collect();
-        CsrMatrix::new(
-            self.nrows,
-            self.ncols,
-            self.indptr.clone(),
-            self.indices.clone(),
+        CsrMatrix {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            indptr: self.indptr.clone(),
+            indices: self.indices.clone(),
             data,
-        )
+        }
     }
 
     /// Transpose the matrix (returns a new CSR matrix).
     pub fn transpose(&self) -> CsrMatrix {
         let csc = self.to_csc();
         // CSC of A is CSR of A^T
-        CsrMatrix::new(csc.ncols, csc.nrows, csc.indptr, csc.indices, csc.data)
+        CsrMatrix {
+            nrows: csc.ncols,
+            ncols: csc.nrows,
+            indptr: csc.indptr,
+            indices: csc.indices,
+            data: csc.data,
+        }
     }
 
     /// Convert to CSC format.
@@ -258,7 +310,13 @@ impl CsrMatrix {
             }
         }
 
-        CscMatrix::new(self.nrows, self.ncols, indptr, indices, data)
+        CscMatrix {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            indptr,
+            indices,
+            data,
+        }
     }
 
     /// Create an identity matrix of size n.
@@ -266,7 +324,13 @@ impl CsrMatrix {
         let indptr: Vec<usize> = (0..=n).collect();
         let indices: Vec<usize> = (0..n).collect();
         let data = vec![1.0; n];
-        Self::new(n, n, indptr, indices, data)
+        Self {
+            nrows: n,
+            ncols: n,
+            indptr,
+            indices,
+            data,
+        }
     }
 
     /// Density: nnz / (nrows * ncols).
@@ -282,7 +346,7 @@ impl CsrMatrix {
 mod tests {
     #[test]
     fn from_coo_sums_duplicates() {
-        let m = super::CsrMatrix::from_coo(2, 2, &[0, 1, 0], &[1, 0, 1], &[2.0, 5.0, 3.0]);
+        let m = super::CsrMatrix::from_coo(2, 2, &[0, 1, 0], &[1, 0, 1], &[2.0, 5.0, 3.0]).unwrap();
         assert_eq!(m.nnz(), 2);
         assert_eq!(m.get(0, 1), 5.0);
         assert_eq!(m.to_dense(), vec![0.0, 5.0, 5.0, 0.0]);
@@ -295,7 +359,7 @@ mod tests {
         assert_eq!(m.get(0, 0), 1e-20);
         assert!(m.get(1, 0).is_nan());
 
-        let c = super::CsrMatrix::from_coo(1, 2, &[0, 0], &[0, 1], &[1e-300, f64::NAN]);
+        let c = super::CsrMatrix::from_coo(1, 2, &[0, 0], &[0, 1], &[1e-300, f64::NAN]).unwrap();
         assert_eq!(c.get(0, 0), 1e-300);
         assert!(c.get(0, 1).is_nan());
     }
@@ -310,6 +374,57 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn from_coo_refuses_an_out_of_range_row() {
+        let err = CsrMatrix::from_coo(2, 2, &[0, 2], &[0, 1], &[1.0, 2.0]).unwrap_err();
+        assert_eq!(err, SparseError::RowOutOfRange { index: 2, nrows: 2 });
+        assert_eq!(err.to_string(), "row index 2 is out of range for 2 rows");
+    }
+
+    #[test]
+    fn from_coo_refuses_an_out_of_range_column() {
+        // Before the check, column 2 of row 0 went into cell (1, 0).
+        let err = CsrMatrix::from_coo(2, 2, &[0], &[2], &[1.0]).unwrap_err();
+        assert_eq!(err, SparseError::ColumnOutOfRange { index: 2, ncols: 2 });
+        assert_eq!(
+            err.to_string(),
+            "column index 2 is out of range for 2 columns"
+        );
+    }
+
+    #[test]
+    fn from_coo_refuses_arrays_of_different_lengths() {
+        let err = CsrMatrix::from_coo(2, 2, &[0, 1], &[0], &[1.0, 2.0]).unwrap_err();
+        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        let err = CsrMatrix::from_coo(2, 2, &[0, 1], &[0, 1], &[1.0]).unwrap_err();
+        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        assert!(err.to_string().starts_with("length mismatch: "));
+    }
+
+    #[test]
+    fn new_refuses_an_out_of_range_column() {
+        // Before the check, to_dense put the value into cell (1, 0).
+        let err = CsrMatrix::new(2, 2, vec![0, 1, 1], vec![2], vec![1.0]).unwrap_err();
+        assert_eq!(err, SparseError::ColumnOutOfRange { index: 2, ncols: 2 });
+    }
+
+    #[test]
+    fn new_refuses_a_bad_indptr_or_bad_lengths() {
+        let err = CsrMatrix::new(2, 2, vec![0, 1], vec![0], vec![1.0]).unwrap_err();
+        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        let err = CsrMatrix::new(1, 2, vec![0, 1], vec![0], vec![]).unwrap_err();
+        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        let err = CsrMatrix::new(1, 2, vec![1, 1], vec![0], vec![1.0]).unwrap_err();
+        assert!(matches!(err, SparseError::InvalidIndptr(_)));
+        let err = CsrMatrix::new(1, 2, vec![0, 2], vec![0], vec![1.0]).unwrap_err();
+        assert!(matches!(err, SparseError::InvalidIndptr(_)));
+        let err = CsrMatrix::new(2, 2, vec![0, 2, 1], vec![0], vec![1.0]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid index pointer: indptr must not decrease"
+        );
+    }
 
     #[test]
     fn test_csr_from_dense() {
@@ -366,7 +481,7 @@ mod tests {
         let rows = vec![0, 1, 2, 0];
         let cols = vec![0, 1, 2, 2];
         let values = vec![1.0, 2.0, 3.0, 4.0];
-        let m = CsrMatrix::from_coo(3, 3, &rows, &cols, &values);
+        let m = CsrMatrix::from_coo(3, 3, &rows, &cols, &values).unwrap();
         assert_eq!(m.nnz(), 4);
         assert!((m.get(0, 0) - 1.0).abs() < 1e-10);
         assert!((m.get(0, 2) - 4.0).abs() < 1e-10);
