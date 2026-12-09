@@ -23,3 +23,5 @@ pub mod http;
 // Hand-written: client-side HTTP toolkit. Httpkit owns both server-side route
 // registration and client-side request execution for `kit.http`.
 pub mod client;
+
+mod redact;

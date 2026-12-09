@@ -294,10 +294,19 @@ impl Middleware for RetryMiddleware {
 }
 
 /// Middleware that adds authentication headers
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthMiddleware {
     /// Authorization header value
     header_value: String,
+}
+
+/// The header value prints as `[REDACTED]`.
+impl std::fmt::Debug for AuthMiddleware {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthMiddleware")
+            .field("header_value", &crate::redact::REDACTED)
+            .finish()
+    }
 }
 
 impl AuthMiddleware {

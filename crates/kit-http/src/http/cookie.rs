@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Used on both the request side (parsed from `Cookie:` header) and the
 /// response side (emitted as `Set-Cookie:`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cookie {
     /// Cookie name.
     pub name: String,
@@ -27,6 +27,21 @@ pub struct Cookie {
     #[serde(default)]
     /// Lifetime in seconds (`Max-Age`). `None` means a session cookie.
     pub max_age: Option<i64>,
+}
+
+/// Prints all fields. The value prints as `[REDACTED]`.
+impl std::fmt::Debug for Cookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cookie")
+            .field("name", &self.name)
+            .field("value", &crate::redact::REDACTED)
+            .field("path", &self.path)
+            .field("domain", &self.domain)
+            .field("secure", &self.secure)
+            .field("http_only", &self.http_only)
+            .field("max_age", &self.max_age)
+            .finish()
+    }
 }
 
 impl Cookie {

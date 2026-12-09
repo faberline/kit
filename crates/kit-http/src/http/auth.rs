@@ -3,7 +3,7 @@
 /// Authentication that a request carries.
 ///
 /// The default is [`Auth::None`].
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub enum Auth {
     #[default]
     /// No authentication.
@@ -17,4 +17,20 @@ pub enum Auth {
     },
     /// Bearer token authentication. The value is the token.
     Bearer(String),
+}
+
+/// Prints the variant. The password and the token print as `[REDACTED]`.
+impl std::fmt::Debug for Auth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::redact::REDACTED;
+        match self {
+            Auth::None => f.write_str("None"),
+            Auth::Basic { username, .. } => f
+                .debug_struct("Basic")
+                .field("username", username)
+                .field("password", &REDACTED)
+                .finish(),
+            Auth::Bearer(_) => f.debug_tuple("Bearer").field(&REDACTED).finish(),
+        }
+    }
 }
