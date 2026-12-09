@@ -122,6 +122,17 @@ jobs:
       - uses: faberline/aw/.github/actions/coverage@97fafc5129c631f7fed1cbb238901493e869e3b7 # S8
         with:
           summary: target/coverage.json
+      - name: Uncovered lines match the record (#636)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git show "$BASE_SHA:tools/coverage/uncovered-lines" > target/base-uncovered-lines || cp tools/coverage/uncovered-lines target/base-uncovered-lines
+            python3 tools/coverage/check_uncovered.py "$RUNNER_TEMP/coverage-summary.json" tools/coverage/uncovered-lines target/base-uncovered-lines
+          else
+            python3 tools/coverage/check_uncovered.py "$RUNNER_TEMP/coverage-summary.json" tools/coverage/uncovered-lines
+          fi
 
   test-bench:
     name: "test: benchmarks (regression gate)"
