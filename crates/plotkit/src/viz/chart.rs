@@ -565,4 +565,158 @@ mod tests {
         assert!(svg.contains("trend"));
         assert!(svg.contains("<polygon"));
     }
+
+    fn two_color_theme(a: &str, b: &str) -> ChartStyle {
+        super::super::theme::Theme::new()
+            .with_colors(vec![a.into(), b.into()])
+            .to_chart_style()
+    }
+
+    fn line_with_color(y: f64, color: super::super::style::Color) -> DataSeries {
+        DataSeries::Line {
+            x: vec![1.0, 2.0],
+            y: vec![y, y + 1.0],
+            label: None,
+            style: super::super::style::LineStyle::new().with_color(color),
+        }
+    }
+
+    #[test]
+    fn test_theme_recolors_line_series() {
+        let chart = |style: ChartStyle| {
+            Chart::new()
+                .style(style)
+                .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]).with_label("a"))
+                .add_series(DataSeries::line(vec![1.0, 2.0], vec![5.0, 6.0]).with_label("b"))
+                .to_svg()
+                .unwrap()
+        };
+        let one = chart(two_color_theme("#aa0001", "#aa0002"));
+        let two = chart(two_color_theme("#bb0001", "#bb0002"));
+        assert_ne!(one, two);
+        // Each series has its own palette color: one path and one legend box.
+        assert!(one.contains(r##"stroke="#aa0001""##));
+        assert!(one.contains(r##"stroke="#aa0002""##));
+        assert!(one.contains(r##"fill="#aa0001" rx="2""##));
+        assert!(one.contains(r##"fill="#aa0002" rx="2""##));
+        assert!(two.contains(r##"stroke="#bb0001""##));
+        assert!(two.contains(r##"stroke="#bb0002""##));
+        assert!(!two.contains("#aa0001") && !two.contains("#aa0002"));
+
+        // The built-in themes give different series colors too.
+        let light = Chart::new()
+            .theme(ThemeName::Light)
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .to_svg()
+            .unwrap();
+        let dark = Chart::new()
+            .theme(ThemeName::Dark)
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .to_svg()
+            .unwrap();
+        assert!(light.contains(r##"stroke="#1f77b4""##));
+        assert!(dark.contains(r##"stroke="#89b4fa""##));
+    }
+
+    #[test]
+    fn test_explicit_series_color_ignores_theme() {
+        use super::super::style::{BarStyle, Color, PointStyle};
+        let red = Color::new(200, 10, 10);
+        for style in [
+            two_color_theme("#aa0001", "#aa0002"),
+            two_color_theme("#bb0001", "#bb0002"),
+        ] {
+            let line = Chart::new()
+                .style(style.clone())
+                .add_series(line_with_color(1.0, red))
+                .to_svg()
+                .unwrap();
+            assert!(line.contains(r##"stroke="#c80a0a""##));
+            assert!(!line.contains(r##"stroke="#aa0001""##));
+            assert!(!line.contains(r##"stroke="#bb0001""##));
+
+            let bar = Chart::new()
+                .style(style.clone())
+                .add_series(DataSeries::Bar {
+                    labels: vec!["a".into()],
+                    values: vec![1.0],
+                    label: None,
+                    style: BarStyle::new().with_color(red),
+                })
+                .to_svg()
+                .unwrap();
+            assert!(bar.contains(r##"fill="#c80a0a""##));
+            assert!(!bar.contains(r##"fill="#aa0001""##));
+            assert!(!bar.contains(r##"fill="#bb0001""##));
+
+            let scatter = Chart::new()
+                .style(style)
+                .add_series(DataSeries::Scatter {
+                    x: vec![1.0, 2.0],
+                    y: vec![3.0, 4.0],
+                    label: None,
+                    style: PointStyle::new().with_color(red),
+                })
+                .to_svg()
+                .unwrap();
+            assert_eq!(scatter.matches(r##"fill="#c80a0a""##).count(), 2);
+        }
+    }
+
+    #[test]
+    fn test_bar_and_scatter_take_theme_palette() {
+        let style = two_color_theme("#aa0001", "#aa0002");
+        let bar = Chart::new()
+            .style(style.clone())
+            .add_series(DataSeries::bar(
+                vec!["a".into(), "b".into()],
+                vec![1.0, 2.0],
+            ))
+            .to_svg()
+            .unwrap();
+        assert_eq!(bar.matches(r##"fill="#aa0001" opacity"##).count(), 2);
+
+        // The scatter series is the second series, so it takes palette[1].
+        // The line series before it keeps its explicit color.
+        let scatter = Chart::new()
+            .style(style)
+            .add_series(line_with_color(
+                1.0,
+                super::super::style::Color::new(1, 1, 1),
+            ))
+            .add_series(DataSeries::scatter(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .to_svg()
+            .unwrap();
+        assert_eq!(scatter.matches(r##"fill="#aa0002""##).count(), 2);
+        assert!(!scatter.contains("#aa0001"));
+    }
+
+    #[test]
+    fn test_series_colors_cycle_through_palette() {
+        let mut chart = Chart::new().style(two_color_theme("#aa0001", "#aa0002"));
+        for i in 0..5 {
+            chart = chart.add_series(
+                DataSeries::line(vec![1.0, 2.0], vec![i as f64, i as f64 + 1.0])
+                    .with_label(&format!("s{i}")),
+            );
+        }
+        let svg = chart.to_svg().unwrap();
+        // Series 0, 2 and 4 take palette[0]; series 1 and 3 take palette[1].
+        assert_eq!(svg.matches(r##"stroke="#aa0001""##).count(), 3);
+        assert_eq!(svg.matches(r##"stroke="#aa0002""##).count(), 2);
+        assert_eq!(svg.matches(r##"fill="#aa0001" rx="2""##).count(), 3);
+        assert_eq!(svg.matches(r##"fill="#aa0002" rx="2""##).count(), 2);
+    }
+
+    #[test]
+    fn test_default_style_single_series_stays_blue() {
+        let svg = Chart::new()
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0]))
+            .to_svg()
+            .unwrap();
+        assert!(svg.contains(&format!(
+            r#"stroke="{}""#,
+            super::super::style::BLUE.to_hex()
+        )));
+    }
 }

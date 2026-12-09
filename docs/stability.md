@@ -109,6 +109,23 @@ Change the item, make the public API block again in the same pull request, and a
 
 - arraykit: `Shape::with_strides` is no longer public (#677). `NdArray` stores its data in row-major order, but `NdArray::new`, `reshape`, `zeros`, `ones`, `full` and the `RandomExt` constructors kept the strides of the `Shape` as given. With other strides, `get` and `set` read the wrong cell or panicked, and `data()` and `flatten` disagreed with `get`. Build a shape with `Shape::new(dims)` or from a `Vec<usize>` or `&[usize]`. A view still has its own strides: use `ArrayView::strides`.
 
+- plotkit: the `color` field of `LineStyle`, `BarStyle` and `PointStyle` is `Option<Color>` (#687). The default is `None`: the series takes the color of its position in the chart from `ChartStyle::palette`, so a `Theme` recolors line, bar, scatter, area, histogram and box plot series, and two series in one chart get different colors. `with_color(c)` sets `Some(c)`, and an explicit color does not change under a theme. A single series with the default style still draws in `BLUE`, the first default palette color. Before, the field was `Color` with the default `BLUE`, and every series drew in `BLUE` under every theme.
+
+  Before:
+
+  ```rust
+  let mut style = LineStyle::new();
+  style.color = RED;
+  assert_eq!(style.color, RED);
+  ```
+
+  After:
+
+  ```rust
+  let style = LineStyle::new().with_color(RED);
+  assert_eq!(style.color, Some(RED));
+  ```
+
 ## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).

@@ -4,7 +4,7 @@
 //! showing a colored rectangle + label text for each series.
 
 use crate::viz::series_data::DataSeries;
-use crate::viz::style::{ChartStyle, Color};
+use crate::viz::style::{series_color, ChartStyle, Color};
 
 use super::svg::SvgRenderer;
 
@@ -81,9 +81,11 @@ impl SvgRenderer {
 }
 
 /// Extract legend entries from series, using the series label and color.
+/// A series without a style color takes the palette color of its position,
+/// as the series renderer does.
 fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<LegendEntry> {
     let mut entries = Vec::new();
-    for s in series {
+    for (i, s) in series.iter().enumerate() {
         match s {
             DataSeries::Line {
                 label: Some(l),
@@ -92,7 +94,7 @@ fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<Legen
             } => {
                 entries.push(LegendEntry {
                     label: l.clone(),
-                    color: ls.color,
+                    color: series_color(ls.color, palette, i),
                 });
             }
             DataSeries::Bar {
@@ -102,7 +104,7 @@ fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<Legen
             } => {
                 entries.push(LegendEntry {
                     label: l.clone(),
-                    color: bs.color,
+                    color: series_color(bs.color, palette, i),
                 });
             }
             DataSeries::Scatter {
@@ -112,7 +114,7 @@ fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<Legen
             } => {
                 entries.push(LegendEntry {
                     label: l.clone(),
-                    color: ps.color,
+                    color: series_color(ps.color, palette, i),
                 });
             }
             DataSeries::Histogram {
@@ -122,7 +124,7 @@ fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<Legen
             } => {
                 entries.push(LegendEntry {
                     label: l.clone(),
-                    color: bs.color,
+                    color: series_color(bs.color, palette, i),
                 });
             }
             DataSeries::Area {
@@ -132,7 +134,7 @@ fn collect_legend_entries(series: &[DataSeries], palette: &[Color]) -> Vec<Legen
             } => {
                 entries.push(LegendEntry {
                     label: l.clone(),
-                    color: ls.color,
+                    color: series_color(ls.color, palette, i),
                 });
             }
             DataSeries::StackedBar { datasets, .. } => {
