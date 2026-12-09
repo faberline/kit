@@ -107,6 +107,8 @@ Change the item, make the public API block again in the same pull request, and a
   - kit-http: `http::Request`, `http::Response`, `http::Cookie`, `http::MultipartField`, `request_response::Request`, `request_response::Response`, `request_response::Cookie`, `client::request::ExtractedRequest`, `host::HostCapabilities`, `protocol::NativeRequestHead`, `protocol::NativeResponseHead`, `health::HealthCheck`, `health::HealthManager`, `http_exception::HTTPException`, and the `app` types `Route`, `Endpoint`, `RouteParameter`, `Router`, `App`, `Middleware`, `CORSMiddleware`, `StaticFiles`, `Parameter`, `BackgroundTask`, `BackgroundTasks`, `StreamingResponse`.
   - plotkit: `Chart`, `SubplotGrid`, `Palette`, `axis::TickInfo`, `TextAnnotation`, `ArrowAnnotation`, `ReferenceLineAnnotation`, `RectAnnotation`, `CircleAnnotation`.
 
+- arraykit: `Shape::with_strides` is no longer public (#677). `NdArray` stores its data in row-major order, but `NdArray::new`, `reshape`, `zeros`, `ones`, `full` and the `RandomExt` constructors kept the strides of the `Shape` as given. With other strides, `get` and `set` read the wrong cell or panicked, and `data()` and `flatten` disagreed with `get`. Build a shape with `Shape::new(dims)` or from a `Vec<usize>` or `&[usize]`. A view still has its own strides: use `ArrayView::strides`.
+
 ## Breaking changes in 1.0.0-rc.1
 
 - agent: `RunContext` is removed. Nothing in the crate made or read one (#581).
