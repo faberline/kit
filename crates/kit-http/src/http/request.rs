@@ -241,10 +241,9 @@ impl Request {
 
     /// Sets the timeout for this request, in seconds.
     ///
-    /// # Panics
-    ///
-    /// Panics when `secs` is negative, not finite, or too large for a
-    /// [`Duration`].
+    /// A negative value or NaN gives a zero timeout. A value that is too
+    /// large for a [`Duration`] gives [`Duration::MAX`]. The method does not
+    /// panic.
     ///
     /// # Examples
     ///
@@ -256,7 +255,7 @@ impl Request {
     /// assert_eq!(request.timeout, Some(Duration::from_millis(1500)));
     /// ```
     pub fn timeout_secs(mut self, secs: f64) -> Self {
-        self.timeout = Some(Duration::from_secs_f64(secs));
+        self.timeout = Some(super::duration_from_secs(secs));
         self
     }
 }
