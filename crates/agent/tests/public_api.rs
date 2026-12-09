@@ -684,6 +684,7 @@ mod every_public_item {
     use agent::tokenizer::truncate as _;
     use agent::tools::AskUserTool as _;
     use agent::tools::BashTool as _;
+    use agent::tools::DEFAULT_INHERITED_ENV as _;
     use agent::tools::EditFileTool as _;
     use agent::tools::EstimateTokensTool as _;
     use agent::tools::GlobTool as _;

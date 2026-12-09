@@ -8,6 +8,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - agent: `approval_required` is enforced. `Agent` and `ToolExecutor` ask an `Approver` before they run a tool whose `Tool::requires_approval` is true, and refuse the call when they have no approver. `edit_file` joins the default list (#590).
 - agent: `SecurityPolicy::shell_timeout` caps the time limit of `BashTool` and `StreamingBashTool`. A larger `timeout` argument or default is cut to it (#594).
+- agent: `BashTool` and `StreamingBashTool` clear the environment of the shell and pass only `DEFAULT_INHERITED_ENV`. `BashTool::with_inherited_env` sets another list (#591).
 
 ## 0.5.0 - 2026-12-09
 

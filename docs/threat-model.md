@@ -25,6 +25,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
 - The timeout kills the child process, and `kill_on_drop` is set (issue #68).
 - `SecurityPolicy::shell_timeout` caps the default time limit and the `timeout` argument from the model (#594).
+- The shell starts with an empty environment plus the variables in `DEFAULT_INHERITED_ENV` (`PATH`, `HOME`, locale, `TERM`, `TMPDIR`), or the list from `BashTool::with_inherited_env`. A key in the host environment does not reach the command, so `echo $KEY` prints nothing (#591).
 - The tool keeps at most `max_output_size` bytes of each output stream in memory. It reads and discards the rest, and cuts the kept output on a character boundary with `truncate_at_char_boundary` (#588).
 - `bash` is in the default `approval_required` list. `Agent` and `ToolExecutor` do not run a tool in this list unless an `Approver` allows the call. With no approver they refuse it with `ApprovalRequired` (#590).
 
@@ -34,7 +35,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
 - The working directory is not a sandbox. A command can read or write any path that the host user can reach.
 - No issue for these gaps: they are limits of a text check, not defects. A real sandbox is out of scope for kit 1.0.
-- The child shell gets the whole host environment, and `$VAR` expands, so an allowed `echo` can print a key (#591).
 - The timeout kills the shell, not its background children (#595).
 
 ## 2. Agent file tools

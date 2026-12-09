@@ -37,6 +37,7 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `ReadManifestTool`, `ListFolderSummaryTool` and `EstimateTokensTool` are no longer unit structs; build them with `new()`. With the default `SecurityPolicy` they refuse every path; set a policy with `with_policy` (#592).
 - agent: with the default `SecurityPolicy`, `bash`, `write_file` and `edit_file` do not run in `Agent` or `ToolExecutor` without an `Approver`. Set one with `AgentBuilder::approver` or `ToolExecutor::with_approver`, or use a policy whose `approval_required` list is empty (#590).
 - agent: `ToolSpec` has a new public field, `requires_approval`. Code that builds a `ToolSpec` with a struct literal must set it; `ToolSpec::new` sets it to false.
+- agent: the bash tools no longer pass the whole host environment to the shell. A command that reads another variable must name it with `BashTool::with_inherited_env` (#591).
 
 ## Breaking changes in 0.5.0
 

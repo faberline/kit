@@ -15,7 +15,7 @@ mod tool;
 mod walk;
 
 // Coding tools
-pub use bash::{BashTool, StreamOutput, StreamingBashTool};
+pub use bash::{BashTool, StreamOutput, StreamingBashTool, DEFAULT_INHERITED_ENV};
 pub use file::{EditFileTool, GlobTool, GrepTool, ReadFileTool, WriteFileTool};
 
 // Analysis tools
