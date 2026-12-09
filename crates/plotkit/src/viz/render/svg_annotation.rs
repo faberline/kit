@@ -145,7 +145,7 @@ impl SvgRenderer {
         style: &ChartStyle,
     ) {
         let dash_attr = match &r.dash {
-            Some(d) => format!(r#" stroke-dasharray="{}""#, d),
+            Some(d) => format!(r#" stroke-dasharray="{}""#, escape_xml(d)),
             None => String::new(),
         };
 
@@ -323,6 +323,21 @@ mod tests {
         let svg = r.build_svg();
         assert!(svg.contains("stroke-dasharray"));
         assert!(svg.contains("avg"));
+    }
+
+    #[test]
+    fn reference_line_dash_is_escaped() {
+        let style = ChartStyle::default();
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        let mut line = ReferenceLineAnnotation::horizontal(50.0);
+        line.dash = Some(r#"5" onload="x"#.to_string());
+        r.render_annotations(&[Annotation::ReferenceLine(line)], None, None, &style);
+        let svg = r.build_svg();
+        assert!(
+            svg.contains(r#"stroke-dasharray="5&quot; onload=&quot;x""#),
+            "{svg}"
+        );
+        assert!(!svg.contains(r#"onload="x"#), "{svg}");
     }
 
     #[test]

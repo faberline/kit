@@ -263,6 +263,20 @@ mod tests {
     }
 
     #[test]
+    fn to_html_escapes_the_dash_of_a_reference_line() {
+        let mut line = crate::viz::annotation::ReferenceLineAnnotation::vertical(1.5);
+        line.dash = Some(r#"5" onload="x"#.to_string());
+        let chart =
+            sample_chart().annotate(crate::viz::annotation::Annotation::ReferenceLine(line));
+        let svg = chart.to_svg().unwrap();
+        assert!(svg.contains("5&quot; onload=&quot;x"), "{svg}");
+        assert!(!svg.contains(r#"onload="x"#), "{svg}");
+        let html = to_html(&chart).unwrap();
+        assert!(html.contains("5&quot; onload=&quot;x"));
+        assert!(!html.contains(r#"onload="x"#));
+    }
+
+    #[test]
     fn test_to_html_escapes_title() {
         let chart = Chart::new()
             .title("A < B & C")
