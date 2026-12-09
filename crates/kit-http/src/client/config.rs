@@ -23,7 +23,9 @@ pub struct HttpClientConfig {
     /// Idle connection timeout
     pub pool_idle_timeout: Duration,
 
-    /// Whether to follow redirects
+    /// Whether to follow redirects. Only a redirect to the same origin (scheme,
+    /// host and port) is followed; for another origin the caller gets the 3xx
+    /// response.
     pub follow_redirects: bool,
 
     /// Maximum number of redirects to follow

@@ -26,6 +26,29 @@ struct HttpClientInner {
     config: HttpClientConfig,
 }
 
+/// A redirect policy that follows at most `max` hops and only to the same
+/// origin (scheme, host and port). reqwest removes only `Authorization`,
+/// `Cookie` and the proxy headers on a cross-host hop; a custom secret header
+/// such as `x-api-key` would go to the new host. A hop to another origin, or
+/// from `https` to `http`, is not followed: the caller gets the 3xx response
+/// (#600).
+fn same_origin_redirects(max: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() > max {
+            return attempt.error("too many redirects");
+        }
+        let same_origin = attempt
+            .previous()
+            .last()
+            .is_some_and(|prev| prev.origin() == attempt.url().origin());
+        if same_origin {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
 impl HttpClient {
     /// Creates a client from `config`.
     ///
@@ -54,7 +77,7 @@ impl HttpClient {
             .user_agent(&config.user_agent);
 
         if config.follow_redirects {
-            builder = builder.redirect(reqwest::redirect::Policy::limited(config.max_redirects));
+            builder = builder.redirect(same_origin_redirects(config.max_redirects));
         } else {
             builder = builder.redirect(reqwest::redirect::Policy::none());
         }
