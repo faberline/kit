@@ -3,6 +3,7 @@ name = "faberline-frame"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "DataFrame and Series (Pandas-like)"

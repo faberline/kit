@@ -3,6 +3,7 @@ name = "agentkit-tools"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 description = "MCP client and server tools for agents"
 license.workspace = true
 authors.workspace = true

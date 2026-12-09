@@ -3,6 +3,7 @@ name = "agent-derive"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Proc-macro derive for agent::Schema (typed input and output schemas)"

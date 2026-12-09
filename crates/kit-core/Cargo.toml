@@ -3,6 +3,7 @@ name = "faberline-kit-core"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Small shared error, error-sanitizing and HTTP scalar types."

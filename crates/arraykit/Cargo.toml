@@ -3,6 +3,7 @@ name = "arraykit"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "N-dimensional arrays (inspired by NumPy)."

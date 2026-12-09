@@ -3,6 +3,7 @@ name = "kit-http"
 version.workspace = true
 publish = false
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "HTTP toolkit: server-side route model + client-side async HTTP"
