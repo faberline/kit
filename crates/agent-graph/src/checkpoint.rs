@@ -17,12 +17,14 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use agent::{AgentError, AgentResult};
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 
 /// Persistence surface for graph states. Implementations are typed to a
@@ -196,6 +198,23 @@ fn decode_key(name: &str) -> Option<String> {
     (encode_key(&key) == name).then_some(key)
 }
 
+/// Counter that makes the temporary file name of each save unique in this
+/// process.
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Write `bytes` to the new file `tmp`, then rename `tmp` to `path`.
+async fn write_then_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp)
+        .await?;
+    file.write_all(bytes).await?;
+    file.sync_all().await?;
+    drop(file);
+    tokio::fs::rename(tmp, path).await
+}
+
 #[async_trait]
 impl<State> Checkpoint<State> for FileCheckpoint<State>
 where
@@ -204,16 +223,17 @@ where
     async fn save(&self, key: &str, state: &State) -> AgentResult<()> {
         let bytes = serde_json::to_vec_pretty(state).map_err(AgentError::SerializationError)?;
         let path = self.path_for(key);
+        // Each save has its own temporary file, so two saves of one key at
+        // the same time do not write into the same file (#689).
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let mut tmp_name = path.clone().into_os_string();
-        tmp_name.push(".tmp");
+        tmp_name.push(format!(".{}.{n}.tmp", std::process::id()));
         let tmp_path = PathBuf::from(tmp_name);
-        tokio::fs::write(&tmp_path, &bytes)
-            .await
-            .map_err(AgentError::IoError)?;
-        tokio::fs::rename(&tmp_path, &path)
-            .await
-            .map_err(AgentError::IoError)?;
-        Ok(())
+        let result = write_then_rename(&tmp_path, &path, &bytes).await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+        }
+        result.map_err(AgentError::IoError)
     }
 
     async fn load(&self, key: &str) -> AgentResult<Option<State>> {
@@ -453,6 +473,7 @@ mod tests {
             "%FF.json",    // not UTF-8
             "%c3%a9.json", // lower-case hex is not the encoding
             "k.json.tmp",
+            "k.json.123.4.tmp", // temporary file of a save
             "notes.txt",
         ] {
             std::fs::write(tmp.path().join(name), b"{}").unwrap();
@@ -470,6 +491,7 @@ mod tests {
         assert_eq!(decode_key("%2"), None);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn file_failed_save_keeps_old_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -480,8 +502,10 @@ mod tests {
         };
         cp.save("k", &old).await.unwrap();
 
-        // A directory where the temporary file must go makes the save fail.
-        std::fs::create_dir(tmp.path().join("k.json.tmp")).unwrap();
+        // A root without write permission makes the save fail.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(tmp.path(), mode(0o500)).unwrap();
         let result = cp
             .save(
                 "k",
@@ -492,8 +516,64 @@ mod tests {
             )
             .await;
 
+        std::fs::set_permissions(tmp.path(), mode(0o700)).unwrap();
         assert!(result.is_err());
         assert_eq!(cp.load("k").await.unwrap(), Some(old));
+    }
+
+    /// A save that fails after it made its temporary file removes it (#689).
+    #[tokio::test]
+    async fn file_failed_rename_removes_temp_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        // A non-empty directory at the target path makes the rename fail.
+        std::fs::create_dir(tmp.path().join("k.json")).unwrap();
+        std::fs::write(tmp.path().join("k.json").join("inner"), b"x").unwrap();
+
+        assert!(cp.save("k", &state(1)).await.is_err());
+
+        let names: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("k.json")]);
+    }
+
+    /// Concurrent saves of one key leave one whole state and no temporary
+    /// file (#689).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn file_concurrent_saves_of_one_key_keep_one_whole_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: Arc<FileCheckpoint<DemoState>> =
+            Arc::new(FileCheckpoint::new(tmp.path()).await.unwrap());
+        // States of different lengths, so mixed bytes do not parse as one.
+        let states: Vec<DemoState> = (0..64)
+            .map(|n| DemoState {
+                n,
+                label: "x".repeat(usize::try_from(n).unwrap() * 97 % 1000),
+            })
+            .collect();
+        for _round in 0..8 {
+            let tasks: Vec<_> = states
+                .iter()
+                .cloned()
+                .map(|s| {
+                    let cp = Arc::clone(&cp);
+                    tokio::spawn(async move { cp.save("k", &s).await })
+                })
+                .collect();
+            for task in tasks {
+                task.await.unwrap().unwrap();
+            }
+            let loaded = cp.load("k").await.unwrap().unwrap();
+            assert!(states.contains(&loaded), "mixed state {loaded:?}");
+        }
+        assert_eq!(cp.list().await.unwrap(), vec!["k".to_string()]);
+        let names: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("k.json")]);
     }
 
     #[tokio::test]
