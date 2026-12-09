@@ -43,6 +43,20 @@ pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 /// Largest JSON-RPC message (serialized, in bytes) that McpClient accepts from a server.
 pub const MAX_MCP_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
+/// Most tools that [`McpClient::list_tools`] accepts, across all pages.
+pub const MAX_MCP_TOOLS: usize = 1024;
+
+/// Largest serialized tool entry (name, description and schema) that
+/// [`McpClient::list_tools`] accepts, in bytes.
+pub const MAX_MCP_TOOL_BYTES: usize = 64 * 1024;
+
+/// Largest sum of the serialized tool entries that [`McpClient::list_tools`]
+/// accepts across all pages, in bytes.
+pub const MAX_MCP_TOOL_LIST_BYTES: usize = 4 * 1024 * 1024;
+
+/// Most pages that [`McpClient::list_tools`] follows.
+pub const MAX_MCP_TOOL_PAGES: usize = 100;
+
 /// Transport for an MCP session.
 ///
 /// Implementations move framed JSON-RPC envelopes between the client
@@ -207,25 +221,59 @@ impl McpClient {
     }
 
     /// Fetch the server's tool catalog, following `nextCursor` pages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::InvalidRequest`] when the server gives more than
+    /// [`MAX_MCP_TOOL_PAGES`] pages, more than [`MAX_MCP_TOOLS`] tools, a tool
+    /// entry larger than [`MAX_MCP_TOOL_BYTES`], or more than
+    /// [`MAX_MCP_TOOL_LIST_BYTES`] of tool entries in all (#598).
     pub async fn list_tools(&self) -> AgentResult<Vec<McpTool>> {
         let mut all: Vec<McpTool> = Vec::new();
+        let mut total_bytes = 0usize;
         let mut cursor: Option<String> = None;
-        for _ in 0..100 {
+        for _ in 0..MAX_MCP_TOOL_PAGES {
             let params = match &cursor {
                 Some(c) => json!({ "cursor": c }),
                 None => json!({}),
             };
-            let result = self.request("tools/list", params).await?;
-            let tools = result
-                .get("tools")
-                .ok_or_else(|| {
-                    AgentError::MalformedLLMResponse("tools/list missing tools array".to_string())
-                })?
-                .clone();
-            let page: Vec<McpTool> = serde_json::from_value(tools).map_err(|e| {
-                AgentError::MalformedLLMResponse(format!("tools/list: bad tool entry: {e}"))
-            })?;
-            all.extend(page);
+            let mut result = self.request("tools/list", params).await?;
+            let tools = match result.get_mut("tools") {
+                Some(Value::Array(tools)) => std::mem::take(tools),
+                Some(_) => {
+                    return Err(AgentError::MalformedLLMResponse(
+                        "tools/list: bad tool entry: tools is not an array".to_string(),
+                    ))
+                }
+                None => {
+                    return Err(AgentError::MalformedLLMResponse(
+                        "tools/list missing tools array".to_string(),
+                    ))
+                }
+            };
+            if all.len() + tools.len() > MAX_MCP_TOOLS {
+                return Err(AgentError::InvalidRequest(format!(
+                    "MCP: more than {MAX_MCP_TOOLS} tools"
+                )));
+            }
+            for entry in tools {
+                let bytes = serde_json::to_vec(&entry).map_or(usize::MAX, |v| v.len());
+                if bytes > MAX_MCP_TOOL_BYTES {
+                    return Err(AgentError::InvalidRequest(format!(
+                        "MCP: a tool entry is larger than {MAX_MCP_TOOL_BYTES} bytes"
+                    )));
+                }
+                total_bytes += bytes;
+                if total_bytes > MAX_MCP_TOOL_LIST_BYTES {
+                    return Err(AgentError::InvalidRequest(format!(
+                        "MCP: the tool list is larger than {MAX_MCP_TOOL_LIST_BYTES} bytes"
+                    )));
+                }
+                let tool: McpTool = serde_json::from_value(entry).map_err(|e| {
+                    AgentError::MalformedLLMResponse(format!("tools/list: bad tool entry: {e}"))
+                })?;
+                all.push(tool);
+            }
             match result.get("nextCursor").and_then(Value::as_str) {
                 Some(c) => cursor = Some(c.to_owned()),
                 None => return Ok(all),

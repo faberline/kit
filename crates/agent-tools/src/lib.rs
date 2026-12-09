@@ -27,6 +27,7 @@ pub use stdio::{
 
 pub use mcp_client::{
     McpClient, McpTool, McpToolCallResult, McpTransport, JSONRPC_VERSION, MAX_MCP_MESSAGE_BYTES,
+    MAX_MCP_TOOLS, MAX_MCP_TOOL_BYTES, MAX_MCP_TOOL_LIST_BYTES, MAX_MCP_TOOL_PAGES,
     MCP_PROTOCOL_VERSION,
 };
 pub use mcp_server::{

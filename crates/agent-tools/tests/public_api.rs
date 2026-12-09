@@ -62,6 +62,10 @@ mod every_public_item {
     use agentkit_tools::FnHandler as _;
     use agentkit_tools::JSONRPC_VERSION as _;
     use agentkit_tools::MAX_MCP_MESSAGE_BYTES as _;
+    use agentkit_tools::MAX_MCP_TOOLS as _;
+    use agentkit_tools::MAX_MCP_TOOL_BYTES as _;
+    use agentkit_tools::MAX_MCP_TOOL_LIST_BYTES as _;
+    use agentkit_tools::MAX_MCP_TOOL_PAGES as _;
     use agentkit_tools::MCP_PROTOCOL_VERSION as _;
     use agentkit_tools::McpBridgeTool as _;
     use agentkit_tools::McpClient as _;
@@ -76,6 +80,10 @@ mod every_public_item {
     use agentkit_tools::bridge::McpBridgeTool as _;
     use agentkit_tools::mcp_client::JSONRPC_VERSION as _;
     use agentkit_tools::mcp_client::MAX_MCP_MESSAGE_BYTES as _;
+    use agentkit_tools::mcp_client::MAX_MCP_TOOLS as _;
+    use agentkit_tools::mcp_client::MAX_MCP_TOOL_BYTES as _;
+    use agentkit_tools::mcp_client::MAX_MCP_TOOL_LIST_BYTES as _;
+    use agentkit_tools::mcp_client::MAX_MCP_TOOL_PAGES as _;
     use agentkit_tools::mcp_client::MCP_PROTOCOL_VERSION as _;
     use agentkit_tools::mcp_client::McpClient as _;
     use agentkit_tools::mcp_client::McpTool as _;
