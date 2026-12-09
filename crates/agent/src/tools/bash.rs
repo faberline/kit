@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::{debug, warn};
@@ -69,7 +69,8 @@ impl BashTool {
     /// The shell process for `command`: an empty environment plus the
     /// inherited variables, the working directory, piped output, and
     /// `kill_on_drop`, so a child that is still alive when the handle drops
-    /// is killed, not left running.
+    /// is killed, not left running. On Unix the shell leads a new process
+    /// group, so a time limit can end its children too (#635).
     fn shell_command(&self, command: &str) -> Command {
         let mut cmd = Command::new(&self.shell);
         cmd.arg("-c").arg(command);
@@ -85,6 +86,8 @@ impl BashTool {
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         cmd.kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         cmd
     }
 
@@ -156,27 +159,50 @@ impl BashTool {
             .shell_command(&args.command)
             .spawn()
             .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
+        // Tokio gives the id until the child is reaped; it was just spawned.
+        let pid = child.id().expect("a spawned child has an id");
 
-        let stdout_pipe = child.stdout.take().unwrap();
-        let stderr_pipe = child.stderr.take().unwrap();
-        // Each reader keeps one byte more than the limit, so the truncation
+        let mut stdout_pipe = child.stdout.take().unwrap();
+        let mut stderr_pipe = child.stderr.take().unwrap();
+        // Each buffer keeps one byte more than the limit, so the truncation
         // check below sees that the output was cut.
         let keep = self.max_output_size.saturating_add(1);
-        let mut out_task = tokio::spawn(read_bounded(stdout_pipe, keep));
-        let mut err_task = tokio::spawn(read_bounded(stderr_pipe, keep));
+        let mut stdout_bytes = Vec::new();
+        let mut stderr_bytes = Vec::new();
+        let mut out_chunk = [0u8; DRAIN_CHUNK];
+        let mut err_chunk = [0u8; DRAIN_CHUNK];
 
-        let (status, stdout_bytes, stderr_bytes) = match timeout(timeout_duration, async {
-            tokio::join!(child.wait(), &mut out_task, &mut err_task)
-        })
-        .await
-        {
-            Ok((status, out, err)) => (status, out.unwrap_or_default(), err.unwrap_or_default()),
+        // Read both pipes and wait for the shell in one loop. The loop ends at
+        // EOF on both pipes, or `EXIT_DRAIN` after the shell exits when no
+        // more output comes: a background process of the command can keep
+        // the pipes open (#635). After the limit, the output is read and
+        // discarded, so the child does not block on a full pipe.
+        let run = async {
+            let mut stdout_done = false;
+            let mut stderr_done = false;
+            let mut exited = false;
+            while !(stdout_done && stderr_done) {
+                tokio::select! {
+                    read = stdout_pipe.read(&mut out_chunk), if !stdout_done => match read {
+                        Ok(n) if n > 0 => keep_bounded(&mut stdout_bytes, &out_chunk[..n], keep),
+                        _ => stdout_done = true,
+                    },
+                    read = stderr_pipe.read(&mut err_chunk), if !stderr_done => match read {
+                        Ok(n) if n > 0 => keep_bounded(&mut stderr_bytes, &err_chunk[..n], keep),
+                        _ => stderr_done = true,
+                    },
+                    _ = child.wait(), if !exited => exited = true,
+                    _ = tokio::time::sleep(EXIT_DRAIN), if exited => break,
+                }
+            }
+            // `wait` gives the same status again after the shell exits.
+            child.wait().await
+        };
+
+        let status = match timeout(timeout_duration, run).await {
+            Ok(status) => status,
             Err(_) => {
-                // Kill and reap the shell. A grandchild may still hold the pipes,
-                // so the readers are aborted, not waited for.
-                let _ = child.kill().await;
-                out_task.abort();
-                err_task.abort();
+                kill_tree(&mut child, pid).await;
                 return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
             }
         };
@@ -211,33 +237,36 @@ impl BashTool {
     }
 }
 
+/// Ends the shell and, on Unix, each process in its process group: the
+/// children and grandchildren of the command, such as `sleep 30 &` (#635).
+/// The shell leads the group (`process_group(0)`), so the group id is `pid`.
+/// The group is killed with the `kill` program, so the crate needs no `libc`.
+async fn kill_tree(child: &mut tokio::process::Child, pid: u32) {
+    #[cfg(unix)]
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    #[cfg(not(unix))]
+    let _ = pid;
+    let _ = child.kill().await;
+}
+
 impl Default for BashTool {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// The size of the buffer that reads and discards output after the limit.
+/// The size of one read from a pipe of `BashTool`.
 const DRAIN_CHUNK: usize = 8192;
 
-/// Read `reader` to its end and keep at most `limit` bytes.
-///
-/// After the limit, the rest of the stream is read into a small fixed buffer
-/// and discarded. The child thus does not block on a full pipe, and the memory
-/// use stays bounded. A read error ends the read.
-async fn read_bounded<R: AsyncRead + Unpin>(mut reader: R, limit: usize) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let _ = (&mut reader)
-        .take(limit as u64)
-        .read_to_end(&mut kept)
-        .await;
-    let mut sink = [0u8; DRAIN_CHUNK];
-    while let Ok(n) = reader.read(&mut sink).await {
-        if n == 0 {
-            break;
-        }
-    }
-    kept
+/// Append `chunk` to `kept`, but keep at most `limit` bytes in all.
+fn keep_bounded(kept: &mut Vec<u8>, chunk: &[u8], limit: usize) {
+    let room = limit.saturating_sub(kept.len());
+    kept.extend_from_slice(&chunk[..chunk.len().min(room)]);
 }
 
 /// A line reader that keeps at most `max` bytes of each line.
@@ -351,8 +380,8 @@ impl Tool for BashTool {
     }
 }
 
-/// How long `StreamingBashTool` keeps reading after the shell exits when no
-/// new line comes and a pipe has no EOF yet (#623). The shell writes its
+/// How long `BashTool` and `StreamingBashTool` keep reading after the shell
+/// exits when no new output comes and a pipe has no EOF yet (#623, #635). The shell writes its
 /// output before it exits, so this time only covers reading what the pipes
 /// already hold.
 const EXIT_DRAIN: Duration = Duration::from_millis(100);
@@ -411,6 +440,8 @@ impl StreamingBashTool {
             self.inner.shell_command(command).spawn().map_err(|e| {
                 AgentError::CommandFailed(format!("Failed to spawn command: {}", e))
             })?;
+        // Tokio gives the id until the child is reaped; it was just spawned.
+        let pid = child.id().expect("a spawned child has an id");
 
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
@@ -461,7 +492,7 @@ impl StreamingBashTool {
         let status = match timeout(timeout_duration, run).await {
             Ok(status) => status,
             Err(_) => {
-                let _ = child.kill().await;
+                kill_tree(&mut child, pid).await;
                 return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
             }
         };
@@ -658,12 +689,40 @@ mod tests {
         false
     }
 
+    /// A background process of the command keeps the write ends of both
+    /// pipes open after the shell exits, so EOF does not come (#635). The call
+    /// must return soon after the shell exits, with the output it wrote.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn returns_when_the_shell_exits_and_a_background_process_holds_the_pipes() {
+        let started = std::time::Instant::now();
+        let out = BashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .execute(serde_json::json!({
+                "command": "echo out; echo err >&2; sleep 3 &",
+                "timeout": 2000
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(out["exit_code"], 0);
+        assert_eq!(out["stdout"], "out\n");
+        assert_eq!(out["stderr"], "err\n");
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn timeout_kills_the_child() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let command = format!("echo $$ > {}; sleep 30", pid_file.display());
+        let bg_file = dir.path().join("bg");
+        let command = format!(
+            "sleep 30 & echo $! > {}; echo $$ > {}; wait",
+            bg_file.display(),
+            pid_file.display()
+        );
 
         // The command needs redirection, so the test uses the permissive policy.
         let started = std::time::Instant::now();
@@ -684,6 +743,13 @@ mod tests {
         assert!(
             pid_gone_within_2s(pid).await,
             "child {pid} is still running after the timeout"
+        );
+        // The time limit ends the whole process group (#635).
+        let bg = std::fs::read_to_string(&bg_file).unwrap();
+        let bg = bg.trim();
+        assert!(
+            pid_gone_within_2s(bg).await,
+            "background child {bg} is still running"
         );
     }
 
@@ -761,7 +827,12 @@ mod tests {
     async fn streaming_timeout_kills_the_child() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let command = format!("echo $$ > {}; sleep 30", pid_file.display());
+        let bg_file = dir.path().join("bg");
+        let command = format!(
+            "sleep 30 & echo $! > {}; echo $$ > {}; wait",
+            bg_file.display(),
+            pid_file.display()
+        );
 
         let started = std::time::Instant::now();
         let err = StreamingBashTool::new()
@@ -781,6 +852,13 @@ mod tests {
         assert!(
             pid_gone_within_2s(pid).await,
             "child {pid} is still running after the timeout"
+        );
+        // The time limit ends the whole process group (#635).
+        let bg = std::fs::read_to_string(&bg_file).unwrap();
+        let bg = bg.trim();
+        assert!(
+            pid_gone_within_2s(bg).await,
+            "background child {bg} is still running"
         );
     }
 
@@ -1067,17 +1145,20 @@ mod tests {
         );
     }
 
-    /// `read_bounded` keeps the limit and reads the rest of the stream.
-    #[tokio::test]
-    async fn read_bounded_keeps_the_limit_and_drains_the_rest() {
-        let data = vec![7u8; 3 * DRAIN_CHUNK + 5];
-        let mut rest: &[u8] = &data;
-        let kept = read_bounded(&mut rest, 11).await;
+    /// `keep_bounded` keeps the limit over many chunks and drops the rest.
+    #[test]
+    fn keep_bounded_keeps_the_limit_over_many_chunks() {
+        let chunk = vec![7u8; DRAIN_CHUNK];
+        let mut kept = Vec::new();
+        for _ in 0..3 {
+            keep_bounded(&mut kept, &chunk, 11);
+        }
+        keep_bounded(&mut kept, &[7u8; 5], 11);
         assert_eq!(kept, vec![7u8; 11]);
-        assert!(rest.is_empty(), "{} bytes not drained", rest.len());
 
-        let mut short: &[u8] = b"abc";
-        assert_eq!(read_bounded(&mut short, 11).await, b"abc");
+        let mut short = Vec::new();
+        keep_bounded(&mut short, b"abc", 11);
+        assert_eq!(short, b"abc");
     }
 
     /// Run `command` with a streaming tool that keeps `max` bytes of a line.
