@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::{debug, warn};
@@ -67,7 +67,8 @@ impl BashTool {
         self
     }
 
-    /// Set the largest output of stdout and of stderr, in bytes. The tool cuts longer output.
+    /// Set the largest output of stdout and of stderr, in bytes. The tool keeps at most
+    /// this many bytes of each stream in memory and cuts longer output.
     pub fn with_max_output_size(mut self, size: usize) -> Self {
         self.max_output_size = size;
         self
@@ -105,18 +106,13 @@ impl BashTool {
             .spawn()
             .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
 
-        let mut stdout_pipe = child.stdout.take().unwrap();
-        let mut stderr_pipe = child.stderr.take().unwrap();
-        let mut out_task = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let _ = stdout_pipe.read_to_end(&mut buf).await;
-            buf
-        });
-        let mut err_task = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let _ = stderr_pipe.read_to_end(&mut buf).await;
-            buf
-        });
+        let stdout_pipe = child.stdout.take().unwrap();
+        let stderr_pipe = child.stderr.take().unwrap();
+        // Each reader keeps one byte more than the limit, so the truncation
+        // check below sees that the output was cut.
+        let keep = self.max_output_size.saturating_add(1);
+        let mut out_task = tokio::spawn(read_bounded(stdout_pipe, keep));
+        let mut err_task = tokio::spawn(read_bounded(stderr_pipe, keep));
 
         let (status, stdout_bytes, stderr_bytes) = match timeout(timeout_duration, async {
             tokio::join!(child.wait(), &mut out_task, &mut err_task)
@@ -167,6 +163,96 @@ impl BashTool {
 impl Default for BashTool {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The size of the buffer that reads and discards output after the limit.
+const DRAIN_CHUNK: usize = 8192;
+
+/// Read `reader` to its end and keep at most `limit` bytes.
+///
+/// After the limit, the rest of the stream is read into a small fixed buffer
+/// and discarded. The child thus does not block on a full pipe, and the memory
+/// use stays bounded. A read error ends the read.
+async fn read_bounded<R: AsyncRead + Unpin>(mut reader: R, limit: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let _ = (&mut reader)
+        .take(limit as u64)
+        .read_to_end(&mut kept)
+        .await;
+    let mut sink = [0u8; DRAIN_CHUNK];
+    while let Ok(n) = reader.read(&mut sink).await {
+        if n == 0 {
+            break;
+        }
+    }
+    kept
+}
+
+/// A line reader that keeps at most `max` bytes of each line.
+///
+/// The bytes of a line after `max` are read and discarded. A cut line ends on
+/// a character boundary. `next_line` is cancel safe: the partial line stays in
+/// the reader, so `tokio::select!` can drop the future without a loss.
+struct BoundedLines<R> {
+    reader: R,
+    max: usize,
+    line: Vec<u8>,
+    cut: bool,
+}
+
+impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
+    fn new(reader: R, max: usize) -> Self {
+        Self {
+            reader,
+            max,
+            line: Vec::new(),
+            cut: false,
+        }
+    }
+
+    /// Return the next line without its newline, or `None` at the end of the stream.
+    ///
+    /// A line that is not UTF-8 is an `InvalidData` error.
+    async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        loop {
+            let available = self.reader.fill_buf().await?;
+            if available.is_empty() {
+                if self.line.is_empty() && !self.cut {
+                    return Ok(None);
+                }
+                return self.take_line().map(Some);
+            }
+            let newline = available.iter().position(|&b| b == b'\n');
+            let end = newline.unwrap_or(available.len());
+            let room = self.max.saturating_sub(self.line.len());
+            let keep = end.min(room);
+            self.line.extend_from_slice(&available[..keep]);
+            self.cut |= keep < end;
+            // No await between the copy and the consume: the state stays
+            // correct when the caller drops this future.
+            match newline {
+                Some(i) => {
+                    self.reader.consume(i + 1);
+                    return self.take_line().map(Some);
+                }
+                None => self.reader.consume(end),
+            }
+        }
+    }
+
+    fn take_line(&mut self) -> std::io::Result<String> {
+        let mut bytes = std::mem::take(&mut self.line);
+        if std::mem::take(&mut self.cut) {
+            // The cut can fall inside a character. Drop the incomplete tail.
+            if let Err(e) = std::str::from_utf8(&bytes) {
+                if e.error_len().is_none() {
+                    bytes.truncate(e.valid_up_to());
+                }
+            }
+        }
+        String::from_utf8(bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 }
 
@@ -226,6 +312,9 @@ impl StreamingBashTool {
 
     /// Run `command` and call `on_output` for each line of stdout and stderr.
     ///
+    /// Each line keeps at most `max_output_size` bytes of [`BashTool`]. The tool
+    /// cuts a longer line on a character boundary and discards the rest of it.
+    ///
     /// Returns the exit code of the shell, or -1 when a signal ended the process.
     /// `timeout_ms` overrides the default time limit.
     ///
@@ -264,8 +353,9 @@ impl StreamingBashTool {
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
 
-        let mut stdout_reader = BufReader::new(stdout).lines();
-        let mut stderr_reader = BufReader::new(stderr).lines();
+        let max = self.inner.max_output_size;
+        let mut stdout_reader = BoundedLines::new(BufReader::new(stdout), max);
+        let mut stderr_reader = BoundedLines::new(BufReader::new(stderr), max);
 
         let read_task = async {
             // The loop ends only when both streams are done. Stopping at the
@@ -667,5 +757,145 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(exit_code, 3);
+    }
+
+    /// #588: a command that writes much more than the limit. The tool keeps
+    /// only the limit and marks the output as cut. The output (5 MB) is much
+    /// larger than a pipe buffer, so the command ends only when the reader
+    /// drains the rest of the stream.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn large_output_is_bounded_and_drained() {
+        let tool = BashTool::new()
+            .with_policy(allow_commands(&["yes", "head"]))
+            .with_max_output_size(100);
+        let result = tool
+            .execute(serde_json::json!({
+                "command": "yes | head -c 5000000",
+                "timeout": 30000
+            }))
+            .await
+            .unwrap();
+
+        let marker = "\n... [output truncated]";
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["stdout_truncated"], true);
+        let stdout = result["stdout"].as_str().unwrap();
+        assert!(stdout.len() <= 100 + marker.len(), "len {}", stdout.len());
+        assert!(stdout.ends_with(marker));
+        assert_eq!(stdout, format!("{}{marker}", "y\n".repeat(50)));
+        assert_eq!(result["stderr_truncated"], false);
+    }
+
+    /// The same bound holds for stderr.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn large_stderr_is_bounded_and_drained() {
+        // The command needs redirection, so the test uses the permissive policy.
+        let tool = BashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .with_max_output_size(10);
+        let result = tool
+            .execute(serde_json::json!({
+                "command": "head -c 5000000 /dev/zero >&2",
+                "timeout": 30000
+            }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["stderr_truncated"], true);
+        assert_eq!(
+            result["stderr"].as_str().unwrap(),
+            format!("{}\n... [output truncated]", "\0".repeat(10))
+        );
+    }
+
+    /// `read_bounded` keeps the limit and reads the rest of the stream.
+    #[tokio::test]
+    async fn read_bounded_keeps_the_limit_and_drains_the_rest() {
+        let data = vec![7u8; 3 * DRAIN_CHUNK + 5];
+        let mut rest: &[u8] = &data;
+        let kept = read_bounded(&mut rest, 11).await;
+        assert_eq!(kept, vec![7u8; 11]);
+        assert!(rest.is_empty(), "{} bytes not drained", rest.len());
+
+        let mut short: &[u8] = b"abc";
+        assert_eq!(read_bounded(&mut short, 11).await, b"abc");
+    }
+
+    /// Run `command` with a streaming tool that keeps `max` bytes of a line.
+    #[cfg(unix)]
+    async fn stream_with_max(command: &str, max: usize) -> (i32, Vec<StreamOutput>) {
+        let tool = StreamingBashTool {
+            inner: BashTool::new().with_max_output_size(max),
+        };
+        let mut lines = Vec::new();
+        let exit_code = tool
+            .execute_streaming(command, Some(30000), |output| lines.push(output))
+            .await
+            .unwrap();
+        (exit_code, lines)
+    }
+
+    /// #588: a streamed line longer than the limit is cut, and the rest of the
+    /// line is drained. The next line is read in full.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_long_line_is_cut() {
+        let (exit_code, lines) = stream_with_max(
+            "head -c 5000000 /dev/zero | tr '\\0' a; echo; echo next",
+            100,
+        )
+        .await;
+
+        assert_eq!(exit_code, 0);
+        assert_eq!(lines.len(), 2, "got {} lines", lines.len());
+        assert!(
+            matches!(&lines[0], StreamOutput::Stdout(s) if *s == "a".repeat(100)),
+            "first line not cut to 100 bytes"
+        );
+        assert!(
+            matches!(&lines[1], StreamOutput::Stdout(s) if s == "next"),
+            "got {:?}",
+            lines[1]
+        );
+    }
+
+    /// A streamed line cut inside a character ends on a character boundary.
+    /// A last line with no newline is kept.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_cut_ends_on_a_char_boundary() {
+        let (exit_code, lines) = stream_with_max("printf 'ééé\\nab'", 3).await;
+
+        assert_eq!(exit_code, 0);
+        assert_eq!(lines.len(), 2, "got {lines:?}");
+        assert!(
+            matches!(&lines[0], StreamOutput::Stdout(s) if s == "é"),
+            "got {lines:?}"
+        );
+        assert!(
+            matches!(&lines[1], StreamOutput::Stdout(s) if s == "ab"),
+            "got {lines:?}"
+        );
+    }
+
+    /// A cut line that is not UTF-8 ends the stream. A last line with no
+    /// newline that is cut to nothing is still a line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_cut_line_that_is_not_utf8_ends_the_stream() {
+        let (exit_code, lines) = stream_with_max("printf '\\377abc\\nnext\\n'", 2).await;
+        assert_eq!(exit_code, 0);
+        assert!(lines.is_empty(), "got {lines:?}");
+
+        let (exit_code, lines) = stream_with_max("printf abc", 0).await;
+        assert_eq!(exit_code, 0);
+        assert_eq!(lines.len(), 1, "got {lines:?}");
+        assert!(
+            matches!(&lines[0], StreamOutput::Stdout(s) if s.is_empty()),
+            "got {lines:?}"
+        );
     }
 }
