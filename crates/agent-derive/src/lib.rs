@@ -18,6 +18,13 @@
 //!   metadata and validation constraints, matching common Pydantic
 //!   `Field(...)` usage.
 //!
+//! - **Serde names** — `#[serde(rename = "...")]` on a field and
+//!   `#[serde(rename_all = "...")]` on the struct change the property name
+//!   in the schema, so the schema and `Deserialize` agree. The serde
+//!   attributes that change the JSON shape (`flatten`, `skip`,
+//!   `skip_deserializing`, `with`, `deserialize_with`, `tag`, `content`,
+//!   `untagged`, `transparent`, `from`, `try_from`) give a compile error.
+//!
 //! Recursion: each `Vec<T>` / `Option<T>` is unwrapped one layer at a
 //! time, so `Vec<Option<Vec<String>>>` is well-defined.
 //!
@@ -49,7 +56,9 @@ use syn::{
 /// The macro adds `pub fn schema() -> ::agent::Schema` to the struct. The
 /// schema lists each field with its type, and a field of type `Option<T>`
 /// is not required. A field can carry `#[schema(description = "...",
-/// min_length = 2, max_length = 120, ge = 0, le = 100)]`.
+/// min_length = 2, max_length = 120, ge = 0, le = 100)]`. The property
+/// names follow `#[serde(rename = "...")]` on a field and
+/// `#[serde(rename_all = "...")]` on the struct.
 ///
 /// Compile errors: the macro rejects tuple structs, unit structs, enums and
 /// unsupported field types (see the crate docs).
@@ -115,11 +124,13 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         }
     };
 
+    let container_serde = parse_serde_attrs(&input.attrs, UNSUPPORTED_SERDE_CONTAINER_KEYS)?;
     let mut field_inits = Vec::new();
     let mut required_names = Vec::new();
     for field in fields {
-        let name = field.ident.as_ref().expect("named field has ident").clone();
-        let name_str = name.to_string();
+        let name = field.ident.as_ref().expect("named field has ident");
+        let field_serde = parse_serde_attrs(&field.attrs, UNSUPPORTED_SERDE_FIELD_KEYS)?;
+        let name_str = serialized_field_name(name, &field_serde, &container_serde)?;
         let field_attrs = parse_schema_field_attrs(field)?;
         let (mut expr, is_required) = schema_expr_for(&field.ty)?;
         if let Some(description) = field_attrs.description {
@@ -160,6 +171,148 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         }
     };
     Ok(out)
+}
+
+/// Container `#[serde(...)]` keys that change the JSON shape in a way the
+/// schema cannot show. The derive rejects them.
+const UNSUPPORTED_SERDE_CONTAINER_KEYS: &[&str] = &[
+    "tag",
+    "content",
+    "untagged",
+    "transparent",
+    "from",
+    "try_from",
+];
+
+/// Field `#[serde(...)]` keys that change the JSON shape in a way the
+/// schema cannot show. The derive rejects them.
+const UNSUPPORTED_SERDE_FIELD_KEYS: &[&str] = &[
+    "flatten",
+    "skip",
+    "skip_deserializing",
+    "with",
+    "deserialize_with",
+];
+
+/// The `#[serde(...)]` keys that change a field name in the JSON.
+#[derive(Default)]
+struct SerdeAttrs {
+    rename: Option<syn::LitStr>,
+    rename_all: Option<syn::LitStr>,
+}
+
+/// Reads `rename` and `rename_all` from the `#[serde(...)]` attributes.
+/// Returns an error for a key in `unsupported`. Skips all other keys.
+fn parse_serde_attrs(attrs: &[syn::Attribute], unsupported: &[&str]) -> syn::Result<SerdeAttrs> {
+    let mut out = SerdeAttrs::default();
+    for attr in attrs {
+        if !attr.path().is_ident("serde") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            let key = meta
+                .path
+                .get_ident()
+                .map(|i| i.to_string())
+                .unwrap_or_default();
+            if unsupported.contains(&key.as_str()) {
+                return Err(meta.error(format!(
+                    "AgentSchema does not support `#[serde({key})]`: the schema cannot show the JSON shape it gives"
+                )));
+            }
+            match key.as_str() {
+                "rename" => out.rename = Some(parse_serde_name(&meta, "rename")?),
+                "rename_all" => out.rename_all = Some(parse_serde_name(&meta, "rename_all")?),
+                _ => skip_serde_value(&meta)?,
+            }
+            Ok(())
+        })?;
+    }
+    Ok(out)
+}
+
+/// Parses the string of `rename = "..."` or `rename_all = "..."`. The form
+/// with separate serialize and deserialize names is not supported.
+fn parse_serde_name(meta: &syn::meta::ParseNestedMeta<'_>, key: &str) -> syn::Result<syn::LitStr> {
+    if !meta.input.peek(syn::Token![=]) {
+        return Err(meta.error(format!(
+            "AgentSchema supports only `#[serde({key} = \"...\")]`: separate serialize and deserialize names are not supported"
+        )));
+    }
+    meta.value()?.parse()
+}
+
+/// Consumes the value of a `#[serde(...)]` key that does not change the
+/// schema: `key`, `key = value` or `key(...)`.
+fn skip_serde_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    if meta.input.peek(syn::Token![=]) {
+        meta.value()?.parse::<Expr>()?;
+    } else if meta.input.peek(syn::token::Paren) {
+        let content;
+        syn::parenthesized!(content in meta.input);
+        content.parse::<TokenStream2>()?;
+    }
+    Ok(())
+}
+
+/// The JSON name of a field, as serde gives it: the field `rename`, else
+/// the container `rename_all` rule, else the field name.
+fn serialized_field_name(
+    name: &Ident,
+    field: &SerdeAttrs,
+    container: &SerdeAttrs,
+) -> syn::Result<String> {
+    use syn::ext::IdentExt;
+    let plain = name.unraw().to_string();
+    if let Some(rename) = &field.rename {
+        return Ok(rename.value());
+    }
+    match &container.rename_all {
+        Some(rule) => apply_rename_rule(rule, &plain),
+        None => Ok(plain),
+    }
+}
+
+/// Applies a serde `rename_all` rule to a snake_case field name, with the
+/// same result as serde.
+fn apply_rename_rule(rule: &syn::LitStr, field: &str) -> syn::Result<String> {
+    let pascal = || {
+        let mut out = String::new();
+        let mut capitalize = true;
+        for ch in field.chars() {
+            if ch == '_' {
+                capitalize = true;
+            } else if capitalize {
+                out.push(ch.to_ascii_uppercase());
+                capitalize = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    };
+    Ok(match rule.value().as_str() {
+        "lowercase" | "snake_case" => field.to_owned(),
+        "UPPERCASE" | "SCREAMING_SNAKE_CASE" => field.to_ascii_uppercase(),
+        "PascalCase" => pascal(),
+        "camelCase" => {
+            let mut out = pascal();
+            if let Some(first) = out.get_mut(..1) {
+                first.make_ascii_lowercase();
+            }
+            out
+        }
+        "kebab-case" => field.replace('_', "-"),
+        "SCREAMING-KEBAB-CASE" => field.to_ascii_uppercase().replace('_', "-"),
+        other => {
+            return Err(syn::Error::new_spanned(
+                rule,
+                format!(
+                    "unknown rename rule `rename_all = \"{other}\"`, expected one of \"lowercase\", \"UPPERCASE\", \"PascalCase\", \"camelCase\", \"snake_case\", \"SCREAMING_SNAKE_CASE\", \"kebab-case\", \"SCREAMING-KEBAB-CASE\""
+                ),
+            ));
+        }
+    })
 }
 
 #[derive(Default)]
@@ -717,6 +870,110 @@ mod tests {
         };
         let s = out(input);
         assert!(s.contains(".description(\"d\")"), "{s}");
+    }
+
+    #[test]
+    fn schema_serde_rename_and_rename_all() {
+        let input: DeriveInput = parse_quote! {
+            #[derive(Debug)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields, rename = "Other")]
+            struct S {
+                user_name: String,
+                #[serde(rename = "id")]
+                user_id: i64,
+                #[serde(default, default = "f", alias = "x", bound(serialize = "T: X"))]
+                r#type: Option<String>,
+                #[serde(crate::x)]
+                last_seen_at: i64,
+            }
+        };
+        let s = out(input);
+        assert!(s.contains(".field(\"userName\","), "{s}");
+        assert!(s.contains(".field(\"id\","), "{s}");
+        assert!(s.contains(".field(\"type\","), "{s}");
+        assert!(s.contains(".field(\"lastSeenAt\","), "{s}");
+        assert!(
+            s.contains(".required(&[\"userName\",\"id\",\"lastSeenAt\"])"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn schema_without_serde_keeps_raw_identifier_unraw() {
+        let input: DeriveInput = parse_quote! { struct S { r#type: String } };
+        let s = out(input);
+        assert!(s.contains(".field(\"type\","), "{s}");
+    }
+
+    #[test]
+    fn rename_rules_match_serde() {
+        let cases = [
+            ("lowercase", "user_name_2", "user_name_2"),
+            ("snake_case", "user_name", "user_name"),
+            ("UPPERCASE", "user_name", "USER_NAME"),
+            ("SCREAMING_SNAKE_CASE", "user_name", "USER_NAME"),
+            ("PascalCase", "user_name", "UserName"),
+            ("camelCase", "user_name", "userName"),
+            ("camelCase", "_user", "user"),
+            ("camelCase", "__", ""),
+            ("kebab-case", "user_name", "user-name"),
+            ("SCREAMING-KEBAB-CASE", "user_name", "USER-NAME"),
+        ];
+        for (rule, field, want) in cases {
+            let lit = syn::LitStr::new(rule, proc_macro2::Span::call_site());
+            assert_eq!(apply_rename_rule(&lit, field).unwrap(), want, "{rule}");
+        }
+    }
+
+    #[test]
+    fn schema_rejects_unknown_rename_rule() {
+        let input: DeriveInput = parse_quote! {
+            #[serde(rename_all = "Train-Case")]
+            struct S { a: String }
+        };
+        assert!(err(input).starts_with("unknown rename rule `rename_all = \"Train-Case\"`"),);
+    }
+
+    #[test]
+    fn schema_rejects_unsupported_serde_container_key() {
+        let input: DeriveInput = parse_quote! {
+            #[serde(tag = "kind")]
+            struct S { a: String }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema does not support `#[serde(tag)]`: the schema cannot show the JSON shape it gives"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_unsupported_serde_field_key() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[serde(flatten)] a: Address }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema does not support `#[serde(flatten)]`: the schema cannot show the JSON shape it gives"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_split_serde_rename() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[serde(rename(serialize = "a", deserialize = "b"))] a: String }
+        };
+        assert_eq!(
+            err(input),
+            "AgentSchema supports only `#[serde(rename = \"...\")]`: separate serialize and deserialize names are not supported"
+        );
+    }
+
+    #[test]
+    fn schema_rejects_non_string_serde_rename() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[serde(rename = 5)] a: String }
+        };
+        assert_eq!(err(input), "expected string literal");
     }
 
     #[test]

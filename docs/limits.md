@@ -34,6 +34,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - Some sync adapter calls are not supported. They return `AgentError::NotSupported` (`crates/agent/src/sync_adapter/`).
 - The token counter uses the OpenAI BPE vocabularies (tiktoken). Counts for other providers are estimates.
 - `#[derive(AgentSchema)]` accepts only structs with named fields. A field can be a string, an integer, `f32`, `f64`, `bool`, `Vec<T>`, `Option<T>` or a type that also derives `AgentSchema`. Maps, tuples, references and other generic types give a compile error (`crates/agent-derive/src/lib.rs`).
+- `#[derive(AgentSchema)]` uses `#[serde(rename = "...")]` on a field and `#[serde(rename_all = "...")]` on the struct for the property names. These serde attributes give a compile error, because the schema cannot show the JSON shape they give: `flatten`, `skip`, `skip_deserializing`, `with` and `deserialize_with` on a field; `tag`, `content`, `untagged`, `transparent`, `from` and `try_from` on the struct; and the form `rename(serialize = "...", deserialize = "...")` (`crates/agent-derive/src/lib.rs`).
 
 ## agent-tools and kit-http
 
