@@ -31,24 +31,30 @@ impl TiktokenTokenizer {
         Ok(Self { bpe })
     }
 
+    fn from_vocabulary<E: std::fmt::Display>(
+        name: &str,
+        loaded: Result<CoreBPE, E>,
+    ) -> AgentResult<Self> {
+        let err = |e: E| AgentError::ConfigError(format!("Failed to load {name}: {e}"));
+        Ok(Self {
+            bpe: loaded.map_err(err)?,
+        })
+    }
+
     /// Create a tokenizer with the `cl100k_base` vocabulary.
     ///
-    /// # Panics
-    ///
-    /// Panics when the embedded vocabulary fails to load.
+    /// Returns [`AgentError::ConfigError`] when the embedded vocabulary fails
+    /// to load.
     pub fn cl100k_base() -> AgentResult<Self> {
-        let bpe = tiktoken_rs::cl100k_base().expect("embedded cl100k_base vocabulary loads");
-        Ok(Self { bpe })
+        Self::from_vocabulary("cl100k_base", tiktoken_rs::cl100k_base())
     }
 
     /// Create a tokenizer with the `o200k_base` vocabulary.
     ///
-    /// # Panics
-    ///
-    /// Panics when the embedded vocabulary fails to load.
+    /// Returns [`AgentError::ConfigError`] when the embedded vocabulary fails
+    /// to load.
     pub fn o200k_base() -> AgentResult<Self> {
-        let bpe = tiktoken_rs::o200k_base().expect("embedded o200k_base vocabulary loads");
-        Ok(Self { bpe })
+        Self::from_vocabulary("o200k_base", tiktoken_rs::o200k_base())
     }
 }
 
@@ -67,7 +73,7 @@ impl Tokenizer for TiktokenTokenizer {
     }
 }
 
-/// Estimation-based tokenizer (chars/4 heuristic)
+/// Estimation-based tokenizer: one token for each 4 bytes of UTF-8 text.
 /// Used for Claude/Gemini models that don't publish tokenizers
 pub struct EstimateTokenizer {
     chars_per_token: u32,
@@ -179,6 +185,19 @@ pub fn estimate_cost(input_tokens: u32, output_tokens: u32, model: &str) -> f64 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vocabulary_that_fails_to_load_is_a_config_error() {
+        let err = TiktokenTokenizer::from_vocabulary("x_base", Err::<CoreBPE, _>("broken"))
+            .err()
+            .map(|e| e.to_string());
+        assert_eq!(
+            err,
+            Some(AgentError::ConfigError("Failed to load x_base: broken".into()).to_string())
+        );
+        assert!(TiktokenTokenizer::cl100k_base().is_ok());
+        assert!(TiktokenTokenizer::o200k_base().is_ok());
+    }
 
     #[test]
     fn test_count_tokens_openai() {

@@ -5,6 +5,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 - plotkit: each `SubplotGrid` cell draws the axis labels and annotations of its chart, like `Chart::to_svg` (#579).
+- agent: `TiktokenTokenizer::cl100k_base` and `o200k_base` return `ConfigError` and do not panic when the vocabulary fails to load. The unused public `RunContext` is removed (#581).
 - kit-http: `Debug` of the auth, request, response and cookie types prints `[REDACTED]` for a password, a token, a cookie value and a secret header value. Header maps print sorted by name (#602).
 - kit-http: the `App` preflight validation checks `uniqueItems` in linear time, compiles each `pattern` once for each call, and reports at most 100 errors, then one `<path>: stopped after 100 errors` line (#601).
 - agent-tools: a bridged MCP tool is named `mcp__<server>__<tool>`, so a server cannot take the name of a built-in tool. Bad names and names listed twice are refused. `AgentBuilder::build` refuses two tools with the same name (#596).

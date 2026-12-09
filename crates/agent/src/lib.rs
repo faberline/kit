@@ -37,9 +37,7 @@ mod url_path;
 pub mod types;
 
 // Re-export Agent runtime (#2030, #2033, #2034)
-pub use agent::{
-    Agent, AgentBuilder, RunContext, SystemPromptFn, ToolHandler, ToolHandlerFuture, ToolSpec,
-};
+pub use agent::{Agent, AgentBuilder, SystemPromptFn, ToolHandler, ToolHandlerFuture, ToolSpec};
 
 // Re-export context
 pub use context::{ContextManager, ContextStats};
