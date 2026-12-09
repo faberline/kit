@@ -65,6 +65,18 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &str;
     /// Parameters that the tool accepts.
     fn parameters(&self) -> Vec<ToolParameter>;
+
+    /// The full JSON Schema of the tool arguments, when the flat
+    /// [`parameters`](Tool::parameters) cannot describe them (for example
+    /// `items` of an array, `enum` or a nested object).
+    ///
+    /// [`ToolSpec::from_tool`](crate::ToolSpec::from_tool) sends this schema
+    /// to the model when it is `Some`. Otherwise it sends the schema of
+    /// [`ToolDefinition::to_json_schema`]. Default: `None`.
+    fn input_schema(&self) -> Option<serde_json::Value> {
+        None
+    }
+
     /// Run the tool with JSON `arguments` and return a JSON result.
     ///
     /// # Errors
@@ -314,6 +326,11 @@ mod tests {
         async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
             Ok(arguments)
         }
+    }
+
+    #[test]
+    fn default_input_schema_is_none() {
+        assert_eq!(EchoTool.input_schema(), None);
     }
 
     #[test]

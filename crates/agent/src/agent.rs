@@ -108,13 +108,19 @@ where
     /// with its own definition and executed with the call arguments; it does
     /// not use the `Deps` bag. Missing required arguments fail with
     /// `AgentError::InvalidArguments` before `execute`.
+    ///
+    /// The argument schema is [`Tool::input_schema`] when it is `Some`, and
+    /// the schema of the tool's [`ToolDefinition`] otherwise.
     pub fn from_tool(tool: Arc<dyn Tool>) -> Self {
         let definition = tool.definition();
         let requires_approval = tool.requires_approval();
+        let parameters = tool
+            .input_schema()
+            .unwrap_or_else(|| definition.to_json_schema());
         ToolSpec::new(
             definition.name.clone(),
             definition.description.clone(),
-            definition.to_json_schema(),
+            parameters,
             move |_deps: Deps, args: serde_json::Value| {
                 let tool = tool.clone();
                 async move {
