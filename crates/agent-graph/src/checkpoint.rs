@@ -124,8 +124,21 @@ where
 // ── FileCheckpoint ────────────────────────────────────────────────────────
 
 /// Disk-backed checkpoint. Each key maps to one JSON file at
-/// `<root>/<sanitized-key>.json`. `State` must round-trip through
+/// `<root>/<encoded-key>.json`. `State` must round-trip through
 /// `serde_json`. The root directory is created on first use.
+///
+/// The encoding keeps each byte of the key in `[A-Za-z0-9_-]` and writes
+/// every other byte, `%` too, as `%XX` (two upper-case hex digits). So
+/// different keys use different files, and a key cannot leave the root: the
+/// encoded key has no `/`, `\` or `.`. [`list`](Checkpoint::list) decodes the
+/// file names and returns the saved keys (#664). The empty key
+/// uses the file `.json`.
+///
+/// `list` skips a `.json` file whose name is not the encoding of a key. A
+/// file of the old scheme, which replaced `/`, `\` and `:` with `_`, is
+/// listed only when its name has no other byte outside `[A-Za-z0-9_-]`.
+/// On a file system that ignores case, keys that differ only in case share
+/// one file.
 pub struct FileCheckpoint<State> {
     root: PathBuf,
     _state: PhantomData<fn() -> State>,
@@ -146,17 +159,41 @@ impl<State> FileCheckpoint<State> {
     }
 
     fn path_for(&self, key: &str) -> PathBuf {
-        // Keep filenames safe: replace `/` and any other directory separator
-        // with `__` so a key like `"thread/42"` cannot escape the root.
-        let safe = key
-            .chars()
-            .map(|c| match c {
-                '/' | '\\' | ':' => '_',
-                c => c,
-            })
-            .collect::<String>();
-        self.root.join(format!("{safe}.json"))
+        self.root.join(format!("{}.json", encode_key(key)))
     }
+}
+
+/// `key` with each byte outside `[A-Za-z0-9_-]` written as `%XX`.
+fn encode_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for b in key.bytes() {
+        if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The key that [`encode_key`] maps to `name`, or `None` when `name` is not
+/// the encoding of a key.
+fn decode_key(name: &str) -> Option<String> {
+    let bytes = name.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = name.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let key = String::from_utf8(out).ok()?;
+    (encode_key(&key) == name).then_some(key)
 }
 
 #[async_trait]
@@ -198,17 +235,12 @@ where
             .await
             .map_err(AgentError::IoError)?;
         while let Some(entry) = entries.next_entry().await.map_err(AgentError::IoError)? {
-            if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
-                if entry
-                    .path()
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e == "json")
-                    .unwrap_or(false)
-                {
-                    out.push(stem.to_string());
-                }
-            }
+            let name = entry.file_name();
+            let key = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".json"))
+                .and_then(decode_key);
+            out.extend(key);
         }
         Ok(out)
     }
@@ -334,6 +366,108 @@ mod tests {
         let entries: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
         assert_eq!(entries.len(), 1);
         assert!(cp.load("../escape").await.unwrap().is_some());
+    }
+
+    fn state(n: i32) -> DemoState {
+        DemoState {
+            n,
+            label: String::new(),
+        }
+    }
+
+    /// Keys that the old scheme mapped to one file stay apart (#664).
+    #[tokio::test]
+    async fn file_keys_do_not_collide() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let keys = ["a/b", "a_b", "a\\b", "a:b", "a%2Fb"];
+        for (n, key) in (0..).zip(keys) {
+            cp.save(key, &state(n)).await.unwrap();
+        }
+        for (n, key) in (0..).zip(keys) {
+            assert_eq!(cp.load(key).await.unwrap(), Some(state(n)), "{key:?}");
+        }
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), keys.len());
+    }
+
+    /// `list` returns the saved keys, not the file names (#664).
+    #[tokio::test]
+    async fn file_list_returns_the_saved_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let mut keys = vec![
+            "thread/42",
+            "v1.2",
+            "a b",
+            "zürich-東京",
+            "100%",
+            "../x",
+            ".",
+            "",
+            "plain_key-1",
+        ];
+        for key in &keys {
+            cp.save(key, &state(1)).await.unwrap();
+        }
+        let mut listed = cp.list().await.unwrap();
+        listed.sort();
+        keys.sort();
+        assert_eq!(listed, keys);
+        for key in &keys {
+            assert_eq!(cp.load(key).await.unwrap(), Some(state(1)), "{key:?}");
+        }
+    }
+
+    /// A key such as `../x` stays in the root directory (#664).
+    #[tokio::test]
+    async fn file_key_cannot_leave_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(&root).await.unwrap();
+        for key in ["../x", "..", "/abs", "a/../../x", "..\\x"] {
+            cp.save(key, &state(1)).await.unwrap();
+        }
+        let outside: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(outside, vec![std::ffi::OsString::from("root")]);
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let stem = name.strip_suffix(".json").unwrap();
+            assert!(!stem.contains(['.', '/', '\\']), "{name:?}");
+        }
+    }
+
+    /// `list` skips a file name that is not the encoding of a key (#664).
+    #[tokio::test]
+    async fn file_list_skips_names_that_do_not_decode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        cp.save("k", &state(1)).await.unwrap();
+        for name in [
+            "v1.2.json",   // old scheme: `.` is not encoded
+            "%4.json",     // `%` without two hex digits
+            "%zz.json",    // not hex
+            "%41.json",    // `A` must not be encoded
+            "%FF.json",    // not UTF-8
+            "%c3%a9.json", // lower-case hex is not the encoding
+            "k.json.tmp",
+            "notes.txt",
+        ] {
+            std::fs::write(tmp.path().join(name), b"{}").unwrap();
+        }
+        assert_eq!(cp.list().await.unwrap(), vec!["k".to_string()]);
+    }
+
+    #[test]
+    fn key_encoding_round_trips() {
+        assert_eq!(encode_key("a/b"), "a%2Fb");
+        assert_eq!(encode_key("100%"), "100%25");
+        assert_eq!(encode_key("é"), "%C3%A9");
+        assert_eq!(decode_key("a%2Fb").as_deref(), Some("a/b"));
+        assert_eq!(decode_key("%C3%A9").as_deref(), Some("é"));
+        assert_eq!(decode_key("%2"), None);
     }
 
     #[tokio::test]
