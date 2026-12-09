@@ -68,8 +68,19 @@ impl Tokenizer for TiktokenTokenizer {
         if tokens.len() <= max_tokens as usize {
             return text.to_string();
         }
-        let truncated = &tokens[..max_tokens as usize];
-        self.bpe.decode(truncated.to_vec()).unwrap_or_default()
+        // The kept tokens decode to a byte prefix of `text`. A cut inside a
+        // character that spans several tokens is not valid UTF-8, so move the
+        // end back to the last whole character.
+        let kept = tokens[..max_tokens as usize].to_vec();
+        let mut end: usize = self
+            .bpe
+            ._decode_native_and_split(kept)
+            .map(|b| b.len())
+            .sum();
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text[..end].to_string()
     }
 }
 
