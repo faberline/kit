@@ -894,10 +894,10 @@ mod tests {
                 "new_string": "x"
             }))
             .await;
-        match result {
-            Err(AgentError::EditFailed(message)) => assert!(message.contains("'zzz'"), "{message}"),
-            other => panic!("expected EditFailed, got {other:?}"),
-        }
+        assert!(
+            matches!(&result, Err(AgentError::EditFailed(m)) if m.contains("'zzz'")),
+            "{result:?}"
+        );
 
         let result = tool
             .execute(serde_json::json!({
@@ -906,20 +906,20 @@ mod tests {
                 "new_string": "x"
             }))
             .await;
-        match result {
-            Err(AgentError::EditFailed(message)) => {
-                assert!(message.contains("2 times"), "{message}")
-            }
-            other => panic!("expected EditFailed, got {other:?}"),
-        }
+        assert!(
+            matches!(&result, Err(AgentError::EditFailed(m)) if m.contains("2 times")),
+            "{result:?}"
+        );
         assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "a b a");
     }
 
     #[tokio::test]
-    async fn grep_skips_the_files_of_another_type() {
+    async fn grep_skips_the_files_of_another_type_and_files_that_are_not_text() {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("a.rs"), "m").unwrap();
         std::fs::write(dir.path().join("b.txt"), "m").unwrap();
+        // A file that is not UTF-8 cannot be read as text; grep skips it.
+        std::fs::write(dir.path().join("c.rs"), [b'm', 0xff, 0xfe]).unwrap();
 
         let out = GrepTool::new()
             .with_policy(allow_dir(dir.path()))
