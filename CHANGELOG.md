@@ -5,6 +5,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 - agent: a time limit of the bash tools kills the process group with `rustix::process::kill_process_group`, not with the `kill` program, so it does not depend on `PATH` (#635).
+- kit-core: the default methods `HttpResponseLike::header` and `HttpRequestLike::header` find a header key in any letter case, so `content_type` and `content_length` work on `kit_http::http::Response` with a `Content-Type` key (#646).
 
 ## 1.0.0-rc.1 - 2026-12-09
 

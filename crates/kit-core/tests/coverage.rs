@@ -1,7 +1,8 @@
 //! Tests that cover the default trait methods and the uncovered branches of kit-core.
 
 use kit_core::{
-    categorize_error, sanitize_error, sanitize_error_message, ErrorCategory, HttpResponseLike,
+    categorize_error, sanitize_error, sanitize_error_message, ErrorCategory, HttpMethod,
+    HttpRequestLike, HttpResponseLike,
 };
 use std::collections::HashMap;
 
@@ -31,6 +32,56 @@ fn fake(status: u16) -> FakeResponse {
         headers: HashMap::new(),
         body: Vec::new(),
     }
+}
+
+struct FakeRequest {
+    headers: HashMap<String, String>,
+}
+
+impl HttpRequestLike for FakeRequest {
+    fn method(&self) -> HttpMethod {
+        HttpMethod::Get
+    }
+
+    fn url(&self) -> &str {
+        "/"
+    }
+
+    fn headers(&self) -> &HashMap<String, String> {
+        &self.headers
+    }
+
+    fn body_bytes(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+fn mixed_case_headers() -> HashMap<String, String> {
+    HashMap::from([
+        ("Content-Type".to_string(), "application/json".to_string()),
+        ("Content-Length".to_string(), "42".to_string()),
+    ])
+}
+
+#[test]
+fn response_header_default_method_ignores_key_case() {
+    let mut resp = fake(200);
+    resp.headers = mixed_case_headers();
+    assert_eq!(resp.header("content-type"), Some("application/json"));
+    assert_eq!(resp.header("CONTENT-TYPE"), Some("application/json"));
+    assert_eq!(resp.content_type(), Some("application/json"));
+    assert_eq!(resp.content_length(), Some(42));
+    assert_eq!(resp.header("x-missing"), None);
+}
+
+#[test]
+fn request_header_default_method_ignores_key_case() {
+    let req = FakeRequest {
+        headers: mixed_case_headers(),
+    };
+    assert_eq!(req.header("content-type"), Some("application/json"));
+    assert_eq!(req.content_type(), Some("application/json"));
+    assert_eq!(req.header("x-missing"), None);
 }
 
 #[test]
