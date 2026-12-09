@@ -115,7 +115,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 ### Controls (code path)
 
 - `HttpClientConfig` in `crates/kit-http/src/client/config.rs` sets a total timeout of 30 seconds, a connect timeout of 10 seconds, and a maximum of 10 redirects.
-- `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. Retry is off by default. `HttpClient` and `RetryMiddleware` (`middleware.rs`) send a `POST` or `PATCH` request only once. `RetryMiddleware` retries an error only for a connection or timeout error (#603).
+- `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. Retry is off by default. `HttpClient` and `RetryMiddleware` (`middleware.rs`) send a `POST` or `PATCH` request only once. `RetryMiddleware` retries an error only for a connection or timeout error (#603). `HttpClient` retries a timeout when `retry_on_timeout` is set and a connection error when `retry_on_connection_error` is set, only for a retry-safe method, with the same backoff and `max_retries` (#671).
 - A `reqwest` error in `HttpError::Reqwest` has no URL (`without_url`), and `LoggingMiddleware` logs the URL without its query, fragment and user (`url_for_log`) and the error with `sanitized_message`. A token in the query does not reach a log or an error text (#603).
 - `HttpClientConfig::read_timeout` is passed to `reqwest` and ends a silent read (#603).
 - `HttpClient::send` and `send_stream` refuse a request cookie with a bad name or value (`check_cookie`, RFC 6265) before they connect. A value such as `x; admin=1` cannot add a cookie (#603).

@@ -29,7 +29,7 @@ impl tracing::Subscriber for EventSubscriber {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
-fn enable_events() -> tracing::subscriber::DefaultGuard {
+pub(crate) fn enable_events() -> tracing::subscriber::DefaultGuard {
     tracing::subscriber::set_default(EventSubscriber)
 }
 
