@@ -25,7 +25,6 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 ## plotkit
 
 - `export_chart_as` writes SVG and HTML only. PNG and PDF return `VizError::InvalidParameter` (`crates/plotkit/src/viz/export.rs`).
-- `SubplotGrid` draws each cell without its axis labels and annotations.
 
 ## agent
 

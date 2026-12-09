@@ -4,7 +4,6 @@
 //! translated to the appropriate grid position.
 
 use super::chart::Chart;
-use super::render::SvgRenderer;
 
 /// A grid of subplots, each cell holding an optional `Chart`.
 #[derive(Debug, Clone)]
@@ -111,9 +110,9 @@ impl SubplotGrid {
                         annotations: chart.annotations.clone(),
                     };
 
-                    let mut renderer = SvgRenderer::new(inner_w, inner_h);
-                    let inner_svg =
-                        renderer.render(&sub_chart.title, &sub_chart.series, &sub_chart.style);
+                    // The same drawing as `Chart::to_svg`, with the axis
+                    // labels and the annotations (#579).
+                    let inner_svg = sub_chart.render_svg();
 
                     // Strip outer <svg> and </svg> tags to embed as a group
                     let inner_content = strip_svg_wrapper(&inner_svg);
@@ -179,6 +178,31 @@ mod tests {
         assert!(svg.contains("Chart A"));
         assert!(svg.contains("Chart B"));
         assert!(svg.contains("<g transform"));
+    }
+
+    #[test]
+    fn a_cell_draws_the_axis_labels_and_annotations_of_its_chart() {
+        use crate::viz::annotation::{Annotation, TextAnnotation};
+        let chart = Chart::new()
+            .title("Load")
+            .x_label("Time (s)")
+            .y_label("Requests")
+            .annotate(Annotation::Text(TextAnnotation::new(2.0, 20.0, "peak")))
+            .add_series(DataSeries::line(
+                vec![1.0, 2.0, 3.0],
+                vec![10.0, 20.0, 15.0],
+            ));
+        let mut grid = SubplotGrid::new(1, 2).size(800.0, 400.0);
+        grid.set(0, 0, chart.clone());
+        let svg = grid.to_svg();
+
+        for text in ["Time (s)", "Requests", "peak"] {
+            assert!(svg.contains(text), "the cell must draw {text:?}");
+        }
+        // A cell is 400 x 400 with 10 px of padding: the chart alone at
+        // 380 x 380 draws the same content (#579).
+        let alone = chart.size(380.0, 380.0).to_svg().unwrap();
+        assert!(svg.contains(&strip_svg_wrapper(&alone)));
     }
 
     #[test]

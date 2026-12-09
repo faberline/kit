@@ -164,18 +164,24 @@ impl Chart {
         if self.series.is_empty() {
             return Err(VizError::EmptyData("no data series added".into()));
         }
+        Ok(self.render_svg())
+    }
+
+    /// Render the chart at its size: title, series, style, axis labels and
+    /// annotations. `SubplotGrid` uses it for each cell (#579).
+    pub(crate) fn render_svg(&self) -> String {
         let mut renderer = SvgRenderer::new(self.width, self.height);
         if self.annotations.is_empty() && self.x_label.is_none() && self.y_label.is_none() {
-            Ok(renderer.render(&self.title, &self.series, &self.style))
+            renderer.render(&self.title, &self.series, &self.style)
         } else {
-            Ok(renderer.render_full(
+            renderer.render_full(
                 &self.title,
                 &self.x_label,
                 &self.y_label,
                 &self.series,
                 &self.style,
                 &self.annotations,
-            ))
+            )
         }
     }
 
