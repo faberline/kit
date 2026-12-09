@@ -159,7 +159,8 @@ impl BashTool {
             .shell_command(&args.command)
             .spawn()
             .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
-        let pid = child.id();
+        // Tokio gives the id until the child is reaped; it was just spawned.
+        let pid = child.id().expect("a spawned child has an id");
 
         let mut stdout_pipe = child.stdout.take().unwrap();
         let mut stderr_pipe = child.stderr.take().unwrap();
@@ -240,16 +241,14 @@ impl BashTool {
 /// children and grandchildren of the command, such as `sleep 30 &` (#635).
 /// The shell leads the group (`process_group(0)`), so the group id is `pid`.
 /// The group is killed with the `kill` program, so the crate needs no `libc`.
-async fn kill_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
+async fn kill_tree(child: &mut tokio::process::Child, pid: u32) {
     #[cfg(unix)]
-    if let Some(pid) = pid {
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &format!("-{pid}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-    }
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
     #[cfg(not(unix))]
     let _ = pid;
     let _ = child.kill().await;
@@ -441,7 +440,8 @@ impl StreamingBashTool {
             self.inner.shell_command(command).spawn().map_err(|e| {
                 AgentError::CommandFailed(format!("Failed to spawn command: {}", e))
             })?;
-        let pid = child.id();
+        // Tokio gives the id until the child is reaped; it was just spawned.
+        let pid = child.id().expect("a spawned child has an id");
 
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
