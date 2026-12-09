@@ -18,8 +18,16 @@ pub struct BashTool {
     max_output_size: usize,
     shell: String,
     working_dir: Option<String>,
+    inherited_env: Vec<String>,
     policy: Arc<SecurityPolicy>,
 }
+
+/// The environment variables that the shell gets from the host by default.
+/// The tool removes all other variables, so a key in the host environment
+/// does not reach the command (#591).
+pub const DEFAULT_INHERITED_ENV: &[&str] = &[
+    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR",
+];
 
 impl BashTool {
     /// Create the tool with a 120 second timeout, a 100000 byte output limit per stream, the shell `/bin/bash`, and the default [`SecurityPolicy`].
@@ -29,8 +37,55 @@ impl BashTool {
             max_output_size: 100_000,
             shell: "/bin/bash".to_string(),
             working_dir: None,
+            inherited_env: DEFAULT_INHERITED_ENV
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
             policy: Arc::new(SecurityPolicy::default()),
         }
+    }
+
+    /// Set the names of the host environment variables that the shell gets.
+    /// The shell gets no other variable. The default is [`DEFAULT_INHERITED_ENV`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::BashTool;
+    ///
+    /// // The shell gets only PATH from the host.
+    /// let tool = BashTool::new().with_inherited_env(["PATH"]);
+    /// # let _ = tool;
+    /// ```
+    pub fn with_inherited_env<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.inherited_env = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The shell process for `command`: an empty environment plus the
+    /// inherited variables, the working directory, piped output, and
+    /// `kill_on_drop`, so a child that is still alive when the handle drops
+    /// is killed, not left running.
+    fn shell_command(&self, command: &str) -> Command {
+        let mut cmd = Command::new(&self.shell);
+        cmd.arg("-c").arg(command);
+        cmd.env_clear();
+        for name in &self.inherited_env {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+        if let Some(ref dir) = self.working_dir {
+            cmd.current_dir(dir);
+        }
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+        cmd.kill_on_drop(true);
+        cmd
     }
 
     /// Set the security policy that checks each command.
@@ -97,19 +152,8 @@ impl BashTool {
 
         debug!("Executing command: {}", args.command);
 
-        let mut cmd = Command::new(&self.shell);
-        cmd.arg("-c").arg(&args.command);
-
-        if let Some(ref dir) = self.working_dir {
-            cmd.current_dir(dir);
-        }
-
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
-        // A child that is still alive when the handle drops is killed, not left running.
-        cmd.kill_on_drop(true);
-
-        let mut child = cmd
+        let mut child = self
+            .shell_command(&args.command)
             .spawn()
             .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
 
@@ -346,20 +390,10 @@ impl StreamingBashTool {
     {
         let timeout_duration = self.inner.time_limit(timeout_ms);
 
-        let mut cmd = Command::new(&self.inner.shell);
-        cmd.arg("-c").arg(command);
-
-        if let Some(ref dir) = self.inner.working_dir {
-            cmd.current_dir(dir);
-        }
-
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
-        cmd.kill_on_drop(true);
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
+        let mut child =
+            self.inner.shell_command(command).spawn().map_err(|e| {
+                AgentError::CommandFailed(format!("Failed to spawn command: {}", e))
+            })?;
 
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
@@ -503,6 +537,90 @@ mod tests {
     /// it, so one instance of `execute_streaming` runs each branch.
     #[cfg(unix)]
     fn ignore_output(_output: StreamOutput) {}
+
+    /// Variables that bash sets itself in each shell.
+    const SET_BY_BASH: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_"];
+
+    /// The names in the output of `compgen -e`, one per line.
+    fn names(output: &str) -> Vec<String> {
+        output.lines().map(str::to_string).collect()
+    }
+
+    /// A host variable that the shell must not get: one that is not in
+    /// `allowed` and that bash does not set.
+    fn host_only_var(allowed: &[&str]) -> Option<String> {
+        std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .find(|name| !allowed.contains(&name.as_str()) && !SET_BY_BASH.contains(&name.as_str()))
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_shell_gets_only_the_inherited_env() {
+        let out = BashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .execute(serde_json::json!({ "command": "compgen -e" }))
+            .await
+            .unwrap();
+
+        let names = names(out["stdout"].as_str().unwrap());
+        assert!(names.iter().any(|n| n == "PATH"), "{names:?}");
+        for name in &names {
+            assert!(
+                DEFAULT_INHERITED_ENV.contains(&name.as_str())
+                    || SET_BY_BASH.contains(&name.as_str()),
+                "the shell got {name} from the host (#591)"
+            );
+        }
+        let secret = host_only_var(DEFAULT_INHERITED_ENV).expect("cargo sets CARGO_* variables");
+        assert!(!names.contains(&secret), "{secret} reached the shell");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn with_inherited_env_sets_the_list() {
+        let out = BashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .with_inherited_env(["HOME"])
+            .execute(serde_json::json!({ "command": "compgen -e" }))
+            .await
+            .unwrap();
+
+        let names = names(out["stdout"].as_str().unwrap());
+        assert!(names.iter().any(|n| n == "HOME"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "PATH"), "{names:?}");
+        for name in &names {
+            assert!(
+                name == "HOME" || SET_BY_BASH.contains(&name.as_str()),
+                "the shell got {name} from the host"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_streaming_shell_gets_only_the_inherited_env() {
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        StreamingBashTool::new()
+            .execute_streaming("compgen -e", None, move |out| {
+                if let StreamOutput::Stdout(line) = out {
+                    sink.lock().unwrap().push(line);
+                }
+            })
+            .await
+            .unwrap();
+
+        let names = lines.lock().unwrap().clone();
+        assert!(names.iter().any(|n| n == "PATH"), "{names:?}");
+        for name in &names {
+            assert!(
+                DEFAULT_INHERITED_ENV.contains(&name.as_str())
+                    || SET_BY_BASH.contains(&name.as_str()),
+                "the streaming shell got {name} from the host (#591)"
+            );
+        }
+    }
 
     /// Wait up to 2 s for `pid` to disappear. Returns true when it is gone.
     #[cfg(unix)]
