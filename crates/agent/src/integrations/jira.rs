@@ -5,6 +5,7 @@ use super::{
 };
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
+use crate::url_path;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
@@ -192,7 +193,10 @@ impl PlatformIntegration for JiraIntegration {
     }
 
     async fn get_issue(&self, id: &str) -> AgentResult<Issue> {
-        let url = self.api_url(&format!("issue/{}?expand=renderedFields", id));
+        let url = self.api_url(&format!(
+            "issue/{}?expand=renderedFields",
+            url_path::jira_issue(id)?
+        ));
         let jira_issue: JiraIssue = self.get(&url).await?;
 
         let comments = self.get_comments(id).await?;
@@ -303,7 +307,10 @@ impl PlatformIntegration for JiraIntegration {
     }
 
     async fn get_comments(&self, issue_id: &str) -> AgentResult<Vec<IssueComment>> {
-        let url = self.api_url(&format!("issue/{}/comment", issue_id));
+        let url = self.api_url(&format!(
+            "issue/{}/comment",
+            url_path::jira_issue(issue_id)?
+        ));
         let response: JiraCommentResponse = self.get(&url).await?;
 
         Ok(response
@@ -322,7 +329,10 @@ impl PlatformIntegration for JiraIntegration {
     }
 
     async fn post_comment(&self, issue_id: &str, body: &str) -> AgentResult<PostedComment> {
-        let url = self.api_url(&format!("issue/{}/comment", issue_id));
+        let url = self.api_url(&format!(
+            "issue/{}/comment",
+            url_path::jira_issue(issue_id)?
+        ));
         let adf_body = Self::markdown_to_adf(body);
         let request_body = serde_json::json!({
             "body": adf_body

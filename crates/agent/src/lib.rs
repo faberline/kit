@@ -31,6 +31,7 @@ mod timestamp;
 /// Token counting and truncation for different model families.
 pub mod tokenizer;
 pub mod tools;
+mod url_path;
 
 /// Core data types: messages, roles, tool calls and token usage.
 pub mod types;

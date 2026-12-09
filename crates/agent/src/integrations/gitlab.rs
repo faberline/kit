@@ -6,6 +6,7 @@ use super::{
 };
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
+use crate::url_path;
 use async_trait::async_trait;
 use kit_http::client::{HttpClient, HttpMethod, RequestBuilder};
 use serde::Deserialize;
@@ -125,7 +126,7 @@ impl PlatformIntegration for GitLabIntegration {
     }
 
     async fn get_issue(&self, id: &str) -> AgentResult<Issue> {
-        let url = self.api_url(&format!("issues/{}", id));
+        let url = self.api_url(&format!("issues/{}", url_path::issue_number(id)?));
         let gl_issue: GitLabIssue = self.get(&url).await?;
 
         let comments = self.get_comments(id).await?;
@@ -209,7 +210,10 @@ impl PlatformIntegration for GitLabIntegration {
     }
 
     async fn get_comments(&self, issue_id: &str) -> AgentResult<Vec<IssueComment>> {
-        let url = self.api_url(&format!("issues/{}/notes", issue_id));
+        let url = self.api_url(&format!(
+            "issues/{}/notes",
+            url_path::issue_number(issue_id)?
+        ));
         let notes: Vec<GitLabNote> = self.get(&url).await?;
 
         Ok(notes
@@ -225,7 +229,10 @@ impl PlatformIntegration for GitLabIntegration {
     }
 
     async fn post_comment(&self, issue_id: &str, body: &str) -> AgentResult<PostedComment> {
-        let url = self.api_url(&format!("issues/{}/notes", issue_id));
+        let url = self.api_url(&format!(
+            "issues/{}/notes",
+            url_path::issue_number(issue_id)?
+        ));
         let request_body = serde_json::json!({
             "body": body
         });
