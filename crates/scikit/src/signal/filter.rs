@@ -5,14 +5,18 @@ use std::f64::consts::PI;
 /// Filter type for design functions.
 #[derive(Debug, Clone, Copy)]
 pub enum FilterType {
+    /// Passes frequencies below the cutoff.
     Lowpass,
+    /// Passes frequencies above the cutoff.
     Highpass,
 }
 
 /// A second-order section (biquad) filter: (b0, b1, b2, a0, a1, a2).
 #[derive(Debug, Clone, Copy)]
 pub struct SosSection {
+    /// Numerator coefficients `[b0, b1, b2]`.
     pub b: [f64; 3],
+    /// Denominator coefficients `[a0, a1, a2]`.
     pub a: [f64; 3],
 }
 
@@ -20,6 +24,19 @@ pub struct SosSection {
 ///
 /// `b` = numerator coefficients, `a` = denominator coefficients.
 /// Uses direct form II transposed.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::signal::lfilter;
+///
+/// // A two-point moving average (FIR filter, `a = [1]`).
+/// let y = lfilter(&[0.5, 0.5], &[1.0], &[2.0, 4.0, 6.0]);
+/// assert_eq!(y.len(), 3);
+/// assert!((y[0] - 1.0).abs() < 1e-12);
+/// assert!((y[1] - 3.0).abs() < 1e-12);
+/// assert!((y[2] - 5.0).abs() < 1e-12);
+/// ```
 pub fn lfilter(b: &[f64], a: &[f64], x: &[f64]) -> Vec<f64> {
     let n = b.len().max(a.len());
     lfilter_with_state(b, a, x, &vec![0.0; n.saturating_sub(1)]).0

@@ -135,6 +135,30 @@ impl LinearRegression {
     }
 
     /// Fits the model to `x` (`[n_samples, n_features]`) and `y` (`[n_samples]`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the shapes do not agree, if an input is empty or not finite,
+    /// or if the least-squares solver fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arraykit::NdArray;
+    /// use scikit::linear_model::LinearRegression;
+    ///
+    /// // y = 2 * x + 1
+    /// let x = NdArray::new(vec![0.0, 1.0, 2.0, 3.0], vec![4, 1]).unwrap();
+    /// let y = NdArray::new(vec![1.0, 3.0, 5.0, 7.0], vec![4]).unwrap();
+    /// let mut model = LinearRegression::new();
+    /// model.fit(&x, &y).unwrap();
+    /// assert!((model.coef()[0] - 2.0).abs() < 1e-9);
+    /// assert!((model.intercept() - 1.0).abs() < 1e-9);
+    ///
+    /// let new_x = NdArray::new(vec![10.0], vec![1, 1]).unwrap();
+    /// let pred = model.predict(&new_x).unwrap();
+    /// assert!((pred.data()[0] - 21.0).abs() < 1e-9);
+    /// ```
     pub fn fit(&mut self, x: &NdArray<f64>, y: &NdArray<f64>) -> Result<()> {
         let (n, p) = check_xy(x, y)?;
         let (xc, yc, x_mean, y_mean) = centre(x, y, n, p)?;

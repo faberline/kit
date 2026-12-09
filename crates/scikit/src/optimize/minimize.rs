@@ -18,6 +18,23 @@ pub struct MinimizeResult {
 /// Nelder-Mead (downhill simplex) minimization.
 ///
 /// Minimizes `f(x)` starting from `x0` without requiring derivatives.
+///
+/// # Errors
+///
+/// Returns [`OptimizeError::InvalidInput`] if `x0` is empty.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::optimize::nelder_mead;
+///
+/// // Minimum of (x - 1)^2 + (y + 2)^2 is at (1, -2).
+/// let f = |p: &[f64]| (p[0] - 1.0).powi(2) + (p[1] + 2.0).powi(2);
+/// let r = nelder_mead(f, &[0.0, 0.0], 1000, 1e-10).unwrap();
+/// assert!((r.x[0] - 1.0).abs() < 1e-3);
+/// assert!((r.x[1] + 2.0).abs() < 1e-3);
+/// assert!(r.fun < 1e-6);
+/// ```
 pub fn nelder_mead<F>(f: F, x0: &[f64], max_iter: usize, tol: f64) -> Result<MinimizeResult>
 where
     F: Fn(&[f64]) -> f64,

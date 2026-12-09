@@ -4,6 +4,8 @@
 //! interpolation, optimization, time-series analysis, spatial
 //! algorithms, sparse matrices, numerical integration, and linear models.
 
+#![deny(missing_docs)]
+
 /// A total order on `f64` that puts every NaN after every number, whatever
 /// the sign bit of the NaN. `partial_cmp(..).unwrap()` panics on NaN, and a
 /// comparator that is not a total order can make `sort_by` panic (issue #521).

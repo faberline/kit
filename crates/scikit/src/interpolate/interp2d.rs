@@ -89,9 +89,19 @@ pub fn interp2d(
 #[derive(Debug, Clone)]
 pub enum Interp2dError {
     /// Grid too small (need at least 2 points in each dimension).
-    InsufficientGrid { nx: usize, ny: usize },
+    InsufficientGrid {
+        /// Number of grid points along x.
+        nx: usize,
+        /// Number of grid points along y.
+        ny: usize,
+    },
     /// Values length doesn't match grid dimensions.
-    DimensionMismatch { expected: usize, got: usize },
+    DimensionMismatch {
+        /// Number of values the grid needs.
+        expected: usize,
+        /// Number of values given.
+        got: usize,
+    },
 }
 
 impl std::fmt::Display for Interp2dError {

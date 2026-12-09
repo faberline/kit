@@ -10,21 +10,32 @@ use super::error::{Result, TsError};
 /// `Min` and `Max` skip NaN, as `f64::min` and `f64::max` do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AggMethod {
+    /// Mean of the group.
     Mean,
+    /// Sum of the group.
     Sum,
+    /// Smallest value of the group.
     Min,
+    /// Largest value of the group.
     Max,
+    /// First value of the group.
     First,
+    /// Last value of the group.
     Last,
+    /// Median of the group.
     Median,
 }
 
 /// Interpolation method for upsampling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterpMethod {
+    /// Linear interpolation between the two neighbor points.
     Linear,
+    /// Each new point takes the value of the previous original point.
     ForwardFill,
+    /// Each new point takes the value of the next original point.
     BackwardFill,
+    /// Each new point takes the value of the nearest original point.
     Nearest,
 }
 

@@ -1,6 +1,18 @@
 //! Distance metrics and distance matrix computation.
 
 /// Euclidean distance between two points.
+///
+/// # Panics
+///
+/// Panics if the two points have different dimensions.
+///
+/// # Examples
+///
+/// ```
+/// use scikit::spatial::euclidean;
+///
+/// assert!((euclidean(&[0.0, 0.0], &[3.0, 4.0]) - 5.0).abs() < 1e-12);
+/// ```
 pub fn euclidean(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     a.iter()
