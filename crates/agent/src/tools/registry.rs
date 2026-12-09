@@ -9,12 +9,18 @@ pub struct ToolRegistry {
 }
 
 impl ToolRegistry {
+    /// Create an empty registry.
     pub fn new() -> Self {
         Self {
             tools: DashMap::new(),
         }
     }
 
+    /// Add a tool under its name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::ValidationFailed`] when a tool with the same name exists.
     pub fn register(&self, tool: Arc<dyn Tool>) -> AgentResult<()> {
         let name = tool.name().to_string();
 
@@ -29,6 +35,11 @@ impl ToolRegistry {
         Ok(())
     }
 
+    /// Remove the tool with the given name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::ToolNotFound`] when no tool has the name.
     pub fn unregister(&self, name: &str) -> AgentResult<()> {
         self.tools
             .remove(name)
@@ -36,14 +47,17 @@ impl ToolRegistry {
         Ok(())
     }
 
+    /// Return the tool with the given name, or `None`.
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.get(name).map(|entry| entry.value().clone())
     }
 
+    /// Return `true` when a tool with the given name is registered.
     pub fn contains(&self, name: &str) -> bool {
         self.tools.contains_key(name)
     }
 
+    /// Return the names of all tools, in no fixed order.
     pub fn tool_names(&self) -> Vec<String> {
         self.tools.iter().map(|entry| entry.key().clone()).collect()
     }
@@ -59,10 +73,12 @@ impl ToolRegistry {
         tools
     }
 
+    /// Return the number of registered tools.
     pub fn count(&self) -> usize {
         self.tools.len()
     }
 
+    /// Remove every tool from the registry.
     pub fn clear(&self) {
         self.tools.clear();
     }

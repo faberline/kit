@@ -16,6 +16,7 @@ use std::path::Path;
 pub struct ReadManifestTool;
 
 impl ReadManifestTool {
+    /// Create the tool.
     pub fn new() -> Self {
         Self
     }

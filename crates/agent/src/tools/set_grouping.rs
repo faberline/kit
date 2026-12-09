@@ -1,11 +1,10 @@
 //! SetGroupingTool — finalizes the structural groups artifact.
 //!
 //! When called by the LLM, this tool stores the completed groups in shared state
-//! and signals to the outer [`RestructureCodebaseAgent`] loop that grouping is
+//! and signals to the outer `RestructureCodebaseAgent` loop that grouping is
 //! complete. It is intended as the mandatory terminal tool call — the agent MUST
 //! invoke it after all components are mapped.
 //!
-//! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
 
 use crate::error::AgentResult;
 use crate::tools::tool::{Tool, ToolParameter};
@@ -18,7 +17,7 @@ use tokio::sync::Mutex;
 // Shared output type
 // ============================================================
 
-/// A single spec group produced by [`RestructureCodebaseAgent`].
+/// A single spec group produced by `RestructureCodebaseAgent`.
 ///
 /// Each group contains a set of paths whose combined token estimate fits
 /// within the configured budget.
@@ -40,6 +39,7 @@ pub struct SpecGroup {
 /// across async boundaries.
 #[derive(Debug, Default)]
 pub struct GroupingState {
+    /// Groups that the tool stored. `None` until the tool runs.
     pub groups: Option<Vec<SpecGroup>>,
 }
 

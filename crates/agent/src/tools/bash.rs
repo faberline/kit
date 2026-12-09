@@ -22,6 +22,7 @@ pub struct BashTool {
 }
 
 impl BashTool {
+    /// Create the tool with a 120 second timeout, a 100000 byte output limit per stream, the shell `/bin/bash`, and the default [`SecurityPolicy`].
     pub fn new() -> Self {
         Self {
             default_timeout: Duration::from_secs(120),
@@ -32,21 +33,47 @@ impl BashTool {
         }
     }
 
+    /// Set the security policy that checks each command.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use agent::{BashTool, SecurityPolicy, Tool};
+    ///
+    /// let tool = BashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+    /// assert_eq!(tool.name(), "bash");
+    /// #[cfg(unix)]
+    /// {
+    ///     let rt = tokio::runtime::Builder::new_current_thread()
+    ///         .enable_all()
+    ///         .build()
+    ///         .unwrap();
+    ///     let out = rt
+    ///         .block_on(tool.execute(serde_json::json!({"command": "echo hi"})))
+    ///         .unwrap();
+    ///     assert_eq!(out["exit_code"], 0);
+    ///     assert_eq!(out["stdout"], "hi\n");
+    /// }
+    /// ```
     pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
         self.policy = policy;
         self
     }
 
+    /// Set the default time limit of a command.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.default_timeout = timeout;
         self
     }
 
+    /// Set the largest output of stdout and of stderr, in bytes. The tool cuts longer output.
     pub fn with_max_output_size(mut self, size: usize) -> Self {
         self.max_output_size = size;
         self
     }
 
+    /// Set the working directory of the shell.
     pub fn with_working_dir(mut self, dir: impl Into<String>) -> Self {
         self.working_dir = Some(dir.into());
         self
@@ -190,12 +217,22 @@ pub struct StreamingBashTool {
 }
 
 impl StreamingBashTool {
+    /// Create the tool with the defaults of [`BashTool`].
     pub fn new() -> Self {
         Self {
             inner: BashTool::new(),
         }
     }
 
+    /// Run `command` and call `on_output` for each line of stdout and stderr.
+    ///
+    /// Returns the exit code of the shell, or -1 when a signal ended the process.
+    /// `timeout_ms` overrides the default time limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::CommandFailed`] when the shell does not start or wait,
+    /// and [`AgentError::CommandTimeout`] when the time limit ends first.
     pub async fn execute_streaming<F>(
         &self,
         command: &str,
@@ -292,7 +329,9 @@ impl Default for StreamingBashTool {
 /// Output from streaming bash execution
 #[derive(Debug, Clone)]
 pub enum StreamOutput {
+    /// A line from stdout.
     Stdout(String),
+    /// A line from stderr.
     Stderr(String),
 }
 

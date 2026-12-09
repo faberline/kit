@@ -24,7 +24,7 @@ impl JiraIntegration {
     /// Create a new Jira integration using basic authentication.
     ///
     /// # Arguments
-    /// * `base_url` - Jira instance URL (e.g., "https://company.atlassian.net")
+    /// * `base_url` - Jira instance URL (e.g., `https://company.atlassian.net`)
     /// * `email` - User email for authentication
     /// * `api_token` - Jira API token
     /// * `project_key` - Optional default project key

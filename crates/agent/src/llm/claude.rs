@@ -23,6 +23,22 @@ pub struct ClaudeProvider {
 }
 
 impl ClaudeProvider {
+    /// Create a provider for the Anthropic API with the given API key.
+    ///
+    /// This call makes no network request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the HTTP client cannot be built.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::llm::{ClaudeProvider, LLMProvider};
+    ///
+    /// let provider = ClaudeProvider::new("test-key").unwrap();
+    /// assert_eq!(provider.provider_name(), "anthropic");
+    /// ```
     pub fn new(api_key: impl Into<String>) -> AgentResult<Self> {
         Self::with_base_url(api_key, "https://api.anthropic.com")
     }
@@ -57,6 +73,7 @@ impl ClaudeProvider {
         })
     }
 
+    /// Set the model that the provider uses when a request names none.
     pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
         self.default_model = model.into();
         self

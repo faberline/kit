@@ -111,6 +111,7 @@ impl Default for CancellationToken {
 /// serialisation time; nothing more travels over the wire.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CancellationSnapshot {
+    /// `true` when the token was cancelled at the time of the snapshot.
     pub cancelled: bool,
 }
 

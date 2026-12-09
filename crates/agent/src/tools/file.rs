@@ -16,6 +16,7 @@ pub struct ReadFileTool {
 }
 
 impl ReadFileTool {
+    /// Create the tool with a 10 MiB file size limit and the default [`SecurityPolicy`].
     pub fn new() -> Self {
         Self {
             max_file_size: 10 * 1024 * 1024,
@@ -24,11 +25,13 @@ impl ReadFileTool {
         }
     }
 
+    /// Set the largest file that the tool reads, in bytes. The security policy limit also applies, and the smaller limit wins.
     pub fn with_max_file_size(mut self, size: usize) -> Self {
         self.max_file_size = size;
         self
     }
 
+    /// Set the security policy that checks each path.
     pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
         self.policy = policy;
         self
@@ -143,12 +146,14 @@ pub struct WriteFileTool {
 }
 
 impl WriteFileTool {
+    /// Create the tool with the default [`SecurityPolicy`].
     pub fn new() -> Self {
         Self {
             policy: Arc::new(SecurityPolicy::default()),
         }
     }
 
+    /// Set the security policy that checks each path.
     pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
         self.policy = policy;
         self
@@ -234,12 +239,14 @@ pub struct EditFileTool {
 }
 
 impl EditFileTool {
+    /// Create the tool with the default [`SecurityPolicy`].
     pub fn new() -> Self {
         Self {
             policy: Arc::new(SecurityPolicy::default()),
         }
     }
 
+    /// Set the security policy that checks each path.
     pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
         self.policy = policy;
         self
@@ -388,6 +395,7 @@ pub struct GlobTool {
 }
 
 impl GlobTool {
+    /// Create the tool with a limit of 1000 results and the default [`SecurityPolicy`].
     pub fn new() -> Self {
         Self {
             max_results: 1000,
@@ -395,11 +403,13 @@ impl GlobTool {
         }
     }
 
+    /// Set the security policy that checks each path.
     pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
         self.policy = policy;
         self
     }
 
+    /// Set the largest number of paths that the tool returns.
     pub fn with_max_results(mut self, max: usize) -> Self {
         self.max_results = max;
         self
@@ -505,6 +515,7 @@ pub struct GrepTool {
 }
 
 impl GrepTool {
+    /// Create the tool with a limit of 500 matches and the default [`SecurityPolicy`].
     pub fn new() -> Self {
         Self {
             max_matches: 500,
@@ -513,11 +524,13 @@ impl GrepTool {
         }
     }
 
+    /// Set the security policy that checks each path.
     pub fn with_policy(mut self, policy: Arc<SecurityPolicy>) -> Self {
         self.policy = policy;
         self
     }
 
+    /// Set the largest number of matches that the tool returns.
     pub fn with_max_matches(mut self, max: usize) -> Self {
         self.max_matches = max;
         self

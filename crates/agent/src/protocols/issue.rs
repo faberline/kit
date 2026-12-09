@@ -10,11 +10,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueStatus {
+    /// The issue is open.
     #[default]
     Open,
+    /// The issue is closed.
     Closed,
+    /// Work on the issue is in progress.
     InProgress,
+    /// The issue is resolved.
     Resolved,
+    /// The issue is closed and will not be fixed.
     Wontfix,
 }
 
@@ -34,10 +39,14 @@ impl From<IssueState> for IssueStatus {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IssuePriority {
+    /// Low priority.
     Low,
+    /// Medium priority. This is the default.
     #[default]
     Medium,
+    /// High priority.
     High,
+    /// Critical priority.
     Critical,
 }
 

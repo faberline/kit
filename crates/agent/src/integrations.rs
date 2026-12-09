@@ -50,11 +50,16 @@ pub struct Issue {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IssueState {
+    /// The issue is open.
     #[default]
     Open,
+    /// The issue is closed.
     Closed,
+    /// Work on the issue is in progress.
     InProgress,
+    /// The issue is resolved.
     Resolved,
+    /// The issue is closed and will not be fixed.
     Wontfix,
 }
 

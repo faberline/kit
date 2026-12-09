@@ -83,7 +83,7 @@ impl SyncResult {
 /// Generic async abstraction for syncing protocol types to and from third-party platforms.
 ///
 /// Each platform adapter implements only the methods relevant to its domain;
-/// unsupported methods return [`AgentError::NotSupported`].
+/// unsupported methods return [`AgentError::NotSupported`](crate::AgentError::NotSupported).
 ///
 /// Auth credentials are injected at construction time — adapters hold no
 /// global or mutable state.

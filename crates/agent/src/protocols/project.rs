@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
+    /// GitHub.
     GitHub,
+    /// GitLab.
     GitLab,
+    /// Jira.
     Jira,
     /// Any platform not covered by the variants above.
     #[serde(untagged)]

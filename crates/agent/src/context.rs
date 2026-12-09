@@ -20,6 +20,7 @@ pub struct ContextManager {
     reserved_tokens: u32,
     metadata: HashMap<String, serde_json::Value>,
     tokenizer: Box<dyn Tokenizer>,
+    /// Model name that the manager counts tokens for.
     pub model: String,
     /// Provider for LLM-based summarization during compaction
     compact_provider: Option<Arc<dyn LLMProvider>>,
@@ -332,10 +333,15 @@ impl ContextManager {
 /// Statistics about context usage
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextStats {
+    /// Number of messages in the context.
     pub message_count: usize,
+    /// Estimated number of tokens that the messages use.
     pub estimated_tokens: u32,
+    /// Token limit of the context.
     pub max_tokens: u32,
+    /// Tokens that remain for the reply.
     pub available_tokens: u32,
+    /// `true` when compression ran. [`ContextManager::stats`] always sets this to `false`.
     pub compression_triggered: bool,
 }
 

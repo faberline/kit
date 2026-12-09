@@ -58,14 +58,23 @@ use serde_json::{json, Map, Number, Value};
 /// without leaking the internal layout.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Schema {
+    /// JSON string.
     String,
+    /// JSON integer.
     Integer,
+    /// JSON number, integer or fractional.
     Number,
+    /// JSON boolean.
     Boolean,
+    /// JSON null.
     Null,
+    /// JSON array. Every item matches the inner schema.
     Array(Box<Schema>),
+    /// JSON object with named fields.
     Object {
+        /// Fields of the object, in the order of definition. Each entry is a name and a schema.
         properties: Vec<(String, Schema)>,
+        /// Names of the fields that must be present.
         required: Vec<String>,
     },
     /// `null | inner`. Validates either a JSON null OR a value matching
@@ -75,7 +84,9 @@ pub enum Schema {
     /// OpenAPI/tool schemas; constraint keywords also participate in
     /// validation.
     Annotated {
+        /// Schema that the metadata applies to.
         schema: Box<Schema>,
+        /// Metadata for the inner schema.
         metadata: SchemaMetadata,
     },
 }
@@ -288,10 +299,15 @@ impl Schema {
 /// JSON Schema field metadata attached to a [`Schema`] node.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SchemaMetadata {
+    /// Text for the JSON Schema `description` keyword.
     pub description: Option<String>,
+    /// Smallest string length, in Unicode scalar values (`minLength`).
     pub min_length: Option<usize>,
+    /// Largest string length, in Unicode scalar values (`maxLength`).
     pub max_length: Option<usize>,
+    /// Smallest number value, inclusive (`minimum`).
     pub minimum: Option<f64>,
+    /// Largest number value, inclusive (`maximum`).
     pub maximum: Option<f64>,
 }
 
@@ -504,7 +520,9 @@ fn walk(schema: &Schema, value: &Value, path: &mut Vec<String>) -> Result<(), Va
 /// `"missing required field 'email'"`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidationError {
+    /// Breadcrumb of the offending node, one entry for each step from the root. Empty for a root-level mismatch.
     pub path: Vec<String>,
+    /// Short description of the problem.
     pub message: String,
 }
 

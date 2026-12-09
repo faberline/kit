@@ -46,11 +46,14 @@ pub struct EvalCase<Input, Output> {
     /// Stable identifier — used for filtering, retries, and report
     /// rows. Caller's responsibility to keep unique within a dataset.
     pub id: String,
+    /// Input that the eval gets.
     pub input: Input,
+    /// Output that the scorer compares with the actual output.
     pub expected: Output,
 }
 
 impl<Input, Output> EvalCase<Input, Output> {
+    /// Create a case from an identifier, an input and the expected output.
     pub fn new(id: impl Into<String>, input: Input, expected: Output) -> Self {
         Self {
             id: id.into(),
@@ -64,11 +67,25 @@ impl<Input, Output> EvalCase<Input, Output> {
 /// the work.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Dataset<Input, Output> {
+    /// Name of the dataset.
     pub name: String,
+    /// Cases of the dataset, in run order.
     pub cases: Vec<EvalCase<Input, Output>>,
 }
 
 impl<Input, Output> Dataset<Input, Output> {
+    /// Create an empty dataset with the given name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::eval::{Dataset, EvalCase};
+    ///
+    /// let dataset = Dataset::new("greetings")
+    ///     .with_case(EvalCase::new("c1", "hi".to_string(), "hello".to_string()));
+    /// assert_eq!(dataset.len(), 1);
+    /// assert!(!dataset.is_empty());
+    /// ```
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -76,19 +93,23 @@ impl<Input, Output> Dataset<Input, Output> {
         }
     }
 
+    /// Add a case at the end and return the dataset.
     pub fn with_case(mut self, case: EvalCase<Input, Output>) -> Self {
         self.cases.push(case);
         self
     }
 
+    /// Add a case at the end.
     pub fn push(&mut self, case: EvalCase<Input, Output>) {
         self.cases.push(case);
     }
 
+    /// Return the number of cases.
     pub fn len(&self) -> usize {
         self.cases.len()
     }
 
+    /// Return `true` when the dataset has no case.
     pub fn is_empty(&self) -> bool {
         self.cases.is_empty()
     }
@@ -98,23 +119,28 @@ impl<Input, Output> Dataset<Input, Output> {
 /// reason. `1.0` is a perfect match; `0.0` is a complete miss.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Score {
+    /// Score between 0.0 (fail) and 1.0 (pass).
     pub value: f32,
+    /// Reason for the score. `None` for a pass.
     pub reason: Option<String>,
 }
 
 impl Score {
+    /// Create a score of 1.0 with no reason.
     pub fn pass() -> Self {
         Self {
             value: 1.0,
             reason: None,
         }
     }
+    /// Create a score of 0.0 with the given reason.
     pub fn fail(reason: impl Into<String>) -> Self {
         Self {
             value: 0.0,
             reason: Some(reason.into()),
         }
     }
+    /// Create a score with the given reason. The value is clamped to the range 0.0 to 1.0.
     pub fn partial(value: f32, reason: impl Into<String>) -> Self {
         Self {
             value: value.clamp(0.0, 1.0),
@@ -126,6 +152,7 @@ impl Score {
 /// Strategy for grading a single case's output against its expected
 /// label.
 pub trait Scorer<Output>: Send + Sync {
+    /// Compare the `expected` output with the `actual` output and return a [`Score`].
     fn score(&self, expected: &Output, actual: &Output) -> Score;
 }
 
@@ -135,6 +162,7 @@ pub struct ExactMatchScorer<Output> {
 }
 
 impl<Output> ExactMatchScorer<Output> {
+    /// Create the scorer.
     pub fn new() -> Self {
         Self {
             _marker: PhantomData,
@@ -168,6 +196,7 @@ pub struct JsonEqScorer<Output> {
 }
 
 impl<Output> JsonEqScorer<Output> {
+    /// Create the scorer.
     pub fn new() -> Self {
         Self {
             _marker: PhantomData,
@@ -205,7 +234,9 @@ where
 /// One row in the [`EvalReport`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EvalCaseResult {
+    /// Identifier of the case.
     pub id: String,
+    /// Score of the case.
     pub score: Score,
     /// Error message when the system under test returned `Err`. When
     /// set, `score` is forced to `0.0` with a stock reason.
@@ -215,11 +246,32 @@ pub struct EvalCaseResult {
 /// Aggregate result of running a [`Dataset`] through an [`Eval`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EvalReport {
+    /// Name of the dataset that the report covers.
     pub dataset: String,
+    /// Results of the cases, in run order.
     pub cases: Vec<EvalCaseResult>,
 }
 
 impl EvalReport {
+    /// Return the mean score of all cases.
+    ///
+    /// Return 0.0 when the report has no case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::eval::{EvalCaseResult, EvalReport, Score};
+    ///
+    /// let report = EvalReport {
+    ///     dataset: "d".to_string(),
+    ///     cases: vec![
+    ///         EvalCaseResult { id: "a".into(), score: Score::pass(), error: None },
+    ///         EvalCaseResult { id: "b".into(), score: Score::fail("no"), error: None },
+    ///     ],
+    /// };
+    /// assert_eq!(report.pass_rate(), 0.5);
+    /// assert_eq!(report.failures().count(), 1);
+    /// ```
     pub fn pass_rate(&self) -> f32 {
         if self.cases.is_empty() {
             return 0.0;
@@ -228,6 +280,7 @@ impl EvalReport {
         total / self.cases.len() as f32
     }
 
+    /// Iterate over the cases whose score is below 1.0.
     pub fn failures(&self) -> impl Iterator<Item = &EvalCaseResult> {
         self.cases.iter().filter(|c| c.score.value < 1.0)
     }
@@ -242,12 +295,47 @@ pub struct DatasetRunner<S> {
 }
 
 impl<S> DatasetRunner<S> {
+    /// Create a runner that scores each case with `scorer`.
     pub fn new(scorer: S) -> Self {
         Self { scorer }
     }
 }
 
 impl<S> DatasetRunner<S> {
+    /// Run `eval` on every case of `dataset` in order and score the outputs.
+    ///
+    /// An eval that returns an error for one case does not stop the run.
+    /// That case gets a score of 0.0 and the error text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::ConfigError`] when the dataset has no case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use agent::eval::{Dataset, DatasetRunner, Eval, EvalCase, ExactMatchScorer};
+    /// use agent::AgentResult;
+    /// use async_trait::async_trait;
+    ///
+    /// struct Upper;
+    ///
+    /// #[async_trait]
+    /// impl Eval<String, String> for Upper {
+    ///     async fn run(&self, input: String) -> AgentResult<String> {
+    ///         Ok(input.to_uppercase())
+    ///     }
+    /// }
+    ///
+    /// let dataset = Dataset::new("upper")
+    ///     .with_case(EvalCase::new("a", "x".to_string(), "X".to_string()))
+    ///     .with_case(EvalCase::new("b", "y".to_string(), "Z".to_string()));
+    /// let runner = DatasetRunner::new(ExactMatchScorer::new());
+    /// let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    /// let report = rt.block_on(runner.run(&Upper, &dataset)).unwrap();
+    /// assert_eq!(report.pass_rate(), 0.5);
+    /// assert_eq!(report.failures().count(), 1);
+    /// ```
     pub async fn run<E, Input, Output>(
         &self,
         eval: &E,

@@ -4,9 +4,13 @@
 //! provider abstractions, tool execution, session storage, and
 //! third-party integrations (GitHub, GitLab, Jira).
 
+#![deny(missing_docs)]
+
 pub mod agent;
 pub mod cancellation_timeout;
+/// Conversation history and token budget tracking.
 pub mod context;
+/// The crate error type and result alias.
 pub mod error;
 pub mod eval;
 pub mod events;
@@ -15,14 +19,19 @@ pub mod llm;
 pub mod observability;
 pub mod protocols;
 pub mod schema;
+/// Security policy for file paths, shell commands and tool approval.
 pub mod security;
 pub mod storage;
+/// Events and handlers for streamed agent output.
 pub mod stream;
+/// JSON Schema validation and structured-output helpers for LLM calls.
 pub mod structured;
 pub mod sync_adapter;
+/// Token counting and truncation for different model families.
 pub mod tokenizer;
 pub mod tools;
 
+/// Core data types: messages, roles, tool calls and token usage.
 pub mod types;
 
 // Re-export Agent runtime (#2030, #2033, #2034)

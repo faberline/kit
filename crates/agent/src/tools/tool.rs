@@ -10,17 +10,24 @@ use tracing::{debug, error, warn};
 /// Tool parameter definition
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolParameter {
+    /// Name of the parameter.
     pub name: String,
+    /// Description that tells the model what the parameter means.
     pub description: String,
+    /// `true` when the caller must give the parameter.
     pub required: bool,
+    /// JSON Schema type name of the parameter, for example `string` or `integer`.
     pub parameter_type: String,
 }
 
 /// Tool definition with metadata
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolDefinition {
+    /// Name of the tool.
     pub name: String,
+    /// Description that tells the model what the tool does.
     pub description: String,
+    /// Parameters of the tool, in order.
     pub parameters: Vec<ToolParameter>,
 }
 
@@ -52,9 +59,17 @@ impl ToolDefinition {
 /// Tool trait - all tools must implement this
 #[async_trait]
 pub trait Tool: Send + Sync {
+    /// Name of the tool. The registry and the model use it to find the tool.
     fn name(&self) -> &str;
+    /// Description that tells the model what the tool does.
     fn description(&self) -> &str;
+    /// Parameters that the tool accepts.
     fn parameters(&self) -> Vec<ToolParameter>;
+    /// Run the tool with JSON `arguments` and return a JSON result.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`AgentError`] when the tool fails.
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value>;
 
     /// True when calling the tool again with the same arguments is safe, so
@@ -63,6 +78,7 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Return the name, description and parameters of the tool as a [`ToolDefinition`].
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: self.name().to_string(),
@@ -71,6 +87,14 @@ pub trait Tool: Send + Sync {
         }
     }
 
+    /// Check that `arguments` is a JSON object that has every required parameter.
+    ///
+    /// This method does not check types.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::InvalidArguments`] when `arguments` is not an object
+    /// or a required parameter is missing.
     fn validate_arguments(&self, arguments: &serde_json::Value) -> AgentResult<()> {
         let args = arguments
             .as_object()
@@ -97,6 +121,7 @@ pub struct ToolExecutor {
 }
 
 impl ToolExecutor {
+    /// Create an executor over `registry`. The defaults are a 30 second timeout and 1 retry.
     pub fn new(registry: Arc<ToolRegistry>) -> Self {
         Self {
             registry,
@@ -105,16 +130,63 @@ impl ToolExecutor {
         }
     }
 
+    /// Set the time limit of one tool call.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout_duration = timeout;
         self
     }
 
+    /// Set how many times the executor retries a failed idempotent tool.
     pub fn with_max_retries(mut self, max_retries: u32) -> Self {
         self.max_retries = max_retries;
         self
     }
 
+    /// Find the tool `tool_name` and run it with `arguments`.
+    ///
+    /// Each attempt has the time limit of the executor. The executor retries a failed
+    /// attempt only when the tool is idempotent ([`Tool::is_idempotent`]), up to the
+    /// retry limit. It does not validate the arguments.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::ToolNotFound`] when the tool is not registered,
+    /// [`AgentError::Timeout`] when an attempt ends by timeout, or the error of the tool.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use agent::tools::{Tool, ToolExecutor, ToolParameter, ToolRegistry};
+    /// use agent::AgentResult;
+    /// use async_trait::async_trait;
+    /// use serde_json::json;
+    ///
+    /// struct Echo;
+    ///
+    /// #[async_trait]
+    /// impl Tool for Echo {
+    ///     fn name(&self) -> &str {
+    ///         "echo"
+    ///     }
+    ///     fn description(&self) -> &str {
+    ///         "Return the arguments"
+    ///     }
+    ///     fn parameters(&self) -> Vec<ToolParameter> {
+    ///         vec![]
+    ///     }
+    ///     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
+    ///         Ok(arguments)
+    ///     }
+    /// }
+    ///
+    /// let registry = Arc::new(ToolRegistry::new());
+    /// registry.register(Arc::new(Echo)).unwrap();
+    /// let executor = ToolExecutor::new(registry);
+    /// let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    /// let out = rt.block_on(executor.execute("echo", json!({"a": 1}))).unwrap();
+    /// assert_eq!(out, json!({"a": 1}));
+    /// ```
     pub async fn execute(
         &self,
         tool_name: &str,

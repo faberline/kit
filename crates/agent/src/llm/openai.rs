@@ -22,6 +22,13 @@ pub struct OpenAIProvider {
 }
 
 impl OpenAIProvider {
+    /// Create a provider for the OpenAI API with the given API key.
+    ///
+    /// This call makes no network request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the HTTP client cannot be built.
     pub fn new(api_key: impl Into<String>) -> AgentResult<Self> {
         Self::with_base_url(api_key, "https://api.openai.com")
     }
@@ -56,6 +63,7 @@ impl OpenAIProvider {
         })
     }
 
+    /// Set the model that the provider uses when a request names none.
     pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
         self.default_model = model.into();
         self
