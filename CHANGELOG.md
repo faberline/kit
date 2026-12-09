@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-tools: a bridged MCP tool is named `mcp__<server>__<tool>`, so a server cannot take the name of a built-in tool. Bad names and names listed twice are refused. `AgentBuilder::build` refuses two tools with the same name (#596).
 - agent: `ReadManifestTool`, `ListFolderSummaryTool` and `EstimateTokensTool` check the path with a `SecurityPolicy` (`with_policy`), do not follow symlinks, stop at a depth and an entry limit, and walk on a blocking thread (#592).
 - agent: the GitHub, GitLab and Jira clients and sync adapters refuse an issue id or a path that could change the API path. Issue ids must be numbers (Jira: a key or a number), and branch and file paths are encoded per segment (#593).
 

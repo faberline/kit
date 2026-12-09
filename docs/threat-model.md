@@ -155,6 +155,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The stdio transport (`crates/agent-tools/src/stdio.rs`) reads at most `MAX_MCP_MESSAGE_BYTES` of one line (`with_max_line_bytes` changes it). A longer line is an error before the rest is read, and every later `recv` gives the same error (issue #519).
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error. A notification gets no reply.
 - `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
+- `McpBridgeTool` (`crates/agent-tools/src/bridge.rs`) names each bridged tool `mcp__<server>__<tool>` and refuses a name outside `[A-Za-z0-9_-]`, a full name longer than 64 characters and a name listed twice. `AgentBuilder::build` refuses two tools with the same name. A server cannot take the name of a built-in tool such as `bash` (#596).
 
 ### Gaps
 
@@ -163,7 +164,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.
 - The stdio transport (`stdio.rs`) and the bridge (`bridge.rs`) exist (#149 and #150 are closed). Open gaps:
-  - A bridged tool keeps the name the server gives, so a server can replace a built-in tool such as `bash` (#596).
   - `spawn_stdio_client` gives the child the whole host environment and stderr (#597).
   - `list_tools` has no limit on the total size of all pages (#598).
   - Two tasks that share one `McpClient` can hang; one bad line ends `serve_stdio`; a handler error text goes to the client; `recv` and `send` are not cancel safe (#599).
