@@ -16,7 +16,7 @@ When the public API changes, make the block again:
 
 ```sh
 RUSTDOCFLAGS="-Z unstable-options --output-format json" \
-    cargo +nightly doc --no-deps --workspace --all-features
+    cargo +nightly doc --ignore-rust-version --no-deps --workspace --all-features
 python3 tools/public-api/update.py "${CARGO_TARGET_DIR:-target}/doc"
 ```
 
