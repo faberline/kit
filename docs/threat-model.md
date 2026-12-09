@@ -131,9 +131,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
 - `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue for these gaps: a stream is open-ended by design.
-- `Auth`, `Request` and the cookie types derive `Debug`, so `{:?}` prints a token or a password (#602).
-- The `App` preflight validation of `uniqueItems` and `pattern` is quadratic or recompiles a regex for each value (#601).
-- `Auth`, `Request` and the cookie types derive `Debug`, so `{:?}` prints a token or a password (#602).
 - Logs and some error texts include the full URL with its query; retries do not check the method; `read_timeout` is not applied; cookie values are not checked (#603).
 
 ## 5. MCP client and server
