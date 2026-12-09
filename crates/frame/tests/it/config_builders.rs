@@ -1,7 +1,9 @@
 //! The option structs are `#[non_exhaustive]`. Code outside the crate builds
 //! them with `new()` or `default()` and sets each public field with a setter.
 
-use frame::frame::{CsvOptions, JsonOptions, JsonOrient};
+use frame::frame::CsvOptions;
+#[cfg(feature = "io-extra")]
+use frame::frame::{JsonOptions, JsonOrient};
 
 #[test]
 fn csv_options_set_every_field() {
@@ -21,6 +23,7 @@ fn csv_options_set_every_field() {
     );
 }
 
+#[cfg(feature = "io-extra")]
 #[test]
 fn json_options_set_every_field() {
     let options = JsonOptions::new()
