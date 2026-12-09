@@ -9,9 +9,11 @@ Rust libraries for data analysis, machine learning and agents.
 
 The crates are experimental.
 
-Results are not yet checked against reference libraries (NumPy, pandas, SciPy).
+Releases are annotated git tags (`v0.1.0`, `v0.2.0`, `v0.3.0`). Nothing is published to crates.io.
 
-A quality check found wrong results. Open issues track them: #3 (frame), #4 (arraykit and scikit), #5 (agent), and #1, #7 to #11 (CI and clippy).
+Reference tests compare the numeric functions of `arraykit`, `frame` and `scikit` with NumPy, pandas, SciPy and statsmodels. CI runs them in the job "test: reference fixtures". [docs/reference-coverage.md](docs/reference-coverage.md) lists each function. `plotkit`, `agent`, `kit-http` and `kit-core` have no reference test.
+
+Tests reach each line of the crates with all features, except the lines that [docs/coverage.md](docs/coverage.md) lists with a reason.
 
 See [docs/parity.md](docs/parity.md) for how each crate compares with its reference library.
 
@@ -29,10 +31,10 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md).
 | `frame` | DataFrame and Series (inspired by pandas): grouping, joins, CSV and JSON I/O. |
 | `scikit` | Scientific computing (inspired by SciPy), by feature: `stats`, `fft`, `signal`, `interpolate`, `optimize`, `ts`, `spatial`, `sparse`, `integrate`, `linear_model`. |
 | `plotkit` | Data visualization (inspired by Matplotlib) chart model and rendering. |
-| `agent` | LLM agent framework: agents, tools, LLM providers, MCP, structured output, integrations. |
+| `agent` (package `faberline-agent`) | LLM agent framework: agents, tools, LLM providers (Claude, OpenAI and Gemini, each with streaming), MCP, structured output, integrations. |
 | `agent-derive` | `AgentSchema` derive macro for typed agent input and output. |
 | `agent-graph` (package `agentkit-graph`) | Stateful agent graph runtime. |
-| `agent-tools` (package `agentkit-tools`) | MCP client and server tools for agents. |
+| `agent-tools` (package `agentkit-tools`) | MCP client and server tools for agents, with a stdio transport. |
 | `kit-http` | HTTP client and server-side route model. `agent` uses it. |
 | `kit-core` | Small shared error, error-sanitizing and HTTP scalar types. |
 
@@ -50,37 +52,48 @@ scikit = { git = "https://github.com/faberline/kit" }
 plotkit = { package = "faberline-plotkit", git = "https://github.com/faberline/kit" }
 agent = { package = "faberline-agent", git = "https://github.com/faberline/kit" }
 agent-derive = { git = "https://github.com/faberline/kit" }
+agent-graph = { package = "agentkit-graph", git = "https://github.com/faberline/kit" }
+agent-tools = { package = "agentkit-tools", git = "https://github.com/faberline/kit" }
 ```
 
-Pin a commit with `rev = "<commit>"` for a repeatable build. All crates are `0.x` and may break between minor versions (see docs/stability.md). The repository pins its Rust toolchain in `rust-toolchain.toml`.
+Pin a release with `tag = "v0.3.0"`, or a commit with `rev = "<commit>"`, for a repeatable build. All crates are `0.x` and may break between minor versions (see docs/stability.md). The repository pins its Rust toolchain in `rust-toolchain.toml`.
 
 ## Not there yet
 
 - No autograd, neural network layers, optimizers, GPU support or model file formats.
 - Machine learning has only `LinearRegression` and `Ridge` (`scikit`, feature `linear_model`). Trees, clustering, classifiers, pipelines and model selection are missing.
 - No loss functions, no `DataLoader`, and no `StandardScaler`, `PCA` or `train_test_split`.
-- `frame` is row-oriented, not columnar.
-- In `agent`, the Claude, OpenAI and Gemini providers stream.
 - No embeddings and no vector store.
-- The MCP support has no stdio transport and no SSE transport.
+- The MCP support has only a stdio transport. It has no SSE, HTTP or WebSocket transport. The `McpTransport` trait lets a user add one.
 - `arraykit` `pad`, `diff` and `gradient` support only 1-D arrays, and `rot90` supports only 2-D arrays. Other input returns an error.
+- `plotkit` exports SVG and HTML only. PNG and PDF export return an error.
+
+[docs/limits.md](docs/limits.md) lists more limits, crate by crate.
 
 ## Origin and renames
 
 These crates were copied from a private project. The history is not imported. `mambalibs-http` became `kit-http` and `mamba-core` became `kit-core`.
 
-The package names `agentkit-graph` and `agentkit-tools` do not match their directories.
+Six package names differ from their directory names. [docs/release.md](docs/release.md#package-names) lists them.
 
-## Known gaps in checks
+## CI checks
 
-- CI runs `cargo clippy --workspace --all-targets -- -D warnings` (also with `--all-features`) and `cargo deny check`. Both must pass.
+The `gate` job of the `ci` workflow passes only when each of these passes:
+
+- `cargo fmt`, `cargo clippy -D warnings` (default and all features), `cargo deny check` and `cargo audit`.
+- `cargo test` of the workspace (default and all features, on Linux), and of `agent`, `agent-tools` and `kit-http` on macOS.
+- The five `examples/` programs (all-features job).
+- Line coverage with all features, against the ratchet in `aw.toml`.
+- The benchmark regression gate for `arraykit`, `frame` and `scikit`.
+- `cargo package` of the crates, and a dry-run publish of `faberline-kit-core`. Nothing is published.
+- The reference fixtures.
 
 ## Develop
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
 ```
 
 License: MIT, see `LICENSE`.

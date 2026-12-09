@@ -17,14 +17,16 @@ When the public API changes, make the block again:
 ```sh
 RUSTDOCFLAGS="-Z unstable-options --output-format json" \
     cargo +nightly doc --no-deps --workspace --all-features
-python3 tools/public-api/update.py target/doc
+python3 tools/public-api/update.py "${CARGO_TARGET_DIR:-target}/doc"
 ```
 
-The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing.
+The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing. CI does not run `--check` yet.
 
-## Minimum Rust version
+Cargo feature names and package names are public API too. [release.md](release.md) lists the package names.
 
-`1.99.1`, the version in `rust-toolchain.toml`. Raising it is a minor change.
+## Rust version
+
+The tested Rust version is `1.99.1`, the version in `rust-toolchain.toml`. No `rust-version` key is set, and CI tests no older compiler. A move to a newer version is a minor change.
 
 ## How a breaking change is made
 
