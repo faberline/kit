@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- plotkit: each `SubplotGrid` cell draws the axis labels and annotations of its chart, like `Chart::to_svg` (#579).
 - kit-http: `Debug` of the auth, request, response and cookie types prints `[REDACTED]` for a password, a token, a cookie value and a secret header value. Header maps print sorted by name (#602).
 - agent-tools: a bridged MCP tool is named `mcp__<server>__<tool>`, so a server cannot take the name of a built-in tool. Bad names and names listed twice are refused. `AgentBuilder::build` refuses two tools with the same name (#596).
 - agent-tools: `spawn_stdio_client` gives the child only the variables in `DEFAULT_CHILD_ENV` and sends its stderr to the null device. New `spawn_stdio_command` takes a `Command` for full control (#597).
