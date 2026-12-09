@@ -115,22 +115,24 @@ async fn spawn_stdio_client_missing_command_errors() {
     }
 }
 
+/// A line that is not JSON gets a `-32700` reply, and the loop goes on to
+/// EOF (#599).
 #[tokio::test(flavor = "current_thread")]
-async fn serve_stdio_returns_error_on_invalid_json() {
+async fn serve_stdio_answers_invalid_json_with_a_parse_error() {
+    use tokio::io::AsyncReadExt as _;
     let (mut in_w, in_r) = tokio::io::duplex(4096);
-    let (out_w, _out_r) = tokio::io::duplex(4096);
+    let (out_w, mut out_r) = tokio::io::duplex(4096);
     in_w.write_all(b"not json\n").await.unwrap();
     drop(in_w);
 
-    let err = serve_stdio(&McpServer::new("agentkit", "1.0.0"), in_r, out_w)
+    serve_stdio(&McpServer::new("agentkit", "1.0.0"), in_r, out_w)
         .await
-        .unwrap_err();
-    match err {
-        AgentError::MalformedLLMResponse(m) => {
-            assert!(m.starts_with("MCP stdio: invalid JSON: "), "{m}")
-        }
-        other => panic!("expected malformed response, got {other:?}"),
-    }
+        .unwrap();
+    let mut out = String::new();
+    out_r.read_to_string(&mut out).await.unwrap();
+    let reply: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+    assert_eq!(reply["error"]["code"], agentkit_tools::ERR_PARSE);
+    assert_eq!(reply["id"], serde_json::Value::Null);
 }
 
 #[tokio::test(flavor = "current_thread")]

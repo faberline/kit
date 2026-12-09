@@ -207,7 +207,8 @@ async fn server_handler_error_is_internal_and_keeps_id() {
         .await;
 
     assert_eq!(resp["error"]["code"], ERR_INTERNAL);
-    assert!(error_message(&resp).contains("boom"));
+    // The handler text stays on the server (#599).
+    assert_eq!(error_message(&resp), agentkit_tools::INTERNAL_ERROR_MESSAGE);
     assert_eq!(resp["id"], 11);
 }
 

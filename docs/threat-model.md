@@ -154,7 +154,10 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The client stops after 100 unrelated messages (`too many unrelated messages`) and after too many result pages (`too many pages`).
 - `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
 - The stdio transport (`crates/agent-tools/src/stdio.rs`) reads at most `MAX_MCP_MESSAGE_BYTES` of one line (`with_max_line_bytes` changes it). A longer line is an error before the rest is read, and every later `recv` gives the same error (issue #519).
-- `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error. A notification gets no reply.
+- `McpServer` in `crates/agent-tools/src/mcp_server.rs` maps a handler error to a JSON-RPC internal error with the fixed message `INTERNAL_ERROR_MESSAGE`. The error text of the handler stays on the server (#599). A notification gets no reply.
+- `McpClient` holds one lock from the send of a request to its response, so two tasks that share a client do not read each other's response (#599).
+- `StdioTransport::send` and `recv` are cancel safe: a cancelled `recv` keeps the bytes it read, and the next `send` first writes the rest of a cancelled line. The line limit uses `saturating_add`. `serve_stdio` answers a line that is not JSON or not UTF-8 with a `-32700` error and goes on (#599).
+- `McpBridgeTool` cuts a tool or parameter description to `MAX_BRIDGE_DESCRIPTION_BYTES` (4 KiB). A call output above `MAX_BRIDGE_OUTPUT_BYTES` (256 KiB) is a `ToolError`, and a longer error text is cut (#599).
 - `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
 - `McpBridgeTool` (`crates/agent-tools/src/bridge.rs`) names each bridged tool `mcp__<server>__<tool>` and refuses a name outside `[A-Za-z0-9_-]`, a full name longer than 64 characters and a name listed twice. `AgentBuilder::build` refuses two tools with the same name. A server cannot take the name of a built-in tool such as `bash` (#596).
 - `spawn_stdio_client` starts the server binary with an empty environment plus `DEFAULT_CHILD_ENV` (`PATH`, `HOME`, locale, `TERM`, `TMPDIR`), and sends its stderr to the null device. `spawn_stdio_command` takes a `Command`, so the caller sets the environment and stderr (#597).
@@ -166,8 +169,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
 - `register` replaces an existing tool with the same name, without a warning.
 - The transport encryption is the caller's job. No code in the crates sets it.
-- The stdio transport (`stdio.rs`) and the bridge (`bridge.rs`) exist (#149 and #150 are closed). Open gaps:
-  - Two tasks that share one `McpClient` can hang; one bad line ends `serve_stdio`; a handler error text goes to the client; `recv` and `send` are not cancel safe (#599).
 
 ## 6. Secret handling
 
@@ -193,7 +194,6 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
 - The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. It found these, each with an issue:
   - Error texts and logs of kit-http include the full URL (#603).
-  - `McpServer` sends the handler error text to the client (#599).
 - The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.
 
 ## Review

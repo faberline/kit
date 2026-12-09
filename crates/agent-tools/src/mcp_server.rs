@@ -35,12 +35,17 @@ use crate::mcp_client::{McpTool, McpToolCallResult, JSONRPC_VERSION, MCP_PROTOCO
 
 /// JSON-RPC error codes we emit (matching the JSON-RPC 2.0 spec for
 /// the cases that have a standard code).
+/// JSON-RPC error code for a message that is not JSON (`-32700`).
+pub const ERR_PARSE: i64 = -32700;
 /// JSON-RPC error code for an unknown method or an unknown tool (`-32601`).
 pub const ERR_METHOD_NOT_FOUND: i64 = -32601;
 /// JSON-RPC error code for invalid parameters (`-32602`).
 pub const ERR_INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code for an internal error (`-32603`).
 pub const ERR_INTERNAL: i64 = -32603;
+/// The message of each `-32603` reply. The error text of the handler can
+/// hold paths or other inside detail, so it does not go to the client (#599).
+pub const INTERNAL_ERROR_MESSAGE: &str = "internal error";
 
 /// Future returned by an [`McpToolHandler`].
 pub type McpHandlerFuture =
@@ -196,7 +201,7 @@ impl McpServer {
             | Err(AgentError::ValidationFailed(msg))
             | Err(AgentError::InvalidRequest(msg)) => jsonrpc_error(id, ERR_INVALID_PARAMS, &msg),
             Err(AgentError::ToolNotFound(msg)) => jsonrpc_error(id, ERR_METHOD_NOT_FOUND, &msg),
-            Err(err) => jsonrpc_error(id, ERR_INTERNAL, &err.to_string()),
+            Err(_) => jsonrpc_error(id, ERR_INTERNAL, INTERNAL_ERROR_MESSAGE),
         }
     }
 
@@ -390,10 +395,9 @@ mod tests {
             ))
             .await;
         assert_eq!(resp["error"]["code"], ERR_INTERNAL);
-        assert!(resp["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("the tool exploded"));
+        // The handler's text stays on the server (#599).
+        assert_eq!(resp["error"]["message"], INTERNAL_ERROR_MESSAGE);
+        assert!(!resp.to_string().contains("exploded"));
     }
 
     #[tokio::test(flavor = "current_thread")]
