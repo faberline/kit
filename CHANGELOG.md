@@ -4,6 +4,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-09
+
+- Coverage: tests cover each reachable line with all features; `docs/coverage.md` lists the 41 lines that no test reaches, each with a reason (#561).
 - scikit: `pdist` of no points gives an empty result, as SciPy does. Before, it panicked in a debug build (#538).
 - scikit: `pdist` and `cdist` panic on an unknown metric name, as SciPy raises `ValueError`. Before, they used the Euclidean distance without a warning (#537).
 - scikit: `solve_ivp` with `RK45` sets `success` only when it reaches the end time. Before, a `max_step` below `1e-15` stopped at once with `success == true` (#539).
@@ -12,7 +15,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - scikit: `CsrMatrix` and `CscMatrix` drop only entries that are exactly `0.0`, and keep NaN and small values, as SciPy does. `CsrMatrix::from_coo` sums the values of a duplicate position. Before, NaN and values up to `1e-15` became 0, and a duplicate was stored twice (#549).
 - scikit: `simps` with an odd interval count uses the Cartwright correction for the last interval, as `scipy.integrate.simpson` does. Before, it used a trapezoid there, so `x^2` on `0..3` gave 9.1667 instead of 9 (#541).
 - scikit: `linprog` uses Bland's rule after the first degenerate pivot, so it cannot cycle. Before, it cycled on a degenerate problem such as Beale's example and stopped at the iteration limit (#540).
-- frame: `write_csv` and `write_csv_with_options` flush the file and return a write error that the flush finds. Before, the drop of the buffer ignored that error, so a full disk gave `Ok` and a short file.
+- frame: `write_csv` and `write_csv_with_options` flush the file and return a write error that the flush finds. Before, the drop of the buffer ignored that error, so a full disk gave `Ok` and a short file (#561).
 - kit-http: `sanitize_error_message` redacts a whole `10.x.y.z` address. Before, the last octet stayed in the text (#535).
 
 ## 0.2.0 - 2026-12-08
