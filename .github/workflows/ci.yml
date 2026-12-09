@@ -120,8 +120,8 @@ jobs:
           tool: cargo-llvm-cov@0.9.1
       - run: cargo llvm-cov --workspace --all-features --locked --json --summary-only --output-path target/coverage.json
       - run: |
-          cargo llvm-cov --workspace --all-features --locked --lcov --output-path target/lcov.info
-          awk -F'[:,]' '/^SF:/{f=$2} /^DA:/{ if ($3==0) z[f]=z[f]" "$2 } END{for (k in z) print k":"z[k]}' target/lcov.info | sed 's#.*/crates/#crates/#' | sort
+          cargo llvm-cov --workspace --all-features --locked --json --output-path target/full.json
+          python3 tools/probe/llvm_lines.py target/full.json
       - uses: faberline/aw/.github/actions/coverage@97fafc5129c631f7fed1cbb238901493e869e3b7 # S8
         with:
           summary: target/coverage.json
