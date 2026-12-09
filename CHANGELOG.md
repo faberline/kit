@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-tools: a bridged MCP tool is named `mcp__<server>__<tool>`, so a server cannot take the name of a built-in tool. Bad names and names listed twice are refused. `AgentBuilder::build` refuses two tools with the same name (#596).
 - agent: `ReadManifestTool`, `ListFolderSummaryTool` and `EstimateTokensTool` check the path with a `SecurityPolicy` (`with_policy`), do not follow symlinks, stop at a depth and an entry limit, and walk on a blocking thread (#592).
 
 - agent: `approval_required` is enforced. `Agent` and `ToolExecutor` ask an `Approver` before they run a tool whose `Tool::requires_approval` is true, and refuse the call when they have no approver. `edit_file` joins the default list (#590).

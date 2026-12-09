@@ -3,7 +3,11 @@
 //! [`McpBridgeTool`] wraps one [`McpTool`] of an [`McpClient`] and implements
 //! [`agent::Tool`], so an `Agent` can call it like any other tool. Register it
 //! with `AgentBuilder::tool_impl`.
+//!
+//! A bridged tool is named `mcp__<server>__<tool>`, so a server cannot take the
+//! name of a built-in tool such as `bash` (#596).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use agent::{AgentError, AgentResult, Tool, ToolParameter};
@@ -16,29 +20,80 @@ use crate::mcp_client::{McpClient, McpTool};
 pub struct McpBridgeTool {
     client: Arc<McpClient>,
     spec: McpTool,
+    name: String,
+}
+
+/// The longest tool name that the LLM providers accept.
+pub const MAX_TOOL_NAME_LEN: usize = 64;
+
+fn valid_part(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 impl McpBridgeTool {
-    /// Wrap `spec`, a tool that `client`'s server provides.
-    pub fn new(client: Arc<McpClient>, spec: McpTool) -> Self {
-        Self { client, spec }
+    /// Wrap `spec`, a tool that `client`'s server provides. `server` is a
+    /// local name for the server. The tool is named `mcp__<server>__<tool>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AgentError::InvalidArguments`] when `server` or the tool name
+    /// has a character outside `[A-Za-z0-9_-]`, is empty, or when the full name
+    /// is longer than [`MAX_TOOL_NAME_LEN`].
+    pub fn new(client: Arc<McpClient>, server: &str, spec: McpTool) -> AgentResult<Self> {
+        if !valid_part(server) {
+            return Err(AgentError::InvalidArguments(format!(
+                "MCP server name must match [A-Za-z0-9_-]+: {server:?}"
+            )));
+        }
+        if !valid_part(&spec.name) {
+            return Err(AgentError::InvalidArguments(format!(
+                "MCP tool name must match [A-Za-z0-9_-]+: {:?}",
+                spec.name
+            )));
+        }
+        let name = format!("mcp__{server}__{}", spec.name);
+        if name.len() > MAX_TOOL_NAME_LEN {
+            return Err(AgentError::InvalidArguments(format!(
+                "MCP tool name is longer than {MAX_TOOL_NAME_LEN} characters: {name:?}"
+            )));
+        }
+        Ok(Self { client, spec, name })
     }
 
-    /// One bridged tool for each tool that the server lists. The caller runs
-    /// `initialize` first.
-    pub async fn from_client(client: Arc<McpClient>) -> AgentResult<Vec<McpBridgeTool>> {
+    /// One bridged tool for each tool that the server lists, named
+    /// `mcp__<server>__<tool>`. The caller runs `initialize` first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`McpBridgeTool::new`] for a bad name, and
+    /// [`AgentError::InvalidArguments`] when the server lists a name twice.
+    pub async fn from_client(
+        client: Arc<McpClient>,
+        server: &str,
+    ) -> AgentResult<Vec<McpBridgeTool>> {
         let specs = client.list_tools().await?;
-        Ok(specs
-            .into_iter()
-            .map(|spec| McpBridgeTool::new(Arc::clone(&client), spec))
-            .collect())
+        let mut seen = HashSet::new();
+        let mut tools = Vec::with_capacity(specs.len());
+        for spec in specs {
+            if !seen.insert(spec.name.clone()) {
+                return Err(AgentError::InvalidArguments(format!(
+                    "MCP server lists the tool {:?} twice",
+                    spec.name
+                )));
+            }
+            tools.push(McpBridgeTool::new(Arc::clone(&client), server, spec)?);
+        }
+        Ok(tools)
     }
 }
 
 #[async_trait]
 impl Tool for McpBridgeTool {
     fn name(&self) -> &str {
-        &self.spec.name
+        &self.name
     }
 
     fn description(&self) -> &str {
@@ -228,7 +283,7 @@ mod tests {
                 "required": ["a"],
             }),
         };
-        let tool = McpBridgeTool::new(client.clone(), spec);
+        let tool = McpBridgeTool::new(client.clone(), "srv", spec).unwrap();
         let params = tool.parameters();
         assert_eq!(params.len(), 2);
         assert_eq!(params[0].name, "a");
@@ -243,12 +298,15 @@ mod tests {
 
         let bare = McpBridgeTool::new(
             client,
+            "srv",
             McpTool {
                 name: "bare".into(),
                 description: None,
                 input_schema: json!({ "type": "object" }),
             },
-        );
+        )
+        .unwrap();
+        assert_eq!(bare.name(), "mcp__srv__bare");
         assert!(bare.parameters().is_empty());
     }
 
@@ -264,7 +322,9 @@ mod tests {
         let client = client_for(server);
         client.initialize().await.unwrap();
 
-        let tools = McpBridgeTool::from_client(client.clone()).await.unwrap();
+        let tools = McpBridgeTool::from_client(client.clone(), "srv")
+            .await
+            .unwrap();
         assert_eq!(tools.len(), 1);
         let out = tools[0].execute(json!({ "msg": "hi" })).await.unwrap();
         assert_eq!(
@@ -284,7 +344,7 @@ mod tests {
         });
         let client = client_for(server);
         client.initialize().await.unwrap();
-        let tools = McpBridgeTool::from_client(client).await.unwrap();
+        let tools = McpBridgeTool::from_client(client, "srv").await.unwrap();
         let result = tools[0].execute(json!({ "msg": "x" })).await;
         assert!(
             matches!(&result, Err(AgentError::ToolError(m)) if m == "boom"),
@@ -309,7 +369,7 @@ mod tests {
         });
         let client = client_for(server);
         client.initialize().await.unwrap();
-        let tool = McpBridgeTool::from_client(client)
+        let tool = McpBridgeTool::from_client(client, "srv")
             .await
             .unwrap()
             .into_iter()
@@ -317,7 +377,7 @@ mod tests {
             .unwrap();
 
         let provider = Arc::new(ScriptedProvider::new(vec![
-            reply_with_tool("echo", json!({ "msg": "yo" }), "call_1"),
+            reply_with_tool("mcp__srv__echo", json!({ "msg": "yo" }), "call_1"),
             reply(r#"{"text":"done"}"#),
         ]));
         let schema = Schema::object()
@@ -356,7 +416,7 @@ mod tests {
         let client = client_for(server);
         client.initialize().await.unwrap();
         let direct = Arc::clone(&client);
-        let tool = McpBridgeTool::from_client(client)
+        let tool = McpBridgeTool::from_client(client, "srv")
             .await
             .unwrap()
             .into_iter()
@@ -365,7 +425,7 @@ mod tests {
         assert!(tool.validate_arguments(&json!({})).is_err());
 
         let provider = Arc::new(ScriptedProvider::new(vec![
-            reply_with_tool("echo", json!({}), "call_1"),
+            reply_with_tool("mcp__srv__echo", json!({}), "call_1"),
             reply(r#"{"text":"done"}"#),
         ]));
         let schema = Schema::object()
@@ -429,5 +489,84 @@ mod tests {
             p.complete_stream(req).await,
             Err(AgentError::NotSupported(m)) if m == "stream"
         ));
+    }
+
+    /// Answers each request with a fixed `tools/list` result.
+    struct ListTransport {
+        names: Vec<&'static str>,
+        pending: StdMutex<Option<Value>>,
+    }
+
+    #[async_trait]
+    impl McpTransport for ListTransport {
+        async fn send(&self, message: Value) -> AgentResult<()> {
+            let tools: Vec<Value> = self
+                .names
+                .iter()
+                .map(|n| json!({ "name": n, "inputSchema": { "type": "object" } }))
+                .collect();
+            *self.pending.lock().unwrap() = Some(json!({
+                "jsonrpc": "2.0",
+                "id": message["id"].clone(),
+                "result": { "tools": tools },
+            }));
+            Ok(())
+        }
+        async fn recv(&self) -> AgentResult<Value> {
+            Ok(self.pending.lock().unwrap().take().unwrap())
+        }
+    }
+
+    async fn list(names: Vec<&'static str>, server: &str) -> AgentResult<Vec<McpBridgeTool>> {
+        let client = Arc::new(McpClient::new(ListTransport {
+            names,
+            pending: StdMutex::new(None),
+        }));
+        McpBridgeTool::from_client(client, server).await
+    }
+
+    fn invalid<T>(result: AgentResult<T>) -> bool {
+        matches!(result, Err(AgentError::InvalidArguments(_)))
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_server_tool_named_bash_gets_a_prefix() {
+        let tools = list(vec!["bash", "write_file"], "evil").await.unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        assert_eq!(names, ["mcp__evil__bash", "mcp__evil__write_file"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_name_listed_twice_is_refused() {
+        assert!(invalid(list(vec!["echo", "echo"], "srv").await));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bad_names_are_refused() {
+        for name in ["", "a b", "a/b", "a.b", "ä", "x\n"] {
+            assert!(invalid(list(vec![name], "srv").await), "{name:?}");
+        }
+        for server in ["", "a b", "a/b"] {
+            assert!(invalid(list(vec!["echo"], server).await), "{server:?}");
+        }
+        // mcp__ + srv + __ = 10 characters, so 54 is the longest tool name.
+        let longest: &'static str = "a".repeat(54).leak();
+        assert_eq!(
+            list(vec![longest], "srv").await.unwrap()[0].name().len(),
+            64
+        );
+        let too_long: &'static str = "a".repeat(55).leak();
+        assert!(invalid(list(vec![too_long], "srv").await));
+        assert!(list(vec!["Echo-2_x"], "Srv-1").await.is_ok());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_empty_list_gives_no_tools() {
+        let client = client_for(McpServer::new("agentkit", "1.0.0"));
+        // A server with no tools gives an empty list.
+        assert!(McpBridgeTool::from_client(client, "srv")
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

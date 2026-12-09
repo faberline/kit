@@ -71,6 +71,7 @@ mod every_public_item {
     use agentkit_tools::McpToolHandler as _;
     use agentkit_tools::McpTransport as _;
     use agentkit_tools::StdioTransport as _;
+    use agentkit_tools::bridge::MAX_TOOL_NAME_LEN as _;
     use agentkit_tools::bridge::McpBridgeTool as _;
     use agentkit_tools::mcp_client::JSONRPC_VERSION as _;
     use agentkit_tools::mcp_client::MAX_MCP_MESSAGE_BYTES as _;

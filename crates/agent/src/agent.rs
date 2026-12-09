@@ -184,6 +184,7 @@ pub struct AgentBuilder<Deps, Output> {
     timeout: Option<Duration>,
     cancellation: Option<CancellationToken>,
     approver: Option<Arc<dyn Approver>>,
+    duplicate_tools: Vec<String>,
     _output: std::marker::PhantomData<fn() -> Output>,
 }
 
@@ -202,6 +203,7 @@ impl<Deps, Output> Default for AgentBuilder<Deps, Output> {
             timeout: None,
             cancellation: None,
             approver: None,
+            duplicate_tools: Vec::new(),
             _output: std::marker::PhantomData,
         }
     }
@@ -633,7 +635,13 @@ where
     /// assert_eq!(spec.name, "echo");
     /// let _builder = Agent::<(), String>::builder().tool(spec);
     /// ```
+    ///
+    /// A second tool with the same name makes [`build`](Self::build) fail, so a
+    /// tool cannot replace another one (#596).
     pub fn tool(mut self, spec: ToolSpec<Deps>) -> Self {
+        if self.tools.contains_key(&spec.name) {
+            self.duplicate_tools.push(spec.name.clone());
+        }
         self.tools.insert(spec.name.clone(), spec);
         self
     }
@@ -734,7 +742,7 @@ where
     /// # Errors
     ///
     /// Returns [`AgentError::ConfigError`] when the provider, the model or the deps
-    /// are not set.
+    /// are not set, or when two tools have the same name.
     ///
     /// # Examples
     ///
@@ -745,6 +753,12 @@ where
     /// assert!(matches!(result, Err(AgentError::ConfigError(_))));
     /// ```
     pub fn build(self) -> AgentResult<Agent<Deps, Output>> {
+        if !self.duplicate_tools.is_empty() {
+            return Err(AgentError::ConfigError(format!(
+                "Agent: tool registered twice: {}",
+                self.duplicate_tools.join(", ")
+            )));
+        }
         Ok(Agent {
             provider: self
                 .provider
@@ -1316,4 +1330,40 @@ mod tests {
     // (separate test binary so its callsite cache isn't shared with
     // the parallel unit tests in this binary, which is what kept
     // `set_default` from re-enabling cached callsites).
+
+    fn named(name: &str) -> ToolSpec<()> {
+        ToolSpec::new(
+            name,
+            "A tool",
+            serde_json::json!({"type": "object"}),
+            |_: (), args: serde_json::Value| async move { Ok(args) },
+        )
+    }
+
+    #[test]
+    fn a_tool_name_registered_twice_fails_the_build() {
+        let provider = Arc::new(ScriptedProvider::new(vec![]));
+        let result = Agent::<(), serde_json::Value>::builder()
+            .provider(provider.clone())
+            .model("test-model")
+            .deps(())
+            .tool(named("bash"))
+            .tool(named("other"))
+            .tool(named("bash"))
+            .build();
+        assert!(
+            matches!(&result, Err(AgentError::ConfigError(m)) if m == "Agent: tool registered twice: bash"),
+            "{:?}",
+            result.err()
+        );
+
+        let ok = Agent::<(), serde_json::Value>::builder()
+            .provider(provider)
+            .model("test-model")
+            .deps(())
+            .tool(named("bash"))
+            .tool(named("other"))
+            .build();
+        assert!(ok.is_ok());
+    }
 }
