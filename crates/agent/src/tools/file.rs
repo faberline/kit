@@ -776,6 +776,38 @@ mod tests {
         )
     }
 
+    // The integration tests in `tests/it` also use these limits. Linux
+    // coverage does not count those calls for this module, so the unit tests
+    // use them too.
+    #[tokio::test]
+    async fn glob_and_grep_stop_at_their_result_limits() {
+        let dir = tempdir().unwrap();
+        for name in ["1.rs", "2.rs", "3.rs"] {
+            std::fs::write(dir.path().join(name), "m\nm").unwrap();
+        }
+        let path = dir.path().to_string_lossy().to_string();
+
+        let glob = GlobTool::new()
+            .with_max_results(2)
+            .with_policy(allow_dir(dir.path()));
+        let out = glob
+            .execute(serde_json::json!({"pattern": "*.rs", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 2);
+        assert_eq!(out["truncated"], true);
+
+        let grep = GrepTool::new()
+            .with_max_matches(3)
+            .with_policy(allow_dir(dir.path()));
+        let out = grep
+            .execute(serde_json::json!({"pattern": "m", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 3);
+        assert_eq!(out["truncated"], true);
+    }
+
     #[tokio::test]
     async fn test_read_file() {
         let dir = tempdir().unwrap();
