@@ -323,6 +323,12 @@ impl<'a> GroupBy<'a> {
     /// `aggs` holds pairs of a column name and an aggregation name. The
     /// output columns are the group-by columns, then one column for each pair
     /// in the order of `aggs`.
+    ///
+    /// An output column has the name of its input column. When the same input
+    /// column is in two pairs, or the column is a group-by column, each such
+    /// output column is named `<column>_<aggregation>`, for example `v_sum`.
+    /// If two output columns still get the same name, the result is
+    /// `FrameError::InvalidOperation`.
     pub fn agg(&self, aggs: &[(&str, &str)]) -> Result<DataFrame> {
         // Validate every aggregation name before any work is done.
         const KNOWN: [&str; 9] = [
@@ -341,7 +347,7 @@ impl<'a> GroupBy<'a> {
             )));
         }
 
-        let mut result_columns: Vec<(&str, Vec<Value>)> = Vec::new();
+        let mut result_columns: Vec<(String, Vec<Value>)> = Vec::new();
 
         // Materialize groups as a sorted vector to ensure stable, deterministic iteration order
         let mut sorted_groups: Vec<(&Vec<Value>, &Vec<usize>)> = self.groups.iter().collect();
@@ -356,7 +362,7 @@ impl<'a> GroupBy<'a> {
                     key[idx].clone()
                 })
                 .collect();
-            result_columns.push((by_col.as_str(), values));
+            result_columns.push((by_col.clone(), values));
         }
 
         // Add aggregated columns
@@ -404,15 +410,21 @@ impl<'a> GroupBy<'a> {
                     _ => median_of(series, indices), // "median"; every other name was validated at the top
                 })
                 .collect::<Result<_>>()?;
-            result_columns.push((col_name, values));
+            let repeated = aggs.iter().filter(|&&(c, _)| c == col_name).count() > 1;
+            let name = if repeated || self.by.iter().any(|b| b == col_name) {
+                format!("{col_name}_{agg_type}")
+            } else {
+                col_name.to_string()
+            };
+            result_columns.push((name, values));
         }
 
-        let columns: Vec<_> = result_columns
+        let (names, series): (Vec<String>, Vec<Series>) = result_columns
             .into_iter()
             .map(|(name, values)| (name, Series::new(values)))
-            .collect();
+            .unzip();
 
-        DataFrame::from_columns(columns)
+        DataFrame::from_columns(names.iter().map(String::as_str).zip(series).collect())
     }
 }
 
