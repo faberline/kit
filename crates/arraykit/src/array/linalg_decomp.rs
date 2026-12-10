@@ -75,11 +75,16 @@ impl NdArray<f64> {
                 col[i - k] = r_data[i * n + k];
             }
 
-            // Compute Householder vector
-            let norm = col.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if norm < 1e-14 {
+            // Compute Householder vector. The vector does not depend on the scale,
+            // so scale the column first. A column of any small size keeps its step.
+            let scale = col.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            if scale == 0.0 {
                 continue;
             }
+            for v in &mut col {
+                *v /= scale;
+            }
+            let norm = col.iter().map(|x| x * x).sum::<f64>().sqrt();
 
             let sign = if col[0] >= 0.0 { 1.0 } else { -1.0 };
             col[0] += sign * norm;
@@ -100,6 +105,11 @@ impl NdArray<f64> {
                 for i in 0..col.len() {
                     r_data[(k + i) * n + j] -= 2.0 * col[i] * dot;
                 }
+            }
+
+            // The reflection zeroes column k below the diagonal. Remove the rounding residue.
+            for i in k + 1..m {
+                r_data[i * n + k] = 0.0;
             }
 
             // Apply H to Q (all columns)
