@@ -164,6 +164,38 @@ async fn empty_final_reply_is_malformed_without_retry_budget() {
 }
 
 #[tokio::test]
+async fn empty_final_reply_is_revised_without_an_empty_assistant_message() {
+    let provider = Scripted::new(vec![reply(""), reply(r#"{"city":"Oslo","temp_c":3}"#)]);
+    let agent: Agent<(), WeatherReport> = Agent::builder()
+        .provider(provider.clone())
+        .model("test-model")
+        .deps(())
+        .output_schema(weather_schema())
+        .max_revisions(2)
+        .build()
+        .unwrap();
+
+    let report = agent.run("x").await.unwrap();
+    assert_eq!(
+        report,
+        WeatherReport {
+            city: "Oslo".into(),
+            temp_c: 3
+        }
+    );
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for message in &requests[1].messages {
+        if matches!(message.role, Role::Assistant) {
+            assert!(
+                !message.content.trim().is_empty() || message.tool_calls.is_some(),
+                "empty assistant message sent to the provider"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn non_json_reply_for_typed_output_is_malformed() {
     let provider = Scripted::new(vec![reply("not json")]);
     let agent: Agent<(), WeatherReport> = Agent::builder()

@@ -459,7 +459,13 @@ where
                     let feedback = format!(
                         "Your previous reply could not be used: {err}. Reply with JSON that matches the response schema exactly — no prose, no code fences."
                     );
-                    messages.push(Message::assistant(content));
+                    // Claude and Gemini reject an empty assistant turn.
+                    let echoed = if content.trim().is_empty() {
+                        "(empty reply)".to_string()
+                    } else {
+                        content
+                    };
+                    messages.push(Message::assistant(echoed));
                     messages.push(Message::user(feedback));
                 }
             }
