@@ -876,6 +876,7 @@ mod tests {
                 id: id.to_string(),
                 name: name.to_string(),
                 arguments: args,
+                thought_signature: None,
             }]),
             finish_reason: "tool_use".into(),
             usage: TokenUsage::default(),

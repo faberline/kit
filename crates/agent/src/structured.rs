@@ -214,6 +214,7 @@ mod tests {
                 id: "1".to_string(),
                 name: "__structured_output".to_string(),
                 arguments: serde_json::json!({"name": "John"}),
+                thought_signature: None,
             }]),
             finish_reason: "tool_calls".to_string(),
             usage: crate::types::TokenUsage {

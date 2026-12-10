@@ -150,6 +150,7 @@ impl OpenAiSseParser {
                             id,
                             name,
                             arguments,
+                            thought_signature: None,
                         }]),
                         finish_reason: None,
                         is_final: false,

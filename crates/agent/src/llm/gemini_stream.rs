@@ -141,7 +141,10 @@ impl GeminiSseParser {
                         }));
                     }
                 }
-                GeminiPart::FunctionCall { function_call } => {
+                GeminiPart::FunctionCall {
+                    function_call,
+                    thought_signature,
+                } => {
                     // Gemini sends a whole function call in one part.
                     let id = format!("call_{}", self.call_count);
                     self.call_count += 1;
@@ -151,6 +154,7 @@ impl GeminiSseParser {
                             id,
                             name: function_call.name,
                             arguments: function_call.args,
+                            thought_signature,
                         }]),
                         finish_reason: None,
                         is_final: false,
@@ -234,6 +238,18 @@ mod tests {
         assert_eq!(calls[0].name, "get_weather");
         assert_eq!(calls[0].arguments, serde_json::json!({"city": "Paris"}));
         assert!(chunks[1].is_final);
+    }
+
+    #[test]
+    fn gemini_sse_function_call_keeps_its_thought_signature() {
+        let mut parser = GeminiSseParser::new();
+        let out = parser.push(
+            sse(r#"{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"a","args":{}},"thoughtSignature":"sig"}]}}]}"#)
+                .as_bytes(),
+        );
+        let chunks: Vec<StreamChunk> = out.into_iter().map(|c| c.unwrap()).collect();
+        let calls = chunks[0].tool_calls.as_ref().expect("a tool call chunk");
+        assert_eq!(calls[0].thought_signature.as_deref(), Some("sig"));
     }
 
     #[test]
