@@ -278,8 +278,8 @@ impl ExtractedRequest {
         client: &reqwest::Client,
         base_url: Option<&str>,
     ) -> HttpResult<reqwest::RequestBuilder> {
-        if let Some(cookie) = &self.invalid_cookie {
-            check_cookie(cookie)?;
+        if let Some(Err(error)) = self.invalid_cookie.as_ref().map(check_cookie) {
+            return Err(error);
         }
         let full_url = if let Some(base) = base_url {
             if self.url.starts_with("http://") || self.url.starts_with("https://") {
