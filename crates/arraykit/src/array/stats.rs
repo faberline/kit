@@ -697,16 +697,18 @@ impl NdArray<f64> {
     ///
     /// Z-score = (x - mean) / std
     ///
-    /// Returns all NaN when the standard deviation is zero (as scipy.stats.zscore).
+    /// Returns all NaN when the standard deviation is zero or the array has one
+    /// element (as scipy.stats.zscore with ddof=1).
     pub fn zscore(&self) -> NdArray<f64> {
-        if self.data.len() < 2 {
+        if self.data.is_empty() {
             return self.clone();
         }
 
         let mean = self.mean();
         let std = self.std();
 
-        if std == 0.0 {
+        // One value has no degrees of freedom: scipy gives NaN.
+        if self.data.len() == 1 || std == 0.0 {
             return NdArray {
                 data: vec![f64::NAN; self.data.len()],
                 shape: self.shape.clone(),

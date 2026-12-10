@@ -175,8 +175,16 @@ fn kurtosis_constant_is_nan() {
 }
 
 #[test]
-fn zscore_single_value_is_clone() {
-    assert_eq!(v(&[5.0]).zscore().data(), &[5.0]);
+fn zscore_single_value_is_nan() {
+    // scipy.stats.zscore([5.0], ddof=1) -> [nan]
+    let z = v(&[5.0]).zscore();
+    assert_eq!(z.data().len(), 1);
+    assert!(z.data()[0].is_nan());
+}
+
+#[test]
+fn zscore_empty_is_empty() {
+    assert!(empty().zscore().data().is_empty());
 }
 
 #[test]
