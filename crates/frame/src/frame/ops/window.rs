@@ -123,7 +123,15 @@ pub struct Ewm<'a> {
 
 impl<'a> Ewm<'a> {
     /// Create EWM with a span parameter (alpha = 2 / (span + 1)).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `span` is below 1 or not finite, as pandas raises `ValueError`.
     pub fn with_span(series: &'a Series, span: f64) -> Self {
+        assert!(
+            span.is_finite() && span >= 1.0,
+            "ewm span must be a finite number of at least 1"
+        );
         Self {
             series,
             alpha: 2.0 / (span + 1.0),
@@ -133,17 +141,30 @@ impl<'a> Ewm<'a> {
     }
 
     /// Create EWM with an alpha parameter directly.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `alpha` is not in (0, 1], as pandas raises `ValueError`.
     pub fn with_alpha(series: &'a Series, alpha: f64) -> Self {
+        assert!(alpha > 0.0 && alpha <= 1.0, "ewm alpha must be in (0, 1]");
         Self {
             series,
-            alpha: alpha.clamp(0.0, 1.0),
+            alpha,
             min_periods: 1,
             adjust: true,
         }
     }
 
     /// Create EWM with a halflife parameter (alpha = 1 - exp(-ln(2) / halflife)).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `halflife` is not above 0 or not finite, as pandas raises `ValueError`.
     pub fn with_halflife(series: &'a Series, halflife: f64) -> Self {
+        assert!(
+            halflife.is_finite() && halflife > 0.0,
+            "ewm halflife must be a finite number above 0"
+        );
         let alpha = 1.0 - (-f64::ln(2.0) / halflife).exp();
         Self {
             series,
