@@ -164,9 +164,13 @@ impl HttpClient {
                 },
             };
             let latency_ms = start.elapsed().as_millis() as u64;
-            let response =
-                from_reqwest_limited(response, latency_ms, self.inner.config.max_body_bytes)
-                    .await?;
+            let response = from_reqwest_limited(
+                response,
+                latency_ms,
+                self.inner.config.max_body_bytes,
+                self.inner.config.truncate_body,
+            )
+            .await?;
 
             if let Some(cfg) = &self.inner.config.retry {
                 if cfg.retry_on_status.contains(&response.status_code)
@@ -247,7 +251,9 @@ impl HttpClient {
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let error_text =
-                match from_reqwest_limited(response, 0, self.inner.config.max_body_bytes).await {
+                match from_reqwest_limited(response, 0, self.inner.config.max_body_bytes, false)
+                    .await
+                {
                     Ok(body) => String::from_utf8_lossy(&body.body).into_owned(),
                     Err(HttpError::ResponseError(limit)) => limit,
                     Err(_) => "Unknown error".to_string(),

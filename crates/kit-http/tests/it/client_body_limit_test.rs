@@ -85,3 +85,35 @@ async fn chunked_body_above_the_limit_is_an_error() {
     let err = client.get(&format!("{base}/")).await.unwrap_err();
     assert!(matches!(err, HttpError::ResponseError(_)), "{err:?}");
 }
+
+fn truncating_client(limit: usize) -> HttpClient {
+    HttpClient::new(
+        HttpClientConfig::new()
+            .max_body_bytes(limit)
+            .truncate_body(true),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn truncate_body_cuts_a_body_longer_than_the_limit() {
+    let base = serve(1024).await;
+    let response = truncating_client(100).get(&base).await.unwrap();
+    assert_eq!(response.status_code, 200);
+    assert_eq!(response.body, vec![b'a'; 100]);
+}
+
+#[tokio::test]
+async fn truncate_body_cuts_a_body_without_content_length() {
+    let head = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_string();
+    let base = serve_raw(head, vec![b'a'; 1024]).await;
+    let response = truncating_client(100).get(&base).await.unwrap();
+    assert_eq!(response.body, vec![b'a'; 100]);
+}
+
+#[tokio::test]
+async fn truncate_body_keeps_a_body_within_the_limit() {
+    let base = serve(100).await;
+    let response = truncating_client(100).get(&base).await.unwrap();
+    assert_eq!(response.body, vec![b'a'; 100]);
+}
