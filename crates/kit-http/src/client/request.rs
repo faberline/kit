@@ -192,10 +192,8 @@ impl From<Request> for ExtractedRequest {
                 .collect::<Vec<_>>()
                 .join("; ");
             // A request has one Cookie header: join into the one the caller set.
-            match headers
-                .iter_mut()
-                .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
-            {
+            let is_cookie = |h: &&mut (String, String)| h.0.eq_ignore_ascii_case("cookie");
+            match headers.iter_mut().find(is_cookie) {
                 Some((_, value)) => *value = format!("{value}; {joined}"),
                 None => headers.push(("cookie".to_string(), joined)),
             }
