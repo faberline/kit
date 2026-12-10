@@ -102,6 +102,23 @@ fn from_request_timeout_becomes_millis() {
 }
 
 #[test]
+fn build_reqwest_checks_each_request_cookie() {
+    let good = ExtractedRequest::from(Request::get("/p").cookie(Cookie::new("sid", "abc")));
+    let req = build(&good, Some("http://127.0.0.1:1"));
+    assert_eq!(req.headers()["cookie"], "sid=abc");
+
+    let bad = ExtractedRequest::from(
+        Request::get("/p")
+            .cookie(Cookie::new("sid", "abc"))
+            .cookie(Cookie::new("sid", "x; admin=1")),
+    );
+    let error = bad
+        .build_reqwest(&reqwest::Client::new(), Some("http://127.0.0.1:1"))
+        .unwrap_err();
+    assert!(matches!(error, HttpError::InvalidRequest(_)));
+}
+
+#[test]
 fn build_reqwest_joins_base_and_path() {
     let extracted = ExtractedRequest::from(Request::get("/p"));
     let req = build(&extracted, Some("http://127.0.0.1:1"));
