@@ -227,8 +227,14 @@ impl GeminiProvider {
             generation_config.insert("maxOutputTokens".to_string(), serde_json::json!(max_tokens));
         }
 
-        // Structured output: map response_schema → responseMimeType + responseSchema
-        if let Some(schema) = &request.response_schema {
+        // Structured output: map response_schema → responseMimeType + responseSchema.
+        // Gemini refuses a JSON response mime type together with function calls, and
+        // a model that kept both could not call a tool. So with tools the schema is
+        // not sent; the caller validates the reply instead.
+        let has_tools = request.tools.as_ref().is_some_and(|t| !t.is_empty());
+        if has_tools {
+            // No JSON mode.
+        } else if let Some(schema) = &request.response_schema {
             generation_config.insert(
                 "responseMimeType".to_string(),
                 serde_json::json!("application/json"),
@@ -558,6 +564,44 @@ mod tests {
         assert_eq!(
             body["generationConfig"]["stopSequences"],
             serde_json::json!(["END"])
+        );
+    }
+
+    #[test]
+    fn build_body_with_tools_does_not_force_json_output() {
+        let provider = GeminiProvider::new("k").unwrap();
+        let schema = serde_json::json!({"type": "object"});
+        let tool = ToolDefinition {
+            name: "t".to_string(),
+            description: "d".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        };
+        let request = CompletionRequest::new(vec![Message::user("hi")], "gemini-2.0-flash")
+            .with_tools(vec![tool])
+            .with_response_schema(schema.clone());
+        let body = provider.build_body(&request).unwrap();
+        assert!(body["tools"].is_array());
+        assert!(body.get("generationConfig").is_none());
+
+        // The extras path of complete_structured follows the same rule.
+        let mut extra = CompletionRequest::new(vec![Message::user("hi")], "gemini-2.0-flash");
+        extra.tools = request.tools.clone();
+        extra
+            .extras
+            .insert("response_mime_type".to_string(), "application/json".into());
+        extra
+            .extras
+            .insert("response_schema".to_string(), schema.clone());
+        let body = provider.build_body(&extra).unwrap();
+        assert!(body.get("generationConfig").is_none());
+
+        // Without tools the schema is still sent.
+        let plain = CompletionRequest::new(vec![Message::user("hi")], "gemini-2.0-flash")
+            .with_response_schema(schema);
+        let body = provider.build_body(&plain).unwrap();
+        assert_eq!(
+            body["generationConfig"]["responseMimeType"],
+            "application/json"
         );
     }
 
