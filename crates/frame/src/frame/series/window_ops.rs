@@ -115,7 +115,7 @@ impl Series {
                 data[n..].clone_from_slice(&self.values()[..len - n]);
             }
         } else {
-            let n = (-n) as usize;
+            let n = n.unsigned_abs();
             let m = len.saturating_sub(n);
             if m > 0 {
                 data[..m].clone_from_slice(&self.values()[n..n + m]);

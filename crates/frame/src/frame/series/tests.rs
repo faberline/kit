@@ -933,3 +933,12 @@ fn abs_of_int_min_is_not_negative_and_does_not_panic() {
         ]
     );
 }
+
+#[test]
+fn shift_by_isize_extremes_gives_all_null() {
+    let s = Series::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
+    for n in [isize::MIN, isize::MAX] {
+        let shifted = s.shift(n);
+        assert_eq!(shifted.values(), &[Value::Null, Value::Null, Value::Null]);
+    }
+}
