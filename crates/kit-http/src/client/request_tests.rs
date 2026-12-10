@@ -303,3 +303,13 @@ fn build_reqwest_joins_base_path_and_query() {
         "https://api.example.test/items?page=2"
     );
 }
+
+#[test]
+fn from_request_huge_timeout_saturates() {
+    let extracted = ExtractedRequest::from(Request::get("/x").timeout(Duration::MAX));
+    assert_eq!(extracted.timeout_ms, Some(u64::MAX));
+    let wrapped = ExtractedRequest::from(
+        Request::get("/x").timeout(Duration::from_secs(18_446_744_073_709_552)),
+    );
+    assert_eq!(wrapped.timeout_ms, Some(u64::MAX));
+}
