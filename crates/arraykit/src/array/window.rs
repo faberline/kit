@@ -325,10 +325,13 @@ impl NdArray<f64> {
     }
 
     /// Linear interpolation.
+    ///
+    /// Returns NaN for each point when `xp` or `fp` is empty, or when `xp` and `fp`
+    /// have different lengths.
     pub fn interp(x: &[f64], xp: &[f64], fp: &[f64]) -> Vec<f64> {
         x.iter()
             .map(|&xi| {
-                if xp.is_empty() || fp.is_empty() {
+                if xp.is_empty() || xp.len() != fp.len() {
                     return f64::NAN;
                 }
                 if xi <= xp[0] {
