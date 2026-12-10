@@ -270,3 +270,39 @@ fn url_for_log_drops_the_query_and_the_user() {
     assert_eq!(url_for_log("/v1/items?token=s#f"), "/v1/items");
     assert_eq!(url_for_log("/v1/items"), "/v1/items");
 }
+
+/// A middleware that adds one header, then calls the next one.
+struct Tag(&'static str);
+
+impl Middleware for Tag {
+    fn handle(&self, mut request: ExtractedRequest, next: Next) -> MiddlewareFuture {
+        request
+            .headers
+            .push(("x-tag".to_string(), self.0.to_string()));
+        next(request)
+    }
+}
+
+#[tokio::test]
+async fn chain_execute_runs_the_first_middleware_outermost() {
+    let seen: Headers = Arc::new(Mutex::new(Vec::new()));
+    let chain = MiddlewareChain::new().with(Tag("a")).with(Tag("b"));
+    let result = chain.execute(req(), capturing_next(seen.clone())).await;
+    assert!(matches!(result, Err(HttpError::Network(ref m)) if m == "stop"));
+    let tags: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, v)| v.clone())
+        .collect();
+    assert_eq!(tags, vec!["a", "b"]);
+}
+
+#[tokio::test]
+async fn chain_execute_without_middleware_calls_the_terminal() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let next = scripted_next(calls.clone(), |_| Ok(Response::new(204)));
+    let response = MiddlewareChain::new().execute(req(), next).await.unwrap();
+    assert_eq!(response.status_code, 204);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

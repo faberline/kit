@@ -3,6 +3,10 @@
 //! This module provides a middleware trait and chain for extensible
 //! request processing, enabling features like retries, logging, and authentication.
 //!
+//! `MiddlewareChain::execute` runs a chain around a `terminal` function that
+//! sends the request. `HttpClient` does not run a chain by itself: it has no
+//! middleware setting.
+//!
 //! # Architecture
 //!
 //! Middlewares form a chain where each middleware can:
@@ -99,6 +103,24 @@ impl MiddlewareChain {
     /// Get the number of middlewares in the chain
     pub fn len(&self) -> usize {
         self.middlewares.len()
+    }
+
+    /// Runs the chain on `request`.
+    ///
+    /// The first middleware added is the outermost: it sees the request first
+    /// and the response last. The last middleware calls `terminal`, which sends
+    /// the request. With an empty chain, `terminal` runs at once.
+    ///
+    /// [`HttpClient`](super::HttpClient) does not run a chain by itself. Call
+    /// this method with a `terminal` that sends the request.
+    pub fn execute(&self, request: ExtractedRequest, terminal: Next) -> MiddlewareFuture {
+        let mut next = terminal;
+        for middleware in self.middlewares.iter().rev() {
+            let middleware = Arc::clone(middleware);
+            let inner = next;
+            next = Arc::new(move |request| middleware.handle(request, Arc::clone(&inner)));
+        }
+        next(request)
     }
 
     /// Get middleware names for debugging
