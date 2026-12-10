@@ -738,6 +738,18 @@ fn kernel_density(data: &[f64], min_val: f64, max_val: f64, n_points: usize) -> 
     density
 }
 
+/// One full turn in radians.
+pub(crate) const FULL_TURN: f64 = 2.0 * std::f64::consts::PI;
+
+/// Slice sizes of a pie or donut. A negative or non-finite value is not a
+/// slice size. It becomes 0, so the chart draws no slice for it.
+pub(crate) fn slice_values(values: &[f64]) -> Vec<f64> {
+    values
+        .iter()
+        .map(|&v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -820,16 +832,4 @@ mod tests {
         let svg = render_series(series);
         assert!(!svg.contains("NaN"));
     }
-}
-
-/// One full turn in radians.
-pub(crate) const FULL_TURN: f64 = 2.0 * std::f64::consts::PI;
-
-/// Slice sizes of a pie or donut. A negative or non-finite value is not a
-/// slice size. It becomes 0, so the chart draws no slice for it.
-pub(crate) fn slice_values(values: &[f64]) -> Vec<f64> {
-    values
-        .iter()
-        .map(|&v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
-        .collect()
 }
