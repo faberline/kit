@@ -3,7 +3,7 @@
 The reference library is pandas. Each row is one public item of the `frame` crate (`pub fn`, reachable from the crate root).
 The states are `has` (the same result as pandas for the cases the tests cover), `partial` (part only; the gap follows the path), and `missing` (Table 2).
 
-Statistics skip Null; see the null policy in crates/frame/src/frame/mod.rs
+Statistics skip Null; see the null policy in crates/frame/src/frame.rs. A float NaN that code builds is a number, not Null, so `isna`, `dropna` and the statistics (`mean`, `sum`, `min`, `max`, `GroupBy`) treat it as a value; `read_csv` reads the text `NaN` as Null.
 
 A pandas name of `none` means a kit helper with no pandas name; its state is `has`.
 
@@ -298,7 +298,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
+| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads NaN text as Null; no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
 | read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only |
 | write_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
 | write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; no index |

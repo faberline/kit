@@ -358,8 +358,13 @@ fn parse_value(s: &str) -> Value {
     }
 
     // Try to parse as float
+    // The text `NaN` (any case, any sign) is missing, as pandas reads it.
     if let Ok(f) = s.parse::<f64>() {
-        return Value::Float(f);
+        return if f.is_nan() {
+            Value::Null
+        } else {
+            Value::Float(f)
+        };
     }
 
     // Try to parse as boolean
