@@ -130,3 +130,46 @@ fn box_plot_group_of_only_non_finite_values_writes_no_nan() {
     assert!(!svg.contains("NaN"));
     assert!(svg.contains(">bad</text>"));
 }
+
+#[test]
+fn pie_and_donut_with_no_values_draw_no_slice() {
+    for series in [
+        DataSeries::pie(Vec::new(), Vec::new()),
+        DataSeries::donut(Vec::new(), Vec::new(), 0.5),
+        DataSeries::donut(labels(&["a"]), vec![-1.0], 0.5),
+    ] {
+        let svg = svg_of(series);
+        assert!(!svg.contains("<circle"));
+        assert!(!svg.contains("<path"));
+    }
+}
+
+#[test]
+fn histogram_and_box_plot_with_no_values_draw_nothing() {
+    for series in [
+        DataSeries::histogram(Vec::new(), 2),
+        DataSeries::histogram(vec![1.0, 2.0], 0),
+        DataSeries::histogram(vec![3.0, 3.0], 2),
+        DataSeries::box_plot(Vec::new(), Vec::new()),
+        DataSeries::box_plot(vec![Vec::new()], labels(&["e"])),
+    ] {
+        assert!(!svg_of(series).contains("NaN"));
+    }
+}
+
+#[test]
+fn pie_with_fewer_labels_than_values_labels_the_first_slices() {
+    let svg = svg_of(DataSeries::pie(labels(&["a"]), vec![1.0, 1.0]));
+    assert_eq!(svg.matches("<path d=\"M").count(), 2);
+    assert_eq!(svg.matches("</text>").count(), 1);
+}
+
+#[test]
+fn full_circle_without_a_label_draws_no_text() {
+    let svg = svg_of(DataSeries::pie(Vec::new(), vec![1.0]));
+    assert_eq!(svg.matches("<circle").count(), 1);
+    assert_eq!(svg.matches("</text>").count(), 0);
+    let svg = svg_of(DataSeries::donut(Vec::new(), vec![1.0], 0.5));
+    assert_eq!(svg.matches("fill-rule=\"evenodd\"").count(), 1);
+    assert_eq!(svg.matches("</text>").count(), 0);
+}
