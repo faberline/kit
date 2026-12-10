@@ -39,10 +39,10 @@ fn connection_string_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(r"mongodb(\+srv)?://[^\s]+").expect("valid regex"))
 }
 
-/// Regex for matching credentials in URLs
-fn credentials_regex() -> &'static Regex {
+/// Regex for matching the user info of a URL (`user:password@`, `token@`)
+fn url_user_info_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"://[^:]+:[^@]+@").expect("valid regex"))
+    REGEX.get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@").expect("valid regex"))
 }
 
 /// Regex for matching IP addresses
@@ -51,12 +51,6 @@ fn ip_address_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?\b").expect("valid regex")
     })
-}
-
-/// Regex for matching URL credentials (user:password@)
-fn url_creds_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"https?://[^@:]+:[^@]+@").expect("valid regex"))
 }
 
 /// Regex for matching internal IP addresses
@@ -116,8 +110,8 @@ fn auth_header_regex() -> &'static Regex {
 /// # Security
 /// Removes:
 /// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
-/// - Credentials in `http://` and `https://` URLs (`user:password@host`). The rest of an
-///   `https://` URL without credentials stays.
+/// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The scheme
+///   stays. The rest of a URL without user info stays.
 /// - IPv4 addresses and their ports. IPv6 addresses stay.
 /// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
 ///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces
@@ -145,14 +139,9 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
         .replace_all(&sanitized, "[CONNECTION_STRING_REDACTED]")
         .to_string();
 
-    // Remove URL credentials
-    sanitized = url_creds_regex()
-        .replace_all(&sanitized, "https://[REDACTED]@")
-        .to_string();
-
-    // Remove credentials from URLs
-    sanitized = credentials_regex()
-        .replace_all(&sanitized, "://[CREDENTIALS_REDACTED]@")
+    // Remove URL user info (`user:password@` and `token@`), keep the scheme
+    sanitized = url_user_info_regex()
+        .replace_all(&sanitized, "$1[REDACTED]@")
         .to_string();
 
     // Remove internal IP addresses
@@ -263,6 +252,31 @@ mod tests {
         ] {
             assert_eq!(sanitize_error(input, false), expected, "input: {input}");
         }
+    }
+
+    #[test]
+    fn sanitize_removes_url_user_info_without_a_colon() {
+        let sanitized = sanitize_error(
+            "clone failed: https://ghp_abcdef123456@host.example/org/repo",
+            false,
+        );
+        assert!(!sanitized.contains("ghp_abcdef123456"), "{sanitized}");
+        assert_eq!(
+            sanitized,
+            "clone failed: https://[REDACTED]@host.example/org/repo"
+        );
+    }
+
+    #[test]
+    fn sanitize_keeps_the_scheme_of_a_url_with_credentials() {
+        assert_eq!(
+            sanitize_error("http://u:p@h/x", false),
+            "http://[REDACTED]@h/x"
+        );
+        assert_eq!(
+            sanitize_error("ssh://u:p@h/x", false),
+            "ssh://[REDACTED]@h/x"
+        );
     }
 
     #[test]
