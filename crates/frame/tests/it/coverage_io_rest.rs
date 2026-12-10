@@ -234,7 +234,7 @@ fn workbook_format_null_and_bool_as_text() {
     .unwrap();
     let mut wb = Workbook::new();
     wb.add_sheet("s", df);
-    assert_eq!(wb.to_string().unwrap(), "---SHEET:s---\na\ntrue\n\n");
+    assert_eq!(wb.to_string().unwrap(), "---SHEET:s---\na\ntrue\nnull\n");
 }
 
 #[test]
