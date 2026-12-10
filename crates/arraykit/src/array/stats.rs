@@ -368,16 +368,20 @@ impl<T: StatOps + Div<Output = T>> NdArray<T> {
 
         let axis_len = self.dims()[axis];
         let sum_arr = self.sum_axis(axis)?;
-        if axis_len == 0 {
-            return Ok(NdArray {
-                data: vec![T::empty_value(); sum_arr.size()],
-                shape: sum_arr.shape().clone(),
-            });
-        }
 
-        // Divide each element by axis_len
+        // Divide each element by axis_len. An empty axis gives the empty mean.
         let divisor = T::from_usize(axis_len);
-        let data: Vec<T> = sum_arr.data().iter().map(|&x| x / divisor).collect();
+        let data: Vec<T> = sum_arr
+            .data()
+            .iter()
+            .map(|&x| {
+                if axis_len == 0 {
+                    T::empty_value()
+                } else {
+                    x / divisor
+                }
+            })
+            .collect();
 
         Ok(NdArray {
             data,
@@ -943,15 +947,20 @@ impl NdArray<f64> {
             return (vec![], vec![]);
         }
 
-        let finite = || self.data.iter().cloned().filter(|v| v.is_finite());
-        let min = finite().fold(f64::INFINITY, f64::min);
-        let max = finite().fold(f64::NEG_INFINITY, f64::max);
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for &val in &self.data {
+            if val.is_finite() {
+                min = min.min(val);
+                max = max.max(val);
+            }
+        }
         if min > max {
             return (vec![], vec![]);
         }
 
         if min == max {
-            let n = self.data.iter().filter(|v| !v.is_nan()).count();
+            let n = self.data.len() - self.data.iter().filter(|v| v.is_nan()).count();
             return (vec![n], vec![min, max]);
         }
 
@@ -959,7 +968,10 @@ impl NdArray<f64> {
         let mut counts = vec![0usize; bins];
         let bin_edges: Vec<f64> = (0..=bins).map(|i| min + i as f64 * bin_width).collect();
 
-        for &val in self.data.iter().filter(|v| !v.is_nan()) {
+        for &val in &self.data {
+            if val.is_nan() {
+                continue;
+            }
             let mut bin_idx = ((val - min) / bin_width).floor() as usize;
             if bin_idx >= bins {
                 bin_idx = bins - 1;

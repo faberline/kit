@@ -17,6 +17,12 @@ macro_rules! empty_axis_tests {
             }
 
             #[test]
+            fn mean_axis_of_non_empty_axis_is_the_mean() {
+                let arr = NdArray::<$t>::new(vec![2 as $t, 4 as $t], vec![2, 1]).unwrap();
+                assert_eq!(arr.mean_axis(0).unwrap().data(), &[3 as $t]);
+            }
+
+            #[test]
             fn min_and_max_axis_of_empty_axis_return_an_error() {
                 let arr = NdArray::<$t>::new(vec![], vec![2, 0]).unwrap();
                 assert!(arr.min_axis(1).is_err());
