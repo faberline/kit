@@ -39,7 +39,8 @@ pub struct CompletionRequest {
 
     /// JSON Schema for structured output. Provider-specific handling:
     /// - OpenAI: response_format with json_schema
-    /// - Claude: tool-use with schema as single tool
+    /// - Claude: tool-use with schema as single tool; `complete_stream` returns
+    ///   `AgentError::NotSupported` when a schema is set
     /// - Gemini: response_mime_type + response_schema
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_schema: Option<serde_json::Value>,
