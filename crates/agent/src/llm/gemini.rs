@@ -132,6 +132,7 @@ impl GeminiProvider {
                                     name: tool_call.name.clone(),
                                     args: tool_call.arguments.clone(),
                                 },
+                                thought_signature: tool_call.thought_signature.clone(),
                             });
                         }
                     }
@@ -325,11 +326,15 @@ fn parse_response(response_text: &str, model: String) -> AgentResult<CompletionR
                 }
                 content.push_str(&text);
             }
-            GeminiPart::FunctionCall { function_call } => {
+            GeminiPart::FunctionCall {
+                function_call,
+                thought_signature,
+            } => {
                 tool_calls.push(ToolCall {
                     id: format!("call_{}", tool_calls.len()),
                     name: function_call.name,
                     arguments: function_call.args,
+                    thought_signature,
                 });
             }
             _ => {}
@@ -471,6 +476,13 @@ pub(super) enum GeminiPart {
     FunctionCall {
         #[serde(rename = "functionCall")]
         function_call: GeminiFunctionCall,
+        /// Gemini 3 models need the signature back on the same part.
+        #[serde(
+            rename = "thoughtSignature",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        thought_signature: Option<String>,
     },
     FunctionResponse {
         #[serde(rename = "functionResponse")]
@@ -635,6 +647,7 @@ mod tests {
                 id: "call_0".into(),
                 name: "get_weather".into(),
                 arguments: serde_json::json!({"city": "Paris"}),
+                thought_signature: None,
             }]),
             Message::tool("call_0", "18C"),
         ];
@@ -662,6 +675,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             arguments: serde_json::json!({}),
+            thought_signature: None,
         };
         let messages = vec![
             Message::user("go"),
@@ -743,6 +757,27 @@ mod tests {
         assert_eq!(calls[0].arguments, serde_json::json!({"city": "Paris"}));
         assert_eq!(response.finish_reason, "stop");
         assert_eq!(response.usage.total_tokens, 3);
+    }
+
+    /// The thought signature of a function call goes back unchanged (Gemini 3).
+    #[test]
+    fn thought_signature_of_a_function_call_goes_back_on_the_same_part() {
+        let raw = r#"{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"a","args":{}},"thoughtSignature":"sig"},{"functionCall":{"name":"b","args":{}}}]},"finishReason":"STOP"}]}"#;
+        let response = parse_response(raw, "gemini-3-pro-preview".into()).unwrap();
+        let calls = response.tool_calls.expect("two calls");
+        assert_eq!(calls[0].thought_signature.as_deref(), Some("sig"));
+        assert_eq!(calls[1].thought_signature, None);
+
+        let provider = GeminiProvider::new("k").unwrap();
+        let messages = vec![
+            Message::user("go"),
+            Message::assistant("").with_tool_calls(calls),
+        ];
+        let (_, contents) = provider.convert_messages(&messages);
+        let value = serde_json::to_value(&contents).unwrap();
+        assert_eq!(value[1]["parts"][0]["thoughtSignature"], "sig");
+        assert_eq!(value[1]["parts"][0]["functionCall"]["name"], "a");
+        assert!(value[1]["parts"][1].get("thoughtSignature").is_none());
     }
 
     #[test]

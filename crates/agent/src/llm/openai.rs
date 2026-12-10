@@ -301,6 +301,7 @@ fn parse_response(response_text: &str) -> AgentResult<CompletionResponse> {
                     id: c.id,
                     name: c.function.name,
                     arguments,
+                    thought_signature: None,
                 });
             }
             Some(parsed)
@@ -805,6 +806,7 @@ mod tests {
                 id: "call_1".into(),
                 name: "get_weather".into(),
                 arguments: serde_json::json!({"city": "Paris"}),
+                thought_signature: None,
             }]),
             Message::tool("call_1", "18C"),
         ];

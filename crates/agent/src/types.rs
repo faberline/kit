@@ -55,6 +55,10 @@ pub struct ToolCall {
     pub name: String,
     /// Arguments of the call, as JSON.
     pub arguments: serde_json::Value,
+    /// Opaque thought signature that Gemini 3 models attach to a function call.
+    /// The provider sends it back unchanged with the call. `None` for other providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_signature: Option<String>,
 }
 
 /// Tool call result
@@ -80,6 +84,7 @@ impl ToolCall {
             id: id.into(),
             name: name.into(),
             arguments,
+            thought_signature: None,
         }
     }
 }
@@ -376,6 +381,7 @@ mod tests {
             id: "call_1".to_string(),
             name: "read_file".to_string(),
             arguments: serde_json::json!({"path": "/tmp/test.txt"}),
+            thought_signature: None,
         }]);
         assert!(msg.tool_calls.is_some());
         assert_eq!(msg.tool_calls.unwrap().len(), 1);

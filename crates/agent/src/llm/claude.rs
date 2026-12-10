@@ -377,6 +377,7 @@ fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> Complet
                         id,
                         name,
                         arguments: input,
+                        thought_signature: None,
                     });
                 }
             }
@@ -542,6 +543,7 @@ impl SseParser {
                                 id,
                                 name: tool_name,
                                 arguments,
+                                thought_signature: None,
                             }]),
                             finish_reason: None,
                             is_final: false,
@@ -1120,6 +1122,7 @@ mod tests {
                 id: "t1".into(),
                 name: "f".into(),
                 arguments: serde_json::json!({"x": 1}),
+                thought_signature: None,
             }])),
             serde_json::json!({"role": "assistant", "content": [
                 {"type": "text", "text": "a"},

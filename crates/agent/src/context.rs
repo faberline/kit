@@ -472,6 +472,7 @@ mod tests {
             id: "call_1".to_string(),
             name: "read_file".to_string(),
             arguments: serde_json::json!({"path": "test.txt"}),
+            thought_signature: None,
         }]);
 
         let messages = vec![
@@ -507,6 +508,7 @@ mod tests {
             id: "c1".to_string(),
             name: "t".to_string(),
             arguments: serde_json::json!({}),
+            thought_signature: None,
         }]);
         ctx.messages.push(assistant);
         ctx.messages.push(Message::tool("other", "r"));
@@ -523,6 +525,7 @@ mod tests {
             id: "c1".to_string(),
             name: "t".to_string(),
             arguments: serde_json::json!({}),
+            thought_signature: None,
         }]);
         let mut orphan = Message::tool("c1", "r");
         orphan.tool_call_id = None;
