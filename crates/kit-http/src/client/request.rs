@@ -182,7 +182,14 @@ impl From<Request> for ExtractedRequest {
                 .map(|c| format!("{}={}", c.name, c.value))
                 .collect::<Vec<_>>()
                 .join("; ");
-            headers.push(("cookie".to_string(), joined));
+            // A request has one Cookie header: join into the one the caller set.
+            match headers
+                .iter_mut()
+                .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+            {
+                Some((_, value)) => *value = format!("{value}; {joined}"),
+                None => headers.push(("cookie".to_string(), joined)),
+            }
         }
 
         Self {
@@ -294,7 +301,15 @@ impl ExtractedRequest {
 
         let mut builder = client.request(to_reqwest_method(self.method), &full_url);
 
+        // reqwest appends headers. Skip a header that the auth or the body sets again.
+        let has_auth = !matches!(self.auth, ExtractedAuth::None);
+        let is_multipart = matches!(self.body, ExtractedBody::Multipart(_));
         for (name, value) in &self.headers {
+            if (has_auth && name.eq_ignore_ascii_case("authorization"))
+                || (is_multipart && name.eq_ignore_ascii_case("content-type"))
+            {
+                continue;
+            }
             builder = builder.header(name, value);
         }
 

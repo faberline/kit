@@ -27,7 +27,7 @@
 //! ```
 
 use super::error::{HttpError, HttpErrorCategory};
-use super::request::{is_retry_safe, ExtractedRequest};
+use super::request::{is_retry_safe, ExtractedAuth, ExtractedRequest};
 use super::response::HttpResponse;
 use std::future::Future;
 use std::pin::Pin;
@@ -445,6 +445,11 @@ impl Middleware for AuthMiddleware {
         let header_value = self.header_value.clone();
 
         Box::pin(async move {
+            // This header replaces any credential that the request already has.
+            request
+                .headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+            request.auth = ExtractedAuth::None;
             request
                 .headers
                 .push(("authorization".to_string(), header_value));
