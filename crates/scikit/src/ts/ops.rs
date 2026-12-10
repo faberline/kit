@@ -17,6 +17,11 @@ use frame::frame::Value;
 ///
 /// Formula: `ewma[0] = x[0]; ewma[t] = alpha * x[t] + (1 - alpha) * ewma[t-1]`
 ///
+/// A NaN input is a missing value, as in pandas `ewm(alpha, adjust=False)`
+/// with `ignore_na=False`. The output at a NaN keeps the last value. The weight
+/// of the old value still decays at each NaN step. The output is NaN until the
+/// first non-NaN input.
+///
 /// # Examples
 ///
 /// ```
@@ -29,14 +34,23 @@ use frame::frame::Value;
 /// assert!((out[2] - 22.5).abs() < 1e-12);
 /// ```
 pub fn ewma(data: &[f64], alpha: f64) -> Vec<f64> {
-    if data.is_empty() {
-        return Vec::new();
-    }
     let mut result = Vec::with_capacity(data.len());
-    result.push(data[0]);
-    for i in 1..data.len() {
-        let prev = result[i - 1];
-        result.push(alpha * data[i] + (1.0 - alpha) * prev);
+    let decay = 1.0 - alpha;
+    let mut weighted = f64::NAN;
+    let mut old_wt = 1.0;
+    for &x in data {
+        if weighted.is_nan() {
+            weighted = x;
+        } else {
+            old_wt *= decay;
+            if !x.is_nan() {
+                if weighted != x {
+                    weighted = (old_wt * weighted + alpha * x) / (old_wt + alpha);
+                }
+                old_wt = 1.0;
+            }
+        }
+        result.push(weighted);
     }
     result
 }
@@ -62,23 +76,39 @@ pub fn ewma_halflife(data: &[f64], halflife: f64) -> Vec<f64> {
 // ============================================================================
 
 /// Expanding-window mean: `result[i] = mean(data[0..=i])`.
+///
+/// A NaN is skipped, as in pandas. The result is NaN until the first non-NaN value.
 pub fn expanding_mean(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
     let mut sum = 0.0;
-    for (i, &x) in data.iter().enumerate() {
-        sum += x;
-        result.push(sum / (i + 1) as f64);
+    let mut count = 0usize;
+    for &x in data {
+        if !x.is_nan() {
+            sum += x;
+            count += 1;
+        }
+        result.push(if count == 0 {
+            f64::NAN
+        } else {
+            sum / count as f64
+        });
     }
     result
 }
 
 /// Expanding-window sum: `result[i] = sum(data[0..=i])`.
+///
+/// A NaN is skipped, as in pandas. The result is NaN until the first non-NaN value.
 pub fn expanding_sum(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
     let mut sum = 0.0;
+    let mut seen = false;
     for &x in data {
-        sum += x;
-        result.push(sum);
+        if !x.is_nan() {
+            sum += x;
+            seen = true;
+        }
+        result.push(if seen { sum } else { f64::NAN });
     }
     result
 }
@@ -104,9 +134,11 @@ pub fn expanding_std(data: &[f64]) -> Vec<f64> {
 }
 
 /// Expanding-window min: `result[i] = min(data[0..=i])`.
+///
+/// A NaN is skipped. The result is NaN until the first non-NaN value.
 pub fn expanding_min(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
-    let mut cur_min = f64::INFINITY;
+    let mut cur_min = f64::NAN;
     for &x in data {
         cur_min = cur_min.min(x);
         result.push(cur_min);
@@ -115,9 +147,11 @@ pub fn expanding_min(data: &[f64]) -> Vec<f64> {
 }
 
 /// Expanding-window max: `result[i] = max(data[0..=i])`.
+///
+/// A NaN is skipped. The result is NaN until the first non-NaN value.
 pub fn expanding_max(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
-    let mut cur_max = f64::NEG_INFINITY;
+    let mut cur_max = f64::NAN;
     for &x in data {
         cur_max = cur_max.max(x);
         result.push(cur_max);
@@ -143,9 +177,19 @@ pub fn lead(series: &Series, periods: usize) -> Series {
 // Series extension trait
 // ============================================================================
 
-/// Extract f64 values from a Series, replacing non-numeric with 0.0.
+/// Extract f64 values from a Series. A Null becomes NaN (a missing value).
+/// Another non-numeric value becomes 0.0.
 fn series_to_f64(s: &Series) -> Vec<f64> {
-    s.to_f64().unwrap_or_else(|_| vec![0.0; s.len()])
+    s.values()
+        .iter()
+        .map(|v| {
+            if v.is_null() {
+                f64::NAN
+            } else {
+                v.as_float().unwrap_or(0.0)
+            }
+        })
+        .collect()
 }
 
 fn f64_to_series(data: Vec<f64>) -> Series {
@@ -283,6 +327,52 @@ mod tests {
         // A string Series does not convert to f64, so each value counts as 0.0
         let s = Series::new(vec!["a", "b", "c"]);
         assert_eq!(series_values(s.ewm(0.5)), vec![0.0, 0.0, 0.0]);
+    }
+
+    fn assert_same(got: &[f64], want: &[f64]) {
+        assert_eq!(got.len(), want.len());
+        for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+            let same = (g.is_nan() && w.is_nan()) || (g - w).abs() < 1e-12;
+            assert!(same, "index {i}: got {g}, expected {w}");
+        }
+    }
+
+    #[test]
+    fn expanding_sum_and_mean_skip_nan_as_pandas() {
+        // pandas Series([1, nan, 2]).expanding().sum() -> [1, 1, 3]; .mean() -> [1, 1, 1.5]
+        let data = [1.0, f64::NAN, 2.0];
+        assert_same(&expanding_sum(&data), &[1.0, 1.0, 3.0]);
+        assert_same(&expanding_mean(&data), &[1.0, 1.0, 1.5]);
+        // pandas Series([nan, 1, 2]).expanding().sum() -> [nan, 1, 3]
+        let lead = [f64::NAN, 1.0, 2.0];
+        assert_same(&expanding_sum(&lead), &[f64::NAN, 1.0, 3.0]);
+        assert_same(&expanding_mean(&lead), &[f64::NAN, 1.0, 1.5]);
+        assert_same(&expanding_min(&lead), &[f64::NAN, 1.0, 1.0]);
+        assert_same(&expanding_max(&lead), &[f64::NAN, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn ewma_skips_nan_as_pandas() {
+        // pandas Series([1, nan, 3]).ewm(alpha=0.5, adjust=False).mean() -> [1, 1, 2.3333333333333335]
+        assert_same(&ewma(&[1.0, f64::NAN, 3.0], 0.5), &[1.0, 1.0, 7.0 / 3.0]);
+        // pandas Series([nan, 2, 4]).ewm(alpha=0.5, adjust=False).mean() -> [nan, 2, 3]
+        assert_same(&ewma(&[f64::NAN, 2.0, 4.0], 0.5), &[f64::NAN, 2.0, 3.0]);
+        // A constant input stays constant.
+        assert_same(&ewma(&[2.0, 2.0, 2.0], 0.3), &[2.0, 2.0, 2.0]);
+    }
+
+    #[test]
+    fn series_with_null_does_not_become_zeros() {
+        // pandas Series([1, None, 3]).expanding().sum() -> [1, 1, 4]
+        let s = Series::new(vec![Value::Float(1.0), Value::Null, Value::Float(3.0)]);
+        assert_same(
+            &series_values(SeriesTimeSeriesExt::expanding_sum(&s)),
+            &[1.0, 1.0, 4.0],
+        );
+        assert_same(
+            &series_values(SeriesTimeSeriesExt::ewm(&s, 0.5)),
+            &[1.0, 1.0, 7.0 / 3.0],
+        );
     }
 
     #[test]
