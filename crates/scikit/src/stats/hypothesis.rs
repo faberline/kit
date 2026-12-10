@@ -226,8 +226,12 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
 /// * `cols` - Number of columns
 ///
 /// # Returns
-/// Chi-square statistic and p-value
+/// Chi-square statistic and p-value. Returns NaN for both if the table has fewer
+/// than 2 rows or fewer than 2 columns.
 pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResult {
+    if rows < 2 || cols < 2 {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
     assert_eq!(observed.len(), rows * cols);
 
     // Calculate row and column sums
@@ -497,6 +501,19 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chi2_contingency_needs_two_rows_and_two_columns() {
+        for (observed, rows, cols) in [
+            (vec![1.0, 2.0, 3.0], 1, 3),
+            (vec![1.0, 2.0, 3.0], 3, 1),
+            (vec![], 0, 3),
+            (vec![], 3, 0),
+        ] {
+            let result = chi2_contingency(&observed, rows, cols);
+            assert!(result.statistic.is_nan() && result.pvalue.is_nan());
+        }
+    }
 
     #[test]
     fn kstest_normal_empty_pvalue_is_nan() {
