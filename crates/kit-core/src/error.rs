@@ -104,9 +104,19 @@ impl KitError {
     }
 }
 
+/// A JSON error that comes from reading text (bad syntax, early end or a wrong shape) becomes
+/// `Deserialization`. An I/O failure becomes `Serialization`. serde_json reports a value that it
+/// cannot write (for example a map with a non-string key) as a data error, so that case also
+/// becomes `Deserialization`.
 impl From<serde_json::Error> for KitError {
     fn from(err: serde_json::Error) -> Self {
-        KitError::Serialization(err.to_string())
+        use serde_json::error::Category;
+        match err.classify() {
+            Category::Syntax | Category::Eof | Category::Data => {
+                KitError::Deserialization(err.to_string())
+            }
+            Category::Io => KitError::Serialization(err.to_string()),
+        }
     }
 }
 
@@ -166,7 +176,27 @@ mod tests {
     fn test_from_serde_json_error() {
         let json_err = serde_json::from_str::<String>("invalid").unwrap_err();
         let err: KitError = json_err.into();
-        assert!(matches!(err, KitError::Serialization(_)));
+        assert!(matches!(err, KitError::Deserialization(_)));
+        let eof: KitError = serde_json::from_str::<u32>("").unwrap_err().into();
+        assert!(matches!(eof, KitError::Deserialization(_)));
+        let data: KitError = serde_json::from_str::<u32>("\"x\"").unwrap_err().into();
+        assert!(matches!(data, KitError::Deserialization(_)));
+    }
+
+    #[test]
+    fn test_from_serde_json_write_error_is_serialization() {
+        struct Failing;
+        impl std::io::Write for Failing {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk full"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        std::io::Write::flush(&mut Failing).unwrap();
+        let err: KitError = serde_json::to_writer(Failing, &1u8).unwrap_err().into();
+        assert!(matches!(err, KitError::Serialization(_)), "{err:?}");
     }
 
     #[test]
