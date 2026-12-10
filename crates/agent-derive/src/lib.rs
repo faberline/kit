@@ -644,6 +644,11 @@ fn expand_agent_tool(input: DeriveInput) -> syn::Result<TokenStream2> {
                     move |deps: Deps, args: ::serde_json::Value| {
                         let handler = handler.clone();
                         async move {
+                            <Self>::schema().validate(&args).map_err(|e| {
+                                ::agent::AgentError::InvalidArguments(
+                                    ::std::format!("{}: {}", Self::TOOL_NAME, e)
+                                )
+                            })?;
                             let parsed: Self = ::serde_json::from_value(args)
                                 .map_err(|e| ::agent::AgentError::InvalidArguments(
                                     ::std::format!("{}: {}", Self::TOOL_NAME, e)
