@@ -11,7 +11,21 @@
 //!   `na_position="last"`. The sort is stable.
 //! - Group-by drops rows whose key is null, as pandas `dropna=True`.
 //! - Join matches a null key with a null key, as `pandas.merge`.
-//! - CSV: an empty field is `Null` (later work; not yet in the code).
+//! - CSV: `read_csv` reads an empty unquoted field as `Null`. A quoted empty
+//!   field (`""`) is an empty string.
+//!
+//! ```
+//! use frame::frame::{read_csv, Value};
+//!
+//! let path = std::env::temp_dir().join(format!("kit_null_policy_{}.csv", std::process::id()));
+//! std::fs::write(&path, "a,b\n,1\n\"\",2\n").unwrap();
+//! let df = read_csv(&path).unwrap();
+//! std::fs::remove_file(&path).unwrap();
+//! assert_eq!(
+//!     df.get("a").unwrap().values(),
+//!     &[Value::Null, Value::String(String::new())]
+//! );
+//! ```
 
 mod column;
 mod dataframe;
