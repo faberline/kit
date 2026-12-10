@@ -126,10 +126,10 @@ fn sum_axis_empty_output() {
 
 #[test]
 fn var_axis_single_element_slices() {
-    let column = NdArray::new(vec![1.0, 2.0], vec![2, 1]).unwrap();
+    let column = NdArray::new(vec![1.0_f64, 2.0], vec![2, 1]).unwrap();
     let vars = column.var_axis(1).unwrap();
     assert_eq!(vars.dims(), &[2]);
-    assert_eq!(vars.data(), &[0.0, 0.0]);
+    assert!(vars.data().iter().all(|v| v.is_nan()));
 }
 
 // ---- empty and tiny input ----

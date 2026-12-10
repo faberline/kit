@@ -442,9 +442,14 @@ fn var_axis_f64_covers_a_bad_axis_one_sample_and_many_samples() {
     // np.var(a, axis=0, ddof=1) -> [4.5, 4.5, 4.5]; axis=1 -> [1, 1]
     assert_eq!(a.var_axis(0).unwrap().data(), &[4.5, 4.5, 4.5]);
     assert_eq!(a.var_axis(1).unwrap().data(), &[1.0, 1.0]);
-    // One sample in each slice gives 0.
+    // One sample in each slice gives NaN, as `np.var(ddof=1)`.
     let row = f(vec![1.0, 2.0, 3.0], vec![1, 3]);
-    assert_eq!(row.var_axis(0).unwrap().data(), &[0.0, 0.0, 0.0]);
+    assert!(row.var_axis(0).unwrap().data().iter().all(|v| v.is_nan()));
+    assert!(row.std_axis(0).unwrap().data().iter().all(|v| v.is_nan()));
+    // An empty axis gives NaN too.
+    let empty = f(Vec::new(), vec![0, 3]);
+    assert!(empty.var_axis(0).unwrap().data().iter().all(|v| v.is_nan()));
+    assert_eq!(empty.var_axis(0).unwrap().data().len(), 3);
 }
 
 #[test]

@@ -470,7 +470,7 @@ impl<T: VarOps> NdArray<T> {
 
         self.reduce_axis(axis, |slice| {
             if slice.len() <= 1 {
-                return T::zero();
+                return T::empty_value();
             }
             let mean = slice.iter().fold(T::zero(), |acc, &x| acc + x) / T::from_usize(slice.len());
             let sum_sq: T = slice
