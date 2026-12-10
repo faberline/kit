@@ -39,10 +39,12 @@ fn connection_string_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(r"mongodb(\+srv)?://[^\s]+").expect("valid regex"))
 }
 
-/// Regex for matching the user info of a URL (`user:password@`, `token@`)
+/// Regex for matching the user info of a URL (`user:password@`, `token@`). The user info runs to
+/// the last '@' before '/', '?', '#' or white space, as in URL parsers.
 fn url_user_info_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@").expect("valid regex"))
+    REGEX
+        .get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s]*@").expect("valid regex"))
 }
 
 /// Regex for matching IP addresses
@@ -294,6 +296,17 @@ mod tests {
         let sanitized = sanitize_error(error, false);
         assert!(!sanitized.contains("password"));
         assert!(sanitized.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn test_sanitize_url_password_with_at_sign() {
+        let sanitized = sanitize_error("x postgres://admin:p@ss@db.example/app", false);
+        assert_eq!(sanitized, "x postgres://[REDACTED]@db.example/app");
+        let sanitized = sanitize_error("x https://u:hunter2@prod-key-9@host/p", false);
+        assert_eq!(sanitized, "x https://[REDACTED]@host/p");
+        // An '@' after the host part is not user info.
+        let sanitized = sanitize_error("see https://host/p?mail=a@b.c", false);
+        assert_eq!(sanitized, "see https://host/p?mail=a@b.c");
     }
 
     #[test]
