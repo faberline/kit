@@ -184,17 +184,45 @@ fn ewm_mean_non_adjusted_with_null_and_min_periods() {
 }
 
 #[test]
-fn ewm_alpha_is_clamped() {
+fn ewm_alpha_one_keeps_the_last_value() {
     let s = Series::new(vec![1.0, 2.0, 3.0]);
-    assert_series(&floats(&s.ewm_alpha(2.0).mean()), &[v(1.0), v(2.0), v(3.0)]);
-    assert_series(
-        &floats(&s.ewm_alpha(2.0).adjust(false).mean()),
-        &[v(1.0), v(2.0), v(3.0)],
-    );
-    assert_series(
-        &floats(&s.ewm_alpha(-1.0).adjust(false).mean()),
-        &[v(1.0), v(1.0), v(1.0)],
-    );
+    assert_series(&floats(&s.ewm_alpha(1.0).mean()), &[v(1.0), v(2.0), v(3.0)]);
+}
+
+#[test]
+#[should_panic(expected = "ewm span must be a finite number of at least 1")]
+fn ewm_span_below_one_panics() {
+    let _ = Series::new(vec![1.0, 2.0]).ewm_span(0.0);
+}
+
+#[test]
+#[should_panic(expected = "ewm span must be a finite number of at least 1")]
+fn ewm_span_nan_panics() {
+    let _ = Series::new(vec![1.0, 2.0]).ewm_span(f64::NAN);
+}
+
+#[test]
+#[should_panic(expected = "ewm alpha must be in (0, 1]")]
+fn ewm_alpha_above_one_panics() {
+    let _ = Series::new(vec![1.0, 2.0]).ewm_alpha(1.5);
+}
+
+#[test]
+#[should_panic(expected = "ewm alpha must be in (0, 1]")]
+fn ewm_alpha_zero_panics() {
+    let _ = Series::new(vec![1.0, 2.0]).ewm_alpha(0.0);
+}
+
+#[test]
+#[should_panic(expected = "ewm halflife must be a finite number above 0")]
+fn ewm_halflife_not_positive_panics() {
+    let _ = Series::new(vec![1.0, 2.0]).ewm_halflife(0.0);
+}
+
+#[test]
+#[should_panic(expected = "ewm halflife must be a finite number above 0")]
+fn ewm_halflife_infinite_panics() {
+    let _ = Series::new(vec![1.0, 2.0]).ewm_halflife(f64::INFINITY);
 }
 
 #[test]
@@ -233,9 +261,9 @@ fn ewm_var_std_adjusted_and_not() {
 }
 
 #[test]
-fn ewm_var_alpha_zero() {
+fn ewm_var_tiny_alpha_is_the_plain_variance() {
     let s = Series::new(vec![1.0, 2.0, 3.0]);
-    assert_series(&floats(&s.ewm_alpha(0.0).var()), &[n(), v(0.5), v(1.0)]);
+    assert_series(&floats(&s.ewm_alpha(1e-12).var()), &[n(), v(0.5), v(1.0)]);
 }
 
 #[test]

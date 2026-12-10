@@ -36,6 +36,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes since 1.0.0-rc.1
 
+- frame: `Series::ewm_span`, `ewm_alpha`, `ewm_halflife` and `Ewm::with_span`, `with_alpha`, `with_halflife` panic for a value pandas refuses: span below 1, alpha outside (0, 1], halflife not above 0, or a non-finite span or halflife (#890). Before, they gave inf or NaN, or clamped alpha to 1.
 - frame: `Series::rolling(0)` panics with the message `rolling window must be at least 1` (#874). Before, it panicked with a subtract overflow in a debug build and gave an expanding window in a release build.
 - agent-tools: `McpServer` answers a message without a string `method` with `-32600` (new constant `ERR_INVALID_REQUEST`) and no longer with `-32602`. It answers the MCP `ping` request with an empty result and no longer with `-32601` (#840).
 - plotkit: `viz::axis::Axis` is removed (#725). No chart or renderer read its fields `label`, `min`, `max` and `tick_count`, so it had no effect on the output. Set an axis label with `Chart::x_label` and `Chart::y_label`. `TickInfo`, `nice_ticks` and `format_tick` stay.
