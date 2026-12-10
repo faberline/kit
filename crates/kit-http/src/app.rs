@@ -60,7 +60,7 @@ impl Route {
 /// Native endpoint metadata shared by HTTP routing, DI, schema validation,
 /// OpenAPI generation, and host dispatch.
 ///
-/// Build it with [`Endpoint::route`].
+/// Build it with [`Endpoint::new`] and its `with_*` setters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Endpoint {
