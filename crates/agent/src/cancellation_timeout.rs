@@ -13,7 +13,10 @@
 //! * [`with_timeout`] does the same against a deadline, mapping
 //!   expiry to [`AgentError::Timeout`].
 //!
-//! No threads, no global state — backed by [`tokio::sync::Notify`].
+//! No threads, no global state, no spawned tasks — backed by
+//! [`tokio::sync::watch`]. A child token holds a link to its parent, so
+//! `child()` works outside a Tokio runtime and a dropped child frees
+//! everything it owns.
 //
 // HANDWRITE-BEGIN reason: no rust-runtime generator emits cooperative
 // cancellation primitives + future combinators yet. Once a
@@ -33,6 +36,8 @@ struct Inner {
     /// `true` once cancelled. A watch channel keeps the flag and the wakeup
     /// together, so `cancelled()` cannot miss a cancel that races with it.
     cancelled: watch::Sender<bool>,
+    /// The parent token. A child is cancelled when it or any ancestor is.
+    parent: Option<CancellationToken>,
 }
 
 /// Cooperative cancellation handle.
@@ -57,6 +62,7 @@ impl CancellationToken {
         Self {
             inner: Arc::new(Inner {
                 cancelled: watch::channel(false).0,
+                parent: None,
             }),
         }
     }
@@ -77,6 +83,11 @@ impl CancellationToken {
     /// Snapshot the current state without awaiting.
     pub fn is_cancelled(&self) -> bool {
         *self.inner.cancelled.borrow()
+            || self
+                .inner
+                .parent
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
     }
 
     /// Future that resolves the next time the token is cancelled. If
@@ -84,20 +95,32 @@ impl CancellationToken {
     /// immediately on the next poll.
     pub async fn cancelled(&self) {
         let mut cancelled = self.inner.cancelled.subscribe();
-        let _ = cancelled.wait_for(|is_cancelled| *is_cancelled).await;
+        let own = cancelled.wait_for(|is_cancelled| *is_cancelled);
+        match &self.inner.parent {
+            None => {
+                let _ = own.await;
+            }
+            Some(parent) => {
+                tokio::select! {
+                    _ = own => {}
+                    () = Box::pin(parent.cancelled()) => {}
+                }
+            }
+        }
     }
 
     /// Build a child token. Child tokens cancel themselves when the
     /// parent cancels but cancelling a child never affects the parent.
+    ///
+    /// This method needs no Tokio runtime and spawns no task. The child
+    /// holds a link to the parent, so dropping the child frees it.
     pub fn child(&self) -> CancellationToken {
-        let child = CancellationToken::new();
-        let parent = self.clone();
-        let child_handle = child.clone();
-        tokio::spawn(async move {
-            parent.cancelled().await;
-            child_handle.cancel();
-        });
-        child
+        CancellationToken {
+            inner: Arc::new(Inner {
+                cancelled: watch::channel(false).0,
+                parent: Some(self.clone()),
+            }),
+        }
     }
 }
 
@@ -352,18 +375,63 @@ mod tests {
     async fn child_token_cancels_when_parent_cancels() {
         let parent = CancellationToken::new();
         let child = parent.child();
-        tokio::task::yield_now().await; // let child spawn watcher
         parent.cancel();
         // Race-free wait via the child's own future.
         child.cancelled().await;
         assert!(child.is_cancelled());
     }
 
+    #[test]
+    fn child_works_without_a_runtime() {
+        let parent = CancellationToken::new();
+        let child = parent.child();
+        let grandchild = child.child();
+        assert!(!grandchild.is_cancelled());
+        parent.cancel();
+        assert!(child.is_cancelled());
+        assert!(grandchild.is_cancelled());
+    }
+
+    #[test]
+    fn dropped_children_free_the_parent() {
+        let parent = CancellationToken::new();
+        let children: Vec<_> = (0..10_000).map(|_| parent.child()).collect();
+        drop(children);
+        assert_eq!(Arc::strong_count(&parent.inner), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn grandchild_wakes_when_the_root_cancels() {
+        let root = CancellationToken::new();
+        let grandchild = root.child().child();
+        let waiter = tokio::spawn({
+            let g = grandchild.clone();
+            async move { g.cancelled().await }
+        });
+        tokio::task::yield_now().await;
+        root.cancel();
+        waiter.await.unwrap();
+        assert!(grandchild.is_cancelled());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn child_wakes_when_cancelled_itself() {
+        let parent = CancellationToken::new();
+        let child = parent.child();
+        let waiter = tokio::spawn({
+            let c = child.clone();
+            async move { c.cancelled().await }
+        });
+        tokio::task::yield_now().await;
+        child.cancel();
+        waiter.await.unwrap();
+        assert!(!parent.is_cancelled());
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn child_cancellation_does_not_propagate_upward() {
         let parent = CancellationToken::new();
         let child = parent.child();
-        tokio::task::yield_now().await;
         child.cancel();
         assert!(!parent.is_cancelled());
     }
