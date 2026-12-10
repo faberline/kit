@@ -1,7 +1,7 @@
 //! Coverage tests for the remaining uncovered lines of `palette.rs`,
 //! `series_data.rs`, `style.rs` and `render/svg.rs`, through the public API.
 
-use plotkit::viz::annotation::{Annotation, TextAnnotation};
+use plotkit::viz::annotation::{Annotation, ReferenceLineAnnotation, TextAnnotation};
 use plotkit::viz::render::SvgRenderer;
 use plotkit::viz::{
     categorical, interpolate_color, Chart, ChartStyle, Color, DataSeries, Palette, VizError,
@@ -113,5 +113,73 @@ fn chart_to_svg_empty_chart_error_text() {
     match Chart::new().to_svg() {
         Err(VizError::EmptyData(m)) => assert_eq!(m, "no data series added"),
         other => panic!("unexpected: {other:?}"),
+    }
+}
+
+fn ref_line_y(svg: &str) -> String {
+    let at = svg.find("stroke-dasharray").expect("reference line");
+    let start = svg[..at].rfind("<line").unwrap();
+    let tag = &svg[start..at];
+    let y = tag.find("y1=\"").unwrap() + 4;
+    tag[y..y + tag[y..].find('"').unwrap()].to_string()
+}
+
+fn ref_line(value: f64) -> Annotation {
+    Annotation::ReferenceLine(ReferenceLineAnnotation::horizontal(value).dash("4 2"))
+}
+
+#[test]
+fn svg_bar_chart_reference_line_uses_the_bar_axis() {
+    let svg = Chart::new()
+        .size(800.0, 600.0)
+        .add_series(DataSeries::bar(
+            vec!["a".to_string(), "b".to_string()],
+            vec![10.0, 100.0],
+        ))
+        .annotate(ref_line(50.0))
+        .to_svg()
+        .unwrap();
+    assert_eq!(ref_line_y(&svg), "295.0");
+}
+
+#[test]
+fn svg_histogram_reference_line_uses_the_count_axis() {
+    // Counts 1 and 3 give the y axis 0 to 3.
+    let svg = Chart::new()
+        .size(800.0, 600.0)
+        .add_series(DataSeries::histogram(vec![0.0, 10.0, 10.0, 10.0], 2))
+        .annotate(ref_line(1.5))
+        .to_svg()
+        .unwrap();
+    assert_eq!(ref_line_y(&svg), "295.0");
+}
+
+#[test]
+fn svg_box_plot_reference_line_uses_the_box_axis() {
+    let svg = Chart::new()
+        .size(800.0, 600.0)
+        .add_series(DataSeries::box_plot(
+            vec![vec![0.0, 100.0], vec![]],
+            vec!["a".to_string(), "b".to_string()],
+        ))
+        .annotate(ref_line(50.0))
+        .to_svg()
+        .unwrap();
+    assert_eq!(ref_line_y(&svg), "295.0");
+}
+
+#[test]
+fn svg_annotation_on_charts_without_axes_keeps_pixel_position() {
+    let pie = DataSeries::pie(vec!["a".to_string()], vec![1.0]);
+    let empty_box = DataSeries::box_plot(vec![vec![]], vec!["a".to_string()]);
+    let empty_hist = DataSeries::histogram(vec![], 3);
+    for series in [pie, empty_box, empty_hist] {
+        let svg = Chart::new()
+            .size(800.0, 600.0)
+            .add_series(series)
+            .annotate(ref_line(50.0))
+            .to_svg()
+            .unwrap();
+        assert_eq!(ref_line_y(&svg), "50.0");
     }
 }
