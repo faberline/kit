@@ -22,3 +22,4 @@ mod reference_reshape;
 mod reference_series;
 mod reference_series_window;
 mod reference_window;
+mod workbook_roundtrip;

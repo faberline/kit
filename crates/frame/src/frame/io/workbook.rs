@@ -5,6 +5,9 @@
 //! File format:
 //!   ---SHEET:name---
 //!   `<CSV data>`
+//!
+//! A null cell is written as `null`. A sheet name must not hold a comma or a
+//! line break; `to_string` and `save` return `FrameError::InvalidOperation` for it.
 //!   ---SHEET:other_name---
 //!   `<CSV data>`
 
@@ -105,6 +108,12 @@ fn write_workbook_string(wb: &Workbook) -> Result<String> {
     let mut output = String::new();
 
     for (name, df) in &wb.sheets {
+        // The marker line is one unquoted field, so these characters would cut it.
+        if name.contains([',', '\n', '\r']) {
+            return Err(FrameError::InvalidOperation(format!(
+                "sheet name {name:?} has a comma or a line break"
+            )));
+        }
         output.push_str(&format!("{}{}{}\n", SHEET_PREFIX, name, SHEET_SUFFIX));
 
         // Write header
@@ -320,7 +329,7 @@ fn quote_text(s: &str) -> String {
 fn format_value(v: &crate::frame::value::Value) -> String {
     use crate::frame::value::Value;
     match v {
-        Value::Null => String::new(),
+        Value::Null => "null".to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => format!("{f:?}"),
@@ -445,7 +454,7 @@ mod tests {
         let text = wb.to_string().unwrap();
         assert_eq!(
             text,
-            "---SHEET:s---\nn,b,f,t\n1,true,1.5,x\n,false,2.5,\"a\"\"b\"\n"
+            "---SHEET:s---\nn,b,f,t\n1,true,1.5,x\nnull,false,2.5,\"a\"\"b\"\n"
         );
 
         let back = Workbook::from_string("---SHEET:s---\nn,b\nnull,true\n").unwrap();
