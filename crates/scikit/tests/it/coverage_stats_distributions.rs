@@ -77,3 +77,18 @@ fn incomplete_beta_tiny_x_huge_b_is_one() {
     // of the second half of the loop in `beta_cf`.
     close(incomplete_beta(5.0, 1e30, 1e-20), 1.0, 1e-12);
 }
+
+#[test]
+fn cdf_at_positive_infinity_is_one() {
+    use scikit::stats::{ChiSquared, Gamma};
+    assert_eq!(FDistribution::new(1.0, 2.0).cdf(f64::INFINITY), 1.0);
+    assert_eq!(ChiSquared::new(2.0).cdf(f64::INFINITY), 1.0);
+    assert_eq!(Gamma::new(1.0, 1.0).cdf(f64::INFINITY), 1.0);
+}
+
+#[test]
+fn f_oneway_groups_without_spread_have_p_zero() {
+    let r = scikit::stats::f_oneway(&[&[1.0, 1.0], &[2.0, 2.0]]);
+    assert!(r.statistic.is_infinite());
+    assert_eq!(r.pvalue, 0.0);
+}
