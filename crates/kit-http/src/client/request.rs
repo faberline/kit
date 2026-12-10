@@ -133,10 +133,11 @@ pub(crate) fn is_retry_safe(method: HttpMethod) -> bool {
 /// Returns `true` for a user header that the auth or the body sets again.
 /// reqwest appends headers, so the request would send the name twice.
 fn is_set_again(name: &str, auth: &ExtractedAuth, body: &ExtractedBody) -> bool {
-    let a = !matches!(auth, ExtractedAuth::None) && name.eq_ignore_ascii_case("authorization");
-    let b =
-        matches!(body, ExtractedBody::Multipart(_)) && name.eq_ignore_ascii_case("content-type");
-    a || b
+    let is_auth = name.eq_ignore_ascii_case("authorization");
+    let is_type = name.eq_ignore_ascii_case("content-type");
+    let has_auth = !matches!(auth, ExtractedAuth::None);
+    let is_multipart = matches!(body, ExtractedBody::Multipart(_));
+    (is_auth && has_auth) || (is_type && is_multipart)
 }
 
 /// Checks that a request cookie has a valid name and value (RFC 6265).
@@ -308,10 +309,8 @@ impl ExtractedRequest {
 
         let mut builder = client.request(to_reqwest_method(self.method), &full_url);
 
-        let kept = self
-            .headers
-            .iter()
-            .filter(|(n, _)| !is_set_again(n, &self.auth, &self.body));
+        let headers = self.headers.iter();
+        let kept = headers.filter(|h| !is_set_again(&h.0, &self.auth, &self.body));
         for (name, value) in kept {
             builder = builder.header(name, value);
         }
