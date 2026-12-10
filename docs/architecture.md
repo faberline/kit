@@ -22,7 +22,7 @@ agent-derive -> agent (dev only, for tests)
 - `frame`: DataFrame and Series (inspired by pandas): grouping, joins, CSV and JSON I/O.
 - `scikit`: Scientific computing (inspired by SciPy), by feature: `stats`, `fft`, `signal`, `interpolate`, `optimize`, `ts`, `spatial`, `sparse`, `integrate`.
 - `plotkit`: Data visualization (inspired by Matplotlib) chart model and rendering.
-- `agent`: LLM agent framework: agents, tools, LLM providers, MCP, structured output, integrations.
+- `agent`: LLM agent framework: agents, tools, LLM providers, structured output, integrations.
 - `agent-derive`: `AgentSchema` derive macro for typed agent input and output.
 - `agent-graph` (package `agentkit-graph`): Stateful agent graph runtime.
 - `agent-tools` (package `agentkit-tools`): MCP client and server tools for agents.
