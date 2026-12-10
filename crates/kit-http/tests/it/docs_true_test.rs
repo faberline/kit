@@ -19,6 +19,7 @@ fn visit(dir: &Path, hits: &mut Vec<String>) {
                         "kit.http",
                         "aggregate_status",
                         "x-constructor",
+                        "Build it with [`Endpoint::route`]",
                     ]
                     .iter()
                     .any(|bad| line.contains(bad))
