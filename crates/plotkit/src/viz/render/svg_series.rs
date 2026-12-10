@@ -464,6 +464,7 @@ impl SvgRenderer {
             let total: f64 = datasets
                 .iter()
                 .map(|(_, vals)| vals.get(i).copied().unwrap_or(0.0))
+                .filter(|v| v.is_finite() && *v > 0.0)
                 .sum();
             max_total = max_total.max(total);
         }
@@ -503,7 +504,7 @@ impl SvgRenderer {
 
             for (di, (_, vals)) in datasets.iter().enumerate() {
                 let val = vals.get(i).copied().unwrap_or(0.0);
-                if val <= 0.0 {
+                if !val.is_finite() || val <= 0.0 {
                     continue;
                 }
                 let y_bottom = cumulative;
