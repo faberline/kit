@@ -29,7 +29,9 @@ pub enum BodyMode {
 }
 
 /// The normalized head of a request: protocol, method, path, query and headers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Debug` prints the value of a secret header as `[REDACTED]`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NativeRequestHead {
     /// Wire protocol of the request.
@@ -42,6 +44,38 @@ pub struct NativeRequestHead {
     pub query_string: Option<String>,
     /// Request headers.
     pub headers: HashMap<String, String>,
+}
+
+impl std::fmt::Debug for NativeRequestHead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeRequestHead")
+            .field("protocol", &self.protocol)
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("query_string", &self.query_string)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for NativeResponseHead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeResponseHead")
+            .field("status_code", &self.status_code)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .field("body_mode", &self.body_mode)
+            .finish()
+    }
 }
 
 impl NativeRequestHead {
@@ -81,7 +115,9 @@ impl NativeRequestHead {
 }
 
 /// The normalized head of a response: status code, headers and body mode.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Debug` prints the value of a secret header as `[REDACTED]`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NativeResponseHead {
     /// HTTP status code.

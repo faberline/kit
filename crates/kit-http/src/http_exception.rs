@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// An HTTP error with a status code, a detail text and headers.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HTTPException {
     /// HTTP status code. The constructor returns `Err` for a value outside 100 to 599.
@@ -13,6 +13,19 @@ pub struct HTTPException {
     /// Optional response headers to merge into the error response. Preserved verbatim.
     #[serde(default)]
     pub headers: Option<std::collections::HashMap<String, String>>,
+}
+
+impl std::fmt::Debug for HTTPException {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let headers = self.headers.as_ref().map(|headers| {
+            crate::redact::Headers::of(headers.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        });
+        f.debug_struct("HTTPException")
+            .field("status_code", &self.status_code)
+            .field("detail", &self.detail)
+            .field("headers", &headers)
+            .finish()
+    }
 }
 
 impl HTTPException {

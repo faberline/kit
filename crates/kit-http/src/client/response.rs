@@ -137,7 +137,7 @@ fn stable_http_version(version: http::Version) -> String {
 
 /// Builder for assembling a `Response` in tests. Production code constructs
 /// responses via `HttpClient` (client) or server-side handlers.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct HttpResponseBuilder {
     status_code: u16,
     headers: HashMap<String, String>,
@@ -145,6 +145,24 @@ pub struct HttpResponseBuilder {
     latency_ms: u64,
     final_url: String,
     version: String,
+}
+
+impl std::fmt::Debug for HttpResponseBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponseBuilder")
+            .field("status_code", &self.status_code)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .field("body", &self.body)
+            .field("latency_ms", &self.latency_ms)
+            .field("final_url", &self.final_url)
+            .field("version", &self.version)
+            .finish()
+    }
 }
 
 impl HttpResponseBuilder {
