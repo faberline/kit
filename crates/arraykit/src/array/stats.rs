@@ -197,7 +197,11 @@ impl<T: StatOps> NdArray<T> {
     }
 
     /// Minimum along a specific axis. A NaN in a slice gives NaN.
+    ///
+    /// Returns an error when the axis has length zero and the result is not
+    /// empty, because an empty slice has no minimum.
     pub fn min_axis(&self, axis: usize) -> Result<NdArray<T>> {
+        self.check_axis_not_empty(axis, "min_axis")?;
         self.reduce_axis(axis, |slice| {
             slice
                 .iter()
@@ -214,13 +218,31 @@ impl<T: StatOps> NdArray<T> {
     }
 
     /// Maximum along a specific axis. A NaN in a slice gives NaN.
+    ///
+    /// Returns an error when the axis has length zero and the result is not
+    /// empty, because an empty slice has no maximum.
     pub fn max_axis(&self, axis: usize) -> Result<NdArray<T>> {
+        self.check_axis_not_empty(axis, "max_axis")?;
         self.reduce_axis(axis, |slice| {
             slice
                 .iter()
                 .fold(None, |acc: Option<T>, &x| pick_max(acc, x))
                 .unwrap_or(T::zero())
         })
+    }
+
+    /// Internal: error when `axis` has length zero but other axes hold cells.
+    fn check_axis_not_empty(&self, axis: usize, name: &str) -> Result<()> {
+        let dims = self.dims();
+        if axis < dims.len()
+            && dims[axis] == 0
+            && dims.iter().enumerate().all(|(i, &d)| i == axis || d > 0)
+        {
+            return Err(super::error::ArrayError::InvalidOperation(format!(
+                "{name} of an empty axis"
+            )));
+        }
+        Ok(())
     }
 
     /// Internal: reduce along an axis using the given reduction function.
@@ -332,6 +354,9 @@ impl<T: StatOps + Div<Output = T>> NdArray<T> {
     }
 
     /// Mean along a specific axis.
+    ///
+    /// An axis of length zero gives the value of `mean` for no elements:
+    /// NaN for floats and zero for integers.
     pub fn mean_axis(&self, axis: usize) -> Result<NdArray<T>> {
         use super::error::ArrayError;
 
@@ -344,6 +369,12 @@ impl<T: StatOps + Div<Output = T>> NdArray<T> {
 
         let axis_len = self.dims()[axis];
         let sum_arr = self.sum_axis(axis)?;
+        if axis_len == 0 {
+            return Ok(NdArray {
+                data: vec![T::empty_value(); sum_arr.size()],
+                shape: sum_arr.shape().clone(),
+            });
+        }
 
         // Divide each element by axis_len
         let divisor = T::from_usize(axis_len);
@@ -904,23 +935,32 @@ impl NdArray<f64> {
     /// Compute histogram.
     ///
     /// Returns (counts, bin_edges).
+    ///
+    /// NaN values are skipped. The bin edges span the finite values only.
+    /// `-inf` counts in the first bin and `+inf` counts in the last bin.
+    /// The result is empty when there are no finite values or `bins` is zero.
     pub fn histogram(&self, bins: usize) -> (Vec<usize>, Vec<f64>) {
-        if self.data.is_empty() || bins == 0 {
+        if bins == 0 {
             return (vec![], vec![]);
         }
 
-        let min = self.data.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max = self.data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let finite = || self.data.iter().cloned().filter(|v| v.is_finite());
+        let min = finite().fold(f64::INFINITY, f64::min);
+        let max = finite().fold(f64::NEG_INFINITY, f64::max);
+        if min > max {
+            return (vec![], vec![]);
+        }
 
         if min == max {
-            return (vec![self.size()], vec![min, max]);
+            let n = self.data.iter().filter(|v| !v.is_nan()).count();
+            return (vec![n], vec![min, max]);
         }
 
         let bin_width = (max - min) / bins as f64;
         let mut counts = vec![0usize; bins];
         let bin_edges: Vec<f64> = (0..=bins).map(|i| min + i as f64 * bin_width).collect();
 
-        for &val in &self.data {
+        for &val in self.data.iter().filter(|v| !v.is_nan()) {
             let mut bin_idx = ((val - min) / bin_width).floor() as usize;
             if bin_idx >= bins {
                 bin_idx = bins - 1;
