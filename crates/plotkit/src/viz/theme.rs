@@ -244,16 +244,20 @@ impl Theme {
     }
 }
 
-/// Parse a hex color string (e.g., "#1f77b4") into a `Color`.
+/// Parse a hex color string (`#rrggbb`, `#rgb`, with or without `#`) into a `Color`.
+///
+/// A string that is not a valid hex color gives black. It never panics.
 fn parse_hex_color(hex: &str) -> Color {
     let hex = hex.trim_start_matches('#');
-    if hex.len() < 6 {
-        return Color::new(0, 0, 0);
+    let digits: Option<Vec<u8>> = hex
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect();
+    match digits.as_deref() {
+        Some([r, g, b]) => Color::new(r * 17, g * 17, b * 17),
+        Some([r1, r2, g1, g2, b1, b2, ..]) => Color::new(r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2),
+        _ => Color::new(0, 0, 0),
     }
-    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
-    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
-    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(0);
-    Color::new(r, g, b)
 }
 
 #[cfg(test)]
@@ -312,6 +316,15 @@ mod tests {
         assert_eq!(parse_hex_color("#00ff00"), Color::new(0, 255, 0));
         assert_eq!(parse_hex_color("#0000ff"), Color::new(0, 0, 255));
         assert_eq!(parse_hex_color("1f77b4"), Color::new(31, 119, 180));
+    }
+
+    #[test]
+    fn test_parse_hex_color_short_and_non_ascii() {
+        assert_eq!(parse_hex_color("#fff"), Color::new(255, 255, 255));
+        assert_eq!(parse_hex_color("#f80"), Color::new(255, 136, 0));
+        assert_eq!(parse_hex_color("#a\u{e9}234"), Color::new(0, 0, 0));
+        let style = Theme::new().with_background("#a\u{e9}234").to_chart_style();
+        assert_eq!(style.background, Color::new(0, 0, 0));
     }
 
     #[test]
