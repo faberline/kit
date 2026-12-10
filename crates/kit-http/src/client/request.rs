@@ -130,6 +130,16 @@ pub(crate) fn is_retry_safe(method: HttpMethod) -> bool {
     !matches!(method, HttpMethod::Post | HttpMethod::Patch)
 }
 
+/// Returns `true` for a user header that the auth or the body sets again.
+/// reqwest appends headers, so the request would send the name twice.
+fn is_set_again(name: &str, auth: &ExtractedAuth, body: &ExtractedBody) -> bool {
+    let is_auth = name.eq_ignore_ascii_case("authorization");
+    let is_type = name.eq_ignore_ascii_case("content-type");
+    let has_auth = !matches!(auth, ExtractedAuth::None);
+    let is_multipart = matches!(body, ExtractedBody::Multipart(_));
+    (is_auth && has_auth) || (is_type && is_multipart)
+}
+
 /// Checks that a request cookie has a valid name and value (RFC 6265).
 ///
 /// The name must be a non-empty token. The value must not hold a space, `"`,
@@ -182,7 +192,12 @@ impl From<Request> for ExtractedRequest {
                 .map(|c| format!("{}={}", c.name, c.value))
                 .collect::<Vec<_>>()
                 .join("; ");
-            headers.push(("cookie".to_string(), joined));
+            // A request has one Cookie header: join into the one the caller set.
+            let is_cookie = |h: &&mut (String, String)| h.0.eq_ignore_ascii_case("cookie");
+            match headers.iter_mut().find(is_cookie) {
+                Some((_, value)) => *value = format!("{value}; {joined}"),
+                None => headers.push(("cookie".to_string(), joined)),
+            }
         }
 
         Self {
@@ -294,7 +309,9 @@ impl ExtractedRequest {
 
         let mut builder = client.request(to_reqwest_method(self.method), &full_url);
 
-        for (name, value) in &self.headers {
+        let headers = self.headers.iter();
+        let kept = headers.filter(|h| !is_set_again(&h.0, &self.auth, &self.body));
+        for (name, value) in kept {
             builder = builder.header(name, value);
         }
 
@@ -372,5 +389,24 @@ mod tests {
         assert!(request.headers.contains_key("X-Custom"));
         assert!(request.headers.contains_key("Content-Type"));
         assert!(matches!(request.auth, Auth::Bearer(_)));
+    }
+
+    #[test]
+    fn cookies_join_into_one_cookie_header() {
+        let request = RequestBuilder::new(HttpMethod::Get, "/")
+            .header("Cookie", "a=1")
+            .cookie(Cookie::new("b", "2"));
+        let extracted = ExtractedRequest::from(request);
+        assert_eq!(
+            extracted.headers,
+            vec![("Cookie".to_string(), "a=1; b=2".to_string())]
+        );
+
+        let request = RequestBuilder::new(HttpMethod::Get, "/").cookie(Cookie::new("b", "2"));
+        let extracted = ExtractedRequest::from(request);
+        assert_eq!(
+            extracted.headers,
+            vec![("cookie".to_string(), "b=2".to_string())]
+        );
     }
 }
