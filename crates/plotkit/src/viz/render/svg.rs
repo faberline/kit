@@ -380,6 +380,21 @@ impl SvgRenderer {
         ));
     }
 
+    /// A circle that carries its data value, so the HTML tooltip can show it.
+    pub(crate) fn data_circle(
+        &mut self,
+        (cx, cy): (f64, f64),
+        r: f64,
+        fill: &str,
+        opacity: f64,
+        (x, y): (f64, f64),
+    ) {
+        self.elements.push(format!(
+            r#"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="{}" opacity="{:.2}" data-x="{}" data-y="{}" />"#,
+            cx, cy, r, fill, opacity, x, y
+        ));
+    }
+
     pub(crate) fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, stroke: &str, width: f64) {
         self.elements.push(format!(
             r#"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="{}" />"#,

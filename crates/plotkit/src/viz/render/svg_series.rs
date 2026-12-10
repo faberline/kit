@@ -137,7 +137,7 @@ impl SvgRenderer {
             }
             let px = self.map_x(xi, axes.x.min, axes.x.max);
             let py = self.map_y(yi, axes.y.min, axes.y.max);
-            self.circle(px, py, radius, &color.to_hex(), opacity);
+            self.data_circle((px, py), radius, &color.to_hex(), opacity, (xi, yi));
         }
     }
 
