@@ -31,7 +31,7 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md).
 | `frame` | DataFrame and Series (inspired by pandas): grouping, joins, CSV and JSON I/O. |
 | `scikit` | Scientific computing (inspired by SciPy), by feature: `stats`, `fft`, `signal`, `interpolate`, `optimize`, `ts`, `spatial`, `sparse`, `integrate`, `linear_model`. |
 | `plotkit` | Data visualization (inspired by Matplotlib) chart model and rendering. |
-| `agent` (package `faberline-agent`) | LLM agent framework: agents, tools, LLM providers (Claude, OpenAI and Gemini, each with streaming), MCP, structured output, integrations. |
+| `agent` (package `faberline-agent`) | LLM agent framework: agents, tools, LLM providers (Claude, OpenAI and Gemini, each with streaming), structured output, integrations. |
 | `agent-derive` | `AgentSchema` derive macro for typed agent input and output. |
 | `agent-graph` (package `agentkit-graph`) | Stateful agent graph runtime. |
 | `agent-tools` (package `agentkit-tools`) | MCP client and server tools for agents, with a stdio transport. |
