@@ -1,6 +1,6 @@
 //! Series rendering methods for SvgRenderer.
 
-use crate::viz::axis::{format_tick, nice_ticks};
+use crate::viz::axis::{format_tick, nice_ticks, TickInfo};
 use crate::viz::style::{ChartStyle, Color};
 
 use super::svg::{box_stats, viridis, SharedAxes, SvgRenderer};
@@ -60,11 +60,7 @@ impl SvgRenderer {
         if labels.is_empty() {
             return;
         }
-        // The axis spans zero and the finite values, so a negative bar fits.
-        let finite = values.iter().copied().filter(|v| v.is_finite());
-        let y_min = finite.clone().fold(0.0, f64::min);
-        let y_max = finite.fold(0.0, f64::max);
-        let y_ticks = nice_ticks(y_min, y_max, 5);
+        let y_ticks = bar_y_ticks(values);
         let zero_y = self.map_y(0.0, y_ticks.min, y_ticks.max);
 
         for &tick in &y_ticks.ticks {
@@ -153,30 +149,9 @@ impl SvgRenderer {
         opacity: f64,
         style: &ChartStyle,
     ) {
-        // Non-finite values have no bin. Skip them.
-        let data: Vec<f64> = data.iter().copied().filter(|v| v.is_finite()).collect();
-        if data.is_empty() || bins == 0 {
+        let Some((counts, x_ticks, y_ticks)) = histogram_layout(data, bins) else {
             return;
-        }
-
-        let min_val = data.iter().copied().fold(f64::INFINITY, f64::min);
-        let max_val = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let bin_width = (max_val - min_val) / bins as f64;
-
-        if bin_width < 1e-15 {
-            return;
-        }
-
-        let mut counts = vec![0usize; bins];
-        for &val in &data {
-            let idx = ((val - min_val) / bin_width).floor() as usize;
-            let idx = idx.min(bins - 1);
-            counts[idx] += 1;
-        }
-
-        let max_count = *counts.iter().max().unwrap_or(&1);
-        let y_ticks = nice_ticks(0.0, max_count as f64, 5);
-        let x_ticks = nice_ticks(min_val, max_val, 5);
+        };
 
         self.draw_axes(&x_ticks.ticks, &y_ticks.ticks, &x_ticks, &y_ticks, style);
 
@@ -196,34 +171,12 @@ impl SvgRenderer {
         color: &Color,
         style: &ChartStyle,
     ) {
-        // Non-finite values have no place in the statistics. Skip them.
-        let groups: Vec<Vec<f64>> = groups
-            .iter()
-            .map(|g| g.iter().copied().filter(|v| v.is_finite()).collect())
-            .collect();
+        let groups = finite_groups(groups);
+        let Some(y_ticks) = box_y_ticks(&groups) else {
+            return;
+        };
         let groups = groups.as_slice();
-        if groups.is_empty() {
-            return;
-        }
-        if groups.iter().all(|g| g.is_empty()) {
-            return;
-        }
-
-        let mut all_min = f64::INFINITY;
-        let mut all_max = f64::NEG_INFINITY;
-        let stats: Vec<_> = groups
-            .iter()
-            .map(|g| {
-                let s = box_stats(g);
-                if !g.is_empty() {
-                    all_min = all_min.min(s.whisker_low);
-                    all_max = all_max.max(s.whisker_high);
-                }
-                s
-            })
-            .collect();
-
-        let y_ticks = nice_ticks(all_min, all_max, 5);
+        let stats: Vec<_> = groups.iter().map(|g| box_stats(g)).collect();
 
         for &tick in &y_ticks.ticks {
             let py = self.map_y(tick, y_ticks.min, y_ticks.max);
@@ -748,6 +701,67 @@ pub(crate) fn slice_values(values: &[f64]) -> Vec<f64> {
         .iter()
         .map(|&v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
         .collect()
+}
+
+/// Y ticks of a bar chart. The axis spans zero and the finite values, so a negative bar fits.
+pub(crate) fn bar_y_ticks(values: &[f64]) -> TickInfo {
+    let finite = values.iter().copied().filter(|v| v.is_finite());
+    let y_min = finite.clone().fold(0.0, f64::min);
+    let y_max = finite.fold(0.0, f64::max);
+    nice_ticks(y_min, y_max, 5)
+}
+
+/// Bin counts and x and y ticks of a histogram.
+/// Non-finite values have no bin. Returns `None` when nothing can be drawn.
+pub(crate) fn histogram_layout(
+    data: &[f64],
+    bins: usize,
+) -> Option<(Vec<usize>, TickInfo, TickInfo)> {
+    let data: Vec<f64> = data.iter().copied().filter(|v| v.is_finite()).collect();
+    if data.is_empty() || bins == 0 {
+        return None;
+    }
+    let min_val = data.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_val = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let bin_width = (max_val - min_val) / bins as f64;
+    if bin_width < 1e-15 {
+        return None;
+    }
+    let mut counts = vec![0usize; bins];
+    for &val in &data {
+        let idx = ((val - min_val) / bin_width).floor() as usize;
+        counts[idx.min(bins - 1)] += 1;
+    }
+    let max_count = *counts.iter().max().unwrap_or(&1);
+    Some((
+        counts,
+        nice_ticks(min_val, max_val, 5),
+        nice_ticks(0.0, max_count as f64, 5),
+    ))
+}
+
+/// The groups of a box plot without non-finite values, which have no place in the statistics.
+pub(crate) fn finite_groups(groups: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    groups
+        .iter()
+        .map(|g| g.iter().copied().filter(|v| v.is_finite()).collect())
+        .collect()
+}
+
+/// Y ticks of a box plot over the whiskers of the non-empty groups.
+/// Returns `None` when every group is empty.
+pub(crate) fn box_y_ticks(groups: &[Vec<f64>]) -> Option<TickInfo> {
+    let mut all_min = f64::INFINITY;
+    let mut all_max = f64::NEG_INFINITY;
+    for g in groups.iter().filter(|g| !g.is_empty()) {
+        let s = box_stats(g);
+        all_min = all_min.min(s.whisker_low);
+        all_max = all_max.max(s.whisker_high);
+    }
+    if all_min > all_max {
+        return None;
+    }
+    Some(nice_ticks(all_min, all_max, 5))
 }
 
 #[cfg(test)]

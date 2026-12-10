@@ -1,5 +1,6 @@
 //! Pure SVG renderer for charts — core struct, primitives, and dispatch.
 
+use super::svg_series::{bar_y_ticks, box_y_ticks, finite_groups, histogram_layout};
 use crate::viz::annotation::Annotation;
 use crate::viz::axis::{format_tick, TickInfo};
 use crate::viz::series_data::DataSeries;
@@ -471,11 +472,29 @@ fn shared_axes(series: &[DataSeries]) -> Option<SharedAxes> {
     })
 }
 
+/// Ticks of the first Bar, Histogram or BoxPlot series, which draw their own axes.
+/// A bar or box chart has category x values, so it has no x ticks.
+fn own_axes_ticks(series: &[DataSeries]) -> (Option<TickInfo>, Option<TickInfo>) {
+    series
+        .iter()
+        .find_map(|s| match s {
+            DataSeries::Bar { values, .. } => Some((None, Some(bar_y_ticks(values)))),
+            DataSeries::Histogram { data, bins, .. } => {
+                histogram_layout(data, *bins).map(|(_, x, y)| (Some(x), Some(y)))
+            }
+            DataSeries::BoxPlot { data, .. } => {
+                box_y_ticks(&finite_groups(data)).map(|y| (None, Some(y)))
+            }
+            _ => None,
+        })
+        .unwrap_or((None, None))
+}
+
 /// Try to infer X and Y tick info from the shared axes (for annotation mapping).
 fn infer_tick_info(series: &[DataSeries]) -> (Option<TickInfo>, Option<TickInfo>) {
     match shared_axes(series) {
         Some(a) => (Some(a.x), Some(a.y)),
-        None => (None, None),
+        None => own_axes_ticks(series),
     }
 }
 
