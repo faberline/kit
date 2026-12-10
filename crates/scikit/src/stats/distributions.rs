@@ -395,6 +395,9 @@ impl ContinuousDistribution for FDistribution {
         if x <= 0.0 {
             return 0.0;
         }
+        if x == f64::INFINITY {
+            return 1.0;
+        }
         let d1 = self.d1;
         let d2 = self.d2;
         incomplete_beta(d1 / 2.0, d2 / 2.0, d1 * x / (d1 * x + d2))
@@ -688,6 +691,9 @@ pub fn lower_incomplete_gamma(s: f64, x: f64) -> f64 {
 /// It uses the series for `x < s + 1` and the continued fraction for the upper
 /// tail otherwise. The caller passes `x > 0`. Returns NaN when the series does not converge.
 fn regularized_gamma_p(s: f64, x: f64) -> f64 {
+    if x == f64::INFINITY {
+        return 1.0;
+    }
     let ln_pre = s * x.ln() - x - ln_gamma(s);
     if x < s + 1.0 {
         let mut term = 1.0 / s;
