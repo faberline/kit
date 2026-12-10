@@ -174,7 +174,12 @@ impl Series {
     // === Rolling window ===
 
     /// Create a rolling window.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `window` is 0, as pandas raises `ValueError`.
     pub fn rolling(&self, window: usize) -> SeriesRolling<'_> {
+        assert!(window > 0, "rolling window must be at least 1");
         SeriesRolling {
             series: self,
             window,
@@ -204,17 +209,21 @@ impl<'a> SeriesRolling<'a> {
 
     /// Rolling mean.
     pub fn mean(&self) -> Series {
-        self.apply(|vals| vals.iter().sum::<f64>() / vals.len() as f64)
+        self.apply_with(true, |vals| vals.iter().sum::<f64>() / vals.len() as f64)
     }
 
     /// Rolling min.
     pub fn min(&self) -> Series {
-        self.apply(|vals| vals.iter().cloned().fold(f64::INFINITY, f64::min))
+        self.apply_with(true, |vals| {
+            vals.iter().cloned().fold(f64::INFINITY, f64::min)
+        })
     }
 
     /// Rolling max.
     pub fn max(&self) -> Series {
-        self.apply(|vals| vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+        self.apply_with(true, |vals| {
+            vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+        })
     }
 
     /// Rolling std.
@@ -246,6 +255,15 @@ impl<'a> SeriesRolling<'a> {
     where
         F: Fn(&[f64]) -> f64,
     {
+        self.apply_with(false, f)
+    }
+
+    /// Like `apply`. When `null_when_empty` is true, a window with no
+    /// non-null value gives Null, because the statistic has no value there.
+    fn apply_with<F>(&self, null_when_empty: bool, f: F) -> Series
+    where
+        F: Fn(&[f64]) -> f64,
+    {
         let vals: Vec<f64> = self
             .series
             .values()
@@ -267,7 +285,9 @@ impl<'a> SeriesRolling<'a> {
                     .cloned()
                     .collect();
 
-                if window_vals.len() < self.min_periods {
+                if (null_when_empty && window_vals.is_empty())
+                    || window_vals.len() < self.min_periods
+                {
                     result.push(Value::Null);
                 } else {
                     result.push(Value::Float(f(&window_vals)));

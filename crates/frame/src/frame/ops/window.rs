@@ -31,17 +31,21 @@ impl<'a> Expanding<'a> {
 
     /// Expanding mean.
     pub fn mean(&self) -> Series {
-        self.apply(|vals| vals.iter().sum::<f64>() / vals.len() as f64)
+        self.apply_with(true, |vals| vals.iter().sum::<f64>() / vals.len() as f64)
     }
 
     /// Expanding min.
     pub fn min(&self) -> Series {
-        self.apply(|vals| vals.iter().cloned().fold(f64::INFINITY, f64::min))
+        self.apply_with(true, |vals| {
+            vals.iter().cloned().fold(f64::INFINITY, f64::min)
+        })
     }
 
     /// Expanding max.
     pub fn max(&self) -> Series {
-        self.apply(|vals| vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+        self.apply_with(true, |vals| {
+            vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+        })
     }
 
     /// Expanding standard deviation (sample).
@@ -73,6 +77,15 @@ impl<'a> Expanding<'a> {
     where
         F: Fn(&[f64]) -> f64,
     {
+        self.apply_with(false, f)
+    }
+
+    /// Like `apply`. When `null_when_empty` is true, a window with no
+    /// non-null value gives Null, because the statistic has no value there.
+    fn apply_with<F>(&self, null_when_empty: bool, f: F) -> Series
+    where
+        F: Fn(&[f64]) -> f64,
+    {
         let vals: Vec<f64> = self
             .series
             .values()
@@ -86,7 +99,7 @@ impl<'a> Expanding<'a> {
         for i in 0..n {
             let window: Vec<f64> = vals[..=i].iter().filter(|x| !x.is_nan()).cloned().collect();
 
-            if window.len() < self.min_periods {
+            if (null_when_empty && window.is_empty()) || window.len() < self.min_periods {
                 result.push(Value::Null);
             } else {
                 result.push(Value::Float(f(&window)));
