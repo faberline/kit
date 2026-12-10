@@ -155,9 +155,9 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| stats::skew | scipy.stats.skew | partial | crates/scikit/src/stats/descriptive.rs; sample-size adjusted; SciPy default bias=True is not adjusted |
-| stats::kurtosis | scipy.stats.kurtosis | partial | crates/scikit/src/stats/descriptive.rs; sample-size adjusted; SciPy default bias=True is not adjusted |
-| stats::zscore | scipy.stats.zscore | partial | crates/scikit/src/stats/descriptive.rs; sample std with ddof 1; SciPy default ddof 0 |
+| stats::skew | scipy.stats.skew | partial | crates/scikit/src/stats/descriptive.rs; sample-size adjusted; SciPy default bias=True is not adjusted; NaN for zero variance, as SciPy |
+| stats::kurtosis | scipy.stats.kurtosis | partial | crates/scikit/src/stats/descriptive.rs; sample-size adjusted; SciPy default bias=True is not adjusted; NaN for zero variance, as SciPy |
+| stats::zscore | scipy.stats.zscore | partial | crates/scikit/src/stats/descriptive.rs; sample std with ddof 1; SciPy default ddof 0; NaN for one value or zero std, as SciPy |
 | stats::moment | scipy.stats.moment | has | crates/scikit/src/stats/descriptive.rs |
 | stats::raw_moment | none (kit helper) | has | crates/scikit/src/stats/descriptive.rs |
 | stats::mode | scipy.stats.mode | partial | crates/scikit/src/stats/descriptive.rs; first mode met on a tie; SciPy returns the smallest |

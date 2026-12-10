@@ -10,6 +10,7 @@
 /// - Zero skew: symmetric distribution
 ///
 /// Uses Fisher's definition (adjusted for sample size).
+/// Returns NaN for fewer than 3 values and for data with zero variance, as scipy.stats.skew.
 pub fn skew(data: &[f64]) -> f64 {
     let n = data.len() as f64;
     if n < 3.0 {
@@ -21,7 +22,7 @@ pub fn skew(data: &[f64]) -> f64 {
     let m3: f64 = data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
 
     if m2 == 0.0 {
-        return 0.0;
+        return f64::NAN;
     }
 
     let g1 = m3 / m2.powf(1.5);
@@ -39,6 +40,7 @@ pub fn skew(data: &[f64]) -> f64 {
 /// - Excess kurtosis = 0: normal distribution (mesokurtic)
 ///
 /// Returns excess kurtosis (kurtosis - 3).
+/// Returns NaN for fewer than 4 values and for data with zero variance, as scipy.stats.kurtosis.
 pub fn kurtosis(data: &[f64]) -> f64 {
     let n = data.len() as f64;
     if n < 4.0 {
@@ -50,7 +52,7 @@ pub fn kurtosis(data: &[f64]) -> f64 {
     let m4: f64 = data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
 
     if m2 == 0.0 {
-        return 0.0;
+        return f64::NAN;
     }
 
     let g2 = m4 / (m2 * m2) - 3.0;
@@ -63,17 +65,20 @@ pub fn kurtosis(data: &[f64]) -> f64 {
 /// Calculate z-scores (standard scores) for each data point.
 ///
 /// Z-score = (x - mean) / std
+///
+/// Returns all NaN when there is one value or when the standard deviation is zero,
+/// as scipy.stats.zscore.
 pub fn zscore(data: &[f64]) -> Vec<f64> {
     let n = data.len() as f64;
     if n < 2.0 {
-        return data.to_vec();
+        return vec![f64::NAN; data.len()];
     }
 
     let mean = data.iter().sum::<f64>() / n;
     let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
 
     if std == 0.0 {
-        return vec![0.0; data.len()];
+        return vec![f64::NAN; data.len()];
     }
 
     data.iter().map(|&x| (x - mean) / std).collect()
