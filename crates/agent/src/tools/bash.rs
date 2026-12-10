@@ -161,6 +161,7 @@ impl BashTool {
             .map_err(|e| AgentError::CommandFailed(format!("Failed to spawn command: {}", e)))?;
         // Tokio gives the id until the child is reaped; it was just spawned.
         let pid = child.id().expect("a spawned child has an id");
+        let mut guard = GroupGuard::new(pid);
 
         let mut stdout_pipe = child.stdout.take().unwrap();
         let mut stderr_pipe = child.stderr.take().unwrap();
@@ -199,7 +200,9 @@ impl BashTool {
             child.wait().await
         };
 
-        let status = match timeout(timeout_duration, run).await {
+        let outcome = timeout(timeout_duration, run).await;
+        guard.disarm();
+        let status = match outcome {
             Ok(status) => status,
             Err(_) => {
                 kill_tree(&mut child, pid).await;
@@ -237,12 +240,12 @@ impl BashTool {
     }
 }
 
-/// Ends the shell and, on Unix, each process in its process group: the
+/// Sends `SIGKILL` to the process group that the shell leads, on Unix: the
 /// children and grandchildren of the command, such as `sleep 30 &` (#635).
 /// The shell leads the group (`process_group(0)`), so the group id is `pid`.
-/// `rustix::process::kill_process_group` sends `SIGKILL` to the group with a
-/// safe call; it needs no `unsafe` and no outside program.
-async fn kill_tree(child: &mut tokio::process::Child, pid: u32) {
+/// `rustix::process::kill_process_group` is a safe call; it needs no `unsafe`
+/// and no outside program.
+fn kill_group(pid: u32) {
     #[cfg(unix)]
     {
         use rustix::process::{kill_process_group, Pid, Signal};
@@ -252,7 +255,40 @@ async fn kill_tree(child: &mut tokio::process::Child, pid: u32) {
     }
     #[cfg(not(unix))]
     let _ = pid;
+}
+
+/// Ends the shell and, on Unix, each process in its process group.
+async fn kill_tree(child: &mut tokio::process::Child, pid: u32) {
+    kill_group(pid);
     let _ = child.kill().await;
+}
+
+/// Kills the process group of a running command when it drops while armed.
+///
+/// `kill_on_drop` ends only the shell. When the caller drops the call future,
+/// for example an outer time limit or a cancel, the children of the command
+/// would run on. The guard ends them too. Call `disarm` when the command has
+/// ended or when the call has killed the group itself.
+struct GroupGuard {
+    pid: Option<u32>,
+}
+
+impl GroupGuard {
+    fn new(pid: u32) -> Self {
+        Self { pid: Some(pid) }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            kill_group(pid);
+        }
+    }
 }
 
 impl Default for BashTool {
@@ -443,6 +479,7 @@ impl StreamingBashTool {
             })?;
         // Tokio gives the id until the child is reaped; it was just spawned.
         let pid = child.id().expect("a spawned child has an id");
+        let mut guard = GroupGuard::new(pid);
 
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
@@ -490,7 +527,9 @@ impl StreamingBashTool {
             child.wait().await
         };
 
-        let status = match timeout(timeout_duration, run).await {
+        let outcome = timeout(timeout_duration, run).await;
+        guard.disarm();
+        let status = match outcome {
             Ok(status) => status,
             Err(_) => {
                 kill_tree(&mut child, pid).await;
@@ -821,6 +860,42 @@ mod tests {
             matches!(err, AgentError::CommandTimeout(1)),
             "expected CommandTimeout(1), got {err:?}"
         );
+    }
+
+    /// A command that starts `(sleep 1; touch marker)` in the background and waits.
+    #[cfg(unix)]
+    fn marker_command(marker: &std::path::Path) -> String {
+        format!("(sleep 1; touch {}) & wait", marker.display())
+    }
+
+    /// Dropping the call future kills the process group, not only the shell.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_call_kills_the_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        let tool = BashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let call = tool.execute(serde_json::json!({ "command": marker_command(&marker) }));
+        // The outer limit drops the call future while the child runs.
+        let outer = tokio::time::timeout(Duration::from_millis(300), call).await;
+        assert!(outer.is_err(), "the call must still run at the outer limit");
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+        assert!(!marker.exists(), "a child of the dropped call kept running");
+    }
+
+    /// The streaming tool kills the process group when its future drops.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_streaming_call_kills_the_process_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let command = marker_command(&marker);
+        let call = tool.execute_streaming(&command, None, ignore_output);
+        let outer = tokio::time::timeout(Duration::from_millis(300), call).await;
+        assert!(outer.is_err(), "the call must still run at the outer limit");
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+        assert!(!marker.exists(), "a child of the dropped call kept running");
     }
 
     #[cfg(unix)]
