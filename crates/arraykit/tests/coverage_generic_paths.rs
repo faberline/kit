@@ -419,6 +419,23 @@ fn allclose_f64_covers_a_shape_difference_and_both_results() {
 }
 
 #[test]
+fn allclose_treats_equal_infinities_as_close() {
+    // np.allclose([inf, -inf, 1], [inf, -inf, 1]) -> True
+    let a = f(vec![f64::INFINITY, f64::NEG_INFINITY, 1.0], vec![3]);
+    assert!(a.allclose(&a.clone(), 1e-5, 1e-8));
+    // np.allclose([inf], [-inf]) -> False
+    let inf = f(vec![f64::INFINITY], vec![1]);
+    assert!(!inf.allclose(&f(vec![f64::NEG_INFINITY], vec![1]), 1e-5, 1e-8));
+    // np.allclose([inf], [1e308]) -> False
+    assert!(!inf.allclose(&f(vec![1e308], vec![1]), 1e-5, 1e-8));
+    // np.allclose([1.0], [inf]) -> False
+    assert!(!f(vec![1.0], vec![1]).allclose(&inf, 1e-5, 1e-8));
+    // np.allclose([nan], [nan]) -> False
+    let nan = f(vec![f64::NAN], vec![1]);
+    assert!(!nan.allclose(&nan.clone(), 1e-5, 1e-8));
+}
+
+#[test]
 fn mean_axis_f64_covers_a_bad_axis_and_each_axis() {
     let a = f(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3]);
     let r = a.mean_axis(2);

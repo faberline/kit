@@ -402,6 +402,10 @@ impl<T: ArrayElement + PartialOrd> NdArray<T> {
         self.data.iter().zip(other.data.iter()).all(|(&a, &b)| {
             let a_f: f64 = a.into();
             let b_f: f64 = b.into();
+            // As NumPy isclose: an infinity is close only to the same infinity.
+            if a_f.is_infinite() || b_f.is_infinite() {
+                return a_f == b_f;
+            }
             (a_f - b_f).abs() <= atol + rtol * b_f.abs()
         })
     }
