@@ -258,6 +258,18 @@ impl RetryConfig {
     }
 }
 
+impl RetryConfig {
+    /// Wait in milliseconds before the retry with index `retry_index` (0 for
+    /// the first retry): `initial_backoff_ms * backoff_multiplier ^ retry_index`,
+    /// capped at `max_backoff_ms`. An overflow gives the cap.
+    fn backoff_ms(&self, retry_index: u32) -> u64 {
+        let backoff =
+            self.initial_backoff_ms as f64 * self.backoff_multiplier.powf(retry_index as f64);
+        // `as u64` saturates, and a NaN gives 0.
+        (backoff as u64).min(self.max_backoff_ms)
+    }
+}
+
 impl Default for RetryConfig {
     fn default() -> Self {
         Self {
@@ -303,10 +315,8 @@ impl RetryMiddleware {
     }
 
     #[cfg(test)]
-    fn calculate_backoff(&self, attempt: u32) -> u64 {
-        let backoff = self.config.initial_backoff_ms as f64
-            * self.config.backoff_multiplier.powi(attempt as i32);
-        (backoff as u64).min(self.config.max_backoff_ms)
+    fn calculate_backoff(&self, retry_index: u32) -> u64 {
+        self.config.backoff_ms(retry_index)
     }
 }
 
@@ -350,9 +360,7 @@ impl Middleware for RetryMiddleware {
 
                         if should_retry && attempt < max_retries {
                             attempt += 1;
-                            let backoff = config.initial_backoff_ms as f64
-                                * config.backoff_multiplier.powi(attempt as i32);
-                            let backoff = (backoff as u64).min(config.max_backoff_ms);
+                            let backoff = config.backoff_ms(attempt - 1);
 
                             tracing::warn!(
                                 status = response.status_code,
@@ -368,9 +376,7 @@ impl Middleware for RetryMiddleware {
                     }
                     Err(e) if attempt < max_retries && is_transient(e) => {
                         attempt += 1;
-                        let backoff = config.initial_backoff_ms as f64
-                            * config.backoff_multiplier.powi(attempt as i32);
-                        let backoff = (backoff as u64).min(config.max_backoff_ms);
+                        let backoff = config.backoff_ms(attempt - 1);
 
                         tracing::warn!(
                             attempt = attempt,
