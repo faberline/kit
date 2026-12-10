@@ -74,6 +74,11 @@ impl Default for CsvOptions {
 /// A data row with fewer fields than the header is an error:
 /// `FrameError::ShapeMismatch`. The reader does not pad it with null. A data
 /// row with more fields than the header drops the extra fields.
+///
+/// Each column has one type. A column is integer, float or boolean only if
+/// every non-null cell parses as such. Otherwise each cell stays text, as
+/// written: `007` stays `007`. A quoted field is always text and keeps its
+/// spaces. An empty unquoted field is null.
 pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
     read_csv_with_options(path, CsvOptions::default())
 }
@@ -98,7 +103,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     }
     let mut records = records.into_iter();
 
-    let mut columns: Vec<Vec<Value>> = Vec::new();
+    let mut columns: Vec<Vec<Cell>> = Vec::new();
     let mut column_names: Vec<String> = Vec::new();
 
     // Read header
@@ -116,7 +121,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
             continue;
         }
 
-        let fields = parse_csv_line(&line, options.delimiter, options.quote);
+        let fields = parse_cells(&line, options.delimiter, options.quote);
 
         // If no header, create column names on first data row
         if column_names.is_empty() {
@@ -128,7 +133,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
         let num_cols = columns.len();
         for (i, field) in fields.into_iter().enumerate() {
             if i < num_cols {
-                columns[i].push(parse_value(&field));
+                columns[i].push(field);
             }
         }
     }
@@ -137,7 +142,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     let series: Vec<_> = column_names
         .iter()
         .zip(columns)
-        .map(|(name, values)| (name.as_str(), Series::new(values)))
+        .map(|(name, cells)| (name.as_str(), Series::new(infer_column(cells))))
         .collect();
 
     DataFrame::from_columns(series)
@@ -221,12 +226,42 @@ fn split_records(text: &str, quote: char) -> Vec<String> {
     records
 }
 
-/// Parse a single CSV line into fields.
+/// One field of a data row: its text and whether it was quoted.
+#[derive(Clone)]
+struct Cell {
+    text: String,
+    quoted: bool,
+}
+
+/// Parse a single CSV line into field texts. Each unquoted text is trimmed.
 fn parse_csv_line(line: &str, delimiter: char, quote: char) -> Vec<String> {
-    let mut fields = Vec::new();
+    parse_cells(line, delimiter, quote)
+        .into_iter()
+        .map(|cell| cell.text)
+        .collect()
+}
+
+/// Parse a single CSV line into fields. A quoted field keeps its text as
+/// written. An unquoted field is trimmed.
+fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
+    let mut cells = Vec::new();
     let mut current = String::new();
+    let mut quoted = false;
     let mut in_quotes = false;
     let mut chars = line.chars().peekable();
+
+    let finish = |current: &mut String, quoted: &mut bool| {
+        let text = std::mem::take(current);
+        let text = if *quoted {
+            text
+        } else {
+            text.trim().to_string()
+        };
+        Cell {
+            text,
+            quoted: std::mem::take(quoted),
+        }
+    };
 
     while let Some(c) = chars.next() {
         if c == quote {
@@ -239,18 +274,55 @@ fn parse_csv_line(line: &str, delimiter: char, quote: char) -> Vec<String> {
                     in_quotes = false;
                 }
             } else {
+                if !quoted && current.trim().is_empty() {
+                    current.clear();
+                    quoted = true;
+                }
                 in_quotes = true;
             }
         } else if c == delimiter && !in_quotes {
-            fields.push(current.trim().to_string());
-            current = String::new();
+            cells.push(finish(&mut current, &mut quoted));
+        } else if quoted && !in_quotes && c.is_whitespace() {
+            // Space outside the quotes of a quoted field is not part of it.
         } else {
             current.push(c);
         }
     }
 
-    fields.push(current.trim().to_string());
-    fields
+    cells.push(finish(&mut current, &mut quoted));
+    cells
+}
+
+/// Give one column its values. The column has one type: it is numeric or
+/// boolean only if every non-null cell parses as such. Otherwise each cell
+/// keeps its text. A quoted cell is always text. An empty unquoted cell is null.
+fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
+    let parsed: Vec<Value> = cells
+        .iter()
+        .map(|c| {
+            if c.quoted {
+                Value::String(c.text.clone())
+            } else {
+                parse_value(&c.text)
+            }
+        })
+        .collect();
+    let non_null = || parsed.iter().filter(|v| !v.is_null());
+    let numeric = non_null().all(|v| matches!(v, Value::Int(_) | Value::Float(_)));
+    let boolean = non_null().all(|v| matches!(v, Value::Bool(_)));
+    if numeric || boolean {
+        return parsed;
+    }
+    cells
+        .into_iter()
+        .map(|c| {
+            if !c.quoted && c.text.is_empty() {
+                Value::Null
+            } else {
+                Value::String(c.text)
+            }
+        })
+        .collect()
 }
 
 /// Parse a string value into a Value.
@@ -286,15 +358,15 @@ fn format_csv_value(value: &Value, delimiter: char, quote: char) -> String {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::String(s) => quote_field(s, delimiter, quote),
+        Value::Float(f) => format!("{f:?}"),
+        Value::String(s) => quote_text_field(s, delimiter, quote),
     }
 }
 
 /// Quote a field that contains the delimiter, the quote character, `\n` or
 /// `\r`. A quote character in the field becomes two quote characters.
 fn quote_field(s: &str, delimiter: char, quote: char) -> String {
-    if s.contains([delimiter, quote, '\n', '\r']) {
+    if s.contains([delimiter, quote, '\n', '\r']) || s != s.trim() {
         format!(
             "{}{}{}",
             quote,
@@ -304,6 +376,21 @@ fn quote_field(s: &str, delimiter: char, quote: char) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// Quote a text value. A text that would not read back as the same text
+/// is quoted too: an empty text, a padded text, and a text that looks like a
+/// number or a boolean.
+fn quote_text_field(s: &str, delimiter: char, quote: char) -> String {
+    if s.is_empty() || s != s.trim() || !matches!(parse_value(s), Value::String(_)) {
+        return format!(
+            "{}{}{}",
+            quote,
+            s.replace(quote, &format!("{}{}", quote, quote)),
+            quote
+        );
+    }
+    quote_field(s, delimiter, quote)
 }
 
 // Extension trait for DataFrame
@@ -537,5 +624,89 @@ mod tests {
         let df = DataFrame::from_columns(vec![("a", Series::new(vec![1]))]).unwrap();
         let result = write_csv(&df, dir.path().join("no_dir").join("out.csv"));
         assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
+
+    #[test]
+    fn column_with_text_keeps_every_cell_as_written() {
+        let temp = temp_csv("id,n\n007,1\nabc,2\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(
+            df.get("id").unwrap().values(),
+            &[Value::String("007".into()), Value::String("abc".into())]
+        );
+        assert_eq!(
+            df.get("n").unwrap().values(),
+            &[Value::Int(1), Value::Int(2)]
+        );
+    }
+
+    #[test]
+    fn quoted_field_is_text_and_keeps_its_spaces() {
+        let temp = temp_csv("a,b\n\" x \",1\n\"7\",2\n\"\",3\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            &[
+                Value::String(" x ".into()),
+                Value::String("7".into()),
+                Value::String(String::new())
+            ]
+        );
+    }
+
+    #[test]
+    fn write_then_read_gives_the_same_frame() {
+        let strings = [
+            "007", " pad ", "true", "1.5", "", "a,b", "q\"q", "l1\nl2", "yes",
+        ];
+        let df = DataFrame::from_columns(vec![
+            (
+                " na me ",
+                Series::new(
+                    strings
+                        .iter()
+                        .map(|s| Value::String((*s).into()))
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+            ("f", Series::new(vec![1.0; strings.len()])),
+        ])
+        .unwrap();
+        let temp = NamedTempFile::new().unwrap();
+        write_csv(&df, temp.path()).unwrap();
+        let back = read_csv(temp.path()).unwrap();
+        for name in df.columns() {
+            assert_eq!(
+                back.get(name).unwrap().values(),
+                df.get(name).unwrap().values()
+            );
+        }
+        assert_eq!(back.columns(), df.columns());
+    }
+
+    #[test]
+    fn unquoted_spaces_around_a_quoted_field_are_not_part_of_it() {
+        let fields = parse_csv_line("  \"a b\"  ,c", ',', '"');
+        assert_eq!(fields, vec!["a b", "c"]);
+    }
+
+    #[test]
+    fn mixed_bool_and_number_column_keeps_text() {
+        let temp = temp_csv("a\ntrue\n5\n\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            &[Value::String("true".into()), Value::String("5".into())]
+        );
+    }
+
+    #[test]
+    fn empty_unquoted_cell_in_a_text_column_is_null() {
+        let temp = temp_csv("a,b\nx,1\n,2\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            &[Value::String("x".into()), Value::Null]
+        );
     }
 }
