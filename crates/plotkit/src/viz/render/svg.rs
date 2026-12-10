@@ -37,11 +37,23 @@ impl Default for Margin {
 
 impl SvgRenderer {
     /// Create a renderer for a canvas of `width` by `height` pixels.
+    ///
+    /// A canvas smaller than twice the default margins gets smaller margins,
+    /// so that the plot area keeps a positive size.
     pub fn new(width: f64, height: f64) -> Self {
+        let margin = Margin::default();
+        let scale = (width / (2.0 * (margin.left + margin.right)))
+            .min(height / (2.0 * (margin.top + margin.bottom)))
+            .clamp(0.0, 1.0);
         Self {
             width,
             height,
-            margin: Margin::default(),
+            margin: Margin {
+                top: margin.top * scale,
+                right: margin.right * scale,
+                bottom: margin.bottom * scale,
+                left: margin.left * scale,
+            },
             elements: Vec::new(),
             font_family: "sans-serif".into(),
         }

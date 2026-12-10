@@ -165,6 +165,16 @@ impl Chart {
         if self.series.is_empty() {
             return Err(VizError::EmptyData("no data series added".into()));
         }
+        if !(self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0)
+        {
+            return Err(VizError::InvalidParameter(format!(
+                "chart size {} x {} must be finite and positive",
+                self.width, self.height
+            )));
+        }
         Ok(self.render_svg())
     }
 
@@ -196,6 +206,36 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chart_smaller_than_the_margins_draws_no_negative_size() {
+        let svg = Chart::new()
+            .size(60.0, 80.0)
+            .add_series(DataSeries::bar(vec!["a".into()], vec![1.0]))
+            .to_svg()
+            .unwrap();
+        assert!(!svg.contains("width=\"-"), "{svg}");
+        assert!(!svg.contains("height=\"-"), "{svg}");
+    }
+
+    #[test]
+    fn a_size_that_is_not_finite_or_not_positive_is_refused() {
+        for (w, h) in [
+            (f64::NAN, 300.0),
+            (400.0, f64::INFINITY),
+            (0.0, 300.0),
+            (400.0, -5.0),
+        ] {
+            let result = Chart::new()
+                .size(w, h)
+                .add_series(DataSeries::line(vec![1.0, 2.0], vec![1.0, 2.0]))
+                .to_svg();
+            assert!(
+                matches!(result, Err(VizError::InvalidParameter(_))),
+                "{w} {h}"
+            );
+        }
+    }
 
     #[test]
     fn test_line_chart() {
