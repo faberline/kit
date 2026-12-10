@@ -71,7 +71,14 @@ fn geometric_mean_empty_is_nan() {
 
 #[test]
 fn geometric_mean_non_positive_is_nan() {
-    assert!(geometric_mean(&[1.0, 0.0, 4.0]).is_nan());
+    assert!(geometric_mean(&[-1.0, 1.0]).is_nan());
+    assert!(geometric_mean(&[-1.0, 0.0]).is_nan());
+}
+
+#[test]
+fn geometric_mean_zero_is_zero() {
+    // scipy.stats.gmean([0, 1, 2]) -> 0.0
+    assert_eq!(geometric_mean(&[0.0, 1.0, 2.0]), 0.0);
 }
 
 #[test]
@@ -82,6 +89,13 @@ fn harmonic_mean_empty_is_nan() {
 #[test]
 fn harmonic_mean_non_positive_is_nan() {
     assert!(harmonic_mean(&[1.0, -2.0]).is_nan());
+    assert!(harmonic_mean(&[-1.0, 0.0]).is_nan());
+}
+
+#[test]
+fn harmonic_mean_zero_is_zero() {
+    // scipy.stats.hmean([0, 1]) -> 0.0
+    assert_eq!(harmonic_mean(&[0.0, 1.0]), 0.0);
 }
 
 #[test]

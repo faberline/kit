@@ -206,9 +206,12 @@ pub fn geometric_mean(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    // Check for non-positive values
-    if data.iter().any(|&x| x <= 0.0) {
+    // A negative value gives NaN. A zero gives 0, as SciPy.
+    if data.iter().any(|&x| x < 0.0) {
         return f64::NAN;
+    }
+    if data.contains(&0.0) {
+        return 0.0;
     }
 
     let log_sum: f64 = data.iter().map(|&x| x.ln()).sum();
@@ -221,9 +224,12 @@ pub fn harmonic_mean(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    // Check for zero or negative values
-    if data.iter().any(|&x| x <= 0.0) {
+    // A negative value gives NaN. A zero gives 0, as SciPy.
+    if data.iter().any(|&x| x < 0.0) {
         return f64::NAN;
+    }
+    if data.contains(&0.0) {
+        return 0.0;
     }
 
     let inv_sum: f64 = data.iter().map(|&x| 1.0 / x).sum();
