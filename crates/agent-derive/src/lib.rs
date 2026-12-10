@@ -944,6 +944,28 @@ mod tests {
     }
 
     #[test]
+    fn schema_attrs_accept_negative_bounds() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(ge = -90, le = 90)] a: f64, #[schema(minimum = -0.5)] b: f64 }
+        };
+        let s = out(input);
+        assert!(s.contains(".minimum(-90.0)"), "{s}");
+        assert!(s.contains(".maximum(90.0)"), "{s}");
+        assert!(s.contains(".minimum(-0.5)"), "{s}");
+    }
+
+    #[test]
+    fn schema_rejects_negated_non_literal_bound() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(ge = -"x")] a: i32 }
+        };
+        assert_eq!(
+            err(input),
+            "#[schema(...)] numeric constraints must be numeric literals"
+        );
+    }
+
+    #[test]
     fn schema_unrelated_attribute_is_skipped() {
         let input: DeriveInput = parse_quote! {
             struct S { #[doc = "x"] #[schema(description = "d")] a: String }
