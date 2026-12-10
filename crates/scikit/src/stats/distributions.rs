@@ -711,9 +711,9 @@ fn regularized_gamma_p(s: f64, x: f64) -> f64 {
         let an = -(i as f64) * (i as f64 - s);
         b += 2.0;
         d = an * d + b;
-        d = if d.abs() < TINY { TINY } else { d };
+        d = d.abs().max(TINY).copysign(d);
         c = b + an / c;
-        c = if c.abs() < TINY { TINY } else { c };
+        c = c.abs().max(TINY).copysign(c);
         d = 1.0 / d;
         let delta = d * c;
         h *= delta;
@@ -1015,10 +1015,7 @@ mod tests {
     }
 
     fn assert_close(actual: f64, expected: f64) {
-        assert!(
-            (actual - expected).abs() <= 1e-9 * expected.abs().max(1e-300),
-            "{actual} != {expected}"
-        );
+        assert!((actual - expected).abs() <= 1e-9 * expected.abs());
     }
 
     #[test]
