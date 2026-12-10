@@ -300,9 +300,12 @@ mod tests {
         use std::io::Write;
         let mut f = tempfile::NamedTempFile::new().unwrap();
         write!(f, "id,x,x\n1,2,3\n").unwrap();
-        let left = crate::frame::read_csv(f.path());
         // The reader refuses a duplicate column name, so no join runs.
-        assert!(matches!(left, Err(FrameError::InvalidOperation(_))));
+        let err = crate::frame::read_csv(f.path()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            FrameError::InvalidOperation("duplicate column name: x".into()).to_string()
+        );
     }
 
     #[test]
