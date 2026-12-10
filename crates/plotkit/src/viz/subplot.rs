@@ -276,6 +276,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_smaller_than_the_margins_draws_no_negative_size() {
+        let mut grid = SubplotGrid::new(10, 1);
+        grid.set(
+            0,
+            0,
+            Chart::new().add_series(DataSeries::bar(vec!["a".into()], vec![1.0])),
+        );
+        let svg = grid.to_svg();
+        assert!(!svg.contains("width=\"-"), "{svg}");
+        assert!(!svg.contains("height=\"-"), "{svg}");
+    }
+
+    #[test]
     fn test_subplot_size_builder() {
         let grid = SubplotGrid::new(1, 1).size(500.0, 400.0);
         assert_eq!(grid.width, 500.0);
