@@ -731,6 +731,26 @@ fn extract_text_from_html(html: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn test_array_parameters_send_items() {
+        let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(AskUserTool::new()),
+            Arc::new(RecordFindingTool::new(Arc::new(RwLock::new(
+                SessionState::new("test"),
+            )))),
+        ];
+        for tool in tools {
+            let schema = tool
+                .input_schema()
+                .unwrap_or_else(|| tool.definition().to_json_schema());
+            for (name, property) in schema["properties"].as_object().unwrap() {
+                if property["type"] == "array" {
+                    assert!(property.get("items").is_some(), "{name} has no items");
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_ask_user_tool() {
         let tool = AskUserTool::new();

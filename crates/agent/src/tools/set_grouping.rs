@@ -133,6 +133,31 @@ impl Tool for SetGroupingTool {
         }]
     }
 
+    fn input_schema(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "type": "array",
+                    "description": "Array of spec groups. Each group has: name (string), \
+                                    paths (array of strings), description (string), \
+                                    estimated_tokens (optional integer).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "paths": {"type": "array", "items": {"type": "string"}},
+                            "description": {"type": "string"},
+                            "estimated_tokens": {"type": "integer"},
+                        },
+                        "required": ["name", "paths", "description"],
+                    },
+                },
+            },
+            "required": ["groups"],
+        }))
+    }
+
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: SetGroupingArgs = serde_json::from_value(arguments)?;
 
@@ -172,6 +197,18 @@ impl Tool for SetGroupingTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_set_grouping_schema_describes_group_items() {
+        let tool = SetGroupingTool::new(Arc::new(Mutex::new(GroupingState::default())));
+        let schema = tool
+            .input_schema()
+            .unwrap_or_else(|| tool.definition().to_json_schema());
+        let items = &schema["properties"]["groups"]["items"];
+        assert_eq!(items["type"], "object");
+        assert_eq!(items["properties"]["paths"]["items"]["type"], "string");
+        assert_eq!(schema["required"], serde_json::json!(["groups"]));
+    }
 
     #[tokio::test]
     async fn test_set_grouping_stores_groups() {
