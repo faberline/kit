@@ -919,3 +919,17 @@ fn clone_keeps_column() {
     assert_eq!(c.column(), s.column());
     assert_eq!(c.values(), s.values());
 }
+
+#[test]
+fn abs_of_int_min_is_not_negative_and_does_not_panic() {
+    let s = Series::new(vec![Value::Int(i64::MIN), Value::Int(-3), Value::Int(4)]);
+    let a = s.abs();
+    assert_eq!(
+        a.values(),
+        &[
+            Value::Float(9.223_372_036_854_776e18),
+            Value::Int(3),
+            Value::Int(4)
+        ]
+    );
+}

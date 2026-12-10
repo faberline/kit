@@ -658,7 +658,11 @@ impl Series {
             .values()
             .iter()
             .map(|v| match v {
-                Value::Int(i) => Value::Int(i.abs()),
+                // i64::MIN has no i64 absolute value: the result is a float.
+                Value::Int(i) => i
+                    .checked_abs()
+                    .map(Value::Int)
+                    .unwrap_or(Value::Float((*i as f64).abs())),
                 Value::Float(f) => Value::Float(f.abs()),
                 _ => v.clone(),
             })
