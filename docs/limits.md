@@ -19,7 +19,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 ## scikit
 
 - Some functions panic on input that SciPy rejects with an exception, for example `interp1d` with fewer than two points, `pdist` and `cdist` with an unknown metric, and `filtfilt` with a short signal. The `# Panics` section of each function says when. Run `grep -rn "# Panics" crates/scikit/src` for the list.
-- `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN.
+- `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN. The arraykit `median`, `percentile`, `quantile`, `iqr` and `trim_mean` do the same.
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit

@@ -302,3 +302,16 @@ fn histogram_empty_or_zero_bins() {
 fn histogram_constant_data() {
     assert_eq!(v(&[2.0, 2.0, 2.0]).histogram(3), (vec![3], vec![2.0, 2.0]));
 }
+
+#[test]
+fn order_statistics_of_data_with_nan_are_nan() {
+    let arr = NdArray::new(vec![1.0, f64::NAN, 3.0], vec![3]).unwrap();
+    assert!(arr.median().unwrap().is_nan());
+    assert!(arr.percentile(50.0).unwrap().is_nan());
+    assert!(arr.percentile(0.0).unwrap().is_nan());
+    assert!(arr.quantile(0.5).unwrap().is_nan());
+    assert!(arr.iqr().unwrap().is_nan());
+    assert!(arr.trim_mean(0.1).is_nan());
+    // An invalid q is still None.
+    assert_eq!(arr.percentile(101.0), None);
+}
