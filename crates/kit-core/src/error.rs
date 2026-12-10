@@ -194,6 +194,7 @@ mod tests {
                 Ok(())
             }
         }
+        std::io::Write::flush(&mut Failing).unwrap();
         let err: KitError = serde_json::to_writer(Failing, &1u8).unwrap_err().into();
         assert!(matches!(err, KitError::Serialization(_)), "{err:?}");
     }
