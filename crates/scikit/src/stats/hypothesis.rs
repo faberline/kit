@@ -455,7 +455,9 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
 /// * `y` - Second sample
 ///
 /// # Returns
-/// U statistic and p-value
+/// U statistic of the first sample (`U1`, as SciPy returns it) and the
+/// two-sided p-value. `U1` counts the pairs in which an `x` value is above a `y`
+/// value, with a tie counting 1/2.
 pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
     if x.is_empty() || y.is_empty() {
         return TestResult::new(f64::NAN, f64::NAN);
@@ -472,9 +474,9 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
     let r1: f64 = ranks[..x.len()].iter().sum();
 
     // U statistic
-    let u1 = n1 * n2 + n1 * (n1 + 1.0) / 2.0 - r1;
+    let u1 = r1 - n1 * (n1 + 1.0) / 2.0;
     let u2 = n1 * n2 - u1;
-    let u = u1.min(u2);
+    let u = u1.min(u2); // for the p-value only
 
     // Normal approximation for p-value. The variance has a tie correction
     // (as in SciPy's asymptotic method): t is the size of each tie group.
@@ -500,7 +502,7 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
     let normal = Normal::standard();
     let pvalue = 2.0 * normal.cdf(-z.abs());
 
-    TestResult::new(u, pvalue)
+    TestResult::new(u1, pvalue)
 }
 
 #[cfg(test)]
@@ -627,5 +629,18 @@ mod tests {
         let result = TestResult::new(2.0, 0.03);
         assert!(result.is_significant(0.05));
         assert!(!result.is_significant(0.01));
+    }
+
+    #[test]
+    fn mannwhitneyu_statistic_is_u1_of_the_first_sample() {
+        // scipy.stats.mannwhitneyu(x, y, use_continuity=False,
+        // method='asymptotic').statistic = 31.5 for x of the large ranks.
+        let x = [2.0, 3.0, 4.0, 4.0, 7.0, 8.0, 9.0];
+        let y = [1.0, 2.0, 2.0, 3.0, 5.0, 6.0];
+        let swapped = mannwhitneyu(&x, &y);
+        let direct = mannwhitneyu(&y, &x);
+        assert_eq!(swapped.statistic, 31.5);
+        assert_eq!(direct.statistic, 10.5);
+        assert!((swapped.pvalue - direct.pvalue).abs() < 1e-12);
     }
 }
