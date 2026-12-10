@@ -64,9 +64,9 @@ pub enum HttpError {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
 
-    /// URL parse error
+    /// URL parse error. The text says why the URL is not valid.
     #[error("URL parse error: {0}")]
-    UrlParse(#[from] url::ParseError),
+    UrlParse(String),
 }
 
 /// Converts a reqwest error into [`HttpError::Transport`]. The error keeps no
@@ -235,7 +235,7 @@ mod tests {
                 C::Redirect,
             ),
             (
-                HttpError::from(url::Url::parse("no scheme").unwrap_err()),
+                HttpError::UrlParse("relative URL without a base".to_string()),
                 "URL parse error: relative URL without a base",
                 C::Request,
             ),
