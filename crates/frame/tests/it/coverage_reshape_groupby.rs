@@ -110,6 +110,18 @@ fn agg_median_by_name() {
 }
 
 #[test]
+fn first_and_last_take_the_first_and_last_non_null_value() {
+    let df = DataFrame::from_columns(vec![
+        ("k", Series::new(vec!["a", "a", "a"])),
+        ("v", Series::new(vec![None, Some(2.0), None])),
+    ])
+    .unwrap();
+    let g = df.groupby(&["k"]).unwrap();
+    assert_eq!(column(&g.first().unwrap(), "v"), vec![Value::Float(2.0)]);
+    assert_eq!(column(&g.last().unwrap(), "v"), vec![Value::Float(2.0)]);
+}
+
+#[test]
 fn pivot_table_null_value_cell_stays_null() {
     let p = DataFrame::from_columns(vec![
         ("r", Series::new(vec!["x", "x", "y"])),

@@ -227,13 +227,13 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | GroupBy::new | DataFrame.groupby (object) | has | crates/frame/src/frame/ops/groupby.rs |
 | GroupBy::ngroups | GroupBy.ngroups | has | crates/frame/src/frame/ops/groupby.rs |
 | GroupBy::groups | GroupBy.groups | partial | crates/frame/src/frame/ops/groupby.rs; returns row positions per key, not labels |
-| GroupBy::sum | GroupBy.sum | partial | crates/frame/src/frame/ops/groupby.rs; float result; non-numeric values are skipped |
+| GroupBy::sum | GroupBy.sum | partial | crates/frame/src/frame/ops/groupby.rs; float result; a non-null String is `TypeMismatch` |
 | GroupBy::mean | GroupBy.mean | has | crates/frame/src/frame/ops/groupby.rs |
 | GroupBy::count | GroupBy.count | has | crates/frame/src/frame/ops/groupby.rs |
 | GroupBy::min | GroupBy.min | has | crates/frame/src/frame/ops/groupby.rs |
 | GroupBy::max | GroupBy.max | has | crates/frame/src/frame/ops/groupby.rs |
-| GroupBy::first | GroupBy.first | partial | crates/frame/src/frame/ops/groupby.rs; takes the first row even when its value is Null |
-| GroupBy::last | GroupBy.last | partial | crates/frame/src/frame/ops/groupby.rs; takes the last row even when its value is Null |
+| GroupBy::first | GroupBy.first | has | crates/frame/src/frame/ops/groupby.rs |
+| GroupBy::last | GroupBy.last | has | crates/frame/src/frame/ops/groupby.rs |
 | GroupBy::aggregate | GroupBy.agg(func) | partial | crates/frame/src/frame/ops/groupby.rs; one closure per group and column; no named aggregations |
 | GroupBy::transform | GroupBy.transform | partial | crates/frame/src/frame/ops/groupby.rs; closure returns an optional value per row |
 | GroupBy::filter_groups | GroupBy.filter | has | crates/frame/src/frame/ops/groupby.rs |
@@ -287,8 +287,8 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Ewm::min_periods | Series.ewm(min_periods=) | has | crates/frame/src/frame/ops/window.rs |
 | Ewm::adjust | Series.ewm(adjust=) | has | crates/frame/src/frame/ops/window.rs |
 | Ewm::mean | Series.ewm().mean | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null; result loses the name and the index |
-| Ewm::std | Series.ewm().std | partial | crates/frame/src/frame/ops/window.rs; result differs from pandas (bias=False); for [1,2] span 3 kit gives 0.2222, pandas 0.5; result loses the name and the index |
-| Ewm::var | Series.ewm().var | partial | crates/frame/src/frame/ops/window.rs; result differs from pandas (bias=False); for [1,2] span 3 kit gives 0.2222, pandas 0.5; result loses the name and the index |
+| Ewm::std | Series.ewm().std | partial | crates/frame/src/frame/ops/window.rs; result loses the name and the index |
+| Ewm::var | Series.ewm().var | partial | crates/frame/src/frame/ops/window.rs; result loses the name and the index |
 | Series::expanding | Series.expanding | has | crates/frame/src/frame/ops/window.rs |
 | Series::ewm_span | Series.ewm(span=) | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null |
 | Series::ewm_alpha | Series.ewm(alpha=) | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null |

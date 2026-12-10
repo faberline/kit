@@ -198,6 +198,12 @@ fn ewm_alpha_is_clamped() {
 }
 
 #[test]
+fn ewm_var_of_two_values_with_span_three_is_half() {
+    let s = Series::new(vec![1.0, 2.0]);
+    assert_series(&floats(&s.ewm_span(3.0).var()), &[n(), v(0.5)]);
+}
+
+#[test]
 fn ewm_var_std_adjusted_and_not() {
     let s = Series::new(vec![1.0, 2.0, 4.0]);
     assert_series(&floats(&s.ewm_alpha(0.5).var()), &[n(), v(0.5), v(2.5)]);
