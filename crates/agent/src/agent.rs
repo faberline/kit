@@ -70,6 +70,16 @@ pub struct ToolSpec<Deps> {
     pub requires_approval: bool,
 }
 
+/// The assistant message that the revision loop sends back. Claude and Gemini
+/// reject an empty assistant turn, so an empty reply becomes a short placeholder.
+fn revised_reply_message(content: String) -> Message {
+    if content.trim().is_empty() {
+        Message::assistant("(empty reply)")
+    } else {
+        Message::assistant(content)
+    }
+}
+
 impl<Deps> ToolSpec<Deps>
 where
     Deps: Clone + Send + Sync + 'static,
@@ -459,7 +469,7 @@ where
                     let feedback = format!(
                         "Your previous reply could not be used: {err}. Reply with JSON that matches the response schema exactly — no prose, no code fences."
                     );
-                    messages.push(Message::assistant(content));
+                    messages.push(revised_reply_message(content));
                     messages.push(Message::user(feedback));
                 }
             }
@@ -802,6 +812,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revised_reply_message_replaces_an_empty_reply() {
+        assert_eq!(revised_reply_message(" \n".into()).content, "(empty reply)");
+        assert_eq!(revised_reply_message("text".into()).content, "text");
+    }
+
     use crate::llm::StreamResponse;
     use crate::types::{TokenUsage, ToolCall};
     use async_trait::async_trait;
