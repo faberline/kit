@@ -276,7 +276,9 @@ impl DataFrame {
             .zip(self.columns.iter())
             .map(|(name, col)| Ok((name.as_str(), col.iloc_many(positions)?)))
             .collect();
-        DataFrame::from_columns(columns?)
+        let mut result = DataFrame::from_columns(columns?)?;
+        result.index = self.index.slice(positions)?;
+        Ok(result)
     }
 
     /// Get row by label (loc).
