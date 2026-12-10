@@ -939,3 +939,59 @@ fn tempdir() -> std::io::Result<tempfile::TempDir> {
         tempfile::tempdir()
     }
 }
+
+// ---------- non-regular files and file_timeout ----------
+
+#[cfg(unix)]
+fn make_fifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn read_and_edit_refuse_a_fifo() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("pipe");
+    make_fifo(&path);
+    let policy = allow_dir(dir.path());
+    let read = ReadFileTool::new().with_policy(policy.clone());
+    let edit = EditFileTool::new().with_policy(policy);
+
+    let outer = std::time::Duration::from_secs(5);
+    let err = tokio::time::timeout(
+        outer,
+        read.execute(json!({"file_path": path_string(&path)})),
+    )
+    .await
+    .expect("read_file must not block on a FIFO")
+    .unwrap_err();
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+
+    let err = tokio::time::timeout(
+        outer,
+        edit.execute(json!({
+            "file_path": path_string(&path), "old_string": "a", "new_string": "b"
+        })),
+    )
+    .await
+    .expect("edit_file must not block on a FIFO")
+    .unwrap_err();
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+}
+
+#[tokio::test]
+async fn read_file_rejects_invalid_utf8() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bin");
+    std::fs::write(&path, [0xff, 0xfe]).unwrap();
+    let tool = ReadFileTool::new().with_policy(allow_dir(dir.path()));
+    let err = tool
+        .execute(json!({"file_path": path_string(&path)}))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("valid UTF-8"), "{err}");
+}
