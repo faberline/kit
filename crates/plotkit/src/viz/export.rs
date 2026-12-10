@@ -1,7 +1,7 @@
 //! Multi-format export for charts.
 //!
 //! - **SVG**: Already supported via `Chart::to_svg()` / `Chart::save_svg()`
-//! - **HTML**: Interactive HTML with embedded SVG and JavaScript tooltips
+//! - **HTML**: Interactive HTML with embedded SVG and JavaScript tooltips for scatter points
 //! - **PNG**: Placeholder (requires `resvg` or canvas backend)
 //! - **PDF**: Placeholder (requires `printpdf` or similar)
 //!
@@ -86,6 +86,9 @@ pub fn export_chart_as<P: AsRef<Path>>(chart: &Chart, path: P, format: ExportFor
 
 /// Generate interactive HTML with embedded SVG and JavaScript tooltips.
 ///
+/// A scatter point shows its data value (`x: 1, y: 10`) in a tooltip. Other
+/// series have no tooltip.
+///
 /// # Examples
 ///
 /// ```
@@ -128,26 +131,14 @@ pub fn to_html(chart: &Chart) -> Result<String> {
   var svg = chart.querySelector('svg');
   if (!svg) return;
 
-  // Add tooltips to circles (scatter), rects (bar/heatmap), paths
-  var elements = svg.querySelectorAll('circle, rect, path');
+  // A tooltip shows the data value of a scatter point. Only an element
+  // with data-x and data-y has a tooltip.
+  var elements = svg.querySelectorAll('[data-x][data-y]');
   elements.forEach(function(el) {{
     el.style.cursor = 'pointer';
     el.addEventListener('mouseenter', function(e) {{
-      var info = [];
-      if (el.tagName === 'circle') {{
-        info.push('x: ' + parseFloat(el.getAttribute('cx')).toFixed(1));
-        info.push('y: ' + parseFloat(el.getAttribute('cy')).toFixed(1));
-      }} else if (el.tagName === 'rect') {{
-        var w = parseFloat(el.getAttribute('width'));
-        var h = parseFloat(el.getAttribute('height'));
-        if (w > 2 && h > 2) {{
-          info.push('w: ' + w.toFixed(1) + ', h: ' + h.toFixed(1));
-        }}
-      }}
-      if (info.length > 0) {{
-        tooltip.textContent = info.join(', ');
-        tooltip.style.display = 'block';
-      }}
+      tooltip.textContent = 'x: ' + el.getAttribute('data-x') + ', y: ' + el.getAttribute('data-y');
+      tooltip.style.display = 'block';
     }});
     el.addEventListener('mousemove', function(e) {{
       tooltip.style.left = (e.pageX + 10) + 'px';
@@ -275,6 +266,17 @@ mod tests {
         let html = to_html(&chart).unwrap();
         assert!(html.contains("5&quot; onload=&quot;x"));
         assert!(!html.contains(r#"onload="x"#));
+    }
+
+    #[test]
+    fn to_html_tooltip_uses_data_values_not_pixels() {
+        let chart = Chart::new().add_series(DataSeries::scatter(vec![1.0, 2.0], vec![10.0, 20.0]));
+        let html = to_html(&chart).unwrap();
+        assert!(html.contains(r#"data-x="1" data-y="10""#), "{html}");
+        assert!(html.contains(r#"data-x="2" data-y="20""#), "{html}");
+        // Only a point has a data attribute. The background and legend rects have none.
+        assert_eq!(html.matches("data-x=\"").count(), 2);
+        assert!(!html.contains("getAttribute('cx')"));
     }
 
     #[test]
