@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::Write;
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
@@ -28,9 +27,11 @@ fn bench_groupby(c: &mut Criterion) {
     let df = make_frame(100_000, 100);
     c.bench_function("groupby_sum_100k", |b| {
         b.iter(|| {
-            let mut aggs = HashMap::new();
-            aggs.insert("val", "sum");
-            black_box(&df).groupby(&["key"]).unwrap().agg(aggs).unwrap()
+            black_box(&df)
+                .groupby(&["key"])
+                .unwrap()
+                .agg(&[("val", "sum")])
+                .unwrap()
         })
     });
 }

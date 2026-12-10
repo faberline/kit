@@ -4,7 +4,6 @@
 use frame::frame::io::read_csv;
 use frame::frame::ops::JoinType;
 use frame::frame::{DataFrame, Series};
-use std::collections::HashMap;
 use std::io::Write;
 
 #[test]
@@ -14,9 +13,11 @@ fn groupby_sum_smoke() {
         ("val", Series::new(vec![1.0f64, 2.0, 5.0])),
     ])
     .unwrap();
-    let mut aggs = HashMap::new();
-    aggs.insert("val", "sum");
-    let out = df.groupby(&["key"]).unwrap().agg(aggs).unwrap();
+    let out = df
+        .groupby(&["key"])
+        .unwrap()
+        .agg(&[("val", "sum")])
+        .unwrap();
     assert_eq!(out.nrows(), 2);
     assert_eq!(out.ncols(), 2);
 }
