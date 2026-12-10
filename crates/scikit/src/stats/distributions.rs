@@ -1068,4 +1068,10 @@ mod tests {
         // b < 1e3 uses ln Γ directly: ln Γ(5) - ln Γ(3) = ln(3 * 4) = ln 12.
         assert!((ln_gamma_ratio(2.0, 3.0) - 12.0_f64.ln()).abs() < 1e-11);
     }
+
+    #[test]
+    fn cdf_at_positive_infinity_is_one() {
+        assert_eq!(regularized_gamma_p(1.0, f64::INFINITY), 1.0);
+        assert_eq!(FDistribution::new(1.0, 2.0).cdf(f64::INFINITY), 1.0);
+    }
 }
