@@ -108,7 +108,8 @@ fn write_workbook_string(wb: &Workbook) -> Result<String> {
         output.push_str(&format!("{}{}{}\n", SHEET_PREFIX, name, SHEET_SUFFIX));
 
         // Write header
-        output.push_str(&df.columns().join(","));
+        let header: Vec<String> = df.columns().iter().map(|c| quote_text(c)).collect();
+        output.push_str(&header.join(","));
         output.push('\n');
 
         // Write data rows
@@ -132,60 +133,130 @@ fn write_workbook_string(wb: &Workbook) -> Result<String> {
     Ok(output)
 }
 
+/// One field of a record. `quoted` is true when the text was inside quotes.
+struct Field {
+    text: String,
+    quoted: bool,
+}
+
+/// Split text into records of fields. Quoted fields may hold the delimiter,
+/// doubled quotes and line breaks.
+fn split_records(s: &str) -> Vec<Vec<Field>> {
+    let mut records: Vec<Vec<Field>> = Vec::new();
+    let mut fields: Vec<Field> = Vec::new();
+    let mut text = String::new();
+    let mut quoted = false;
+    let mut in_quotes = false;
+    let mut chars = s.chars().peekable();
+    let mut pending = false;
+
+    while let Some(c) = chars.next() {
+        pending = true;
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    text.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                text.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' if text.is_empty() && !quoted => {
+                in_quotes = true;
+                quoted = true;
+            }
+            ',' => {
+                fields.push(Field {
+                    text: std::mem::take(&mut text),
+                    quoted,
+                });
+                quoted = false;
+            }
+            '\n' => {
+                fields.push(Field {
+                    text: std::mem::take(&mut text),
+                    quoted,
+                });
+                quoted = false;
+                records.push(std::mem::take(&mut fields));
+                pending = false;
+            }
+            '\r' if chars.peek() == Some(&'\n') => {}
+            _ => text.push(c),
+        }
+    }
+    if pending {
+        fields.push(Field { text, quoted });
+        records.push(fields);
+    }
+    records
+}
+
 /// Read workbook from string.
 fn read_workbook_string(s: &str) -> Result<Workbook> {
     let mut wb = Workbook::new();
     let mut current_sheet: Option<String> = None;
-    let mut current_lines: Vec<String> = Vec::new();
+    let mut current_records: Vec<Vec<Field>> = Vec::new();
 
-    for line in s.lines() {
-        if line.starts_with(SHEET_PREFIX) && line.ends_with(SHEET_SUFFIX) {
-            // Save previous sheet
-            if let Some(name) = current_sheet.take() {
-                let df = parse_csv_lines(&current_lines)?;
-                wb.add_sheet(&name, df);
-                current_lines.clear();
+    for record in split_records(s) {
+        let marker = match record.as_slice() {
+            [f] if !f.quoted
+                && f.text.starts_with(SHEET_PREFIX)
+                && f.text.ends_with(SHEET_SUFFIX) =>
+            {
+                Some(f.text[SHEET_PREFIX.len()..f.text.len() - SHEET_SUFFIX.len()].to_string())
             }
-
-            // Extract sheet name
-            let name = &line[SHEET_PREFIX.len()..line.len() - SHEET_SUFFIX.len()];
-            current_sheet = Some(name.to_string());
+            _ => None,
+        };
+        if let Some(name) = marker {
+            // Save previous sheet
+            if let Some(prev) = current_sheet.take() {
+                let df = parse_records(&current_records)?;
+                wb.add_sheet(&prev, df);
+                current_records.clear();
+            }
+            current_sheet = Some(name);
         } else if current_sheet.is_some() {
-            current_lines.push(line.to_string());
+            current_records.push(record);
         }
     }
 
     // Save last sheet
     if let Some(name) = current_sheet {
-        let df = parse_csv_lines(&current_lines)?;
+        let df = parse_records(&current_records)?;
         wb.add_sheet(&name, df);
     }
 
     Ok(wb)
 }
 
-/// Parse CSV lines into a DataFrame.
-fn parse_csv_lines(lines: &[String]) -> Result<DataFrame> {
+/// Parse records into a DataFrame.
+fn parse_records(records: &[Vec<Field>]) -> Result<DataFrame> {
     use crate::frame::series::Series;
     use crate::frame::value::Value;
 
-    if lines.is_empty() {
+    if records.is_empty() {
         return Ok(DataFrame::new());
     }
 
-    // First line is header
-    let header: Vec<String> = lines[0].split(',').map(|s| s.trim().to_string()).collect();
+    // First record is the header
+    let header: Vec<String> = records[0].iter().map(|f| f.text.clone()).collect();
     let mut columns: Vec<Vec<Value>> = vec![Vec::new(); header.len()];
 
     // Data rows
-    for line in &lines[1..] {
-        if line.trim().is_empty() {
+    for fields in &records[1..] {
+        // A blank line is not a row.
+        if fields.len() == 1 && !fields[0].quoted && fields[0].text.is_empty() {
             continue;
         }
-        let fields: Vec<&str> = line.split(',').collect();
         for (i, field) in fields.iter().enumerate() {
             if i < header.len() {
-                columns[i].push(parse_field(field.trim()));
+                columns[i].push(parse_field(field));
             }
         }
         // Pad missing columns
@@ -203,10 +274,14 @@ fn parse_csv_lines(lines: &[String]) -> Result<DataFrame> {
     DataFrame::from_columns(series_cols)
 }
 
-/// Parse a single field value.
-fn parse_field(s: &str) -> crate::frame::value::Value {
+/// Parse a single field value. A quoted field is always a string.
+fn parse_field(field: &Field) -> crate::frame::value::Value {
     use crate::frame::value::Value;
 
+    if field.quoted {
+        return Value::String(field.text.clone());
+    }
+    let s = field.text.trim();
     if s.is_empty() || s == "null" {
         return Value::Null;
     }
@@ -223,6 +298,24 @@ fn parse_field(s: &str) -> crate::frame::value::Value {
     }
 }
 
+/// Quote text when a plain write would not read back as the same string.
+fn quote_text(s: &str) -> String {
+    let plain_reads_back = !s.is_empty()
+        && s == s.trim()
+        && !s.contains([',', '\n', '\r', '"'])
+        && !s.starts_with(SHEET_PREFIX)
+        && s != "null"
+        && s != "true"
+        && s != "false"
+        && s.parse::<i64>().is_err()
+        && s.parse::<f64>().is_err();
+    if plain_reads_back {
+        s.to_string()
+    } else {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    }
+}
+
 /// Format a value for CSV output.
 fn format_value(v: &crate::frame::value::Value) -> String {
     use crate::frame::value::Value;
@@ -230,14 +323,8 @@ fn format_value(v: &crate::frame::value::Value) -> String {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::String(s) => {
-            if s.contains(',') || s.contains('\n') || s.contains('"') {
-                format!("\"{}\"", s.replace('"', "\"\""))
-            } else {
-                s.clone()
-            }
-        }
+        Value::Float(f) => format!("{f:?}"),
+        Value::String(s) => quote_text(s),
     }
 }
 
@@ -397,5 +484,61 @@ mod tests {
 
         let names: Vec<&str> = wb.iter().map(|(n, _)| n).collect();
         assert_eq!(names, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn round_trip_keeps_delimiter_quote_newline_and_look_alike_text() {
+        use crate::frame::value::Value;
+
+        let strings = [
+            "a,b",
+            "say \"hi\"",
+            "line1\nline2",
+            "crlf\r\nend",
+            "007",
+            "true",
+            "null",
+            "1.5",
+            "",
+            "  padded  ",
+            "---SHEET:fake---",
+            "plain",
+        ];
+        let col: Vec<Value> = strings.iter().map(|s| Value::String((*s).into())).collect();
+        let mut wb = Workbook::new();
+        wb.add_sheet(
+            "s",
+            DataFrame::from_columns(vec![
+                ("na,me", Series::new(col.clone())),
+                ("f", Series::new(vec![Value::Float(1.0); strings.len()])),
+            ])
+            .unwrap(),
+        );
+        let back = Workbook::from_string(&wb.to_string().unwrap()).unwrap();
+        let df = back.get_sheet("s").unwrap();
+        assert_eq!(df.get("na,me").unwrap().values(), col.as_slice());
+        assert_eq!(df.get("f").unwrap().values()[0], Value::Float(1.0));
+    }
+
+    #[test]
+    fn crlf_input_and_blank_lines_read_back() {
+        use crate::frame::value::Value;
+
+        let crlf = Workbook::from_string("---SHEET:s---\r\na,b\r\n1,2\r\n\r\n3\r\n").unwrap();
+        let df = crlf.get_sheet("s").unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            &[Value::Int(1), Value::Int(3)]
+        );
+        assert_eq!(df.get("b").unwrap().values(), &[Value::Int(2), Value::Null]);
+    }
+
+    #[test]
+    fn last_record_without_line_break_is_read() {
+        use crate::frame::value::Value;
+
+        let wb = Workbook::from_string("---SHEET:s---\na\n\"x\"").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.get("a").unwrap().values(), &[Value::String("x".into())]);
     }
 }
