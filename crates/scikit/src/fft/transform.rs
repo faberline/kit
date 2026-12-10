@@ -150,6 +150,9 @@ fn dft(input: &[Complex], inverse: bool) -> Vec<Complex> {
 
 /// FFT of a real-valued signal. Returns N/2+1 complex values.
 pub fn rfft(input: &[f64]) -> Vec<Complex> {
+    if input.is_empty() {
+        return vec![];
+    }
     let complex_input: Vec<Complex> = input.iter().map(|&v| Complex::new(v, 0.0)).collect();
     let full = fft(&complex_input);
     let n = input.len();
@@ -323,5 +326,10 @@ mod tests {
         let z = Complex::new(1.5, -2.0) * 2.0;
         assert_eq!(z.re, 3.0);
         assert_eq!(z.im, -4.0);
+    }
+
+    #[test]
+    fn rfft_of_an_empty_slice_is_empty() {
+        assert!(rfft(&[]).is_empty());
     }
 }
