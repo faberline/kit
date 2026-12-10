@@ -139,8 +139,9 @@ where
 /// `list` skips a `.json` file whose name is not the encoding of a key. A
 /// file of the old scheme, which replaced `/`, `\` and `:` with `_`, is
 /// listed only when its name has no other byte outside `[A-Za-z0-9_-]`.
-/// A key whose encoding has more than 200 bytes (a key of 200 ASCII letters,
-/// or about 66 bytes outside `[A-Za-z0-9_-]`) is too long for a file name:
+/// A key whose encoding has more than 200 bytes (a key of 201 or more ASCII
+/// letters, or 67 or more bytes outside `[A-Za-z0-9_-]`) is too long for a
+/// file name:
 /// `save`, `load` and `delete` return `AgentError::InvalidArguments`.
 /// On a file system that ignores case, keys that differ only in case share
 /// one file.
@@ -627,12 +628,17 @@ mod tests {
         assert_eq!(cp.load(&at_limit).await.unwrap(), Some(state(1)));
         assert_eq!(cp.list().await.unwrap(), vec![at_limit.clone()]);
 
+        // 66 bytes outside the safe set encode to 198 bytes: still accepted.
+        let wide = "\u{e9}".repeat(33);
+        cp.save(&wide, &state(3)).await.unwrap();
+        assert_eq!(cp.load(&wide).await.unwrap(), Some(state(3)));
+
         for key in ["a".repeat(201), "\u{e9}".repeat(100)] {
             let err = cp.save(&key, &state(2)).await.unwrap_err();
             assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
             assert!(cp.load(&key).await.is_err());
             assert!(cp.delete(&key).await.is_err());
         }
-        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
     }
 }
