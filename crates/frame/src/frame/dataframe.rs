@@ -220,12 +220,34 @@ impl DataFrame {
     }
 
     /// Rename columns.
-    pub fn rename(&mut self, mapping: HashMap<&str, &str>) {
-        for name in &mut self.column_names {
-            if let Some(&new_name) = mapping.get(name.as_str()) {
-                *name = new_name.to_string();
+    ///
+    /// The series names change with the column names. Returns
+    /// `FrameError::InvalidOperation` and changes nothing when the new names
+    /// are not unique.
+    pub fn rename(&mut self, mapping: HashMap<&str, &str>) -> Result<()> {
+        let new_names: Vec<String> = self
+            .column_names
+            .iter()
+            .map(|name| {
+                mapping
+                    .get(name.as_str())
+                    .map_or(name.as_str(), |&n| n)
+                    .to_string()
+            })
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for name in &new_names {
+            if !seen.insert(name.as_str()) {
+                return Err(FrameError::InvalidOperation(format!(
+                    "duplicate column name: {name}"
+                )));
             }
         }
+        for (col, name) in self.columns.iter_mut().zip(new_names.iter()) {
+            col.set_name(name.clone());
+        }
+        self.column_names = new_names;
+        Ok(())
     }
 
     // === Indexing ===
