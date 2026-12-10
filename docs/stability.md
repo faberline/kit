@@ -38,6 +38,8 @@ Change the item, make the public API block again in the same pull request, and a
 
 - scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>`. They refuse a row or column index out of range, an `indptr` that does not start at 0, decreases or does not end at the entry count, and input arrays of different lengths. Before, an out-of-range index put a value into the wrong cell or panicked, and a length mismatch panicked (#654).
 
+- frame: `GroupBy::agg` takes `&[(&str, &str)]`, a slice of (column name, aggregation name) pairs. Before, it took a `HashMap<&str, &str>`. The output columns follow the order of the slice. Before, their order was random.
+
 - all crates: the public config structs, the public error enums, most other public enums and the result structs that the library builds are `#[non_exhaustive]` (#667). A later minor version can add a field or a variant without a break. Code outside the crate can no longer build such a struct with a literal, not even with `..Default::default()`, and a `match` on such an enum needs a `_` arm. Each config struct has `new()` (and `Default` where a default makes sense) and a setter for each public field. `Display` and `source()` of the error enums do not change.
 
   Before:

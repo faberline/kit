@@ -320,14 +320,18 @@ impl<'a> GroupBy<'a> {
     }
 
     /// Apply multiple aggregations.
-    pub fn agg(&self, aggs: HashMap<&str, &str>) -> Result<DataFrame> {
+    ///
+    /// `aggs` holds pairs of a column name and an aggregation name. The
+    /// output columns are the group-by columns, then one column for each pair
+    /// in the order of `aggs`.
+    pub fn agg(&self, aggs: &[(&str, &str)]) -> Result<DataFrame> {
         // Validate every aggregation name before any work is done.
         const KNOWN: [&str; 9] = [
             "sum", "mean", "count", "min", "max", "first", "last", "std", "median",
         ];
         let mut unknown: Vec<&str> = aggs
-            .values()
-            .copied()
+            .iter()
+            .map(|&(_, name)| name)
             .filter(|a| !KNOWN.contains(a))
             .collect();
         unknown.sort();
@@ -357,17 +361,17 @@ impl<'a> GroupBy<'a> {
         }
 
         // Add aggregated columns
-        for (&col_name, &agg_type) in &aggs {
+        for &(col_name, agg_type) in aggs {
             let series = self.df.get(col_name)?;
             let values: Vec<Value> = sorted_groups
                 .iter()
                 .map(|(_, indices)| match agg_type {
                     "sum" => {
-                        let sum: f64 = indices
+                        let vals: Vec<f64> = indices
                             .iter()
                             .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                            .sum();
-                        Value::Float(sum)
+                            .collect();
+                        Value::Float(crate::frame::value::sum_f64(&vals))
                     }
                     "mean" => {
                         let vals: Vec<f64> = indices
@@ -693,19 +697,18 @@ mod tests {
     #[test]
     fn agg_unknown_name_is_error() {
         let df = create_test_df();
-        let aggs = HashMap::from([("value", "foo")]);
-        let err = df.groupby(&["category"]).unwrap().agg(aggs).unwrap_err();
+        let err = df
+            .groupby(&["category"])
+            .unwrap()
+            .agg(&[("value", "foo")])
+            .unwrap_err();
         assert!(err.to_string().contains("foo"));
     }
 
     #[test]
     fn agg_std_and_median() {
         let df = std_median_df();
-        let std = df
-            .groupby(&["g"])
-            .unwrap()
-            .agg(HashMap::from([("v", "std")]))
-            .unwrap();
+        let std = df.groupby(&["g"]).unwrap().agg(&[("v", "std")]).unwrap();
         assert_eq!(
             std.get("g").unwrap().values(),
             &[Value::String("a".into()), Value::String("b".into())]
@@ -715,11 +718,7 @@ mod tests {
             &[Value::Float(1.0), Value::Null]
         );
 
-        let median = df
-            .groupby(&["g"])
-            .unwrap()
-            .agg(HashMap::from([("v", "median")]))
-            .unwrap();
+        let median = df.groupby(&["g"]).unwrap().agg(&[("v", "median")]).unwrap();
         assert_eq!(
             median.get("v").unwrap().values(),
             &[Value::Float(2.0), Value::Float(7.0)]
@@ -729,11 +728,7 @@ mod tests {
     #[test]
     fn agg_mean_skips_nulls() {
         let df = std_median_df();
-        let mean = df
-            .groupby(&["g"])
-            .unwrap()
-            .agg(HashMap::from([("v", "mean")]))
-            .unwrap();
+        let mean = df.groupby(&["g"]).unwrap().agg(&[("v", "mean")]).unwrap();
         assert_eq!(
             mean.get("v").unwrap().values(),
             &[Value::Float(2.0), Value::Float(7.0)]
@@ -768,9 +763,11 @@ mod tests {
     #[test]
     fn test_groupby_agg() {
         let df = create_test_df();
-        let mut aggs = HashMap::new();
-        aggs.insert("value", "sum");
-        let result = df.groupby(&["category"]).unwrap().agg(aggs).unwrap();
+        let result = df
+            .groupby(&["category"])
+            .unwrap()
+            .agg(&[("value", "sum")])
+            .unwrap();
         assert_eq!(result.nrows(), 2);
     }
 
@@ -782,10 +779,46 @@ mod tests {
             ("y", Series::new(vec![10.0, 20.0, 30.0, 40.0])),
         ])
         .unwrap();
-        let mut aggs = HashMap::new();
-        aggs.insert("x", "mean");
-        aggs.insert("y", "sum");
-        let result = df.groupby(&["category"]).unwrap().agg(aggs).unwrap();
+        let result = df
+            .groupby(&["category"])
+            .unwrap()
+            .agg(&[("x", "mean"), ("y", "sum")])
+            .unwrap();
         assert_eq!(result.nrows(), 2);
+    }
+
+    #[test]
+    fn agg_output_columns_follow_the_input_order() {
+        let df = DataFrame::from_columns(vec![
+            ("k", Series::new(vec!["A", "A"])),
+            ("a", Series::new(vec![1.0, 2.0])),
+            ("b", Series::new(vec![3.0, 4.0])),
+            ("c", Series::new(vec![5.0, 6.0])),
+            ("d", Series::new(vec![7.0, 8.0])),
+        ])
+        .unwrap();
+        let gb = df.groupby(&["k"]).unwrap();
+        let out = gb
+            .agg(&[("d", "sum"), ("b", "max"), ("c", "min"), ("a", "mean")])
+            .unwrap();
+        assert_eq!(out.columns(), vec!["k", "d", "b", "c", "a"]);
+        let out = gb
+            .agg(&[("a", "sum"), ("c", "max"), ("d", "min"), ("b", "mean")])
+            .unwrap();
+        assert_eq!(out.columns(), vec!["k", "a", "c", "d", "b"]);
+    }
+
+    #[test]
+    fn agg_sum_of_an_all_null_group_is_positive_zero() {
+        let df = DataFrame::from_columns(vec![
+            ("k", Series::new(vec!["A", "B"])),
+            ("v", Series::new(vec![Value::Null, Value::Float(1.0)])),
+        ])
+        .unwrap();
+        let out = df.groupby(&["k"]).unwrap().agg(&[("v", "sum")]).unwrap();
+        let Value::Float(zero) = out.get("v").unwrap().values()[0] else {
+            panic!("sum is not a float");
+        };
+        assert!(zero == 0.0 && zero.is_sign_positive(), "{zero:?}");
     }
 }

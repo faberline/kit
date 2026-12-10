@@ -5,7 +5,6 @@
 use frame::frame::ops::reshape::{pivot_table, wide_to_long};
 use frame::frame::ops::AggFunc;
 use frame::frame::{DataFrame, Series, Value};
-use std::collections::HashMap;
 
 fn column(df: &DataFrame, name: &str) -> Vec<Value> {
     df.get(name).unwrap().values().to_vec()
@@ -62,9 +61,7 @@ fn median_group_without_numbers_is_null() {
 fn agg_mean_group_without_numbers_is_null() {
     let df = sample();
     let g = df.groupby(&["k"]).unwrap();
-    let mut aggs = HashMap::new();
-    aggs.insert("v", "mean");
-    let r = g.agg(aggs).unwrap();
+    let r = g.agg(&[("v", "mean")]).unwrap();
     assert_eq!(r.columns(), ["k", "v"]);
     assert_eq!(
         column(&r, "k"),
@@ -80,9 +77,7 @@ fn agg_mean_group_without_numbers_is_null() {
 fn agg_median_by_name() {
     let df = sample();
     let g = df.groupby(&["k"]).unwrap();
-    let mut aggs = HashMap::new();
-    aggs.insert("v", "median");
-    let r = g.agg(aggs).unwrap();
+    let r = g.agg(&[("v", "median")]).unwrap();
     assert_eq!(
         column(&r, "v"),
         vec![Value::Float(2.0), Value::Float(5.0), Value::Null]

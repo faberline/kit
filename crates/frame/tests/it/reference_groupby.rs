@@ -164,7 +164,7 @@ fn groupby_agg_matches_pandas() {
     for name in [
         "sum", "mean", "count", "min", "max", "first", "last", "std", "median",
     ] {
-        let out = gb.agg(HashMap::from([("v", name)])).unwrap();
+        let out = gb.agg(&[("v", name)]).unwrap();
         assert_groups(&out, &format!("groupby.agg.{name}.large"));
     }
 }
@@ -296,8 +296,8 @@ fn groupby_agg_std_median_and_unknown_name() {
     .unwrap();
     let gb = df.groupby(&["g"]).unwrap();
 
-    let std_out = gb.agg(HashMap::from([("v", "std")])).unwrap();
-    let median_out = gb.agg(HashMap::from([("v", "median")])).unwrap();
+    let std_out = gb.agg(&[("v", "std")]).unwrap();
+    let median_out = gb.agg(&[("v", "median")]).unwrap();
 
     let key_col = std_out.get("g").unwrap().values().to_vec();
     let std_col = std_out.get("v").unwrap().values().to_vec();
@@ -329,5 +329,5 @@ fn groupby_agg_std_median_and_unknown_name() {
     );
 
     // An unknown aggregation name is an error.
-    assert!(gb.agg(HashMap::from([("v", "nope")])).is_err());
+    assert!(gb.agg(&[("v", "nope")]).is_err());
 }

@@ -1423,9 +1423,11 @@ mod groupby_tests {
     #[test]
     fn test_groupby_agg() {
         let df = create_test_df();
-        let mut aggs = HashMap::new();
-        aggs.insert("value", "sum");
-        let result = df.groupby(&["category"]).unwrap().agg(aggs).unwrap();
+        let result = df
+            .groupby(&["category"])
+            .unwrap()
+            .agg(&[("value", "sum")])
+            .unwrap();
         assert_eq!(result.nrows(), 2);
     }
 
@@ -1437,10 +1439,11 @@ mod groupby_tests {
             ("y", Series::new(vec![10.0, 20.0, 30.0, 40.0])),
         ])
         .unwrap();
-        let mut aggs = HashMap::new();
-        aggs.insert("x", "mean");
-        aggs.insert("y", "sum");
-        let result = df.groupby(&["category"]).unwrap().agg(aggs).unwrap();
+        let result = df
+            .groupby(&["category"])
+            .unwrap()
+            .agg(&[("x", "mean"), ("y", "sum")])
+            .unwrap();
         assert_eq!(result.nrows(), 2);
     }
 }
