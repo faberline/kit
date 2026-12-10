@@ -10,6 +10,19 @@ fn create_test_df() -> DataFrame {
 }
 
 #[test]
+fn sample_of_zero_rows_keeps_the_columns() {
+    let df = create_test_df();
+    for out in [df.sample(0).unwrap(), df.sample_seeded(0, 42).unwrap()] {
+        assert_eq!(out.shape(), (0, 3));
+        assert_eq!(out.columns(), &["a", "b", "c"]);
+        assert_eq!(out.get("b").unwrap().len(), 0);
+    }
+    // A frame with no rows keeps its columns too.
+    let empty = df.head(0).unwrap();
+    assert_eq!(empty.sample(3).unwrap().shape(), (0, 3));
+}
+
+#[test]
 fn test_dataframe_basic() {
     let df = create_test_df();
     assert_eq!(df.shape(), (5, 3));
