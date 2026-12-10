@@ -376,4 +376,30 @@ fn schema_numeric_attributes_validate_bounds() {
     assert_eq!(confidence_err.message, "expected >= 0");
 }
 
+#[derive(AgentSchema)]
+#[allow(dead_code)]
+struct SignedInput {
+    #[schema(ge = -90, le = 90)]
+    lat: f64,
+    #[schema(minimum = -0.5, maximum = -0.25)]
+    offset: f64,
+}
+
+#[test]
+fn schema_numeric_attributes_accept_negative_bounds() {
+    let schema = SignedInput::schema();
+    let js = schema.to_json_schema();
+
+    assert_eq!(js["properties"]["lat"]["minimum"], -90.0);
+    assert_eq!(js["properties"]["lat"]["maximum"], 90.0);
+    assert_eq!(js["properties"]["offset"]["minimum"], -0.5);
+    assert_eq!(js["properties"]["offset"]["maximum"], -0.25);
+    assert!(schema
+        .validate(&json!({"lat": -90.0, "offset": -0.3}))
+        .is_ok());
+    assert!(schema
+        .validate(&json!({"lat": -91.0, "offset": -0.3}))
+        .is_err());
+}
+
 // HANDWRITE-END
