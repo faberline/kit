@@ -773,8 +773,6 @@ dependencies = [
  "arraykit",
  "criterion",
  "proptest",
- "rayon",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -798,7 +796,6 @@ dependencies = [
 name = "faberline-plotkit"
 version = "1.0.0-rc.1"
 dependencies = [
- "serde",
  "tempfile",
  "thiserror",
 ]
