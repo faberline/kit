@@ -6,7 +6,7 @@
 use agent::{AgentError, AgentResult};
 use agentkit_tools::{
     McpClient, McpServer, McpTool, McpToolCallResult, McpTransport, ERR_INTERNAL,
-    ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, JSONRPC_VERSION, MAX_MCP_MESSAGE_BYTES,
+    ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, JSONRPC_VERSION, MAX_MCP_MESSAGE_BYTES,
     MCP_PROTOCOL_VERSION,
 };
 use async_trait::async_trait;
@@ -171,13 +171,13 @@ async fn server_unknown_tool_is_error_object() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn server_request_without_method_is_invalid_params() {
+async fn server_request_without_method_is_invalid_request() {
     let server = echo_server();
     let resp = server
         .handle_request(json!({"jsonrpc": "2.0", "id": 9}))
         .await;
 
-    assert_eq!(resp["error"]["code"], ERR_INVALID_PARAMS);
+    assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST);
     assert_eq!(resp["id"], 9);
 }
 
