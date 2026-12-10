@@ -53,7 +53,7 @@ pub enum GraphEvent {
     },
     /// The walk ends with an error.
     WalkFailed {
-        /// Number of nodes that the walk invoked before the error.
+        /// Number of nodes that the walk invoked, the failing node included.
         steps: u32,
         /// Text of the error.
         error: String,

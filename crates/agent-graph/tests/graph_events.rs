@@ -23,27 +23,25 @@ async fn linear_walk_emits_typed_event_stream() {
     assert_eq!(out, 8);
 
     let events = sub.try_drain();
-    let names: Vec<&'static str> = events
-        .iter()
-        .map(|e| match e {
-            GraphEvent::WalkStarted { .. } => "walk_started",
-            GraphEvent::NodeStarted { .. } => "node_started",
-            GraphEvent::NodeCompleted { .. } => "node_completed",
-            GraphEvent::NodeFailed { .. } => "node_failed",
-            GraphEvent::WalkCompleted { .. } => "walk_completed",
-            GraphEvent::WalkFailed { .. } => "walk_failed",
-            _ => "other",
-        })
-        .collect();
+    let started = |node: &str, step| GraphEvent::NodeStarted {
+        node: node.into(),
+        step,
+    };
+    let completed = |node: &str, step| GraphEvent::NodeCompleted {
+        node: node.into(),
+        step,
+    };
     assert_eq!(
-        names,
+        events,
         vec![
-            "walk_started",
-            "node_started",
-            "node_completed",
-            "node_started",
-            "node_completed",
-            "walk_completed",
+            GraphEvent::WalkStarted {
+                entry: "inc".into()
+            },
+            started("inc", 1),
+            completed("inc", 1),
+            started("double", 2),
+            completed("double", 2),
+            GraphEvent::WalkCompleted { steps: 2 },
         ]
     );
 }
@@ -67,8 +65,48 @@ async fn node_error_emits_node_failed_and_walk_failed() {
     assert!(matches!(err, AgentError::LLMError(_)));
 
     let events = sub.try_drain();
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, GraphEvent::NodeFailed { node, .. } if node == "boom")));
-    assert!(matches!(events.last(), Some(GraphEvent::WalkFailed { .. })));
+    let failed = GraphEvent::NodeFailed {
+        node: "boom".into(),
+        step: 2,
+        error: err.to_string(),
+    };
+    assert!(err.to_string().contains("boom"));
+    assert_eq!(events[4], failed);
+    // The failing node counts as a step.
+    assert_eq!(
+        events.last(),
+        Some(&GraphEvent::WalkFailed {
+            steps: 2,
+            error: err.to_string()
+        })
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn max_steps_exceeded_reports_the_limit_as_steps() {
+    let bus: Arc<GraphEventBus> = Arc::new(GraphEventBus::new());
+    let mut sub = bus.subscribe();
+
+    let mut g: Graph<u32> = Graph::new();
+    g.add_fn("a", |s: u32| async move { Ok(s) }).unwrap();
+    g.add_fn("b", |s: u32| async move { Ok(s) }).unwrap();
+    g.add_edge("a", "b").unwrap();
+    g.add_edge("b", "a").unwrap();
+    g.set_entry("a").unwrap();
+    g.max_steps(3);
+    g.events(bus.clone());
+
+    let err = g.run(0).await.unwrap_err();
+    assert!(err.to_string().contains("max_steps=3"));
+
+    let events = sub.try_drain();
+    // WalkStarted, three nodes (started + completed), WalkFailed.
+    assert_eq!(events.len(), 8);
+    assert_eq!(
+        events.last(),
+        Some(&GraphEvent::WalkFailed {
+            steps: 3,
+            error: err.to_string()
+        })
+    );
 }
