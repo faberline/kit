@@ -162,12 +162,25 @@ pub fn sanitize_error_message(msg: &str) -> String {
 
     static URL_CREDS_RE: OnceLock<Regex> = OnceLock::new();
     static INTERNAL_IP_RE: OnceLock<Regex> = OnceLock::new();
+    static AUTHORIZATION_RE: OnceLock<Regex> = OnceLock::new();
+    static SECRET_VALUE_RE: OnceLock<Regex> = OnceLock::new();
     static AUTH_HEADER_RE: OnceLock<Regex> = OnceLock::new();
 
-    let url_creds_re =
-        URL_CREDS_RE.get_or_init(|| Regex::new(r"https?://[^@:]+:[^@]+@").expect("valid regex"));
+    // User info of a URL with or without a colon (`user:pass@`, `token@`).
+    let url_creds_re = URL_CREDS_RE
+        .get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@").expect("valid regex"));
     let internal_ip_re = INTERNAL_IP_RE.get_or_init(|| {
         Regex::new(r"\b(?:10\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d+\.\d+\b")
+            .expect("valid regex")
+    });
+    // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
+    let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
+        Regex::new(r#"(?i)["']?(authorization)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+(?:\s+\S+)?)"#)
+            .expect("valid regex")
+    });
+    // Values of `password`, `passwd`, `pwd` and `secret` keys.
+    let secret_value_re = SECRET_VALUE_RE.get_or_init(|| {
+        Regex::new(r#"(?i)["']?(password|passwd|pwd|secret)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"#)
             .expect("valid regex")
     });
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
@@ -175,8 +188,10 @@ pub fn sanitize_error_message(msg: &str) -> String {
             .expect("valid regex")
     });
 
-    let sanitized = url_creds_re.replace_all(msg, "https://[REDACTED]@");
+    let sanitized = url_creds_re.replace_all(msg, "$1[REDACTED]@");
     let sanitized = internal_ip_re.replace_all(&sanitized, "[INTERNAL_IP]");
+    let sanitized = authorization_re.replace_all(&sanitized, "$1: [REDACTED]");
+    let sanitized = secret_value_re.replace_all(&sanitized, "$1=[REDACTED]");
     let sanitized = auth_header_re.replace_all(&sanitized, "$1: [REDACTED]");
 
     sanitized.to_string()
@@ -449,5 +464,25 @@ mod tests {
         let sanitized = sanitize_error_message(msg);
         assert!(!sanitized.contains("secret123"));
         assert!(sanitized.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn basic_credentials_password_values_and_token_user_info_are_redacted() {
+        for (input, secret) in [
+            (
+                "HTTP status 401: Authorization: Basic dXNlcjpwYXNz",
+                "dXNlcjpwYXNz",
+            ),
+            ("password=hunter2", "hunter2"),
+            ("secret: \"two words\"", "two words"),
+            (
+                "fetch https://ghp_abc123@host.example/x failed",
+                "ghp_abc123",
+            ),
+        ] {
+            let sanitized = sanitize_error_message(input);
+            assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
+            assert!(!sanitized.contains(secret), "{input}: {sanitized}");
+        }
     }
 }
