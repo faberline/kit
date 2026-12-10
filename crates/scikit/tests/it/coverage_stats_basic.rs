@@ -16,8 +16,8 @@ fn skew_short_input_is_nan() {
 }
 
 #[test]
-fn skew_zero_variance_is_zero() {
-    assert_eq!(skew(&[1.0, 1.0, 1.0]), 0.0);
+fn skew_zero_variance_is_nan() {
+    assert!(skew(&[1.0, 1.0, 1.0]).is_nan());
 }
 
 #[test]
@@ -26,18 +26,22 @@ fn kurtosis_short_input_is_nan() {
 }
 
 #[test]
-fn kurtosis_zero_variance_is_zero() {
-    assert_eq!(kurtosis(&[2.0, 2.0, 2.0, 2.0]), 0.0);
+fn kurtosis_zero_variance_is_nan() {
+    assert!(kurtosis(&[2.0, 2.0, 2.0, 2.0]).is_nan());
 }
 
 #[test]
-fn zscore_single_value_is_copied() {
-    assert_eq!(zscore(&[7.0]), vec![7.0]);
+fn zscore_single_value_is_nan() {
+    let z = zscore(&[7.0]);
+    assert_eq!(z.len(), 1);
+    assert!(z[0].is_nan());
 }
 
 #[test]
-fn zscore_zero_std_is_all_zero() {
-    assert_eq!(zscore(&[2.0, 2.0, 2.0]), vec![0.0, 0.0, 0.0]);
+fn zscore_zero_std_is_all_nan() {
+    let z = zscore(&[2.0, 2.0, 2.0]);
+    assert_eq!(z.len(), 3);
+    assert!(z.iter().all(|v| v.is_nan()));
 }
 
 #[test]
