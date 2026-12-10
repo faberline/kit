@@ -37,7 +37,8 @@ impl NdArray<f64> {
     /// Returns insertion indices such that inserting the values at those positions
     /// maintains sorted order. Equivalent to numpy.searchsorted.
     ///
-    /// `side`: "left" for leftmost insertion point, "right" for rightmost.
+    /// `side`: "left" for leftmost insertion point, "right" for rightmost. Any other
+    /// value returns `ArrayError::InvalidOperation`. NaN sorts last, as in NumPy.
     pub fn searchsorted(&self, values: &[f64], side: &str) -> Result<Vec<usize>> {
         if self.ndim() != 1 {
             return Err(ArrayError::InvalidOperation(
@@ -45,39 +46,38 @@ impl NdArray<f64> {
             ));
         }
 
-        let data = &self.data;
-        let use_right = side == "right";
+        let use_right = match side {
+            "left" => false,
+            "right" => true,
+            other => {
+                return Err(ArrayError::InvalidOperation(format!(
+                    "searchsorted side must be \"left\" or \"right\", got \"{other}\""
+                )))
+            }
+        };
 
+        let data = &self.data;
+        // NaN sorts last, as in sort_axis and NumPy.
         let result: Vec<usize> = values
             .iter()
-            .map(|&val| {
-                if use_right {
-                    // Find rightmost position
-                    let mut lo = 0;
-                    let mut hi = data.len();
-                    while lo < hi {
-                        let mid = (lo + hi) / 2;
-                        if data[mid] <= val {
-                            lo = mid + 1;
-                        } else {
-                            hi = mid;
-                        }
+            .map(|val| {
+                let mut lo = 0;
+                let mut hi = data.len();
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    let ord = nan_last(&data[mid], val);
+                    let go_right = if use_right {
+                        ord != std::cmp::Ordering::Greater
+                    } else {
+                        ord == std::cmp::Ordering::Less
+                    };
+                    if go_right {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
                     }
-                    lo
-                } else {
-                    // Find leftmost position
-                    let mut lo = 0;
-                    let mut hi = data.len();
-                    while lo < hi {
-                        let mid = (lo + hi) / 2;
-                        if data[mid] < val {
-                            lo = mid + 1;
-                        } else {
-                            hi = mid;
-                        }
-                    }
-                    lo
                 }
+                lo
             })
             .collect();
 
@@ -381,6 +381,34 @@ impl NdArray<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_searchsorted_nan_sorts_last() {
+        let arr = NdArray::new(vec![1.0, 2.0, 3.0], vec![3]).unwrap();
+        for side in ["left", "right"] {
+            assert_eq!(arr.searchsorted(&[f64::NAN], side).unwrap(), vec![3]);
+        }
+        let arr = NdArray::new(vec![1.0, 2.0, f64::NAN], vec![3]).unwrap();
+        assert_eq!(arr.searchsorted(&[f64::NAN], "left").unwrap(), vec![2]);
+        assert_eq!(arr.searchsorted(&[f64::NAN], "right").unwrap(), vec![3]);
+        assert_eq!(arr.searchsorted(&[5.0], "right").unwrap(), vec![2]);
+    }
+
+    #[test]
+    fn test_searchsorted_unknown_side_is_an_error() {
+        let arr = NdArray::new(vec![1.0, 2.0, 3.0], vec![3]).unwrap();
+        for side in ["Right", "", "middle"] {
+            let err = arr.searchsorted(&[2.0], side).unwrap_err();
+            assert!(err.to_string().contains("side must be"), "{err}");
+        }
+    }
+
+    #[test]
+    fn test_searchsorted_requires_1d() {
+        let arr = NdArray::new(vec![1.0, 2.0, 3.0, 4.0], vec![2, 2]).unwrap();
+        let err = arr.searchsorted(&[2.0], "left").unwrap_err();
+        assert!(err.to_string().contains("1D"), "{err}");
+    }
 
     #[test]
     fn test_searchsorted_left() {
