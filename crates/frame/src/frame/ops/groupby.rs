@@ -816,9 +816,7 @@ mod tests {
         ])
         .unwrap();
         let out = df.groupby(&["k"]).unwrap().agg(&[("v", "sum")]).unwrap();
-        let Value::Float(zero) = out.get("v").unwrap().values()[0] else {
-            panic!("sum is not a float");
-        };
-        assert!(zero == 0.0 && zero.is_sign_positive(), "{zero:?}");
+        let sum = out.get("v").unwrap().values()[0].as_float().unwrap();
+        assert!(sum == 0.0 && sum.is_sign_positive(), "{sum:?}");
     }
 }
