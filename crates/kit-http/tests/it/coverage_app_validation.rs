@@ -528,3 +528,20 @@ fn app_validation_integer_above_i64_max_is_an_integer() {
         "$: expected <= 10",
     );
 }
+
+#[test]
+fn app_validation_integer_accepts_a_float_with_zero_fraction() {
+    ok(r#"{"type":"integer"}"#, json!(1.0));
+    ok(r#"{"type":"integer"}"#, json!(1e300));
+    ok(r#"{"type":"integer","minimum":1,"maximum":2}"#, json!(2.0));
+    err1(
+        r#"{"type":"integer","maximum":2}"#,
+        json!(3.0),
+        "$: expected <= 2",
+    );
+    err1(
+        r#"{"type":"integer"}"#,
+        json!(1.5),
+        "$: expected integer, got number",
+    );
+}
