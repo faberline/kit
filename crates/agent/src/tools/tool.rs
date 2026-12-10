@@ -73,17 +73,21 @@ impl ToolDefinition {
     }
 
     /// The tool's parameters as a JSON Schema object. `required` keeps the parameter order.
+    /// A parameter of type `array` gets `items` of type `string`. A tool with other items
+    /// overrides [`Tool::input_schema`].
     pub fn to_json_schema(&self) -> serde_json::Value {
         let mut properties = serde_json::Map::new();
         let mut required = Vec::new();
         for param in &self.parameters {
-            properties.insert(
-                param.name.clone(),
-                serde_json::json!({
-                    "type": param.parameter_type,
-                    "description": param.description,
-                }),
-            );
+            let mut property = serde_json::json!({
+                "type": param.parameter_type,
+                "description": param.description,
+            });
+            if param.parameter_type == "array" {
+                // OpenAI and Gemini refuse an array schema with no `items`.
+                property["items"] = serde_json::json!({"type": "string"});
+            }
+            properties.insert(param.name.clone(), property);
             if param.required {
                 required.push(param.name.clone());
             }
@@ -340,6 +344,21 @@ impl Clone for ToolExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_array_parameter_schema_has_items() {
+        let definition = ToolDefinition::new("t", "d").with_parameters(vec![ToolParameter {
+            name: "list".to_string(),
+            description: "A list".to_string(),
+            required: false,
+            parameter_type: "array".to_string(),
+        }]);
+        let schema = definition.to_json_schema();
+        assert_eq!(
+            schema["properties"]["list"]["items"],
+            serde_json::json!({"type": "string"})
+        );
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct EchoTool;
