@@ -52,8 +52,8 @@ scikit = { git = "https://github.com/faberline/kit" }
 plotkit = { package = "faberline-plotkit", git = "https://github.com/faberline/kit" }
 agent = { package = "faberline-agent", git = "https://github.com/faberline/kit" }
 agent-derive = { git = "https://github.com/faberline/kit" }
-agent-graph = { package = "agentkit-graph", git = "https://github.com/faberline/kit" }
-agent-tools = { package = "agentkit-tools", git = "https://github.com/faberline/kit" }
+agentkit-graph = { git = "https://github.com/faberline/kit" }
+agentkit-tools = { git = "https://github.com/faberline/kit" }
 ```
 
 Pin a release with `tag = "v1.0.0-rc.1"`, or a commit with `rev = "<commit>"`, for a repeatable build. The crates are at the release candidate `1.0.0-rc.1`. From `1.0.0` no breaking change comes before `2.0.0` (see docs/stability.md). The repository pins its Rust toolchain in `rust-toolchain.toml`.

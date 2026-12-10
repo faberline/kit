@@ -20,7 +20,7 @@ Create no GitHub Release object unless the owner asks for one.
 
 ## Package names
 
-Six package names differ from their directory name. The library names did not change, so no `use` line changes.
+Six package names differ from their directory name. The library names did not change, so no `use` line changes. Each dependency key in the README Install section gives the library name, so a `use` line matches the key.
 
 | Directory | Package name | Library name |
 |---|---|---|
