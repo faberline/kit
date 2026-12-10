@@ -406,11 +406,16 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// * `x` - Sample data
 ///
 /// # Returns
-/// D statistic and p-value
+/// D statistic and p-value. Both are NaN when `x` has fewer than 2 values, is
+/// constant, or holds a NaN or an infinite value.
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
     let mean: f64 = x.iter().sum::<f64>() / n;
     let std: f64 = (x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    // Fewer than 2 values, constant data, NaN and infinity have no valid z-scores.
+    if !(std.is_finite() && std > 0.0) {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
 
     let normal = Normal::standard();
 
@@ -511,6 +516,19 @@ mod tests {
             (vec![], 3, 0),
         ] {
             let result = chi2_contingency(&observed, rows, cols);
+            assert!(result.statistic.is_nan() && result.pvalue.is_nan());
+        }
+    }
+
+    #[test]
+    fn kstest_normal_degenerate_data_is_nan() {
+        for x in [
+            &[3.0, 3.0, 3.0][..],
+            &[5.0],
+            &[1.0, f64::NAN, 2.0, 3.0],
+            &[1.0, f64::INFINITY, 2.0],
+        ] {
+            let result = kstest_normal(x);
             assert!(result.statistic.is_nan() && result.pvalue.is_nan());
         }
     }
