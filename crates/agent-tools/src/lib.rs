@@ -32,5 +32,5 @@ pub use mcp_client::{
 };
 pub use mcp_server::{
     FnHandler, McpHandlerFuture, McpServer, McpToolHandler, ERR_INTERNAL, ERR_INVALID_PARAMS,
-    ERR_METHOD_NOT_FOUND, ERR_PARSE, INTERNAL_ERROR_MESSAGE,
+    ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE, INTERNAL_ERROR_MESSAGE,
 };

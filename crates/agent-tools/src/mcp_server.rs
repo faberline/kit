@@ -17,6 +17,7 @@
 //! | `initialize`  | Echo server info + agreed protocol version                |
 //! | `tools/list`  | Return the registered tool catalog                        |
 //! | `tools/call`  | Dispatch to the handler registered under `params.name`    |
+//! | `ping`        | Return an empty result                                    |
 //
 // HANDWRITE-BEGIN reason: shares the JSON-RPC server gap with #2063 —
 // no rust-runtime generator emits a typed JSON-RPC method router yet.
@@ -39,6 +40,8 @@ use crate::mcp_client::{McpTool, McpToolCallResult, JSONRPC_VERSION, MCP_PROTOCO
 pub const ERR_PARSE: i64 = -32700;
 /// JSON-RPC error code for an unknown method or an unknown tool (`-32601`).
 pub const ERR_METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC error code for a message that is not a valid request (`-32600`).
+pub const ERR_INVALID_REQUEST: i64 = -32600;
 /// JSON-RPC error code for invalid parameters (`-32602`).
 pub const ERR_INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code for an internal error (`-32603`).
@@ -176,7 +179,7 @@ impl McpServer {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = match request.get("method").and_then(Value::as_str) {
             Some(m) => m,
-            None => return jsonrpc_error(id, ERR_INVALID_PARAMS, "missing method"),
+            None => return jsonrpc_error(id, ERR_INVALID_REQUEST, "missing method"),
         };
         let params = request.get("params").cloned().unwrap_or(json!({}));
 
@@ -184,6 +187,7 @@ impl McpServer {
             "initialize" => Ok(self.handle_initialize()),
             "tools/list" => Ok(self.handle_tools_list()),
             "tools/call" => self.handle_tools_call(params).await,
+            "ping" => Ok(json!({})),
             other => {
                 return jsonrpc_error(
                     id,
@@ -424,14 +428,31 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn request_without_method_yields_invalid_params() {
+    async fn request_without_method_yields_invalid_request() {
         let server = McpServer::new("agentkit", "0.1.0");
         let resp = server
             .handle_request(json!({ "jsonrpc": JSONRPC_VERSION, "id": 12 }))
             .await;
         assert_eq!(resp["id"], 12);
-        assert_eq!(resp["error"]["code"], ERR_INVALID_PARAMS);
+        assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST);
         assert_eq!(resp["error"]["message"], "missing method");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn batch_message_yields_invalid_request_with_null_id() {
+        let server = McpServer::new("agentkit", "0.1.0");
+        let resp = server.handle_request(json!([{ "id": 1 }])).await;
+        assert_eq!(resp["id"], Value::Null);
+        assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn ping_yields_an_empty_result() {
+        let server = McpServer::new("agentkit", "0.1.0");
+        let resp = server.handle_request(req(7, "ping", json!({}))).await;
+        assert_eq!(resp["id"], 7);
+        assert_eq!(resp["result"], json!({}));
+        assert!(resp.get("error").is_none());
     }
 
     #[tokio::test(flavor = "current_thread")]

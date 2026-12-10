@@ -4,7 +4,8 @@
 use agentkit_tools::{
     serve_stdio, spawn_stdio_client, FnHandler, McpBridgeTool, McpClient, McpHandlerFuture,
     McpServer, McpTool, McpToolCallResult, McpToolHandler, McpTransport, StdioTransport,
-    ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, JSONRPC_VERSION, MCP_PROTOCOL_VERSION,
+    ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, JSONRPC_VERSION,
+    MCP_PROTOCOL_VERSION,
 };
 
 fn takes<T: ?Sized>() {}
@@ -44,6 +45,7 @@ fn constants_have_exact_values() {
     assert_eq!(JSONRPC_VERSION, "2.0");
     assert_eq!(MCP_PROTOCOL_VERSION, "2024-11-05");
     assert_eq!(ERR_METHOD_NOT_FOUND, -32601);
+    assert_eq!(ERR_INVALID_REQUEST, -32600);
     assert_eq!(ERR_INVALID_PARAMS, -32602);
     assert_eq!(ERR_INTERNAL, -32603);
     assert_eq!(agentkit_tools::ERR_PARSE, -32700);
@@ -60,6 +62,7 @@ mod every_public_item {
     use agentkit_tools::DEFAULT_CHILD_ENV as _;
     use agentkit_tools::ERR_INTERNAL as _;
     use agentkit_tools::ERR_INVALID_PARAMS as _;
+    use agentkit_tools::ERR_INVALID_REQUEST as _;
     use agentkit_tools::ERR_METHOD_NOT_FOUND as _;
     use agentkit_tools::ERR_PARSE as _;
     use agentkit_tools::FnHandler as _;
@@ -97,6 +100,7 @@ mod every_public_item {
     use agentkit_tools::mcp_client::McpTransport as _;
     use agentkit_tools::mcp_server::ERR_INTERNAL as _;
     use agentkit_tools::mcp_server::ERR_INVALID_PARAMS as _;
+    use agentkit_tools::mcp_server::ERR_INVALID_REQUEST as _;
     use agentkit_tools::mcp_server::ERR_METHOD_NOT_FOUND as _;
     use agentkit_tools::mcp_server::ERR_PARSE as _;
     use agentkit_tools::mcp_server::FnHandler as _;
