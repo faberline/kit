@@ -70,7 +70,7 @@ fn internal_ip_regex() -> &'static Regex {
 fn authorization_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)["']?(authorization)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+(?:\s+\S+)?)"#)
+        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+(?:\s+\S+)?)"#)
             .expect("valid regex")
     })
 }
@@ -81,7 +81,7 @@ fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)["']?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
         )
         .expect("valid regex")
     })
@@ -92,7 +92,7 @@ fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)["']?(authorization:\s*bearer|bearer|api[_-]?key|token)["']?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
         )
         .expect("valid regex")
     })
@@ -240,6 +240,23 @@ pub fn categorize_error(error_msg: &str) -> ErrorCategory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_removes_value_in_escaped_json() {
+        for key in [
+            "password",
+            "secret",
+            "pwd",
+            "token",
+            "api_key",
+            "authorization",
+        ] {
+            let input = format!(r#"x {{\"{key}\":\"v4lue w0rd\"}}"#);
+            let out = sanitize_error(&input, false);
+            assert!(!out.contains("v4lue"), "{key}: {out}");
+            assert!(!out.contains("w0rd"), "{key}: {out}");
+        }
+    }
 
     #[test]
     fn sanitize_removes_quoted_value_with_escaped_quote() {
