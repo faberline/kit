@@ -1,0 +1,5 @@
+error: AgentSchema: a field cannot have the type of its own struct, because the schema has no `$ref` and would recurse without end.
+ --> tests/compile_fail/recursive_field.rs:7:15
+  |
+7 |     children: Vec<Tree>,
+  |               ^^^^^^^^^

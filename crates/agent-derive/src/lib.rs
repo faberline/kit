@@ -139,6 +139,12 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         let field_serde = parse_serde_attrs(&field.attrs, UNSUPPORTED_SERDE_FIELD_KEYS)?;
         let name_str = serialized_field_name(name, &field_serde, &container_serde)?;
         let field_attrs = parse_schema_field_attrs(field)?;
+        if refers_to_struct(&field.ty, &struct_ident) {
+            return Err(syn::Error::new_spanned(
+                &field.ty,
+                "AgentSchema: a field cannot have the type of its own struct, because the schema has no `$ref` and would recurse without end.",
+            ));
+        }
         let (mut expr, is_required) = schema_expr_for(&field.ty)?;
         if let Some(description) = field_attrs.description {
             expr = quote! { #expr.description(#description) };
@@ -399,6 +405,23 @@ fn parse_schema_f64_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<f6
         }) => lit.base10_parse::<f64>(),
         _ => Err(meta.error("#[schema(...)] numeric constraints must be numeric literals")),
     }
+}
+
+/// True when `ty`, after peeling `Vec<T>` and `Option<T>`, is the struct
+/// itself (by name or as `Self`). The eager schema tree has no `$ref`,
+/// so such a field would make `schema()` call itself without end.
+fn refers_to_struct(ty: &Type, struct_ident: &Ident) -> bool {
+    if let Some(inner) =
+        extract_generic_inner(ty, "Vec").or_else(|| extract_generic_inner(ty, "Option"))
+    {
+        return refers_to_struct(inner, struct_ident);
+    }
+    let Type::Path(TypePath { qself: None, path }) = ty else {
+        return false;
+    };
+    path.segments
+        .last()
+        .is_some_and(|seg| seg.ident == *struct_ident || seg.ident == "Self")
 }
 
 /// Build the per-field schema expression and decide whether the field
@@ -785,6 +808,35 @@ mod tests {
     }
 
     // --- AgentSchema, `expand` ---
+
+    #[test]
+    fn schema_self_referential_field_errors() {
+        for ty in [
+            quote!(Tree),
+            quote!(Vec<Tree>),
+            quote!(Option<Tree>),
+            quote!(Option<Vec<Tree>>),
+            quote!(Vec<Self>),
+        ] {
+            let input: DeriveInput = parse_quote! {
+                struct Tree { name: String, children: #ty }
+            };
+            let e = err(input);
+            assert!(e.contains("cannot have the type of its own struct"), "{e}");
+        }
+    }
+
+    #[test]
+    fn schema_field_of_another_type_is_not_self_reference() {
+        let input: DeriveInput = parse_quote! {
+            struct Tree { children: Vec<Leaf> }
+        };
+        assert!(out(input).contains("Leaf"));
+        assert!(!refers_to_struct(
+            &parse_quote!((i32, i32)),
+            &parse_quote!(Tree)
+        ));
+    }
 
     #[test]
     fn schema_primitives_map() {
