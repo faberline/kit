@@ -540,3 +540,11 @@ fn tiktoken_truncate_gives_prefix_within_limit() {
     }
     assert_eq!(tokenizer.truncate(text, n), text);
 }
+
+#[test]
+fn estimate_tokenizer_truncate_with_huge_budget_keeps_text() {
+    let tokenizer = EstimateTokenizer::new();
+    for budget in [0x4000_0000, 0x4000_0001, u32::MAX] {
+        assert_eq!(tokenizer.truncate("hello world", budget), "hello world");
+    }
+}
