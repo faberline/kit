@@ -605,7 +605,16 @@ impl Series {
             "int" | "i64" => self
                 .values()
                 .iter()
-                .map(|v| v.as_int().map(Value::Int).unwrap_or(Value::Null))
+                .map(|v| match v {
+                    // NaN, inf and a float outside the i64 range are missing, not 0 or i64::MAX.
+                    Value::Float(f) if !(*f >= -9.2e18 && *f <= 9.2e18) => Value::Null,
+                    Value::String(s) => s
+                        .trim()
+                        .parse::<i64>()
+                        .map(Value::Int)
+                        .unwrap_or(Value::Null),
+                    _ => v.as_int().map(Value::Int).unwrap_or(Value::Null),
+                })
                 .collect(),
             "float" | "f64" => self
                 .values()
@@ -620,7 +629,11 @@ impl Series {
             "bool" => self
                 .values()
                 .iter()
-                .map(|v| v.as_bool().map(Value::Bool).unwrap_or(Value::Null))
+                .map(|v| match v {
+                    Value::Float(f) if f.is_nan() => Value::Null,
+                    Value::Float(f) => Value::Bool(*f != 0.0),
+                    _ => v.as_bool().map(Value::Bool).unwrap_or(Value::Null),
+                })
                 .collect(),
             _ => self.values().to_vec(),
         };
