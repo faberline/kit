@@ -2,7 +2,7 @@
 
 ## Versioning
 
-kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.1`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
+kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.2`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
 
 ## What is public API
 
@@ -34,7 +34,7 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
-## Breaking changes since 1.0.0-rc.1
+## Breaking changes in 1.0.0-rc.2
 
 - frame: `read_csv` reads the text `NaN` (any case, any sign) as `Null` (#897). Before, it gave `Value::Float(NaN)`, which `isna` and `dropna` did not see.
 - frame: `Series::ewm_span`, `ewm_alpha`, `ewm_halflife` and `Ewm::with_span`, `with_alpha`, `with_halflife` panic for a value pandas refuses: span below 1, alpha outside (0, 1], halflife not above 0, or a non-finite span or halflife (#890). Before, they gave inf or NaN, or clamped alpha to 1.
