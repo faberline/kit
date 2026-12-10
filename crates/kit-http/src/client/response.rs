@@ -7,6 +7,7 @@
 pub use crate::http::Response;
 
 use super::error::{transport_error, HttpError, HttpResult};
+use crate::http::Cookie;
 use std::collections::HashMap;
 
 /// Back-compat alias. `kit_http::http::Response` is the canonical name; older
@@ -31,12 +32,7 @@ pub(crate) async fn from_reqwest_limited(
     let final_url = response.url().to_string();
     let version = stable_http_version(response.version());
 
-    let mut headers = HashMap::new();
-    for (name, value) in response.headers().iter() {
-        if let Ok(v) = value.to_str() {
-            headers.insert(name.to_string(), v.to_string());
-        }
-    }
+    let (headers, cookies) = collect_headers(response.headers());
 
     let too_large = || {
         HttpError::ResponseError(format!(
@@ -66,12 +62,65 @@ pub(crate) async fn from_reqwest_limited(
         status_code,
         headers,
         body,
-        cookies: Vec::new(),
+        cookies,
         media_type: String::new(),
         latency_ms,
         final_url,
         version,
     })
+}
+
+/// Collects all header values and the `Set-Cookie` cookies.
+///
+/// Values of a repeated header join with `, `. Values of `set-cookie` join with
+/// a line feed, because a cookie can hold a comma. A value that is not UTF-8
+/// keeps its text, and each invalid byte becomes U+FFFD.
+fn collect_headers(map: &http::HeaderMap) -> (HashMap<String, String>, Vec<Cookie>) {
+    let mut headers: HashMap<String, String> = HashMap::new();
+    let mut cookies = Vec::new();
+    for (name, value) in map.iter() {
+        let text = String::from_utf8_lossy(value.as_bytes()).into_owned();
+        let separator = if name == http::header::SET_COOKIE {
+            cookies.extend(parse_set_cookie(&text));
+            "\n"
+        } else {
+            ", "
+        };
+        headers
+            .entry(name.to_string())
+            .and_modify(|joined| {
+                joined.push_str(separator);
+                joined.push_str(&text);
+            })
+            .or_insert(text);
+    }
+    (headers, cookies)
+}
+
+/// Parses one `Set-Cookie` value. It returns `None` when the name is empty.
+fn parse_set_cookie(text: &str) -> Option<Cookie> {
+    let mut parts = text.split(';');
+    let (name, value) = parts.next()?.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let mut cookie = Cookie::new(name, value.trim());
+    for attribute in parts {
+        let (key, val) = match attribute.split_once('=') {
+            Some((key, val)) => (key.trim(), val.trim()),
+            None => (attribute.trim(), ""),
+        };
+        match key.to_ascii_lowercase().as_str() {
+            "path" => cookie.path = Some(val.to_string()),
+            "domain" => cookie.domain = Some(val.to_string()),
+            "secure" => cookie.secure = true,
+            "httponly" => cookie.http_only = true,
+            "max-age" => cookie.max_age = val.parse().ok(),
+            _ => {}
+        }
+    }
+    Some(cookie)
 }
 
 fn stable_http_version(version: http::Version) -> String {
@@ -215,6 +264,33 @@ mod tests {
             .header("Content-Type", "application/json; charset=utf-8")
             .build();
         assert!(response.is_json());
+    }
+
+    #[test]
+    fn repeated_headers_keep_every_value() {
+        let mut map = http::HeaderMap::new();
+        map.append("x-a", "one".parse().unwrap());
+        map.append("x-a", "two".parse().unwrap());
+        map.append("set-cookie", "a=1; Path=/; Secure".parse().unwrap());
+        map.append(
+            "set-cookie",
+            "b=2; Domain=example.test; HttpOnly; Max-Age=60; Bogus"
+                .parse()
+                .unwrap(),
+        );
+        map.append("set-cookie", "=bad".parse().unwrap());
+        map.append("set-cookie", "novalue".parse().unwrap());
+        let (headers, cookies) = collect_headers(&map);
+        assert_eq!(headers["x-a"], "one, two");
+        assert!(headers["set-cookie"].starts_with("a=1; Path=/; Secure\nb=2;"));
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies[0].name, "a");
+        assert_eq!(cookies[0].path.as_deref(), Some("/"));
+        assert!(cookies[0].secure);
+        assert_eq!(cookies[1].value, "2");
+        assert_eq!(cookies[1].domain.as_deref(), Some("example.test"));
+        assert!(cookies[1].http_only);
+        assert_eq!(cookies[1].max_age, Some(60));
     }
 
     #[test]
