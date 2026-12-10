@@ -6,6 +6,7 @@ mod client_hardening_test;
 mod client_http2_test;
 mod client_redirect_test;
 mod client_retry_test;
+mod closed_port;
 mod config_builders;
 mod coverage_app;
 mod coverage_app_validation;

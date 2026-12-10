@@ -73,6 +73,8 @@ agent-derive = { path = "../agent-derive", version = "1.0.0-rc.1" }
 rustix = { version = "1.1", default-features = false, features = ["process"] }
 
 [dev-dependencies]
+# A bound socket that does not listen gives a refused port in the tests.
+socket2 = "0.6"
 tokio-test.workspace = true
 # `start_paused` in the stream tests needs the test-util feature.
 tokio = { workspace = true, features = ["test-util"] }

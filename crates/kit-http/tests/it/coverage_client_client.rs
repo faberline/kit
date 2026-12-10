@@ -522,10 +522,8 @@ async fn execute_stream_broken_body_yields_network_error() {
 
 #[tokio::test]
 async fn send_to_closed_port_is_error() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let closed = crate::closed_port::closed_port();
     let client = HttpClient::new(HttpClientConfig::new()).unwrap();
-    let result = client.get(&format!("http://127.0.0.1:{port}/x")).await;
+    let result = client.get(&closed.url("/x")).await;
     assert!(result.is_err());
 }

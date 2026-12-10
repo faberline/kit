@@ -50,15 +50,11 @@ fn retry_client() -> HttpClient {
 /// reach a log line or an error text.
 #[tokio::test]
 async fn a_transport_error_does_not_show_the_url() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let closed = crate::closed_port::closed_port();
     let client = HttpClient::new(HttpClientConfig::new()).unwrap();
 
     let error = client
-        .send(Request::get(format!(
-            "http://127.0.0.1:{port}/p?token=s3cret"
-        )))
+        .send(Request::get(closed.url("/p?token=s3cret")))
         .await
         .unwrap_err();
 

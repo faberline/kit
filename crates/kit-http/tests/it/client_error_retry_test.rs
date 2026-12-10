@@ -12,16 +12,10 @@ use kit_http::http::Request;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 
+use crate::closed_port::closed_port;
+
 /// The constant delay before each retry.
 const DELAY: Duration = Duration::from_millis(300);
-
-/// Returns a URL on a closed local port. A connect to it fails at once.
-fn closed_port_url() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    format!("http://127.0.0.1:{port}/x")
-}
 
 /// Starts a server that counts the connections, reads the request and never
 /// answers.
@@ -64,9 +58,10 @@ fn client(retry: RetryConfig) -> HttpClient {
 async fn connection_error_is_retried_when_the_flag_is_set() {
     let _events = crate::coverage_client_client::enable_events();
     let client = client(retry(DELAY));
+    let closed = closed_port();
 
     let start = Instant::now();
-    let error = client.get(&closed_port_url()).await.unwrap_err();
+    let error = client.get(&closed.url("/x")).await.unwrap_err();
 
     assert_eq!(error.category(), HttpErrorCategory::Connection);
     assert!(start.elapsed() >= DELAY * 2, "{:?}", start.elapsed());
@@ -76,9 +71,10 @@ async fn connection_error_is_retried_when_the_flag_is_set() {
 #[tokio::test]
 async fn connection_error_is_not_retried_when_the_flag_is_off() {
     let client = client(retry(DELAY).with_retry_on_connection_error(false));
+    let closed = closed_port();
 
     let start = Instant::now();
-    let error = client.get(&closed_port_url()).await.unwrap_err();
+    let error = client.get(&closed.url("/x")).await.unwrap_err();
 
     assert_eq!(error.category(), HttpErrorCategory::Connection);
     assert!(start.elapsed() < DELAY, "{:?}", start.elapsed());
@@ -88,10 +84,11 @@ async fn connection_error_is_not_retried_when_the_flag_is_off() {
 #[tokio::test]
 async fn connection_error_on_post_is_not_retried() {
     let client = client(retry(DELAY));
+    let closed = closed_port();
 
     let start = Instant::now();
     let error = client
-        .send(Request::post(closed_port_url()))
+        .send(Request::post(closed.url("/x")))
         .await
         .unwrap_err();
 

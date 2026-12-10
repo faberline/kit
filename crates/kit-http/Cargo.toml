@@ -34,6 +34,8 @@ base64.workspace = true
 kit-core = { package = "faberline-kit-core", path = "../kit-core", version = "1.0.0-rc.1" }
 
 [dev-dependencies]
+# A bound socket that does not listen gives a refused port in the tests.
+socket2 = "0.6"
 tokio-test.workspace = true
 wiremock = "0.6"
 hyper = { version = "1", features = ["server", "http1", "http2"] }
