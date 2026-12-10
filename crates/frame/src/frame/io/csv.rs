@@ -699,4 +699,14 @@ mod tests {
             &[Value::String("true".into()), Value::String("5".into())]
         );
     }
+
+    #[test]
+    fn empty_unquoted_cell_in_a_text_column_is_null() {
+        let temp = temp_csv("a,b\nx,1\n,2\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            &[Value::String("x".into()), Value::Null]
+        );
+    }
 }
