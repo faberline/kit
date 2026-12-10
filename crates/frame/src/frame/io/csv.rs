@@ -476,6 +476,7 @@ mod tests {
         assert_eq!(parse_value("42"), Value::Int(42));
         assert_eq!(parse_value("2.5"), Value::Float(2.5));
         assert_eq!(parse_value("true"), Value::Bool(true));
+        assert_eq!(parse_value("false"), Value::Bool(false));
         assert_eq!(parse_value("hello"), Value::String("hello".to_string()));
         assert_eq!(parse_value(""), Value::Null);
     }
