@@ -647,14 +647,21 @@ impl DataFrame {
     // === Advanced operations ===
 
     /// Create DataFrame from list of records (dicts).
+    ///
+    /// The columns are the union of the keys of all records, in sorted order.
+    /// A record without a key gives `Value::Null` in that column.
     pub fn from_records(records: &[HashMap<String, Value>]) -> Result<DataFrame> {
         if records.is_empty() {
             return Ok(DataFrame::new());
         }
 
-        // Get all column names
-        let mut col_names: Vec<String> = records[0].keys().cloned().collect();
-        col_names.sort();
+        // Get all column names: the union of the keys of every record, sorted.
+        let col_names: Vec<String> = records
+            .iter()
+            .flat_map(|r| r.keys().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
 
         // Build columns
         let columns: Vec<_> = col_names

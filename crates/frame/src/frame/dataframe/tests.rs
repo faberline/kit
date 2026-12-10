@@ -241,6 +241,18 @@ fn test_dataframe_concat() {
 }
 
 #[test]
+fn from_records_uses_the_keys_of_every_record() {
+    let r1 = HashMap::from([("a".to_string(), Value::Int(1))]);
+    let r2 = HashMap::from([
+        ("a".to_string(), Value::Int(2)),
+        ("b".to_string(), Value::Int(3)),
+    ]);
+    let df = DataFrame::from_records(&[r1, r2]).unwrap();
+    assert_eq!(df.columns(), ["a", "b"]);
+    assert_eq!(df.get("b").unwrap().values(), &[Value::Null, Value::Int(3)]);
+}
+
+#[test]
 fn test_dataframe_from_records() {
     let records = vec![
         {
