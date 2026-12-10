@@ -282,6 +282,14 @@ impl LLMProvider for ClaudeProvider {
             request.model.clone()
         };
 
+        // The stream parser does not turn the schema tool into text, so it cannot
+        // honor a schema. Say so, and do not stream free text without the schema.
+        if request.response_schema.is_some() {
+            return Err(AgentError::NotSupported(
+                "response_schema with complete_stream on Claude".to_string(),
+            ));
+        }
+
         debug!("Claude streaming request: model={}", model);
 
         let mut system_content = String::new();
@@ -654,6 +662,15 @@ struct ClaudeUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn complete_stream_with_a_response_schema_is_not_supported() {
+        let provider = ClaudeProvider::new("test-key").unwrap();
+        let request = CompletionRequest::new(vec![Message::user("hi")], "claude-x")
+            .with_response_schema(serde_json::json!({"type": "object"}));
+        let result = provider.complete_stream(request).await;
+        assert!(matches!(result, Err(AgentError::NotSupported(_))));
+    }
 
     #[test]
     fn test_provider_name() {
