@@ -200,7 +200,9 @@ impl From<Request> for ExtractedRequest {
                 Auth::Basic { username, password } => ExtractedAuth::Basic { username, password },
                 Auth::Bearer(t) => ExtractedAuth::Bearer(t),
             },
-            timeout_ms: req.timeout.map(|d| d.as_millis() as u64),
+            timeout_ms: req
+                .timeout
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
         }
     }
 }
