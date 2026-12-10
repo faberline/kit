@@ -397,10 +397,6 @@ const MAX_REDIRECTS: usize = 3;
 /// Deny by default: only the hosts that the policy allows are fetched, and
 /// redirects are not followed by the HTTP client.
 pub struct WebFetchTool {
-    /// Refuses non-public addresses; used unless the policy allows them (#607).
-    public_client: kit_http::client::HttpClient,
-    /// Used when `SecurityPolicy::allow_private_addresses` is set.
-    open_client: kit_http::client::HttpClient,
     max_content_length: usize,
     policy: Arc<SecurityPolicy>,
 }
@@ -409,8 +405,6 @@ impl WebFetchTool {
     /// Create a new WebFetchTool with the default policy (no host allowed).
     pub fn new() -> AgentResult<Self> {
         Ok(Self {
-            public_client: fetch_client(true)?,
-            open_client: fetch_client(false)?,
             max_content_length: 100_000, // 100KB default
             policy: Arc::new(SecurityPolicy::default()),
         })
@@ -430,12 +424,15 @@ impl WebFetchTool {
 }
 
 /// An HTTP client for `WebFetchTool`. It does not follow redirects, and with
-/// `block` it refuses non-public addresses (#607).
-fn fetch_client(block: bool) -> AgentResult<kit_http::client::HttpClient> {
+/// `block` it refuses non-public addresses (#607). It reads at most `limit`
+/// bytes of a body and cuts a longer body (#716).
+fn fetch_client(block: bool, limit: usize) -> AgentResult<kit_http::client::HttpClient> {
     use kit_http::client::{HttpClient, HttpClientConfig};
     let config = HttpClientConfig::default()
         .follow_redirects(false)
-        .block_private_addresses(block);
+        .block_private_addresses(block)
+        .max_body_bytes(limit.saturating_add(1))
+        .truncate_body(true);
     let made = HttpClient::new(config);
     made.map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))
 }
@@ -491,14 +488,13 @@ impl Tool for WebFetchTool {
         let args: WebFetchArgs = serde_json::from_value(arguments)?;
         let extract_text = args.extract_text.unwrap_or(true);
 
+        // Cap the body at the smaller of the policy limit and the content limit.
+        let limit = self.policy.max_fetch_bytes.min(self.max_content_length);
+        let client = fetch_client(!self.policy.allow_private_addresses, limit)?;
+
         let mut current = self.policy.check_url(&args.url)?;
         let mut redirects = 0;
         let response = loop {
-            let client = if self.policy.allow_private_addresses {
-                &self.open_client
-            } else {
-                &self.public_client
-            };
             let response = client
                 .get(current.as_str())
                 .await
@@ -535,22 +531,20 @@ impl Tool for WebFetchTool {
         let status = response.status_code;
         let content_type = response.header("content-type").map(|s| s.to_string());
 
-        let body = response
-            .text()
-            .map_err(|e| AgentError::HttpError(format!("Failed to read response: {}", e)))?;
-
-        // Cap the body at the smaller of the policy limit and the content limit.
-        let limit = self.policy.max_fetch_bytes.min(self.max_content_length);
-        let truncated = body.len() > limit;
+        // The client reads one byte more than `limit`, so a longer body shows.
+        let truncated = response.body.len() > limit;
         let body = if truncated {
-            let cut = crate::tools::text::floor_char_boundary(&body, limit);
-            format!(
-                "{}... [truncated, {} bytes total]",
-                &body[..cut],
-                body.len()
-            )
+            // Keep the whole characters in front of the cut.
+            let cut = &response.body[..limit];
+            let end = std::str::from_utf8(cut).map_or_else(
+                |e| e.error_len().map_or(e.valid_up_to(), |_| limit),
+                |_| limit,
+            );
+            format!("{}... [truncated]", String::from_utf8_lossy(&cut[..end]))
         } else {
-            body
+            response
+                .text()
+                .map_err(|e| AgentError::HttpError(format!("Failed to read response: {}", e)))?
         };
 
         // Extract text from HTML if requested
@@ -1013,8 +1007,8 @@ mod web_fetch_tests {
             .unwrap();
 
         assert_eq!(result["truncated"], true);
-        assert_eq!(result["content"], "éé... [truncated, 20 bytes total]");
-        assert_eq!(result["length"], "éé... [truncated, 20 bytes total]".len());
+        assert_eq!(result["content"], "éé... [truncated]");
+        assert_eq!(result["length"], "éé... [truncated]".len());
     }
 }
 
@@ -1209,7 +1203,7 @@ mod coverage_web_tests {
             .unwrap();
 
         assert_eq!(result["truncated"], true);
-        assert_eq!(result["content"], "abc... [truncated, 6 bytes total]");
+        assert_eq!(result["content"], "abc... [truncated]");
     }
 
     #[tokio::test]
@@ -1342,6 +1336,48 @@ mod coverage_web_tests {
             matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Failed to read response:") && m.contains("Invalid UTF-8 in response")),
             "expected HttpError, got {result:?}"
         );
+    }
+
+    /// A page larger than the client buffer limit gives a cut body, not an
+    /// error (#716).
+    #[tokio::test]
+    async fn web_fetch_page_larger_than_the_buffer_limit_is_truncated() {
+        let len = 17 * 1024 * 1024;
+        let mut reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+        )
+        .into_bytes();
+        reply.extend(std::iter::repeat_n(b'a', len));
+        let port = serve_bytes(reply);
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["truncated"], true);
+        let content = result["content"].as_str().unwrap();
+        assert!(content.starts_with(&"a".repeat(100_000)));
+        assert!(content.ends_with("... [truncated]"));
+    }
+
+    /// A body with exactly the limit is not marked as cut (#716).
+    #[tokio::test]
+    async fn web_fetch_body_of_exactly_the_limit_is_not_truncated() {
+        let (port, _count) = serve(http_ok("text/plain", "abc"));
+        let tool = WebFetchTool::new()
+            .unwrap()
+            .with_policy(allow_loopback())
+            .with_max_content_length(3);
+
+        let result = tool
+            .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["truncated"], false);
+        assert_eq!(result["content"], "abc");
     }
 
     #[tokio::test]

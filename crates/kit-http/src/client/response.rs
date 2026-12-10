@@ -18,10 +18,14 @@ pub type HttpResponse = Response;
 /// A `Content-Length` above the limit fails before any byte is read. Otherwise
 /// the body is read chunk by chunk, and the read stops at the first chunk that
 /// would pass the limit. A body of exactly `max_body_bytes` passes.
+///
+/// With `truncate` set, a longer body does not fail. The read stops at
+/// `max_body_bytes` and the body keeps the first `max_body_bytes` bytes.
 pub(crate) async fn from_reqwest_limited(
     mut response: reqwest::Response,
     latency_ms: u64,
     max_body_bytes: usize,
+    truncate: bool,
 ) -> HttpResult<Response> {
     let status_code = response.status().as_u16();
     let final_url = response.url().to_string();
@@ -39,16 +43,21 @@ pub(crate) async fn from_reqwest_limited(
             "response body exceeds limit of {max_body_bytes} bytes"
         ))
     };
-    if response
-        .content_length()
-        .is_some_and(|n| n > max_body_bytes as u64)
+    if !truncate
+        && response
+            .content_length()
+            .is_some_and(|n| n > max_body_bytes as u64)
     {
         return Err(too_large());
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         if body.len() + chunk.len() > max_body_bytes {
-            return Err(too_large());
+            if !truncate {
+                return Err(too_large());
+            }
+            body.extend_from_slice(&chunk[..max_body_bytes - body.len()]);
+            break;
         }
         body.extend_from_slice(&chunk);
     }
@@ -245,7 +254,9 @@ mod tests {
 
         let url = format!("http://{addr}/thing");
         let raw = reqwest::get(&url).await.unwrap();
-        let response = from_reqwest_limited(raw, 7, usize::MAX).await.unwrap();
+        let response = from_reqwest_limited(raw, 7, usize::MAX, false)
+            .await
+            .unwrap();
         assert_eq!(response.status_code, 201);
         assert_eq!(response.body, b"hello".to_vec());
         assert_eq!(response.latency_ms, 7);

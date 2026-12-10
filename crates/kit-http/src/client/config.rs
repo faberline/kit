@@ -35,6 +35,10 @@ pub struct HttpClientConfig {
     /// Largest response body (after decompression) that the client buffers. A larger body gives `HttpError::ResponseError`.
     pub max_body_bytes: usize,
 
+    /// When true, a body longer than `max_body_bytes` is cut at that size and the
+    /// response is returned. When false (the default), it gives `HttpError::ResponseError`.
+    pub truncate_body: bool,
+
     /// User-Agent header value
     pub user_agent: String,
 
@@ -78,6 +82,7 @@ impl Default for HttpClientConfig {
             follow_redirects: true,
             max_redirects: 10,
             max_body_bytes: crate::protocol::ProtocolLimits::default().max_body_bytes,
+            truncate_body: false,
             user_agent: format!("kit-http/{}", env!("CARGO_PKG_VERSION")),
             danger_accept_invalid_certs: false,
             danger_accept_invalid_hostnames: false,
@@ -174,6 +179,12 @@ impl HttpClientConfig {
     /// Set the largest response body the client buffers
     pub fn max_body_bytes(mut self, max: usize) -> Self {
         self.max_body_bytes = max;
+        self
+    }
+
+    /// Cut a body that is longer than `max_body_bytes` instead of failing
+    pub fn truncate_body(mut self, truncate: bool) -> Self {
+        self.truncate_body = truncate;
         self
     }
 
