@@ -208,7 +208,25 @@ fn uses_max_completion_tokens(model: &str) -> bool {
 /// Return a copy of `schema` that meets OpenAI strict mode, or `None` when it cannot.
 fn strictify_schema(schema: &serde_json::Value) -> Option<serde_json::Value> {
     let map = schema.as_object()?;
+    // Strict mode does not accept these keywords.
+    if ["oneOf", "allOf", "not"]
+        .iter()
+        .any(|key| map.contains_key(*key))
+    {
+        return None;
+    }
     let mut out = map.clone();
+
+    // Every object in a definition must meet strict mode too.
+    for key in ["$defs", "definitions"] {
+        if let Some(defs) = map.get(key) {
+            let mut strict_defs = serde_json::Map::new();
+            for (name, def) in defs.as_object()? {
+                strict_defs.insert(name.clone(), strictify_schema(def)?);
+            }
+            out.insert(key.to_string(), serde_json::Value::Object(strict_defs));
+        }
+    }
 
     let is_object = map.get("type").and_then(|t| t.as_str()) == Some("object")
         || map.contains_key("properties");
@@ -763,6 +781,57 @@ mod tests {
             body["response_format"]["json_schema"]["schema"]["additionalProperties"],
             serde_json::Value::Bool(false)
         );
+    }
+
+    #[test]
+    fn strictify_recurses_into_defs_and_definitions() {
+        for key in ["$defs", "definitions"] {
+            let input = serde_json::json!({
+                "type": "object",
+                "properties": {"a": {"$ref": format!("#/{key}/X")}},
+                "required": ["a"],
+                key: {"X": {
+                    "type": "object",
+                    "properties": {"b": {"type": "string"}},
+                    "required": ["b"]
+                }}
+            });
+            let out = strictify_schema(&input).expect("schema must be strict-compatible");
+            assert_eq!(out[key]["X"]["additionalProperties"], false);
+        }
+    }
+
+    #[test]
+    fn strictify_returns_none_for_unsupported_keywords_and_bad_defs() {
+        for key in ["oneOf", "allOf", "not"] {
+            let input = serde_json::json!({key: [{"type": "string"}]});
+            assert!(strictify_schema(&input).is_none(), "{key}");
+        }
+        // A definition that cannot meet strict mode, and a malformed $defs.
+        let bad_def = serde_json::json!({"$defs": {"X": {"type": "object"}}});
+        assert!(strictify_schema(&bad_def).is_none());
+        assert!(strictify_schema(&serde_json::json!({"$defs": 1})).is_none());
+    }
+
+    #[test]
+    fn build_body_schema_with_defs_is_strict_valid() {
+        let provider = OpenAIProvider::new("k").unwrap();
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"a": {"$ref": "#/$defs/X"}},
+            "required": ["a"],
+            "$defs": {"X": {
+                "type": "object",
+                "properties": {"b": {"type": "string"}},
+                "required": ["b"]
+            }}
+        });
+        let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o")
+            .with_response_schema(schema);
+        let body = provider.build_body(&request, "gpt-4o").unwrap();
+        let rf = &body["response_format"]["json_schema"];
+        assert_eq!(rf["strict"], true);
+        assert_eq!(rf["schema"]["$defs"]["X"]["additionalProperties"], false);
     }
 
     #[test]
