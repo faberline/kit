@@ -125,6 +125,20 @@ fn pivot_table_null_value_cell_stays_null() {
 }
 
 #[test]
+fn pivot_table_drops_a_row_or_column_with_a_null_key() {
+    let p = DataFrame::from_columns(vec![
+        ("r", Series::new(vec![Some("a"), None, Some("a")])),
+        ("c", Series::new(vec![Some("x"), Some("x"), None])),
+        ("v", Series::new(vec![1.0, 2.0, 3.0])),
+    ])
+    .unwrap();
+    let t = pivot_table(&p, "v", "r", "c", AggFunc::Sum).unwrap();
+    assert_eq!(t.columns(), ["r", "x"]);
+    assert_eq!(column(&t, "r"), vec![Value::from("a")]);
+    assert_eq!(column(&t, "x"), vec![Value::Float(1.0)]);
+}
+
+#[test]
 fn wide_to_long_no_matching_columns_is_error() {
     let w = DataFrame::from_columns(vec![
         ("id", Series::new(vec![1i64, 2])),

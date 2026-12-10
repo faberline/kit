@@ -40,10 +40,13 @@ pub fn pivot_table(
     let col_col = df.get(columns)?;
     let val_col = df.get(values)?;
 
-    // Get unique index and column values (sorted for deterministic output)
+    // Get unique index and column values (sorted for deterministic output).
+    // A Null key is dropped, as in pandas and `cross_tab`.
     let mut unique_idx = idx_col.unique();
+    unique_idx.retain(|v| !v.is_null());
     unique_idx.sort();
     let mut unique_cols = col_col.unique();
+    unique_cols.retain(|v| !v.is_null());
     unique_cols.sort();
 
     let idx_map: HashMap<Value, usize> = unique_idx
@@ -66,7 +69,10 @@ pub fn pivot_table(
         let col_val = col_col.iloc(i)?;
         let val = val_col.iloc(i)?;
 
-        // Both maps were built from these same columns, so every lookup succeeds.
+        // A row with a Null key is dropped. Any other key is in both maps.
+        if idx_val.is_null() || col_val.is_null() {
+            continue;
+        }
         let ri = idx_map[idx_val];
         let ci = col_map[col_val];
         if let Some(f) = val.as_float() {
