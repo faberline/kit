@@ -6,18 +6,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// The Install lines of the README: (dependency key, package name when the key differs).
-const INSTALL_LINES: [(&str, Option<&str>); 10] = [
-    ("kit-core", Some("faberline-kit-core")),
-    ("kit-http", None),
-    ("arraykit", None),
-    ("frame", Some("faberline-frame")),
-    ("scikit", None),
-    ("plotkit", Some("faberline-plotkit")),
-    ("agent", Some("faberline-agent")),
-    ("agent-derive", None),
-    ("agent-graph", Some("agentkit-graph")),
-    ("agent-tools", Some("agentkit-tools")),
+// The Install lines of the README: (dependency key, package name when the key differs,
+// directory below `crates/`). Cargo names the extern crate after the key, so the key must
+// give the library name that the crate docs use.
+const INSTALL_LINES: [(&str, Option<&str>, &str); 10] = [
+    ("kit-core", Some("faberline-kit-core"), "kit-core"),
+    ("kit-http", None, "kit-http"),
+    ("arraykit", None, "arraykit"),
+    ("frame", Some("faberline-frame"), "frame"),
+    ("scikit", None, "scikit"),
+    ("plotkit", Some("faberline-plotkit"), "plotkit"),
+    ("agent", Some("faberline-agent"), "agent"),
+    ("agent-derive", None, "agent-derive"),
+    ("agentkit-graph", None, "agent-graph"),
+    ("agentkit-tools", None, "agent-tools"),
 ];
 
 const GIT_SOURCE: &str = r#"git = "https://github.com/faberline/kit""#;
@@ -40,11 +42,39 @@ fn readme_install_section_lists_every_crate() {
         readme.lines().any(|line| line == "## Install"),
         "README.md has no `## Install` section"
     );
-    for (key, package) in INSTALL_LINES {
+    for (key, package, _dir) in INSTALL_LINES {
         let line = install_line(key, package);
         assert!(
             readme.lines().any(|l| l == line),
             "README.md Install section lacks the line: {line}"
+        );
+    }
+}
+
+// The library name of a crate is `[lib] name`, or the package name with `-` as `_`.
+fn library_name(dir: &str) -> String {
+    let manifest = fs::read_to_string(workspace_root().join("crates").join(dir).join("Cargo.toml"))
+        .expect("read crate manifest");
+    let value_of = |table: &str| -> Option<String> {
+        let start = manifest.find(table)? + table.len();
+        let body = manifest[start..].split("\n[").next()?;
+        body.lines()
+            .find_map(|line| line.strip_prefix("name = \""))
+            .map(|rest| rest.trim_end_matches('"').to_string())
+    };
+    value_of("[lib]\n")
+        .or_else(|| value_of("[package]\n").map(|name| name.replace('-', "_")))
+        .expect("crate manifest has a name")
+}
+
+// `use <library name>::...` in a consumer needs the dependency key to give that name.
+#[test]
+fn readme_install_keys_give_the_library_names_of_the_crate_docs() {
+    for (key, _package, dir) in INSTALL_LINES {
+        assert_eq!(
+            key.replace('-', "_"),
+            library_name(dir),
+            "the Install key `{key}` must give the library name of crates/{dir}"
         );
     }
 }
@@ -60,7 +90,7 @@ fn readme_install_lines_resolve() {
     fs::create_dir_all(consumer.join("src")).expect("create consumer src dir");
 
     let mut deps = String::new();
-    for (key, _package) in INSTALL_LINES {
+    for (key, _package, dir) in INSTALL_LINES {
         let prefix = format!("{key} = {{");
         let found: Vec<&str> = readme.lines().filter(|l| l.starts_with(&prefix)).collect();
         assert_eq!(
@@ -77,7 +107,7 @@ fn readme_install_lines_resolve() {
             "Install line for `{key}` lacks the git source: {line}"
         );
         // A TOML literal string (single quotes) keeps the path as it is.
-        let local = format!("path = '{}'", root.join("crates").join(key).display());
+        let local = format!("path = '{}'", root.join("crates").join(dir).display());
         deps.push_str(&format!(
             "{key} = {{{}}}\n",
             inside.replace(GIT_SOURCE, &local)
