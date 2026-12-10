@@ -1,11 +1,7 @@
 //! `kit_http::client` — high-performance async HTTP client.
 //!
 //! Connection-pooled async HTTP client with automatic latency measurement,
-//! request building, and middleware. The native API toolkit owns both
-//! server-side route registration and client-side request execution.
-//!
-//! Kit bindings are exposed through the sibling `kit-http-binding`
-//! crate under `kit.http`.
+//! request building, and middleware.
 
 // The public path kit_http::client::client must stay, so the lint is allowed here.
 pub mod address;

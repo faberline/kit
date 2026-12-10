@@ -1,9 +1,8 @@
-//! `httpkit` API toolkit source.
+//! A Rust HTTP client and a route and OpenAPI model.
 //!
-//! This crate owns the native API-side model: app/route metadata,
-//! request/response types, protocol normalization, host configuration, and
-//! the async HTTP client (`client`). Language bindings live in sibling crates
-//! such as `kit/httpkit/binding`.
+//! This crate holds the app and route metadata, the request and response
+//! types, the protocol model, the host configuration and the async HTTP
+//! client (`client`).
 
 #![deny(missing_docs)]
 
@@ -15,13 +14,10 @@ pub mod protocol;
 pub mod request_response;
 
 // Hand-written: unified HTTP wire-level types (Request/Response/Cookie/...)
-// shared by the server and client sides. See `http/mod.rs` for the rationale
-// — this layer supersedes the schema-driven `request_response::*` codegen
-// once the kit-native BaseModel + DI engine lands (Phase 1b/1c).
+// shared by the server and client sides. See `http/mod.rs` for the rationale.
 pub mod http;
 
-// Hand-written: client-side HTTP toolkit. Httpkit owns both server-side route
-// registration and client-side request execution for `kit.http`.
+// Hand-written: client-side HTTP toolkit.
 pub mod client;
 
 mod redact;

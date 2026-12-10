@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// @spec .score/tech_design/projects/httpkit/http-exception.md#schema
+/// An HTTP error with a status code, a detail text and headers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HTTPException {
@@ -15,7 +15,6 @@ pub struct HTTPException {
     pub headers: Option<std::collections::HashMap<String, String>>,
 }
 
-/// @spec .score/tech_design/projects/httpkit/http-exception.md#x-constructor
 impl HTTPException {
     /// Constructor generated from `x-constructor`. Returns `Err(String)` when
     /// a validation rule fails.
@@ -36,9 +35,7 @@ impl HTTPException {
     }
 }
 
-/// Minimal canonical phrase table used by core httpkit. Kit bindings may use
-/// their own runtime-facing helpers, but core logic must not depend on Kit.
-/// @spec .score/tech_design/projects/httpkit/http-exception.md#status-phrase
+/// Minimal canonical phrase table for an HTTP status code.
 pub fn status_phrase(status_code: u16) -> &'static str {
     match status_code {
         100 => "Continue",

@@ -19,6 +19,7 @@ mod coverage_http_exception;
 mod coverage_http_request;
 mod coverage_http_response;
 mod debug_redact_test;
+mod docs_true_test;
 mod health_test;
 mod http_exception_test;
 mod record_builders;

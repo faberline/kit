@@ -3,7 +3,6 @@
 //! The types here hold data only. They do not run any check.
 
 /// Aggregate health of a component. Ordered most- to least-healthy.
-/// @spec .score/tech_design/projects/httpkit/health.md#schema
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub enum HealthStatus {
@@ -18,7 +17,6 @@ pub enum HealthStatus {
     Unhealthy,
 }
 
-/// @spec .score/tech_design/projects/httpkit/health.md#schema.as_str
 impl HealthStatus {
     /// Canonical string representation (matches serde rename values).
     pub fn as_str(self) -> &'static str {
@@ -30,7 +28,6 @@ impl HealthStatus {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/health.md#schema.from_str
 impl std::str::FromStr for HealthStatus {
     type Err = String;
 
@@ -46,7 +43,7 @@ impl std::str::FromStr for HealthStatus {
 
 use serde::{Deserialize, Serialize};
 
-/// @spec .score/tech_design/projects/httpkit/health.md#schema
+/// The result of one named health check.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HealthCheck {
@@ -59,7 +56,6 @@ pub struct HealthCheck {
     pub description: Option<String>,
 }
 
-/// @spec .score/tech_design/projects/httpkit/health.md#x-constructor
 impl HealthCheck {
     /// Constructor generated from `x-constructor`. Returns `Err(String)` when
     /// a validation rule fails.
@@ -76,7 +72,7 @@ impl HealthCheck {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/health.md#schema
+/// A list of health checks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HealthManager {
@@ -84,7 +80,6 @@ pub struct HealthManager {
     pub checks: Vec<HealthCheck>,
 }
 
-/// @spec .score/tech_design/projects/httpkit/health.md#x-constructor
 impl HealthManager {
     /// Constructor generated from `x-constructor`. Returns `Err(String)` when
     /// a validation rule fails.
