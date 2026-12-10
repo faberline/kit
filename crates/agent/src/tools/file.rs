@@ -212,11 +212,20 @@ impl WriteFileTool {
             )));
         }
 
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-
-        tokio::fs::write(&path, &args.content).await?;
+        let write = async {
+            if let Some(parent) = path.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            let existing = tokio::fs::metadata(&path).await;
+            if existing.is_ok_and(|metadata| !metadata.is_file()) {
+                return Err(AgentError::InvalidArguments(
+                    "Path is not a regular file".to_string(),
+                ));
+            }
+            tokio::fs::write(&path, &args.content).await?;
+            Ok(())
+        };
+        within(self.policy.file_timeout, write).await?;
 
         let lines = args.content.lines().count();
         let bytes = args.content.len();
@@ -1032,17 +1041,20 @@ mod tests {
         );
     }
 
-    /// The root has no parent, so the tool makes no directory. The write
-    /// fails because the root is a directory.
+    /// The root has no parent, so the tool makes no directory. The
+    /// tool refuses the root because it is not a regular file.
     #[cfg(unix)]
     #[tokio::test]
-    async fn write_file_to_the_root_is_io_error() {
+    async fn write_file_to_the_root_is_refused() {
         let result = WriteFileTool::new()
             .with_policy(Arc::new(SecurityPolicy::permissive()))
             .execute(serde_json::json!({ "file_path": "/", "content": "x" }))
             .await;
 
-        assert!(matches!(result, Err(AgentError::IoError(_))), "{result:?}");
+        assert!(
+            matches!(result, Err(AgentError::InvalidArguments(_))),
+            "{result:?}"
+        );
     }
 
     #[tokio::test]
