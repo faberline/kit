@@ -245,7 +245,8 @@ impl DataSeries {
     /// Create a stacked bar chart from labels and named datasets.
     ///
     /// Each dataset is a `(name, values)` tuple where `values.len()` should
-    /// equal `labels.len()`.
+    /// equal `labels.len()`. A negative or non-finite value is not drawn and
+    /// does not change the axis.
     pub fn stacked_bar(labels: Vec<String>, datasets: Vec<(String, Vec<f64>)>) -> Self {
         DataSeries::StackedBar { labels, datasets }
     }

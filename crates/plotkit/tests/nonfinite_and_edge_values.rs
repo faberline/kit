@@ -173,3 +173,38 @@ fn full_circle_without_a_label_draws_no_text() {
     assert_eq!(svg.matches("fill-rule=\"evenodd\"").count(), 1);
     assert_eq!(svg.matches("</text>").count(), 0);
 }
+
+fn rect_ys(svg: &str) -> Vec<f64> {
+    svg.split("<rect")
+        .skip(1)
+        .filter_map(|r| {
+            let t = r.split("y=\"").nth(1)?;
+            t.split('"').next()?.parse().ok()
+        })
+        .collect()
+}
+
+#[test]
+fn stacked_bar_axis_ignores_a_negative_value() {
+    let svg = svg_of(DataSeries::stacked_bar(
+        labels(&["a"]),
+        vec![("p".to_string(), vec![10.0]), ("n".to_string(), vec![-5.0])],
+    ));
+    // No rect starts above the plot area.
+    assert!(rect_ys(&svg).iter().all(|&y| y >= 0.0), "{svg}");
+    assert!(!svg.contains("NaN"));
+}
+
+#[test]
+fn stacked_bar_skips_a_nan_value() {
+    let svg = svg_of(DataSeries::stacked_bar(
+        labels(&["a"]),
+        vec![
+            ("p".to_string(), vec![f64::NAN]),
+            ("q".to_string(), vec![f64::INFINITY]),
+            ("r".to_string(), vec![4.0]),
+        ],
+    ));
+    assert!(!svg.contains("NaN"));
+    assert!(!svg.contains("inf"));
+}
