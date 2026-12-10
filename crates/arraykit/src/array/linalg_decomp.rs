@@ -854,12 +854,21 @@ const SVD_MAX_SWEEPS: usize = 60;
 fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
     let m = rows;
     let n = cols;
-    let mut w = data.to_vec();
+    // Scale A so that its largest entry is 1. The sums of squares below then
+    // neither overflow nor underflow. The singular values are scaled back at
+    // the end. A zero or non-finite maximum leaves A as it is.
+    let amax = data.iter().fold(0.0_f64, |acc, x| acc.max(x.abs()));
+    let scale = if amax > 0.0 && amax.is_finite() {
+        amax
+    } else {
+        1.0
+    };
+    let mut w: Vec<f64> = data.iter().map(|x| x / scale).collect();
     let mut v = vec![0.0; n * n];
     for i in 0..n {
         v[i * n + i] = 1.0;
     }
-    let frob2: f64 = data.iter().map(|x| x * x).sum();
+    let frob2: f64 = w.iter().map(|x| x * x).sum();
 
     let mut converged = false;
     for _ in 0..SVD_MAX_SWEEPS {
@@ -929,8 +938,7 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
         .collect();
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| norms[b].total_cmp(&norms[a]));
-    let s: Vec<f64> = order.iter().map(|&j| norms[j]).collect();
-    let s0 = s.first().copied().unwrap_or(0.0);
+    let s0 = order.first().map_or(0.0, |&j| norms[j]);
 
     let mut u = vec![0.0; m * n];
     let mut v_sorted = vec![0.0; n * n];
@@ -945,6 +953,7 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
             v_sorted[i * n + new_j] = v[i * n + old_j];
         }
     }
+    let s: Vec<f64> = order.iter().map(|&j| norms[j] * scale).collect();
     Ok((u, s, v_sorted))
 }
 

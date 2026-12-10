@@ -2520,3 +2520,42 @@ fn test_slice_view_index_out_of_bounds_is_error() {
         Err(ArrayError::InvalidSlice { .. })
     ));
 }
+
+#[test]
+fn svd_and_lstsq_keep_scale_for_huge_and_tiny_entries() {
+    // np.linalg.svd([[1e160]])[1] == [1e160]; np.linalg.svd([[1e-170]])[1] == [1e-170]
+    let big = NdArray::new(vec![1e160], vec![1, 1]).unwrap();
+    assert_eq!(big.svd().unwrap().s, vec![1e160]);
+    let tiny = NdArray::new(vec![1e-170], vec![1, 1]).unwrap();
+    assert_eq!(tiny.svd().unwrap().s, vec![1e-170]);
+
+    // np.linalg.lstsq([[1e160]], [1e160]) -> x = [1], rank 1
+    let r = big
+        .lstsq(&NdArray::new(vec![1e160], vec![1]).unwrap())
+        .unwrap();
+    assert!((r.x.data()[0] - 1.0).abs() < 1e-12);
+    assert_eq!(r.rank, 1);
+    // np.linalg.lstsq([[1e-170]], [1e-170]) -> x = [1], rank 1
+    let r = tiny
+        .lstsq(&NdArray::new(vec![1e-170], vec![1]).unwrap())
+        .unwrap();
+    assert!((r.x.data()[0] - 1.0).abs() < 1e-12);
+    assert_eq!(r.rank, 1);
+
+    // svd(c * A).s == c * svd(A).s for A = [[1, 2], [3, 4]]
+    let base = NdArray::new(vec![1.0, 2.0, 3.0, 4.0], vec![2, 2])
+        .unwrap()
+        .svd()
+        .unwrap()
+        .s;
+    for c in [1e160, 1e-170] {
+        let a = NdArray::new(vec![c, 2.0 * c, 3.0 * c, 4.0 * c], vec![2, 2]).unwrap();
+        let s = a.svd().unwrap().s;
+        for (got, want) in s.iter().zip(&base) {
+            assert!(
+                (got / c - want).abs() <= 1e-12 * want,
+                "c={c}: {got} vs {want}"
+            );
+        }
+    }
+}
