@@ -452,20 +452,22 @@ impl GlobTool {
         let root = self.policy.checked_path(Path::new(base_path))?;
 
         let mut matches = Vec::new();
+        let mut truncated = false;
         let walker = WalkDir::new(&root)
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| self.policy.check_path(e.path()).is_ok());
 
         for entry in walker.filter_map(|e| e.ok()) {
-            if matches.len() >= self.max_results {
-                break;
-            }
-
             let path = shown_path(base_path, &root, entry.path());
             if let Some(path_str) = path.to_str() {
                 let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if glob_pattern.matches(file_name) || glob_pattern.matches(path_str) {
+                    // One more match than the limit: the result is cut.
+                    if matches.len() >= self.max_results {
+                        truncated = true;
+                        break;
+                    }
                     matches.push(path_str.to_string());
                 }
             }
@@ -476,7 +478,7 @@ impl GlobTool {
         Ok(serde_json::json!({
             "matches": matches,
             "count": matches.len(),
-            "truncated": matches.len() >= self.max_results
+            "truncated": truncated
         }))
     }
 }
@@ -602,10 +604,6 @@ impl GrepTool {
         let type_filter = args.file_type.as_ref();
 
         'files: for entry in walker {
-            if matches.len() >= self.max_matches {
-                break;
-            }
-
             let path = entry.path();
 
             if let Some(filter) = type_filter {
@@ -624,6 +622,11 @@ impl GrepTool {
 
                 for (i, line) in lines.iter().enumerate() {
                     if regex.is_match(line) {
+                        // One more match than the limit: the result is cut.
+                        if matches.len() >= self.max_matches {
+                            truncated = true;
+                            break 'files;
+                        }
                         let start = i.saturating_sub(context);
                         let end = i.saturating_add(context).saturating_add(1).min(lines.len());
                         let bytes =
@@ -654,10 +657,6 @@ impl GrepTool {
                             "content": line,
                             "context": context_lines
                         }));
-
-                        if matches.len() >= self.max_matches {
-                            break;
-                        }
                     }
                 }
             }
@@ -666,7 +665,7 @@ impl GrepTool {
         Ok(serde_json::json!({
             "matches": matches,
             "count": matches.len(),
-            "truncated": truncated || matches.len() >= self.max_matches
+            "truncated": truncated
         }))
     }
 
@@ -797,6 +796,48 @@ mod tests {
         assert_eq!(out["count"], 2);
         assert_eq!(out["truncated"], true);
 
+        let grep = GrepTool::new()
+            .with_max_matches(3)
+            .with_policy(allow_dir(dir.path()));
+        let out = grep
+            .execute(serde_json::json!({"pattern": "m", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 3);
+        assert_eq!(out["truncated"], true);
+    }
+
+    /// `truncated` is true only when more results exist than the limit: a
+    /// result set that has exactly the limit is complete.
+    #[tokio::test]
+    async fn glob_and_grep_are_not_truncated_at_the_exact_limit() {
+        let dir = tempdir().unwrap();
+        for name in ["1.rs", "2.rs"] {
+            std::fs::write(dir.path().join(name), "m\nm").unwrap();
+        }
+        let path = dir.path().to_string_lossy().to_string();
+
+        let glob = GlobTool::new()
+            .with_max_results(2)
+            .with_policy(allow_dir(dir.path()));
+        let out = glob
+            .execute(serde_json::json!({"pattern": "*.rs", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 2);
+        assert_eq!(out["truncated"], false);
+
+        let grep = GrepTool::new()
+            .with_max_matches(4)
+            .with_policy(allow_dir(dir.path()));
+        let out = grep
+            .execute(serde_json::json!({"pattern": "m", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 4);
+        assert_eq!(out["truncated"], false);
+
+        // One more match than the limit: the result is cut and says so.
         let grep = GrepTool::new()
             .with_max_matches(3)
             .with_policy(allow_dir(dir.path()));
