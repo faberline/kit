@@ -964,3 +964,55 @@ fn interpolate_with_no_valid_value_keeps_nulls() {
     let s = Series::new(vec![Value::Null, Value::Null]);
     assert_eq!(s.interpolate().values(), &[Value::Null, Value::Null]);
 }
+
+#[test]
+fn astype_int_refuses_non_finite_floats_and_parses_strings() {
+    // pandas raises for NaN and inf to int; here they give Null, not 0 or i64::MAX.
+    let s = Series::new(vec![
+        Value::Float(f64::NAN),
+        Value::Float(f64::INFINITY),
+        Value::Float(f64::NEG_INFINITY),
+        Value::Float(1e30),
+        Value::Float(-2.9),
+    ]);
+    assert_eq!(
+        s.astype("int").values(),
+        &[
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Int(-2)
+        ]
+    );
+    // pandas converts the string "5" to 5; text that is not an integer gives Null.
+    let s = Series::new(vec![
+        Value::String("5".into()),
+        Value::String(" -7 ".into()),
+        Value::String("x".into()),
+    ]);
+    assert_eq!(
+        s.astype("int").values(),
+        &[Value::Int(5), Value::Int(-7), Value::Null]
+    );
+}
+
+#[test]
+fn astype_bool_converts_floats() {
+    // pandas: pd.Series([1.0, 0.0, 2.5]).astype(bool) gives [True, False, True]
+    let s = Series::new(vec![
+        Value::Float(1.0),
+        Value::Float(0.0),
+        Value::Float(2.5),
+        Value::Float(f64::NAN),
+    ]);
+    assert_eq!(
+        s.astype("bool").values(),
+        &[
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Bool(true),
+            Value::Null
+        ]
+    );
+}
