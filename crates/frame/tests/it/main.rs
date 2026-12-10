@@ -6,6 +6,7 @@ mod coverage_io_rest;
 mod coverage_reshape_groupby;
 mod coverage_window;
 mod csv_short_row;
+mod duplicate_columns;
 mod frame;
 mod io_paths;
 mod prop_io;

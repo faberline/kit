@@ -296,19 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn join_of_a_csv_with_a_duplicate_header_does_not_panic() {
-        use std::io::Write;
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        write!(f, "id,x,x\n1,2,3\n").unwrap();
-        // The reader refuses a duplicate column name, so no join runs.
-        let err = crate::frame::read_csv(f.path()).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            FrameError::InvalidOperation("duplicate column name: x".into()).to_string()
-        );
-    }
-
-    #[test]
     fn test_inner_join() {
         let left = create_left_df();
         let right = create_right_df();
