@@ -68,130 +68,65 @@ pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> 
         result_data.insert(format!("{}_right", col), Vec::new());
     }
 
-    // Track which right rows have been matched (for outer join)
-    let mut right_matched: Vec<bool> = vec![false; right.nrows()];
-
-    // Process left rows
-    for left_i in 0..left.nrows() {
-        let key: Vec<Value> = on
-            .iter()
-            .map(|&col| left.get(col).unwrap().iloc(left_i).unwrap().clone())
-            .collect();
-
-        let right_matches = right_index.get(&key);
-
-        match (how, right_matches) {
-            (JoinType::Inner, None) => {
-                // No match, skip
+    // The row pairs of the result, as (left row, right row), in pandas order:
+    // inner and left keep the left row order, right keeps the right row order,
+    // and outer sorts by the key.
+    let key_of = |frame: &DataFrame, i: usize| -> Vec<Value> {
+        on.iter()
+            .map(|&col| frame.get(col).unwrap().iloc(i).unwrap().clone())
+            .collect()
+    };
+    let mut pairs: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    if how == JoinType::Right {
+        let mut left_index: HashMap<Vec<Value>, Vec<usize>> = HashMap::new();
+        for i in 0..left.nrows() {
+            left_index.entry(key_of(left, i)).or_default().push(i);
+        }
+        for right_i in 0..right.nrows() {
+            match left_index.get(&key_of(right, right_i)) {
+                Some(matches) => pairs.extend(matches.iter().map(|&l| (Some(l), Some(right_i)))),
+                None => pairs.push((None, Some(right_i))),
             }
-            (JoinType::Inner, Some(matches)) => {
-                // Add all matching pairs
-                for &right_i in matches {
-                    right_matched[right_i] = true;
-                    add_row(
-                        &mut result_data,
-                        left,
-                        Some(left_i),
-                        right,
-                        Some(right_i),
-                        &left_cols,
-                        &right_cols,
-                        on,
-                    );
+        }
+    } else {
+        // Track which right rows have been matched (for outer join)
+        let mut right_matched: Vec<bool> = vec![false; right.nrows()];
+        for left_i in 0..left.nrows() {
+            match right_index.get(&key_of(left, left_i)) {
+                Some(matches) => {
+                    for &right_i in matches {
+                        right_matched[right_i] = true;
+                        pairs.push((Some(left_i), Some(right_i)));
+                    }
+                }
+                None if how != JoinType::Inner => pairs.push((Some(left_i), None)),
+                None => {}
+            }
+        }
+        if how == JoinType::Outer {
+            for (right_i, &matched) in right_matched.iter().enumerate() {
+                if !matched {
+                    pairs.push((None, Some(right_i)));
                 }
             }
-            (JoinType::Left, None) => {
-                // Add left row with nulls for right
-                add_row(
-                    &mut result_data,
-                    left,
-                    Some(left_i),
-                    right,
-                    None,
-                    &left_cols,
-                    &right_cols,
-                    on,
-                );
-            }
-            (JoinType::Left, Some(matches)) => {
-                for &right_i in matches {
-                    right_matched[right_i] = true;
-                    add_row(
-                        &mut result_data,
-                        left,
-                        Some(left_i),
-                        right,
-                        Some(right_i),
-                        &left_cols,
-                        &right_cols,
-                        on,
-                    );
-                }
-            }
-            (JoinType::Right, None) => {
-                // Will be handled in right-only pass
-            }
-            (JoinType::Right, Some(matches)) => {
-                for &right_i in matches {
-                    right_matched[right_i] = true;
-                    add_row(
-                        &mut result_data,
-                        left,
-                        Some(left_i),
-                        right,
-                        Some(right_i),
-                        &left_cols,
-                        &right_cols,
-                        on,
-                    );
-                }
-            }
-            (JoinType::Outer, None) => {
-                add_row(
-                    &mut result_data,
-                    left,
-                    Some(left_i),
-                    right,
-                    None,
-                    &left_cols,
-                    &right_cols,
-                    on,
-                );
-            }
-            (JoinType::Outer, Some(matches)) => {
-                for &right_i in matches {
-                    right_matched[right_i] = true;
-                    add_row(
-                        &mut result_data,
-                        left,
-                        Some(left_i),
-                        right,
-                        Some(right_i),
-                        &left_cols,
-                        &right_cols,
-                        on,
-                    );
-                }
-            }
+            // A stable sort by key keeps the left-major order inside one key.
+            pairs.sort_by_cached_key(|&(l, r)| match l {
+                Some(l) => key_of(left, l),
+                None => key_of(right, r.unwrap()),
+            });
         }
     }
-
-    // Process unmatched right rows (for right and outer joins)
-    if matches!(how, JoinType::Right | JoinType::Outer) {
-        for (right_i, &matched) in right_matched.iter().enumerate() {
-            if !matched {
-                add_row(
-                    &mut result_data,
-                    left,
-                    None,
-                    right,
-                    Some(right_i),
-                    &left_cols,
-                    &right_cols,
-                    on,
-                );
-            }
-        }
+    for (left_i, right_i) in pairs {
+        add_row(
+            &mut result_data,
+            left,
+            left_i,
+            right,
+            right_i,
+            &left_cols,
+            &right_cols,
+            on,
+        );
     }
 
     // Build DataFrame
@@ -461,5 +396,87 @@ mod tests {
                 "{how:?}: {err:?}"
             );
         }
+    }
+
+    fn int_frame(cols: Vec<(&str, Vec<i64>)>) -> DataFrame {
+        let cols = cols
+            .into_iter()
+            .map(|(n, v)| (n, Series::new(v)))
+            .collect::<Vec<_>>();
+        DataFrame::from_columns(cols).unwrap()
+    }
+
+    fn ints(df: &DataFrame, col: &str) -> Vec<Value> {
+        df.get(col).unwrap().values().to_vec()
+    }
+
+    // pandas 3.0.3, l = {id: [1, 2], lv: [10, 20]}, r = {id: [2, 3, 1], rv: [200, 300, 100]}:
+    //   how='right': id [2, 3, 1], lv [20, NaN, 10], rv [200, 300, 100]
+    //   how='outer': id [1, 2, 3],  lv [10, 20, NaN], rv [100, 200, 300]
+    #[test]
+    fn right_join_keeps_the_right_row_order_and_outer_sorts_the_keys() {
+        let l = int_frame(vec![("id", vec![1, 2]), ("lv", vec![10, 20])]);
+        let r = int_frame(vec![("id", vec![2, 3, 1]), ("rv", vec![200, 300, 100])]);
+        let right = l.join(&r, &["id"], JoinType::Right).unwrap();
+        let i = Value::Int;
+        assert_eq!(ints(&right, "id"), vec![i(2), i(3), i(1)]);
+        assert_eq!(ints(&right, "lv"), vec![i(20), Value::Null, i(10)]);
+        assert_eq!(ints(&right, "rv_right"), vec![i(200), i(300), i(100)]);
+        let outer = l.join(&r, &["id"], JoinType::Outer).unwrap();
+        assert_eq!(ints(&outer, "id"), vec![i(1), i(2), i(3)]);
+        assert_eq!(ints(&outer, "lv"), vec![i(10), i(20), Value::Null]);
+        assert_eq!(ints(&outer, "rv_right"), vec![i(100), i(200), i(300)]);
+    }
+
+    // pandas 3.0.3, l = {id: [3, 1, 2, 1], lv: [1, 2, 3, 4]}, r = {id: [2, 1, 1, 5, 0], rv: [1, 2, 3, 4, 5]}:
+    //   how='right': (id, lv, rv) = (2,3,1) (1,2,2) (1,4,2) (1,2,3) (1,4,3) (5,NaN,4) (0,NaN,5)
+    //   how='outer': (0,NaN,5) (1,2,2) (1,2,3) (1,4,2) (1,4,3) (2,3,1) (3,1,NaN) (5,NaN,4)
+    #[test]
+    fn join_order_with_duplicate_keys_matches_pandas() {
+        let l = int_frame(vec![("id", vec![3, 1, 2, 1]), ("lv", vec![1, 2, 3, 4])]);
+        let r = int_frame(vec![
+            ("id", vec![2, 1, 1, 5, 0]),
+            ("rv", vec![1, 2, 3, 4, 5]),
+        ]);
+        let rows = |df: &DataFrame| -> Vec<(Value, Value, Value)> {
+            let (a, b, c) = (ints(df, "id"), ints(df, "lv"), ints(df, "rv_right"));
+            (0..a.len())
+                .map(|k| (a[k].clone(), b[k].clone(), c[k].clone()))
+                .collect()
+        };
+        let t = |a: i64, b: Option<i64>, c: Option<i64>| {
+            (
+                Value::Int(a),
+                b.map_or(Value::Null, Value::Int),
+                c.map_or(Value::Null, Value::Int),
+            )
+        };
+        let right = l.join(&r, &["id"], JoinType::Right).unwrap();
+        assert_eq!(
+            rows(&right),
+            vec![
+                t(2, Some(3), Some(1)),
+                t(1, Some(2), Some(2)),
+                t(1, Some(4), Some(2)),
+                t(1, Some(2), Some(3)),
+                t(1, Some(4), Some(3)),
+                t(5, None, Some(4)),
+                t(0, None, Some(5)),
+            ]
+        );
+        let outer = l.join(&r, &["id"], JoinType::Outer).unwrap();
+        assert_eq!(
+            rows(&outer),
+            vec![
+                t(0, None, Some(5)),
+                t(1, Some(2), Some(2)),
+                t(1, Some(2), Some(3)),
+                t(1, Some(4), Some(2)),
+                t(1, Some(4), Some(3)),
+                t(2, Some(3), Some(1)),
+                t(3, Some(1), None),
+                t(5, None, Some(4)),
+            ]
+        );
     }
 }
