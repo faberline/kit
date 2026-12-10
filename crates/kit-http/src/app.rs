@@ -1,6 +1,6 @@
 //! Core API application model.
 //!
-//! `App` is an httpkit-native route registry and host contract target. It is
+//! `App` is a native route registry and host contract target. It is
 //! not an ASGI/WSGI callable; native host code dispatches directly into this
 //! model.
 
@@ -15,7 +15,6 @@ use std::collections::HashMap;
 ///
 /// A route stores only the method, the path and an optional name. Use
 /// [`Endpoint`] when you need schemas, parameters or dependencies.
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#route
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Route {
@@ -61,10 +60,7 @@ impl Route {
 /// Native endpoint metadata shared by HTTP routing, DI, schema validation,
 /// OpenAPI generation, and host dispatch.
 ///
-/// This is an extension contract for `kit.http`. Later decorator
-/// lowering can populate this from ordinary `@app.post(...)`, parameter
-/// defaults, and annotations.
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#endpoint
+/// Build it with [`Endpoint::route`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Endpoint {
@@ -225,8 +221,6 @@ impl Endpoint {
 
 /// FastAPI-style non-body route parameter metadata for OpenAPI and preflight.
 ///
-/// This is an additive `kit.http` contract.
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RouteParameter {
@@ -333,7 +327,6 @@ impl RouteParameter {
 /// let route = &router.routes[0];
 /// assert_eq!(router.full_path(route), "/api/items");
 /// ```
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#router
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Router {
@@ -404,7 +397,6 @@ impl Router {
 /// assert_eq!(doc["openapi"], "3.1.0");
 /// assert!(doc["paths"]["/items"]["get"].is_object());
 /// ```
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#app
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct App {
@@ -743,7 +735,6 @@ impl App {
 
 /// A middleware entry: a name and string options.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#middleware
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Middleware {
@@ -771,7 +762,6 @@ impl Middleware {
 
 /// CORS (cross-origin resource sharing) settings for an app.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#middleware
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CORSMiddleware {
@@ -819,7 +809,6 @@ impl CORSMiddleware {
 
 /// A static file mount.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#static-files
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StaticFiles {
@@ -850,7 +839,6 @@ impl StaticFiles {
 
 /// Kind of a handler parameter.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ParameterKind {
@@ -866,7 +854,6 @@ pub enum ParameterKind {
 
 /// Metadata of one handler parameter.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#param
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Parameter {
@@ -903,7 +890,6 @@ impl Parameter {
 
 /// A task to run after a response is sent.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#background-tasks
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BackgroundTask {
@@ -972,7 +958,6 @@ impl BackgroundTask {
 /// assert_eq!(drained.len(), 1);
 /// assert!(tasks.is_empty());
 /// ```
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#background-tasks
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BackgroundTasks {
@@ -1062,13 +1047,11 @@ impl Default for BackgroundTasks {
 ///
 /// It holds no data.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#request-context
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestContext;
 
 /// Metadata of a streaming response.
 ///
-/// @spec .score/tech_design/projects/httpkit/runtime-surface.md#streaming-response
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StreamingResponse {

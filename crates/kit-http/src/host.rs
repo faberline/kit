@@ -1,4 +1,4 @@
-//! Native host contract for httpkit.
+//! Native host contract.
 //!
 //! The host owns TCP, keepalive, HTTP/1.1, HTTP/2, shutdown, and backpressure.
 //! It dispatches normalized protocol requests into `App`; it does not expose an

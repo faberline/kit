@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// @spec .score/tech_design/projects/httpkit/request-response.md#schema
+/// A cookie record with a validating constructor.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Cookie {
@@ -43,7 +43,6 @@ impl std::fmt::Debug for Cookie {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/request-response.md#x-constructor
 impl Cookie {
     /// Constructor generated from `x-constructor`. Returns `Err(String)` when
     /// a validation rule fails.
@@ -68,7 +67,7 @@ impl Cookie {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/request-response.md#schema
+/// A request record with a validating constructor.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Request {
@@ -113,7 +112,6 @@ impl std::fmt::Debug for Request {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/request-response.md#x-constructor
 impl Request {
     /// Constructor generated from `x-constructor`. Returns `Err(String)` when
     /// a validation rule fails.
@@ -138,7 +136,7 @@ impl Request {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/request-response.md#schema
+/// A response record with a validating constructor.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Response {
@@ -175,7 +173,6 @@ impl std::fmt::Debug for Response {
     }
 }
 
-/// @spec .score/tech_design/projects/httpkit/request-response.md#x-constructor
 impl Response {
     /// Constructor generated from `x-constructor`. Returns `Err(String)` when
     /// a validation rule fails.

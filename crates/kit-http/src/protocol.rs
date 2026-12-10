@@ -1,4 +1,4 @@
-//! Native protocol model for httpkit host implementations.
+//! Native protocol model for host implementations.
 //!
 //! Wire protocols such as HTTP/1.1 and HTTP/2 are normalized into these
 //! structures before dispatch reaches `App` routes.
