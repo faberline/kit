@@ -54,6 +54,13 @@ impl DataFrame {
     ///     ("b", Series::new(vec![1])),
     /// ]);
     /// assert!(bad.is_err());
+    ///
+    /// // A duplicate column name is an error.
+    /// let dup = DataFrame::from_columns(vec![
+    ///     ("a", Series::new(vec![1])),
+    ///     ("a", Series::new(vec![2])),
+    /// ]);
+    /// assert!(dup.is_err());
     /// ```
     pub fn from_columns(columns: Vec<(&str, Series)>) -> Result<Self> {
         if columns.is_empty() {
@@ -71,6 +78,14 @@ impl DataFrame {
         }
 
         let column_names: Vec<String> = columns.iter().map(|(n, _)| n.to_string()).collect();
+        let mut seen = std::collections::HashSet::new();
+        for name in &column_names {
+            if !seen.insert(name.as_str()) {
+                return Err(FrameError::InvalidOperation(format!(
+                    "duplicate column name: {name}"
+                )));
+            }
+        }
         let mut cols: Vec<Series> = columns.into_iter().map(|(_, s)| s).collect();
 
         // Set names on series
