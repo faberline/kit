@@ -782,14 +782,10 @@ dependencies = [
 name = "faberline-kit-core"
 version = "1.0.0-rc.1"
 dependencies = [
- "anyhow",
  "regex",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]

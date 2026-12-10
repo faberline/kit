@@ -31,7 +31,7 @@ agent-derive -> agent (dev only, for tests)
 
 ## Why kit-core and kit-http are separate
 
-`kit-core` holds the small shared error, error-sanitizing and HTTP scalar types and has no dependency. `kit-http` builds the client and route model on it. A crate that needs only the types does not pull in an HTTP stack.
+`kit-core` holds the small shared error, error-sanitizing and HTTP scalar types and depends only on `regex`, `serde_json` and `thiserror`. `kit-http` builds the client and route model on it. A crate that needs only the types does not pull in an HTTP stack.
 
 ## Exceptions
 
