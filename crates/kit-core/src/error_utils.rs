@@ -71,7 +71,10 @@ fn internal_ip_regex() -> &'static Regex {
 /// Regex for matching an `Authorization:` header with any scheme
 fn authorization_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"(?i)(authorization:)\s*\S+(\s+\S+)?").expect("valid regex"))
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)["']?(authorization)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+(?:\s+\S+)?)"#)
+            .expect("valid regex")
+    })
 }
 
 /// Regex for matching password and secret values (`password=...`, `secret: ...`,
@@ -162,7 +165,7 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
 
     // Remove Authorization headers with any scheme (Basic, Bearer, ...)
     sanitized = authorization_regex()
-        .replace_all(&sanitized, "$1 [REDACTED]")
+        .replace_all(&sanitized, "$1: [REDACTED]")
         .to_string();
 
     // Remove password and secret values
@@ -400,9 +403,18 @@ mod tests {
             r#"bad body {"token": "abc123"}"#,
             r#"bad body {"secret" : "s3cr3t"}"#,
             r#"bad body {"api_key":"k-999"}"#,
+            r#"request failed: {"authorization": "Basic dXNlcjpwYXNz"}"#,
+            r#"request failed: {"Authorization":"Digest abc def"}"#,
         ] {
             let sanitized = sanitize_error(error, false);
-            for leak in ["hunter2", "abc123", "s3cr3t", "k-999"] {
+            for leak in [
+                "hunter2",
+                "abc123",
+                "s3cr3t",
+                "k-999",
+                "dXNlcjpwYXNz",
+                "abc def",
+            ] {
                 assert!(!sanitized.contains(leak), "{error} -> {sanitized}");
             }
         }
