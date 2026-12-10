@@ -202,13 +202,19 @@ fn moment_empty_is_nan() {
 #[test]
 fn geometric_mean_empty_and_non_positive() {
     assert!(empty().geometric_mean().is_nan());
-    assert!(v(&[1.0, 0.0, 4.0]).geometric_mean().is_nan());
+    // scipy.stats.gmean([1, 0, 4]) -> 0.0
+    assert_eq!(v(&[1.0, 0.0, 4.0]).geometric_mean(), 0.0);
+    assert!(v(&[-1.0, 1.0]).geometric_mean().is_nan());
+    assert!(v(&[-1.0, 0.0]).geometric_mean().is_nan());
 }
 
 #[test]
 fn harmonic_mean_empty_and_non_positive() {
     assert!(empty().harmonic_mean().is_nan());
     assert!(v(&[1.0, -2.0]).harmonic_mean().is_nan());
+    // scipy.stats.hmean([0, 1]) -> 0.0
+    assert_eq!(v(&[0.0, 1.0]).harmonic_mean(), 0.0);
+    assert!(v(&[-1.0, 0.0]).harmonic_mean().is_nan());
 }
 
 #[test]
