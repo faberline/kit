@@ -1035,6 +1035,7 @@ mod tests {
     #[test]
     fn gamma_cdf_is_nan_when_the_series_does_not_converge() {
         assert!(Gamma::new(1.0e14, 1.0).cdf(1.0e14).is_nan());
+        assert!(lower_incomplete_gamma(1.0e14, 1.0e14).is_nan());
     }
 
     #[test]
