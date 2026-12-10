@@ -507,7 +507,11 @@ impl GlobTool {
             let path = shown_path(base_path, &root, entry.path());
             if let Some(path_str) = path.to_str() {
                 let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if glob_pattern.matches(file_name) || glob_pattern.matches(path_str) {
+                let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+                if glob_pattern.matches(file_name)
+                    || glob_pattern.matches(path_str)
+                    || glob_pattern.matches_path(relative)
+                {
                     // One more match than the limit: the result is cut.
                     if matches.len() >= self.max_results {
                         truncated = true;
@@ -818,6 +822,29 @@ mod tests {
                 .with_allowed_paths(vec![dir.to_path_buf()])
                 .build(),
         )
+    }
+
+    /// A pattern with a directory part is matched against the path below the root.
+    #[tokio::test]
+    async fn glob_matches_a_pattern_with_a_directory_part() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.rs"), "").unwrap();
+        std::fs::write(dir.path().join("b.rs"), "").unwrap();
+        let path = dir.path().to_string_lossy().to_string();
+
+        let glob = GlobTool::new().with_policy(allow_dir(dir.path()));
+        for pattern in ["src/*.rs", "src/**/*.rs"] {
+            let out = glob
+                .execute(serde_json::json!({"pattern": pattern, "path": path}))
+                .await
+                .unwrap();
+            assert_eq!(
+                out["matches"],
+                serde_json::json!([format!("{path}/src/a.rs")]),
+                "pattern {pattern}"
+            );
+        }
     }
 
     // The integration tests in `tests/it` also use these limits. Linux
