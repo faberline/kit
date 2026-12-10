@@ -398,11 +398,16 @@ mod tests {
     fn test_searchsorted_unknown_side_is_an_error() {
         let arr = NdArray::new(vec![1.0, 2.0, 3.0], vec![3]).unwrap();
         for side in ["Right", "", "middle"] {
-            assert!(matches!(
-                arr.searchsorted(&[2.0], side),
-                Err(ArrayError::InvalidOperation(_))
-            ));
+            let err = arr.searchsorted(&[2.0], side).unwrap_err();
+            assert!(err.to_string().contains("side must be"), "{err}");
         }
+    }
+
+    #[test]
+    fn test_searchsorted_requires_1d() {
+        let arr = NdArray::new(vec![1.0, 2.0, 3.0, 4.0], vec![2, 2]).unwrap();
+        let err = arr.searchsorted(&[2.0], "left").unwrap_err();
+        assert!(err.to_string().contains("1D"), "{err}");
     }
 
     #[test]
