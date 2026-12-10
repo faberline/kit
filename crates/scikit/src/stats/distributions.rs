@@ -200,7 +200,7 @@ impl ContinuousDistribution for Gamma {
         }
         let k = self.shape;
         let theta = self.scale;
-        x.powf(k - 1.0) * (-x / theta).exp() / (theta.powf(k) * gamma_fn(k))
+        ((k - 1.0) * x.ln() - x / theta - k * theta.ln() - ln_gamma(k)).exp()
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -287,8 +287,11 @@ impl StudentT {
 impl ContinuousDistribution for StudentT {
     fn pdf(&self, x: f64) -> f64 {
         let v = self.df;
-        let coef = gamma_fn((v + 1.0) / 2.0) / (gamma_fn(v / 2.0) * (v * PI).sqrt());
-        coef * (1.0 + x * x / v).powf(-(v + 1.0) / 2.0)
+        (ln_gamma((v + 1.0) / 2.0)
+            - ln_gamma(v / 2.0)
+            - 0.5 * (v * PI).ln()
+            - (v + 1.0) / 2.0 * (x * x / v).ln_1p())
+        .exp()
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -341,8 +344,8 @@ impl ContinuousDistribution for ChiSquared {
             return 0.0;
         }
         let k = self.df;
-        let coef = 1.0 / (2.0_f64.powf(k / 2.0) * gamma_fn(k / 2.0));
-        coef * x.powf(k / 2.0 - 1.0) * (-x / 2.0).exp()
+        ((k / 2.0 - 1.0) * x.ln() - x / 2.0 - k / 2.0 * std::f64::consts::LN_2 - ln_gamma(k / 2.0))
+            .exp()
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -386,9 +389,9 @@ impl ContinuousDistribution for FDistribution {
         }
         let d1 = self.d1;
         let d2 = self.d2;
-        let num = ((d1 * x).powf(d1) * d2.powf(d2) / (d1 * x + d2).powf(d1 + d2)).sqrt();
-        let den = x * beta_fn(d1 / 2.0, d2 / 2.0);
-        num / den
+        let ln_num = 0.5 * (d1 * (d1 * x).ln() + d2 * d2.ln() - (d1 + d2) * (d1 * x + d2).ln());
+        let ln_beta = ln_gamma(d1 / 2.0) + ln_gamma(d2 / 2.0) - ln_gamma((d1 + d2) / 2.0);
+        (ln_num - x.ln() - ln_beta).exp()
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -1110,5 +1113,24 @@ mod tests {
     fn cdf_at_positive_infinity_is_one() {
         assert_eq!(regularized_gamma_p(1.0, f64::INFINITY), 1.0);
         assert_eq!(FDistribution::new(1.0, 2.0).cdf(f64::INFINITY), 1.0);
+    }
+
+    #[test]
+    fn pdf_of_a_large_parameter_is_finite() {
+        // Reference: exp of the log density, evaluated with math.lgamma in
+        // Python. SciPy gives the same values to 1e-12.
+        let cases = [
+            (Gamma::new(200.0, 1.0).pdf(200.0), 0.028_197_727_685_921_07),
+            (StudentT::new(400.0).pdf(0.0), 0.398_693_019_637_928),
+            (ChiSquared::new(400.0).pdf(400.0), 0.014_098_863_842_959_709),
+            (
+                FDistribution::new(500.0, 500.0).pdf(1.0),
+                4.458_080_694_169_069,
+            ),
+        ];
+        for (got, want) in cases {
+            assert!(got.is_finite(), "got {got}");
+            assert!((got / want - 1.0).abs() < 1e-9, "got {got}, want {want}");
+        }
     }
 }
