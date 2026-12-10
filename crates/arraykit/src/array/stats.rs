@@ -565,9 +565,14 @@ impl<T: StatOps + std::ops::Mul<Output = T>> NdArray<T> {
 // Advanced statistics for float types (extended in Phase 2)
 impl NdArray<f64> {
     /// Compute the median of all elements.
+    ///
+    /// Data that holds a NaN gives `Some(NaN)`, as `numpy.median`.
     pub fn median(&self) -> Option<f64> {
         if self.data.is_empty() {
             return None;
+        }
+        if self.data.iter().any(|x| x.is_nan()) {
+            return Some(f64::NAN);
         }
 
         let mut sorted = self.data.clone();
@@ -767,6 +772,9 @@ impl NdArray<f64> {
         if self.data.is_empty() {
             return f64::NAN;
         }
+        if self.data.iter().any(|x| x.is_nan()) {
+            return f64::NAN;
+        }
 
         let mut sorted = self.data.clone();
         sorted.sort_by(|a, b| a.total_cmp(b));
@@ -809,10 +817,13 @@ impl NdArray<f64> {
 
     /// Compute the q-th percentile of the data.
     ///
-    /// q should be between 0 and 100.
+    /// q should be between 0 and 100. Data that holds a NaN gives `Some(NaN)`.
     pub fn percentile(&self, q: f64) -> Option<f64> {
         if self.data.is_empty() || !(0.0..=100.0).contains(&q) {
             return None;
+        }
+        if self.data.iter().any(|x| x.is_nan()) {
+            return Some(f64::NAN);
         }
 
         let mut sorted = self.data.clone();
