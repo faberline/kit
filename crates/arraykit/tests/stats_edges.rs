@@ -2,29 +2,40 @@
 
 use arraykit::NdArray;
 
+macro_rules! empty_axis_tests {
+    ($($name:ident: $t:ty),*) => {$(
+        mod $name {
+            use arraykit::NdArray;
+
+            #[test]
+            fn mean_axis_of_empty_axis_is_the_empty_mean() {
+                let arr = NdArray::<$t>::new(vec![], vec![0, 2]).unwrap();
+                let mean = arr.mean_axis(0).unwrap();
+                assert_eq!(mean.dims(), &[2]);
+                let empty = NdArray::<$t>::new(vec![], vec![0]).unwrap().mean();
+                assert!(mean.data().iter().all(|&v| v == empty || (v != v && empty != empty)));
+            }
+
+            #[test]
+            fn min_and_max_axis_of_empty_axis_return_an_error() {
+                let arr = NdArray::<$t>::new(vec![], vec![2, 0]).unwrap();
+                assert!(arr.min_axis(1).is_err());
+                assert!(arr.max_axis(1).is_err());
+                // No cell in the result: nothing to reduce, so no error.
+                let none = NdArray::<$t>::new(vec![], vec![0, 0]).unwrap();
+                assert_eq!(none.min_axis(0).unwrap().size(), 0);
+                assert_eq!(none.max_axis(0).unwrap().size(), 0);
+            }
+        }
+    )*};
+}
+
+empty_axis_tests!(f32_axis: f32, f64_axis: f64, i32_axis: i32, i64_axis: i64);
+
 #[test]
-fn mean_axis_of_empty_integer_axis_does_not_panic() {
+fn mean_axis_of_empty_integer_axis_is_zero() {
     let arr = NdArray::<i32>::new(vec![], vec![0, 2]).unwrap();
-    let mean = arr.mean_axis(0).unwrap();
-    assert_eq!(mean.dims(), &[2]);
-    assert_eq!(mean.data(), &[0, 0]);
-}
-
-#[test]
-fn mean_axis_of_empty_float_axis_is_nan() {
-    let arr = NdArray::<f64>::new(vec![], vec![0, 2]).unwrap();
-    let mean = arr.mean_axis(0).unwrap();
-    assert!(mean.data().iter().all(|v| v.is_nan()));
-}
-
-#[test]
-fn min_and_max_axis_of_empty_axis_return_an_error() {
-    let arr = NdArray::<i32>::new(vec![], vec![2, 0]).unwrap();
-    assert!(arr.min_axis(1).is_err());
-    assert!(arr.max_axis(1).is_err());
-    // No cell in the result: nothing to reduce, so no error.
-    let none = NdArray::<i32>::new(vec![], vec![0, 0]).unwrap();
-    assert_eq!(none.min_axis(0).unwrap().size(), 0);
+    assert_eq!(arr.mean_axis(0).unwrap().data(), &[0, 0]);
 }
 
 #[test]

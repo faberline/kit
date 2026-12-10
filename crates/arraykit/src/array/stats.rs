@@ -122,6 +122,19 @@ fn pick_max<T: PartialOrd + Copy>(acc: Option<T>, x: T) -> Option<T> {
     }
 }
 
+/// Error when `axis` has length zero but the other axes hold cells.
+fn check_axis_not_empty(dims: &[usize], axis: usize, name: &str) -> Result<()> {
+    if axis < dims.len()
+        && dims[axis] == 0
+        && dims.iter().enumerate().all(|(i, &d)| i == axis || d > 0)
+    {
+        return Err(super::error::ArrayError::InvalidOperation(format!(
+            "{name} of an empty axis"
+        )));
+    }
+    Ok(())
+}
+
 impl<T: StatOps> NdArray<T> {
     /// Sum of all elements.
     ///
@@ -201,7 +214,7 @@ impl<T: StatOps> NdArray<T> {
     /// Returns an error when the axis has length zero and the result is not
     /// empty, because an empty slice has no minimum.
     pub fn min_axis(&self, axis: usize) -> Result<NdArray<T>> {
-        self.check_axis_not_empty(axis, "min_axis")?;
+        check_axis_not_empty(self.dims(), axis, "min_axis")?;
         self.reduce_axis(axis, |slice| {
             slice
                 .iter()
@@ -222,27 +235,13 @@ impl<T: StatOps> NdArray<T> {
     /// Returns an error when the axis has length zero and the result is not
     /// empty, because an empty slice has no maximum.
     pub fn max_axis(&self, axis: usize) -> Result<NdArray<T>> {
-        self.check_axis_not_empty(axis, "max_axis")?;
+        check_axis_not_empty(self.dims(), axis, "max_axis")?;
         self.reduce_axis(axis, |slice| {
             slice
                 .iter()
                 .fold(None, |acc: Option<T>, &x| pick_max(acc, x))
                 .unwrap_or(T::zero())
         })
-    }
-
-    /// Internal: error when `axis` has length zero but other axes hold cells.
-    fn check_axis_not_empty(&self, axis: usize, name: &str) -> Result<()> {
-        let dims = self.dims();
-        if axis < dims.len()
-            && dims[axis] == 0
-            && dims.iter().enumerate().all(|(i, &d)| i == axis || d > 0)
-        {
-            return Err(super::error::ArrayError::InvalidOperation(format!(
-                "{name} of an empty axis"
-            )));
-        }
-        Ok(())
     }
 
     /// Internal: reduce along an axis using the given reduction function.
