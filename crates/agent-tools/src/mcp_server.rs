@@ -46,6 +46,9 @@ pub const ERR_INTERNAL: i64 = -32603;
 /// The message of each `-32603` reply. The error text of the handler can
 /// hold paths or other inside detail, so it does not go to the client (#599).
 pub const INTERNAL_ERROR_MESSAGE: &str = "internal error";
+/// The message of each `-32602` reply that a handler error causes. The text
+/// of the handler error stays on the server, as for `-32603`.
+const INVALID_PARAMS_MESSAGE: &str = "invalid params";
 
 /// Future returned by an [`McpToolHandler`].
 pub type McpHandlerFuture =
@@ -225,7 +228,23 @@ impl McpServer {
             .get(name)
             .ok_or_else(|| AgentError::ToolNotFound(format!("tools/call: {name}")))?;
 
-        let result = registered.handler.invoke(arguments).await?;
+        // The text of a handler error stays on the server. The client gets a
+        // fixed message, or the tool name from its own request.
+        let result = registered
+            .handler
+            .invoke(arguments)
+            .await
+            .map_err(|e| match e {
+                AgentError::InvalidArguments(_)
+                | AgentError::ValidationFailed(_)
+                | AgentError::InvalidRequest(_) => {
+                    AgentError::InvalidArguments(INVALID_PARAMS_MESSAGE.into())
+                }
+                AgentError::ToolNotFound(_) => {
+                    AgentError::ToolNotFound(format!("tools/call: {name}"))
+                }
+                other => other,
+            })?;
         serde_json::to_value(&result)
             .map_err(|e| AgentError::ConfigError(format!("failed to serialize tool result: {e}")))
     }
@@ -436,7 +455,54 @@ mod tests {
             ))
             .await;
         assert_eq!(resp["error"]["code"], ERR_INVALID_PARAMS);
-        assert_eq!(resp["error"]["message"], "bad shape");
+        assert_eq!(resp["error"]["message"], INVALID_PARAMS_MESSAGE);
+        assert!(!resp.to_string().contains("bad shape"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn handler_error_text_does_not_reach_the_client() {
+        let secret = "db password=hunter2 at /srv/x";
+        let cases = [
+            (
+                AgentError::InvalidArguments(secret.into()),
+                ERR_INVALID_PARAMS,
+                INVALID_PARAMS_MESSAGE.to_string(),
+            ),
+            (
+                AgentError::ValidationFailed(secret.into()),
+                ERR_INVALID_PARAMS,
+                INVALID_PARAMS_MESSAGE.to_string(),
+            ),
+            (
+                AgentError::InvalidRequest(secret.into()),
+                ERR_INVALID_PARAMS,
+                INVALID_PARAMS_MESSAGE.to_string(),
+            ),
+            (
+                AgentError::ToolNotFound(secret.into()),
+                ERR_METHOD_NOT_FOUND,
+                "tools/call: echo".to_string(),
+            ),
+        ];
+        for (error, code, message) in cases {
+            let mut server = McpServer::new("agentkit", "0.1.0");
+            let error = std::sync::Mutex::new(Some(error));
+            let error = std::sync::Arc::new(error);
+            server.register_fn(echo_tool(), move |_args| {
+                let error = error.clone();
+                async move { Err(error.lock().unwrap().take().unwrap()) }
+            });
+            let resp = server
+                .handle_request(req(
+                    13,
+                    "tools/call",
+                    json!({ "name": "echo", "arguments": {} }),
+                ))
+                .await;
+            assert_eq!(resp["error"]["code"], code);
+            assert_eq!(resp["error"]["message"], message);
+            assert!(!resp.to_string().contains("hunter2"));
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
