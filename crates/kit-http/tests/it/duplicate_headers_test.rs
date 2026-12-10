@@ -121,3 +121,20 @@ async fn a_header_and_multipart_send_one_content_type() {
     assert_eq!(found.len(), 1, "{head}");
     assert!(found[0].contains("boundary="), "{head}");
 }
+
+#[tokio::test]
+async fn a_header_and_basic_auth_send_one_authorization() {
+    let head = raw_head(
+        |url| {
+            Request::get(url)
+                .header("authorization", "Bearer old")
+                .basic_auth("user", "pass")
+                .into()
+        },
+        false,
+    )
+    .await;
+    let found = lines(&head, "authorization");
+    assert_eq!(found.len(), 1, "{head}");
+    assert!(found[0].contains("Basic"), "{head}");
+}
