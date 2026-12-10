@@ -1,9 +1,11 @@
+//! Tests of `ExtractedRequest`, with the crate-private `build_reqwest`.
+
 use std::collections::HashMap;
 use std::time::Duration;
 
-use kit_http::client::request::{ExtractedAuth, ExtractedBody, ExtractedRequest, MultipartField};
-use kit_http::client::HttpError;
-use kit_http::http::{Cookie, Request};
+use crate::client::request::{ExtractedAuth, ExtractedBody, ExtractedRequest, MultipartField};
+use crate::client::HttpError;
+use crate::http::{Cookie, Request};
 use serde_json::json;
 
 fn build(extracted: &ExtractedRequest, base: Option<&str>) -> reqwest::Request {
@@ -290,4 +292,14 @@ fn build_reqwest_multipart_field_without_mime_is_accepted() {
     assert!(extracted
         .build_reqwest(&reqwest::Client::new(), None)
         .is_ok());
+}
+
+#[test]
+fn build_reqwest_joins_base_path_and_query() {
+    let extracted: ExtractedRequest = Request::get("/items").query("page", "2").into();
+    let built = build(&extracted, Some("https://api.example.test/"));
+    assert_eq!(
+        built.url().as_str(),
+        "https://api.example.test/items?page=2"
+    );
 }

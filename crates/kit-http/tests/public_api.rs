@@ -130,8 +130,6 @@ mod every_public_item {
     use kit_http::client::response::HttpResponse as _;
     use kit_http::client::response::HttpResponseBuilder as _;
     use kit_http::client::response::Response as _;
-    use kit_http::client::response::from_reqwest as _;
-    use kit_http::client::response::from_reqwest_limited as _;
     use kit_http::health::HealthCheck as _;
     use kit_http::health::HealthManager as _;
     use kit_http::health::HealthStatus as _;

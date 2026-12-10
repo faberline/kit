@@ -15,6 +15,8 @@ pub mod config;
 pub mod error;
 pub mod middleware;
 pub mod request;
+#[cfg(test)]
+mod request_tests;
 pub mod response;
 
 pub use address::is_blocked_address;

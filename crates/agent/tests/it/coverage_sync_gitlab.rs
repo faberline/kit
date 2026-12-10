@@ -11,6 +11,8 @@ use agent::{
     IssueStatus, SpecProtocol, SyncAction, SyncAdapter,
 };
 
+use crate::closed_port::closed_port;
+
 /// Serve every connection with `status` and `body`; return the port and a
 /// log of the raw requests received.
 fn serve(status: u16, body: &str) -> (u16, Arc<Mutex<Vec<String>>>) {
@@ -69,14 +71,6 @@ fn raw(log: &Arc<Mutex<Vec<String>>>) -> String {
 
 fn gl(port: u16) -> GitLabSyncAdapter {
     GitLabSyncAdapter::new("tok", format!("http://127.0.0.1:{port}/"), "group/project").unwrap()
-}
-
-/// A port with no listener: the connection is refused.
-fn closed_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    port
 }
 
 #[tokio::test]
@@ -142,7 +136,8 @@ async fn gitlab_push_issue_invalid_json_is_parse_error() {
 async fn gitlab_push_issue_connection_refused_is_http_error() {
     let issue = IssueProtocol::new("1", "T");
 
-    match gl(closed_port()).push_issue(&issue).await.err().unwrap() {
+    let closed = closed_port();
+    match gl(closed.port()).push_issue(&issue).await.err().unwrap() {
         AgentError::HttpError(m) => assert!(!m.is_empty()),
         other => panic!("expected HttpError, got {other:?}"),
     }
@@ -212,7 +207,8 @@ async fn gitlab_pull_issue_invalid_json_is_parse_error() {
 
 #[tokio::test]
 async fn gitlab_pull_issue_connection_refused_is_http_error() {
-    match gl(closed_port()).pull_issue("5").await.err().unwrap() {
+    let closed = closed_port();
+    match gl(closed.port()).pull_issue("5").await.err().unwrap() {
         AgentError::HttpError(m) => assert!(!m.is_empty()),
         other => panic!("expected HttpError, got {other:?}"),
     }
@@ -329,7 +325,8 @@ async fn gitlab_pull_code_index_non_success_exact_error() {
 
 #[tokio::test]
 async fn gitlab_pull_code_index_connection_refused_is_http_error() {
-    match gl(closed_port())
+    let closed = closed_port();
+    match gl(closed.port())
         .pull_code_index("src/lib.rs")
         .await
         .err()

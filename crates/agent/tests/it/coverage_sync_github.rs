@@ -12,6 +12,8 @@ use agent::{
 };
 use serde_json::{json, Value};
 
+use crate::closed_port::closed_port;
+
 /// Serve every connection with `status` and `body`; return the port and a
 /// log of the raw requests received.
 fn serve(status: u16, body: &str) -> (u16, Arc<Mutex<Vec<String>>>) {
@@ -76,14 +78,6 @@ fn gh(port: u16) -> GitHubSyncAdapter {
         .with_api_base(format!("http://127.0.0.1:{port}"))
 }
 
-/// A port with no listener: the connection is refused.
-fn closed_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    port
-}
-
 fn issue() -> IssueProtocol {
     let mut issue = IssueProtocol::new("1", "T");
     issue.description = "D".into();
@@ -146,7 +140,8 @@ async fn github_push_issue_parse_error() {
 
 #[tokio::test]
 async fn github_push_issue_connect_error() {
-    let result = gh(closed_port()).push_issue(&issue()).await;
+    let closed = closed_port();
+    let result = gh(closed.port()).push_issue(&issue()).await;
 
     assert!(matches!(result, Err(AgentError::HttpError(_))));
 }
@@ -215,7 +210,8 @@ async fn github_pull_issue_parse_error() {
 
 #[tokio::test]
 async fn github_pull_issue_connect_error() {
-    let result = gh(closed_port()).pull_issue("9").await;
+    let closed = closed_port();
+    let result = gh(closed.port()).pull_issue("9").await;
 
     assert!(matches!(result, Err(AgentError::HttpError(_))));
 }
@@ -331,7 +327,8 @@ async fn github_pull_code_index_bad_utf8_is_error() {
 
 #[tokio::test]
 async fn github_pull_code_index_connect_error() {
-    let result = gh(closed_port()).pull_code_index("src/lib.rs").await;
+    let closed = closed_port();
+    let result = gh(closed.port()).pull_code_index("src/lib.rs").await;
 
     assert!(matches!(result, Err(AgentError::HttpError(_))));
 }
