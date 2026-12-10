@@ -219,7 +219,8 @@ fn quoted_empty_from(df: &DataFrame) -> usize {
         return usize::MAX;
     };
     let mut from = 0;
-    if let Ok(series) = df.get(name) {
+    // `Result::iter` has one item for a column that exists.
+    for series in df.get(name).iter() {
         for (i, value) in series.values().iter().enumerate() {
             if !value.is_null() {
                 from = i + 1;
