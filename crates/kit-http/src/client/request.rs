@@ -390,4 +390,23 @@ mod tests {
         assert!(request.headers.contains_key("Content-Type"));
         assert!(matches!(request.auth, Auth::Bearer(_)));
     }
+
+    #[test]
+    fn cookies_join_into_one_cookie_header() {
+        let request = RequestBuilder::new(HttpMethod::Get, "/")
+            .header("Cookie", "a=1")
+            .cookie(Cookie::new("b", "2"));
+        let extracted = ExtractedRequest::from(request);
+        assert_eq!(
+            extracted.headers,
+            vec![("Cookie".to_string(), "a=1; b=2".to_string())]
+        );
+
+        let request = RequestBuilder::new(HttpMethod::Get, "/").cookie(Cookie::new("b", "2"));
+        let extracted = ExtractedRequest::from(request);
+        assert_eq!(
+            extracted.headers,
+            vec![("cookie".to_string(), "b=2".to_string())]
+        );
+    }
 }
