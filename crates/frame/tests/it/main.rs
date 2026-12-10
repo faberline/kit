@@ -10,6 +10,7 @@ mod duplicate_columns;
 mod frame;
 mod groupby_string;
 mod io_paths;
+mod negative_zero_key;
 mod prop_io;
 mod prop_ops;
 mod reference;

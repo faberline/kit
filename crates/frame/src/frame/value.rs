@@ -64,16 +64,31 @@ impl Value {
     }
 }
 
+/// `-0.0` as `0.0`; every other value is unchanged. `-0.0 == 0.0` in IEEE 754
+/// and in pandas, so both must be one key.
+fn zero_unsigned(f: f64) -> f64 {
+    if f == 0.0 {
+        0.0
+    } else {
+        f
+    }
+}
+
+/// Bits of `f` for equality and hashing, with one bit pattern for both zeros.
+fn key_bits(f: f64) -> u64 {
+    zero_unsigned(f).to_bits()
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
-            (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+            (Value::Float(a), Value::Float(b)) => key_bits(*a) == key_bits(*b),
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
-                (*a as f64).to_bits() == b.to_bits()
+                key_bits(*a as f64) == key_bits(*b)
             }
             _ => false,
         }
@@ -95,11 +110,11 @@ impl Hash for Value {
             }
             Value::Int(v) => {
                 2u8.hash(state);
-                (*v as f64).to_bits().hash(state);
+                key_bits(*v as f64).hash(state);
             }
             Value::Float(v) => {
                 2u8.hash(state);
-                v.to_bits().hash(state);
+                key_bits(*v).hash(state);
             }
             Value::String(v) => {
                 3u8.hash(state);
@@ -123,10 +138,10 @@ impl Ord for Value {
             (_, Value::Null) => Ordering::Greater,
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
-            (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+            (Value::Float(a), Value::Float(b)) => zero_unsigned(*a).total_cmp(&zero_unsigned(*b)),
             (Value::String(a), Value::String(b)) => a.cmp(b),
-            (Value::Int(a), Value::Float(b)) => (*a as f64).total_cmp(b),
-            (Value::Float(a), Value::Int(b)) => a.total_cmp(&(*b as f64)),
+            (Value::Int(a), Value::Float(b)) => (*a as f64).total_cmp(&zero_unsigned(*b)),
+            (Value::Float(a), Value::Int(b)) => zero_unsigned(*a).total_cmp(&(*b as f64)),
             // Type ordering: Null < Bool < Int < Float < String
             (Value::Bool(_), _) => Ordering::Less,
             (_, Value::Bool(_)) => Ordering::Greater,
