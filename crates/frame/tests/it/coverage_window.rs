@@ -286,3 +286,23 @@ fn ewm_span_equals_alpha() {
         &floats(&s.ewm_alpha(0.5).mean()),
     );
 }
+
+#[test]
+#[should_panic(expected = "rolling window must be at least 1")]
+fn rolling_window_zero_panics_with_a_message() {
+    let _ = Series::new(vec![1.0, 2.0]).rolling(0);
+}
+
+#[test]
+fn rolling_empty_window_gives_null() {
+    use frame::frame::Value;
+    let s = Series::new(vec![Value::Null, Value::Null]);
+    let r = s.rolling(2).min_periods(0);
+    for out in [r.min(), r.max(), r.mean()] {
+        assert_eq!(out.values(), &[Value::Null, Value::Null]);
+    }
+    let e = s.expanding().min_periods(0);
+    for out in [e.min(), e.max(), e.mean()] {
+        assert_eq!(out.values(), &[Value::Null, Value::Null]);
+    }
+}

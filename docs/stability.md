@@ -36,6 +36,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes since 1.0.0-rc.1
 
+- frame: `Series::rolling(0)` panics with the message `rolling window must be at least 1` (#874). Before, it panicked with a subtract overflow in a debug build and gave an expanding window in a release build.
 - agent-tools: `McpServer` answers a message without a string `method` with `-32600` (new constant `ERR_INVALID_REQUEST`) and no longer with `-32602`. It answers the MCP `ping` request with an empty result and no longer with `-32601` (#840).
 - plotkit: `viz::axis::Axis` is removed (#725). No chart or renderer read its fields `label`, `min`, `max` and `tick_count`, so it had no effect on the output. Set an axis label with `Chart::x_label` and `Chart::y_label`. `TickInfo`, `nice_ticks` and `format_tick` stay.
 - plotkit: the fields `rows`, `cols` and `charts` of `SubplotGrid` are private (#829). A changed field made `set` or `to_svg` panic with an index out of bounds. Read the grid with `SubplotGrid::rows`, `SubplotGrid::cols` and `SubplotGrid::chart`. `SubplotGrid::set` is the only writer. The panic message of `set` for an out-of-bounds position now says `row 2 out of bounds (2 rows)`. Before, it said `(max 1)` and panicked with an overflow on a grid without rows.
