@@ -958,3 +958,9 @@ fn interpolate_with_one_valid_value_forward_fills_like_pandas() {
         &[Value::Null, Value::Float(1.0), Value::Float(1.0)]
     );
 }
+
+#[test]
+fn interpolate_with_no_valid_value_keeps_nulls() {
+    let s = Series::new(vec![Value::Null, Value::Null]);
+    assert_eq!(s.interpolate().values(), &[Value::Null, Value::Null]);
+}
