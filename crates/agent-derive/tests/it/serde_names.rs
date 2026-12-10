@@ -116,3 +116,63 @@ fn every_rename_all_rule_matches_serde() {
         assert_eq!(sorted(schema), serde);
     }
 }
+
+#[derive(AgentSchema, Serialize, Deserialize, Default)]
+struct FieldDefaults {
+    name: String,
+    #[serde(default)]
+    retries: i64,
+    #[serde(default = "default_label")]
+    label: String,
+    #[serde(alias = "nick")]
+    nickname: String,
+}
+
+fn default_label() -> String {
+    "x".to_owned()
+}
+
+#[derive(AgentSchema, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct ContainerDefault {
+    name: String,
+    retries: i64,
+}
+
+fn required_of(schema: &agent::Schema) -> serde_json::Value {
+    schema.to_json_schema()["required"].clone()
+}
+
+#[test]
+fn a_field_with_serde_default_is_not_required() {
+    assert_eq!(
+        required_of(&FieldDefaults::schema()),
+        serde_json::json!(["name", "nickname"])
+    );
+    let reply = serde_json::json!({ "name": "a", "nickname": "b" });
+    FieldDefaults::schema().validate(&reply).unwrap();
+    let parsed: FieldDefaults = serde_json::from_value(reply).unwrap();
+    assert_eq!(parsed.retries, 0);
+    assert_eq!(parsed.label, "x");
+}
+
+#[test]
+fn a_struct_with_serde_default_has_no_required_field() {
+    assert!(required_of(&ContainerDefault::schema()).is_null());
+    ContainerDefault::schema()
+        .validate(&serde_json::json!({}))
+        .unwrap();
+    let parsed: ContainerDefault = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(parsed.retries, 0);
+}
+
+#[test]
+fn serde_alias_keeps_the_primary_name_in_the_schema() {
+    assert!(schema_keys(&FieldDefaults::schema()).contains(&"nickname".to_owned()));
+    let primary: FieldDefaults =
+        serde_json::from_value(serde_json::json!({ "name": "a", "nickname": "b" })).unwrap();
+    assert_eq!(primary.nickname, "b");
+    let alias: FieldDefaults =
+        serde_json::from_value(serde_json::json!({ "name": "a", "nick": "b" })).unwrap();
+    assert_eq!(alias.nickname, "b");
+}
