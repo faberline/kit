@@ -113,7 +113,13 @@ impl<'a> Rolling<'a, f64> {
                 let start = i.saturating_sub(self.window - 1);
                 let min = self.array.data[start..=i]
                     .iter()
-                    .fold(f64::INFINITY, |a, &b| a.min(b));
+                    .fold(f64::INFINITY, |a, &b| {
+                        if a.is_nan() || b.is_nan() {
+                            f64::NAN
+                        } else {
+                            a.min(b)
+                        }
+                    });
                 result.push(min);
             }
         }
@@ -136,7 +142,13 @@ impl<'a> Rolling<'a, f64> {
                 let start = i.saturating_sub(self.window - 1);
                 let max = self.array.data[start..=i]
                     .iter()
-                    .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+                    .fold(f64::NEG_INFINITY, |a, &b| {
+                        if a.is_nan() || b.is_nan() {
+                            f64::NAN
+                        } else {
+                            a.max(b)
+                        }
+                    });
                 result.push(max);
             }
         }
