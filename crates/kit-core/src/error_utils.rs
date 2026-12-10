@@ -63,8 +63,10 @@ fn url_creds_regex() -> &'static Regex {
 fn internal_ip_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"\b(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)\d+\.\d+\b")
-            .expect("valid regex")
+        Regex::new(
+            r"\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?::\d+)?\b",
+        )
+        .expect("valid regex")
     })
 }
 
@@ -245,6 +247,23 @@ pub fn categorize_error(error_msg: &str) -> ErrorCategory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_removes_whole_private_ipv4_address_and_port() {
+        for (input, expected) in [
+            ("at 10.0.0.7:80", "at [INTERNAL_IP]"),
+            ("at 172.16.0.1:80", "at [INTERNAL_IP]"),
+            ("at 192.168.1.1:80", "at [INTERNAL_IP]"),
+            (
+                "connect to 10.1.2.3:5432 failed",
+                "connect to [INTERNAL_IP] failed",
+            ),
+            ("at 10.1.2.3", "at [INTERNAL_IP]"),
+            ("at 11.0.0.1", "at [IP_REDACTED]"),
+        ] {
+            assert_eq!(sanitize_error(input, false), expected, "input: {input}");
+        }
+    }
 
     #[test]
     fn test_sanitize_mongodb_connection_string() {
