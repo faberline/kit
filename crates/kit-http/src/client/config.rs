@@ -379,8 +379,8 @@ impl BackoffStrategy {
     pub fn delay(&self, base: Duration, attempt: u32, max: Duration) -> Duration {
         let delay = match self {
             BackoffStrategy::Constant => base,
-            BackoffStrategy::Linear => base * attempt.saturating_add(1),
-            BackoffStrategy::Exponential => base * 2u32.saturating_pow(attempt),
+            BackoffStrategy::Linear => base.saturating_mul(attempt.saturating_add(1)),
+            BackoffStrategy::Exponential => base.saturating_mul(2u32.saturating_pow(attempt)),
         };
         std::cmp::min(delay, max)
     }

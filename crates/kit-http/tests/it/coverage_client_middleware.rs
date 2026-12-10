@@ -306,3 +306,30 @@ async fn chain_execute_without_middleware_calls_the_terminal() {
     assert_eq!(response.status_code, 204);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn retry_first_wait_is_the_initial_backoff() {
+    // The first wait is 20 ms. Before, it was 20 ms * 100 = 2 s.
+    let config = RetryConfig::new()
+        .with_max_retries(1)
+        .with_initial_backoff_ms(20)
+        .with_backoff_multiplier(100.0)
+        .with_max_backoff_ms(10_000)
+        .with_retry_status_codes(vec![503]);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let next = scripted_next(calls.clone(), |i| {
+        Ok(Response::new(if i == 0 { 503 } else { 200 }))
+    });
+    let start = std::time::Instant::now();
+    let response = RetryMiddleware::new(config)
+        .handle(req(), next)
+        .await
+        .unwrap();
+    assert_eq!(response.status_code, 200);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(1000),
+        "{:?}",
+        start.elapsed()
+    );
+}

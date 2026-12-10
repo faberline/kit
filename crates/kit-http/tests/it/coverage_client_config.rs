@@ -235,3 +235,14 @@ fn config_timeout_secs_clamp_bad_values() {
         );
     }
 }
+
+#[test]
+fn backoff_delay_saturates_on_duration_overflow() {
+    let max = Duration::MAX;
+    assert_eq!(BackoffStrategy::Linear.delay(max, 1, max), max);
+    assert_eq!(BackoffStrategy::Exponential.delay(max, 3, max), max);
+    assert_eq!(
+        BackoffStrategy::Exponential.delay(max, 40, secs(5)),
+        secs(5)
+    );
+}
