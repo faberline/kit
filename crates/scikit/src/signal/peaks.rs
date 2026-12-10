@@ -50,17 +50,32 @@ impl PeakOptions {
 }
 
 /// Find peaks in a 1D signal.
+///
+/// The filters run in the order of SciPy: height, distance, prominence.
+/// A flat top counts as one peak at its middle sample.
 pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
     if data.len() < 3 {
         return vec![];
     }
 
-    // Find all local maxima
+    // Find all local maxima. A flat top is one peak at its middle sample,
+    // as in SciPy `_local_maxima_1d`.
     let mut candidates: Vec<(usize, f64)> = Vec::new();
-    for i in 1..data.len() - 1 {
-        if data[i] > data[i - 1] && data[i] > data[i + 1] {
-            candidates.push((i, data[i]));
+    let last = data.len() - 1;
+    let mut i = 1;
+    while i < last {
+        if data[i - 1] < data[i] {
+            let mut ahead = i + 1;
+            while ahead < last && data[ahead] == data[i] {
+                ahead += 1;
+            }
+            if data[ahead] < data[i] {
+                let mid = (i + ahead - 1) / 2;
+                candidates.push((mid, data[mid]));
+                i = ahead;
+            }
         }
+        i += 1;
     }
 
     // Filter by height
@@ -80,11 +95,6 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
             }
         })
         .collect();
-
-    // Filter by prominence
-    if let Some(min_p) = options.prominence {
-        peaks.retain(|p| p.prominence >= min_p);
-    }
 
     // Filter by distance (keep highest peaks first)
     if let Some(min_dist) = options.distance {
@@ -111,6 +121,11 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
             .map(|(p, _)| p)
             .collect();
         peaks = filtered;
+    }
+
+    // Filter by prominence
+    if let Some(min_p) = options.prominence {
+        peaks.retain(|p| p.prominence >= min_p);
     }
 
     // Sort by index for consistent output
@@ -205,5 +220,32 @@ mod tests {
         );
         let idx: Vec<usize> = peaks.iter().map(|p| p.index).collect();
         assert_eq!(idx, vec![3]);
+    }
+
+    fn indexes(data: &[f64], options: &PeakOptions) -> Vec<usize> {
+        find_peaks(data, options).iter().map(|p| p.index).collect()
+    }
+
+    #[test]
+    fn distance_filter_runs_before_prominence_filter() {
+        // scipy.signal.find_peaks(x, distance=3, prominence=1.0) -> [7]
+        let data = [0.0, 3.0, 0.0, 4.0, 3.9, 3.9, 3.9, 10.0, 0.0];
+        let options = PeakOptions::new().with_distance(3).with_prominence(1.0);
+        assert_eq!(indexes(&data, &options), vec![7]);
+    }
+
+    #[test]
+    fn flat_peak_is_reported_at_its_middle() {
+        let options = PeakOptions::default();
+        // scipy.signal.find_peaks([0, 2, 2, 0]) -> [1]
+        assert_eq!(indexes(&[0.0, 2.0, 2.0, 0.0], &options), vec![1]);
+        // scipy.signal.find_peaks([0, 2, 2, 2, 0]) -> [2]
+        assert_eq!(indexes(&[0.0, 2.0, 2.0, 2.0, 0.0], &options), vec![2]);
+        let peaks = find_peaks(&[0.0, 2.0, 2.0, 0.0], &options);
+        assert_eq!(peaks[0].height, 2.0);
+        assert_eq!(peaks[0].prominence, 2.0);
+        // A flat top that rises again, or that reaches the end, is not a peak.
+        assert!(indexes(&[0.0, 2.0, 2.0, 3.0, 0.0], &options) == vec![3]);
+        assert!(indexes(&[0.0, 2.0, 2.0], &options).is_empty());
     }
 }

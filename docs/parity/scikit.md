@@ -84,7 +84,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | signal::filtfilt_with | scipy.signal.filtfilt (padtype, padlen) | partial | crates/scikit/src/signal/filtfilt.rs |
 | signal::FiltfiltOptions | none (keyword arguments) | has | crates/scikit/src/signal/filtfilt.rs |
 | signal::FiltfiltPad | none (padtype argument) | has | crates/scikit/src/signal/filtfilt.rs |
-| signal::find_peaks | scipy.signal.find_peaks | partial | crates/scikit/src/signal/peaks.rs; PeakOptions fields only |
+| signal::find_peaks | scipy.signal.find_peaks | partial | crates/scikit/src/signal/peaks.rs; PeakOptions fields only; filters run as SciPy (height, distance, prominence); a flat top is one peak at its middle; fixed in issue 867 |
 | signal::Peak | none | has | crates/scikit/src/signal/peaks.rs |
 | signal::PeakOptions | scipy.signal.find_peaks (keyword arguments) | has | crates/scikit/src/signal/peaks.rs |
 | signal::stft | scipy.signal.stft | partial | crates/scikit/src/signal/stft.rs; matches scipy.signal.stft with boundary=None, padded=False; periodic Hann; panics on a bad size |
