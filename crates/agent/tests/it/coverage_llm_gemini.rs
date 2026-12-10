@@ -375,19 +375,15 @@ async fn gemini_complete_sends_every_role_and_config() {
         ]})
     );
     assert_eq!(body["contents"][2], json!({"role": "model", "parts": []}));
+    // The three tool messages share one user content, in call order.
+    assert_eq!(body["contents"].as_array().unwrap().len(), 4);
     assert_eq!(
         body["contents"][3],
         json!({"role": "user", "parts": [
-            {"functionResponse": {"name": "get_weather", "response": {"result": "sunny"}}}
+            {"functionResponse": {"name": "get_weather", "response": {"result": "sunny"}}},
+            {"functionResponse": {"name": "named", "response": {"result": "x"}}},
+            {"functionResponse": {"name": "other_id", "response": {"result": "y"}}}
         ]})
-    );
-    assert_eq!(
-        body["contents"][4]["parts"][0]["functionResponse"]["name"],
-        "named"
-    );
-    assert_eq!(
-        body["contents"][5]["parts"][0]["functionResponse"]["name"],
-        "other_id"
     );
     assert_eq!(
         body["tools"],
