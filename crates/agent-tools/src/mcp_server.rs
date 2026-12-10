@@ -195,9 +195,9 @@ impl McpServer {
 
         match result {
             Ok(value) => json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": value }),
-            Err(AgentError::InvalidArguments(msg))
-            | Err(AgentError::ValidationFailed(msg))
-            | Err(AgentError::InvalidRequest(msg)) => jsonrpc_error(id, ERR_INVALID_PARAMS, &msg),
+            // handle_tools_call maps each argument error of a handler to
+            // InvalidArguments with a fixed message.
+            Err(AgentError::InvalidArguments(msg)) => jsonrpc_error(id, ERR_INVALID_PARAMS, &msg),
             Err(AgentError::ToolNotFound(msg)) => jsonrpc_error(id, ERR_METHOD_NOT_FOUND, &msg),
             Err(_) => jsonrpc_error(id, ERR_INTERNAL, INTERNAL_ERROR_MESSAGE),
         }
