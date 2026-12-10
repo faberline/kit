@@ -459,6 +459,9 @@ impl DiscreteDistribution for Binomial {
     }
 
     fn cdf(&self, k: u64) -> f64 {
+        if k >= self.n {
+            return 1.0;
+        }
         (0..=k).map(|i| self.pmf(i)).sum()
     }
 
@@ -492,7 +495,17 @@ impl DiscreteDistribution for Poisson {
     }
 
     fn cdf(&self, k: u64) -> f64 {
-        (0..=k).map(|i| self.pmf(i)).sum()
+        // Past the mode the terms fall, so the sum stops when a term is
+        // below the rounding error of the sum.
+        let mut sum = 0.0;
+        for i in 0..=k {
+            let term = self.pmf(i);
+            sum += term;
+            if i as f64 > self.lambda && term <= 1e-17 * sum {
+                break;
+            }
+        }
+        sum
     }
 
     fn mean(&self) -> f64 {
@@ -1039,6 +1052,15 @@ mod tests {
         // Upper tail: the continued fraction.
         assert_close(Gamma::new(1000.0, 1.0).cdf(1100.0), 0.998_940_676_746_07);
         assert_close(ChiSquared::new(1000.0).cdf(1200.0), 0.999_987_744_057_669_4);
+    }
+
+    #[test]
+    fn binomial_and_poisson_cdf_of_a_huge_k_return_at_once() {
+        assert_eq!(Binomial::new(10, 0.5).cdf(u64::MAX), 1.0);
+        assert!((Poisson::new(3.0).cdf(u64::MAX) - 1.0).abs() < 1e-12);
+        assert!((Poisson::new(3.0).cdf(10_000_000_000) - 1.0).abs() < 1e-12);
+        // Small k keeps the exact sum: e^-3 (1 + 3 + 4.5 + 4.5).
+        assert!((Poisson::new(3.0).cdf(3) - 0.647_231_888_782_231_3).abs() < 1e-12);
     }
 
     #[test]
