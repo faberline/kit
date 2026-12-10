@@ -174,6 +174,11 @@ impl NdArray<f64> {
     }
 
     /// Matrix determinant (for square matrices).
+    ///
+    /// For a size of 3 or more, the result is the product of the LU pivots, so
+    /// a badly scaled non-singular matrix gives its small determinant, not 0.0.
+    /// The result is 0.0 only when a pivot is exactly zero. A matrix that is
+    /// singular up to rounding gives a value near zero.
     pub fn det(&self) -> Result<f64> {
         if self.ndim() != 2 {
             return Err(ArrayError::ShapeMismatch {
@@ -198,8 +203,10 @@ impl NdArray<f64> {
             return Ok(self.data[0] * self.data[3] - self.data[1] * self.data[2]);
         }
 
-        // LU decomposition for larger matrices
-        let (lu, _piv, sign) = match self.lu_decompose() {
+        // LU decomposition for larger matrices. Only an exactly zero pivot gives
+        // zero: a tolerance relative to the largest entry would turn a badly
+        // scaled non-singular matrix into 0.0.
+        let (lu, _piv, sign) = match self.lu_decompose_with_tol(0.0) {
             Ok(t) => t,
             // A singular matrix has determinant 0.0.
             Err(ArrayError::InvalidOperation(_)) => return Ok(0.0),
@@ -216,8 +223,13 @@ impl NdArray<f64> {
     /// Returns (LU matrix, pivot indices, sign of permutation).
     /// Returns an error when a pivot is not larger than `singular_tol`.
     fn lu_decompose(&self) -> Result<(NdArray<f64>, Vec<usize>, i32)> {
+        self.lu_decompose_with_tol(self.singular_tol())
+    }
+
+    /// LU decomposition that returns an error when a pivot is not larger than
+    /// `tol`. With `tol` zero, only an exactly zero pivot is an error.
+    fn lu_decompose_with_tol(&self, tol: f64) -> Result<(NdArray<f64>, Vec<usize>, i32)> {
         let n = self.dims()[0];
-        let tol = self.singular_tol();
         let mut lu = self.data.clone();
         let mut piv: Vec<usize> = (0..n).collect();
         let mut sign = 1i32;
