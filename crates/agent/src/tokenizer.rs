@@ -109,7 +109,7 @@ impl Tokenizer for EstimateTokenizer {
     }
 
     fn truncate(&self, text: &str, max_tokens: u32) -> String {
-        let max_chars = (max_tokens * self.chars_per_token) as usize;
+        let max_chars = (max_tokens as usize).saturating_mul(self.chars_per_token as usize);
         if text.len() <= max_chars {
             return text.to_string();
         }
