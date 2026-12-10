@@ -145,7 +145,6 @@ impl ClaudeProvider {
         RequestBuilder::new(HttpMethod::Post, url)
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
-            .header("content-type", "application/json")
             .json_value(body)
     }
 

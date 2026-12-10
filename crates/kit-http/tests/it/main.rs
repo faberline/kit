@@ -9,6 +9,7 @@ mod client_response_headers_test;
 mod client_retry_test;
 mod closed_port;
 mod config_builders;
+mod content_type_once_test;
 mod coverage_app;
 mod coverage_app_validation;
 mod coverage_client_client;
