@@ -6,7 +6,53 @@ use regex::Regex;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
 use walkdir::WalkDir;
+
+/// Read a regular file as text. Refuse a FIFO, a device or a directory. Read at
+/// most `limit` bytes. End the whole operation after `timeout`.
+async fn read_regular_file(
+    path: &Path,
+    limit: usize,
+    timeout: Duration,
+    too_large: &str,
+) -> AgentResult<String> {
+    let read = async {
+        let metadata = tokio::fs::metadata(path).await?;
+        if !metadata.is_file() {
+            return Err(AgentError::InvalidArguments(
+                "Path is not a regular file".to_string(),
+            ));
+        }
+        let file = tokio::fs::File::open(path).await?;
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
+        let size = metadata.len().max(bytes.len() as u64);
+        if size > limit as u64 {
+            return Err(AgentError::InvalidArguments(format!(
+                "{too_large}: {size} bytes (max: {limit} bytes)"
+            )));
+        }
+        String::from_utf8(bytes).map_err(|_| {
+            AgentError::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            ))
+        })
+    };
+    within(timeout, read).await
+}
+
+/// End `operation` with [`AgentError::Timeout`] when it runs longer than `timeout`.
+async fn within<T>(
+    timeout: Duration,
+    operation: impl std::future::Future<Output = AgentResult<T>>,
+) -> AgentResult<T> {
+    tokio::time::timeout(timeout, operation)
+        .await
+        .map_err(|_| AgentError::Timeout(timeout.as_secs()))?
+}
 
 /// Tool for reading file contents
 pub struct ReadFileTool {
@@ -45,16 +91,8 @@ impl ReadFileTool {
         }
 
         let limit = self.max_file_size.min(self.policy.max_file_bytes);
-        let metadata = tokio::fs::metadata(&path).await?;
-        if metadata.len() > limit as u64 {
-            return Err(AgentError::InvalidArguments(format!(
-                "File too large: {} bytes (max: {} bytes)",
-                metadata.len(),
-                limit
-            )));
-        }
-
-        let content = tokio::fs::read_to_string(&path).await?;
+        let content =
+            read_regular_file(&path, limit, self.policy.file_timeout, "File too large").await?;
         let lines: Vec<&str> = content.lines().collect();
 
         let offset = args.offset.unwrap_or(0);
@@ -273,15 +311,13 @@ impl EditFileTool {
             return Err(AgentError::FileNotFound(args.file_path));
         }
 
-        let size = tokio::fs::metadata(&path).await?.len();
-        if size > self.policy.max_file_bytes as u64 {
-            return Err(AgentError::InvalidArguments(format!(
-                "Content too large: {} bytes (max: {} bytes)",
-                size, self.policy.max_file_bytes
-            )));
-        }
-
-        let content = tokio::fs::read_to_string(&path).await?;
+        let content = read_regular_file(
+            &path,
+            self.policy.max_file_bytes,
+            self.policy.file_timeout,
+            "Content too large",
+        )
+        .await?;
         let occurrences = content.matches(&args.old_string).count();
 
         if occurrences == 0 {
@@ -1337,5 +1373,29 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("     2\tline 2"));
+    }
+}
+
+#[cfg(test)]
+mod within_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn within_ends_a_slow_operation_with_timeout() {
+        let err = within(
+            Duration::from_millis(50),
+            std::future::pending::<AgentResult<()>>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Timeout after 0s");
+    }
+
+    #[tokio::test]
+    async fn within_returns_the_result_of_a_fast_operation() {
+        let value = within(Duration::from_secs(5), async { Ok(7) })
+            .await
+            .unwrap();
+        assert_eq!(value, 7);
     }
 }
