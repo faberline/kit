@@ -547,9 +547,27 @@ fn test_dataframe_rename() {
 
     let mut mapping = HashMap::new();
     mapping.insert("a", "x");
-    df.rename(mapping);
+    df.rename(mapping).unwrap();
     assert!(df.get("x").is_ok());
     assert!(df.get("a").is_err());
+    assert_eq!(df.get("x").unwrap().name(), Some("x"));
+}
+
+#[test]
+fn test_dataframe_rename_refuses_duplicate_name() {
+    let mut df = DataFrame::from_columns(vec![
+        ("k", Series::new(vec![1])),
+        ("a", Series::new(vec![10])),
+        ("b", Series::new(vec![20])),
+    ])
+    .unwrap();
+    let err = df.rename(HashMap::from([("a", "b")])).unwrap_err();
+    assert!(err.to_string().contains("duplicate column name: b"));
+    assert_eq!(df.columns(), ["k", "a", "b"]);
+    // A swap gives unique names, so it is allowed.
+    df.rename(HashMap::from([("a", "b"), ("b", "a")])).unwrap();
+    assert_eq!(df.columns(), ["k", "b", "a"]);
+    assert_eq!(df.get("b").unwrap().name(), Some("b"));
 }
 
 #[test]

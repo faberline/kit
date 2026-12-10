@@ -1106,7 +1106,7 @@ mod dataframe_tests {
 
         let mut mapping = HashMap::new();
         mapping.insert("a", "x");
-        df.rename(mapping);
+        df.rename(mapping).unwrap();
         assert!(df.get("x").is_ok());
         assert!(df.get("a").is_err());
     }

@@ -40,6 +40,8 @@ Change the item, make the public API block again in the same pull request, and a
 - frame, plotkit: the Cargo features `serde` and `parallel` of `frame` and the Cargo feature `serde` of `plotkit` are removed (#759). No code used them, so they added no `Serialize`, `Deserialize` or parallel code. Remove the feature name from a manifest that names it.
 - scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>`. They refuse a row or column index out of range, an `indptr` that does not start at 0, decreases or does not end at the entry count, and input arrays of different lengths. Before, an out-of-range index put a value into the wrong cell or panicked, and a length mismatch panicked (#654).
 
+- frame: `DataFrame::rename` returns `Result<()>`. It returns `FrameError::InvalidOperation` and changes nothing when two columns get the same name. It also sets the series names. Before, it returned `()`, it allowed duplicate names (so `join` panicked and `write_csv` wrote one column twice), and the series kept the old name (#777).
+
 - frame: `GroupBy::agg` takes `&[(&str, &str)]`, a slice of (column name, aggregation name) pairs. Before, it took a `HashMap<&str, &str>`. The output columns follow the order of the slice. Before, their order was random.
 
 - frame: `GroupBy::sum`, `mean`, `var`, `std`, `median` and `agg` with these names return `FrameError::TypeMismatch` when a non-null cell is not numeric (#770). Before, they skipped a String cell, so `sum` gave `0.0` and the others gave `Null`.

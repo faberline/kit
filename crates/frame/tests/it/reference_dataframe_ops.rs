@@ -295,7 +295,7 @@ fn drop_matches_pandas() {
 #[test]
 fn rename_matches_pandas() {
     let mut m = main_frame();
-    m.rename(HashMap::from([("a", "alpha")]));
+    m.rename(HashMap::from([("a", "alpha")])).unwrap();
     assert_columns(&m, &["k", "alpha", "b", "c"]);
     check_frame(&m, "dataframe.rename", &["alpha", "c"], &["k", "b"]);
 }
