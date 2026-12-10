@@ -128,6 +128,41 @@ async fn a_cookie_that_adds_a_cookie_is_refused_before_the_request() {
     assert_eq!(client.send(good).await.unwrap().status_code, 200);
 }
 
+/// `execute`, `execute_stream` and a middleware chain that ends in `execute`
+/// take the same cookie check as `send`.
+#[tokio::test]
+async fn a_bad_cookie_is_refused_on_the_execute_paths() {
+    use kit_http::client::middleware::{MiddlewareChain, Next};
+    use kit_http::client::request::ExtractedRequest;
+
+    let (base, count) = server(Some(200)).await;
+    let client = HttpClient::new(HttpClientConfig::new()).unwrap();
+    let bad = || -> ExtractedRequest {
+        Request::get(format!("{base}/x"))
+            .cookie(Cookie::new("sid", "x; admin=1"))
+            .into()
+    };
+
+    let error = client.execute(bad()).await.unwrap_err();
+    assert!(matches!(&error, HttpError::InvalidRequest(m) if m.contains("\"sid\"")));
+    let error = client.execute_stream(bad()).await.err().unwrap();
+    assert!(matches!(error, HttpError::InvalidRequest(_)));
+
+    let terminal: Next = {
+        let client = client.clone();
+        Arc::new(move |request| {
+            let client = client.clone();
+            Box::pin(async move { client.execute(request).await })
+        })
+    };
+    let error = MiddlewareChain::new()
+        .execute(bad(), terminal)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, HttpError::InvalidRequest(_)));
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn check_cookie_follows_rfc_6265() {
     let ok = |name: &str, value: &str| check_cookie(&Cookie::new(name, value)).is_ok();

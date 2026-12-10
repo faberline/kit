@@ -46,6 +46,9 @@ pub struct ExtractedRequest {
     pub auth: ExtractedAuth,
     /// Timeout in milliseconds for this request, if one is set.
     pub timeout_ms: Option<u64>,
+    /// The cookies of the `Request`. The conversion joins them into the `cookie` header, so
+    /// `build_reqwest` keeps them to check each one with `check_cookie`.
+    cookies: Vec<Cookie>,
 }
 
 /// Prints all fields. Secret header values and the authentication secret
@@ -203,6 +206,7 @@ impl From<Request> for ExtractedRequest {
             timeout_ms: req
                 .timeout
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+            cookies: req.cookies,
         }
     }
 }
@@ -219,6 +223,7 @@ impl ExtractedRequest {
             body: ExtractedBody::None,
             auth: ExtractedAuth::None,
             timeout_ms: None,
+            cookies: Vec::new(),
         }
     }
 
@@ -261,12 +266,16 @@ impl ExtractedRequest {
     /// # Errors
     ///
     /// Returns [`HttpError::InvalidRequest`] when a multipart field has an
-    /// invalid MIME type.
+    /// invalid MIME type, or when the [`Request`] that this value comes from
+    /// has a cookie that [`check_cookie`] refuses.
     pub(crate) fn build_reqwest(
         &self,
         client: &reqwest::Client,
         base_url: Option<&str>,
     ) -> HttpResult<reqwest::RequestBuilder> {
+        for cookie in &self.cookies {
+            check_cookie(cookie)?;
+        }
         let full_url = if let Some(base) = base_url {
             if self.url.starts_with("http://") || self.url.starts_with("https://") {
                 self.url.clone()
