@@ -182,6 +182,7 @@ fn upsample_nearest(data: &[f64], factor: usize) -> Result<Vec<f64>> {
 /// Resample with a ratio (general case).
 ///
 /// `target_len` specifies the desired output length. Uses linear interpolation.
+/// One input point is repeated `target_len` times.
 pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
     if target_len == 0 {
         return Err(TsError::InvalidParameter("target_len must be > 0".into()));
@@ -189,7 +190,10 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
     if data.is_empty() {
         return Ok(Vec::new());
     }
-    if data.len() == 1 || target_len == 1 {
+    if data.len() == 1 {
+        return Ok(vec![data[0]; target_len]);
+    }
+    if target_len == 1 {
         return Ok(vec![data[0]]);
     }
 
@@ -207,6 +211,13 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resample_to_len_of_one_point_repeats_it_target_len_times() {
+        // numpy.interp(numpy.linspace(0, 0, 4), [0], [5]) -> [5, 5, 5, 5]
+        assert_eq!(resample_to_len(&[5.0], 4).unwrap(), vec![5.0; 4]);
+        assert_eq!(resample_to_len(&[5.0], 1).unwrap(), vec![5.0]);
+    }
 
     #[test]
     fn test_downsample_mean() {
@@ -327,7 +338,7 @@ mod tests {
 
     #[test]
     fn resample_to_len_single_point_or_single_target_returns_first_value() {
-        assert_eq!(resample_to_len(&[4.0], 3).unwrap(), vec![4.0]);
+        assert_eq!(resample_to_len(&[4.0], 3).unwrap(), vec![4.0; 3]);
         assert_eq!(resample_to_len(&[4.0, 5.0, 6.0], 1).unwrap(), vec![4.0]);
     }
 
