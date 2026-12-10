@@ -46,9 +46,9 @@ pub struct ExtractedRequest {
     pub auth: ExtractedAuth,
     /// Timeout in milliseconds for this request, if one is set.
     pub timeout_ms: Option<u64>,
-    /// The first `Request` cookie that `check_cookie` refuses. The conversion joins the cookies
-    /// into one header, so `build_reqwest` could not find the bad cookie later.
-    invalid_cookie: Option<Cookie>,
+    /// The cookies of the `Request`. The conversion joins them into the `cookie` header, so
+    /// `build_reqwest` keeps them to check each one with `check_cookie`.
+    cookies: Vec<Cookie>,
 }
 
 /// Prints all fields. Secret header values and the authentication secret
@@ -175,11 +175,6 @@ impl From<Request> for ExtractedRequest {
         // Serialize cookies into a single Cookie header on the client side
         // (server-side handlers fill `cookies` for the dispatcher; here we
         // only emit them when the caller built them via Request::cookie).
-        let invalid_cookie = req
-            .cookies
-            .iter()
-            .find(|c| check_cookie(c).is_err())
-            .cloned();
         if !req.cookies.is_empty() {
             let joined = req
                 .cookies
@@ -211,7 +206,7 @@ impl From<Request> for ExtractedRequest {
             timeout_ms: req
                 .timeout
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
-            invalid_cookie,
+            cookies: req.cookies,
         }
     }
 }
@@ -228,7 +223,7 @@ impl ExtractedRequest {
             body: ExtractedBody::None,
             auth: ExtractedAuth::None,
             timeout_ms: None,
-            invalid_cookie: None,
+            cookies: Vec::new(),
         }
     }
 
@@ -278,8 +273,8 @@ impl ExtractedRequest {
         client: &reqwest::Client,
         base_url: Option<&str>,
     ) -> HttpResult<reqwest::RequestBuilder> {
-        if let Some(Err(error)) = self.invalid_cookie.as_ref().map(check_cookie) {
-            return Err(error);
+        for cookie in &self.cookies {
+            check_cookie(cookie)?;
         }
         let full_url = if let Some(base) = base_url {
             if self.url.starts_with("http://") || self.url.starts_with("https://") {
