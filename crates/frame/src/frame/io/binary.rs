@@ -324,10 +324,10 @@ fn read_column_data<R: Read>(
             }
             Ok(values)
         }
-        _ => {
-            // TYPE_NULL: all nulls
-            Ok(vec![Value::Null; nrows])
-        }
+        TYPE_NULL => Ok(vec![Value::Null; nrows]),
+        other => Err(FrameError::InvalidOperation(format!(
+            "unknown column type tag {other} in columnar file"
+        ))),
     }
 }
 
@@ -667,6 +667,19 @@ mod tests {
         let df = DataFrame::from_columns(vec![(name.as_str(), Series::new(vec![1i64]))]).unwrap();
         let back = DataFrame::from_columnar_bytes(&df.to_columnar_bytes().unwrap()).unwrap();
         assert_eq!(back.columns(), df.columns());
+    }
+
+    #[test]
+    fn unknown_type_tag_is_error() {
+        let mut bytes = one_column_header(1);
+        bytes.push(b's');
+        bytes.push(0xFF);
+        bytes.push(0b1); // null bitmap
+        let result = DataFrame::from_columnar_bytes(&bytes);
+        assert!(
+            matches!(&result, Err(FrameError::InvalidOperation(m)) if m.contains("unknown column type tag 255")),
+            "{result:?}"
+        );
     }
 
     #[test]
