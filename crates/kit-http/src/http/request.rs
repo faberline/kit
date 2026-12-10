@@ -148,10 +148,19 @@ impl Request {
         Self::new(HttpMethod::Options, url)
     }
 
-    /// Sets one header. An existing header with the same name (same case) is replaced.
+    /// Sets one header. An existing header with the same name is replaced. The
+    /// name check ignores case, so the request never holds two headers that
+    /// differ only in case.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.insert(name.into(), value.into());
+        self.set_header(name.into(), value.into());
         self
+    }
+
+    /// Removes each header whose name matches `name` in any case, then adds the pair.
+    fn set_header(&mut self, name: String, value: String) {
+        self.headers
+            .retain(|key, _| !key.eq_ignore_ascii_case(&name));
+        self.headers.insert(name, value);
     }
 
     /// Adds one path parameter. An existing parameter with the same name is replaced.
@@ -160,9 +169,11 @@ impl Request {
         self
     }
 
-    /// Adds all of `headers`. Existing headers with the same name are replaced.
+    /// Adds all of `headers`. Existing headers with the same name, in any case, are replaced.
     pub fn headers(mut self, headers: HashMap<String, String>) -> Self {
-        self.headers.extend(headers);
+        for (name, value) in headers {
+            self.set_header(name, value);
+        }
         self
     }
 
@@ -184,7 +195,7 @@ impl Request {
         self
     }
 
-    /// Sets the body to the JSON form of `body` and sets `Content-Type` to `application/json`.
+    /// Sets the body to the JSON form of `body` and sets `Content-Type` to `application/json`. It replaces a `Content-Type` header of any case.
     ///
     /// # Errors
     ///
@@ -205,23 +216,21 @@ impl Request {
         let value = serde_json::to_value(body)
             .map_err(|e| HttpError::Json(format!("Failed to serialize JSON: {}", e)))?;
         self.body = RequestBody::Json(value);
-        self.headers
-            .insert("Content-Type".to_string(), "application/json".to_string());
+        self.set_header("Content-Type".to_string(), "application/json".to_string());
         Ok(self)
     }
 
-    /// Sets the body to a JSON value and sets `Content-Type` to `application/json`.
+    /// Sets the body to a JSON value and sets `Content-Type` to `application/json`. It replaces a `Content-Type` header of any case.
     pub fn json_value(mut self, body: serde_json::Value) -> Self {
         self.body = RequestBody::Json(body);
-        self.headers
-            .insert("Content-Type".to_string(), "application/json".to_string());
+        self.set_header("Content-Type".to_string(), "application/json".to_string());
         self
     }
 
     /// Sets the body to URL-encoded form pairs and sets `Content-Type` to `application/x-www-form-urlencoded`.
     pub fn form(mut self, data: HashMap<String, String>) -> Self {
         self.body = RequestBody::Form(data);
-        self.headers.insert(
+        self.set_header(
             "Content-Type".to_string(),
             "application/x-www-form-urlencoded".to_string(),
         );
@@ -243,8 +252,7 @@ impl Request {
     /// Sets the body to plain text and sets `Content-Type` to `text/plain`.
     pub fn text(mut self, data: impl Into<String>) -> Self {
         self.body = RequestBody::Text(data.into());
-        self.headers
-            .insert("Content-Type".to_string(), "text/plain".to_string());
+        self.set_header("Content-Type".to_string(), "text/plain".to_string());
         self
     }
 
