@@ -123,3 +123,33 @@ fn every_crate_inherits_the_workspace_rust_version() {
         problems.join("\n")
     );
 }
+
+// docs/architecture.md says what kit-core depends on. The manifest must list exactly these
+// dependencies, so that a consumer of the types does not compile an async runtime.
+#[test]
+fn kit_core_depends_only_on_what_the_architecture_doc_names() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest =
+        fs::read_to_string(root.join("crates/kit-core/Cargo.toml")).expect("read manifest");
+    let table = manifest
+        .split("\n[dependencies]\n")
+        .nth(1)
+        .expect("manifest has a [dependencies] table")
+        .split("\n[")
+        .next()
+        .expect("table text");
+    let mut keys: Vec<&str> = table
+        .lines()
+        .filter_map(|line| line.split(['=', '.']).next())
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["regex", "serde_json", "thiserror"]);
+
+    let doc = fs::read_to_string(root.join("docs/architecture.md")).expect("read architecture.md");
+    assert!(
+        doc.contains("depends only on `regex`, `serde_json` and `thiserror`"),
+        "docs/architecture.md must name the kit-core dependencies"
+    );
+}
