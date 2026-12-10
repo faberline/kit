@@ -75,13 +75,15 @@ fn authorization_regex() -> &'static Regex {
     })
 }
 
-/// Regex for matching password and secret values (`password=...`, `secret: ...`,
+/// Regex for matching password and secret values (`password=...`, `secret: ...`, `secret_key=...`,
 /// `"password":"..."`, `password="two words"`)
 fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)["']?(password|passwd|pwd|secret)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"#)
-            .expect("valid regex")
+        Regex::new(
+            r#"(?i)["']?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"#,
+        )
+        .expect("valid regex")
     })
 }
 
@@ -350,6 +352,9 @@ mod tests {
             ("db error PWD = abc123", "abc123"),
             ("oauth failed: client_secret=xyz789", "xyz789"),
             ("config secret: topsecret", "topsecret"),
+            ("config error: secret_key=abc123", "abc123"),
+            ("aws_secret_access_key = wJalrXUtnFEMI", "wJalrXUtnFEMI"),
+            (r#"{"secret_key":"abc123"}"#, "abc123"),
         ] {
             let sanitized = sanitize_error(error, false);
             assert!(!sanitized.contains(value), "{error} -> {sanitized}");
