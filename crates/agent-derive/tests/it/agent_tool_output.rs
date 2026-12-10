@@ -74,6 +74,33 @@ async fn agent_tool_invalid_args_returns_typed_error() {
     );
 }
 
+#[tokio::test]
+async fn agent_tool_checks_schema_constraints_before_the_handler() {
+    #[derive(Clone, Default)]
+    struct Deps {
+        last_seen: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    }
+    let deps = Deps::default();
+    let spec: ToolSpec<Deps> = LookupCity::into_tool_spec(|d: Deps, args: LookupCity| async move {
+        *d.last_seen.lock().unwrap() = Some(args.city.clone());
+        Ok(serde_json::json!({}))
+    });
+
+    for city in [String::new(), "x".repeat(81)] {
+        let err = (spec.handler)(deps.clone(), serde_json::json!({ "city": city }))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "expected InvalidArguments, got {err:?}"
+        );
+    }
+    assert!(
+        deps.last_seen.lock().unwrap().is_none(),
+        "the handler must not run"
+    );
+}
+
 // ── AgentOutput ────────────────────────────────────────────────────────────
 
 #[derive(AgentSchema, AgentOutput, Deserialize, Debug, PartialEq)]
