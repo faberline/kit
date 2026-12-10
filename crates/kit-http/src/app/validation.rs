@@ -219,7 +219,8 @@ impl<'r> Validator<'r> {
     fn validate_integer_schema(&mut self, value: &Value, schema: &Value, path: &str) {
         let Some(number) = value
             .as_i64()
-            .or_else(|| value.as_u64().and_then(|v| i64::try_from(v).ok()))
+            .map(|v| v as f64)
+            .or_else(|| value.as_u64().map(|v| v as f64))
         else {
             self.push(format!(
                 "{path}: expected integer, got {}",
@@ -227,7 +228,7 @@ impl<'r> Validator<'r> {
             ));
             return;
         };
-        self.validate_numeric_schema(number as f64, schema, path);
+        self.validate_numeric_schema(number, schema, path);
     }
 
     fn validate_number_schema(&mut self, value: &Value, schema: &Value, path: &str) {

@@ -230,16 +230,6 @@ fn app_validation_integer_rejects_fraction_and_wrong_type() {
 }
 
 #[test]
-fn app_validation_integer_above_i64_max_is_refused() {
-    // Today's behavior: a u64 above i64::MAX is refused with this text.
-    err1(
-        r#"{"type":"integer"}"#,
-        json!(u64::MAX),
-        "$: expected integer, got integer",
-    );
-}
-
-#[test]
 fn app_validation_number_wrong_type() {
     err1(
         r#"{"type":"number"}"#,
@@ -522,5 +512,19 @@ fn app_validation_any_of_branch_errors_are_limited() {
         errors[0].ends_with(&format!("; {TOO_MANY})")),
         "{}",
         errors[0]
+    );
+}
+
+#[test]
+fn app_validation_integer_above_i64_max_is_an_integer() {
+    ok(r#"{"type":"integer"}"#, json!(u64::MAX));
+    ok(
+        r#"{"type":"integer","minimum":0}"#,
+        json!(i64::MAX as u64 + 1),
+    );
+    err1(
+        r#"{"type":"integer","maximum":10}"#,
+        json!(u64::MAX),
+        "$: expected <= 10",
     );
 }
