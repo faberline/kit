@@ -35,7 +35,7 @@ fn main() {
     let mut grid = SubplotGrid::new(1, 2).size(960.0, 320.0);
     grid.set(0, 0, line.clone());
     grid.set(0, 1, bars);
-    let grid_svg = grid.to_svg();
+    let grid_svg = grid.to_svg().expect("grid renders");
     assert!(grid_svg.contains("Sine wave") && grid_svg.contains("Units by region"));
     println!("grid: {} bytes of SVG", grid_svg.len());
 
