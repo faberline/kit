@@ -3,6 +3,7 @@
 use crate::viz::style::ChartStyle;
 
 use super::svg::{viridis, SvgRenderer};
+use super::svg_series::{slice_values, FULL_TURN};
 
 impl SvgRenderer {
     /// Render a polar/radar chart.
@@ -114,6 +115,7 @@ impl SvgRenderer {
         hole_ratio: f64,
         style: &ChartStyle,
     ) {
+        let values = &slice_values(values);
         if values.is_empty() {
             return;
         }
@@ -132,8 +134,34 @@ impl SvgRenderer {
         for (i, &val) in values.iter().enumerate() {
             let sweep = 2.0 * std::f64::consts::PI * val / total;
             let end_angle = start_angle + sweep;
+            if sweep <= 0.0 {
+                continue;
+            }
             let large_arc = if sweep > std::f64::consts::PI { 1 } else { 0 };
             let color = &palette[i % palette.len()];
+
+            if sweep >= FULL_TURN - 1e-9 {
+                // One slice has all the total. Draw a full ring of two circles.
+                self.elements.push(format!(
+                    r##"<path d="M{:.1},{:.1} A{:.1},{:.1} 0 1 1 {:.1},{:.1} A{:.1},{:.1} 0 1 1 {:.1},{:.1} Z M{:.1},{:.1} A{:.1},{:.1} 0 1 0 {:.1},{:.1} A{:.1},{:.1} 0 1 0 {:.1},{:.1} Z" fill-rule="evenodd" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
+                    cx - outer_r, cy, outer_r, outer_r, cx + outer_r, cy,
+                    outer_r, outer_r, cx - outer_r, cy,
+                    cx - inner_r, cy, inner_r, inner_r, cx + inner_r, cy,
+                    inner_r, inner_r, cx - inner_r, cy,
+                    color.to_hex()
+                ));
+                if let Some(label) = labels.get(i) {
+                    self.text(
+                        cx + (outer_r + inner_r) / 2.0,
+                        cy + 4.0,
+                        label,
+                        &style.text_color.to_hex(),
+                        style.font_size * 0.8,
+                        "middle",
+                    );
+                }
+                break;
+            }
 
             // Outer arc start/end
             let ox1 = cx + outer_r * start_angle.cos();
