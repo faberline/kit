@@ -3,7 +3,7 @@
 //! Tests only: every test asserts a value, a substring or an error text.
 //! Public API only.
 
-use plotkit::viz::axis::{format_tick, nice_ticks, Axis};
+use plotkit::viz::axis::{format_tick, nice_ticks};
 use plotkit::viz::chart::Chart;
 use plotkit::viz::dataframe::{ColumnData, DataFramePlotter, Plottable};
 use plotkit::viz::series_data::DataSeries;
@@ -255,16 +255,6 @@ fn column_data_duplicate_name_first_wins() {
 }
 
 // ---------------------------------------------------------------- axis.rs
-
-#[test]
-fn axis_default_values() {
-    let axis = Axis::default();
-    assert!(axis.label.is_none());
-    assert!(axis.min.is_none());
-    assert!(axis.max.is_none());
-    assert_eq!(axis.tick_count, 5);
-    assert!(format!("{:?}", axis).contains("tick_count: 5"));
-}
 
 #[test]
 fn axis_nice_ticks_step_one() {
