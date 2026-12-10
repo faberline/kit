@@ -139,6 +139,9 @@ where
 /// `list` skips a `.json` file whose name is not the encoding of a key. A
 /// file of the old scheme, which replaced `/`, `\` and `:` with `_`, is
 /// listed only when its name has no other byte outside `[A-Za-z0-9_-]`.
+/// A key whose encoding has more than 200 bytes (a key of 200 ASCII letters,
+/// or about 66 bytes outside `[A-Za-z0-9_-]`) is too long for a file name:
+/// `save`, `load` and `delete` return `AgentError::InvalidArguments`.
 /// On a file system that ignores case, keys that differ only in case share
 /// one file.
 pub struct FileCheckpoint<State> {
@@ -160,10 +163,24 @@ impl<State> FileCheckpoint<State> {
         })
     }
 
-    fn path_for(&self, key: &str) -> PathBuf {
-        self.root.join(format!("{}.json", encode_key(key)))
+    /// The file of `key`, or an error when the encoded key is longer than
+    /// [`MAX_ENCODED_KEY_LEN`].
+    fn path_for(&self, key: &str) -> AgentResult<PathBuf> {
+        let encoded = encode_key(key);
+        if encoded.len() > MAX_ENCODED_KEY_LEN {
+            return Err(AgentError::InvalidArguments(format!(
+                "checkpoint key is too long: its encoded name has {} bytes, the limit is {MAX_ENCODED_KEY_LEN}",
+                encoded.len()
+            )));
+        }
+        Ok(self.root.join(format!("{encoded}.json")))
     }
 }
+
+/// The most bytes that an encoded key may have. A file name is at most 255
+/// bytes on common file systems; this leaves room for `.json` and for the
+/// suffix of a temporary file.
+const MAX_ENCODED_KEY_LEN: usize = 200;
 
 /// `key` with each byte outside `[A-Za-z0-9_-]` written as `%XX`.
 fn encode_key(key: &str) -> String {
@@ -222,7 +239,7 @@ where
 {
     async fn save(&self, key: &str, state: &State) -> AgentResult<()> {
         let bytes = serde_json::to_vec_pretty(state).map_err(AgentError::SerializationError)?;
-        let path = self.path_for(key);
+        let path = self.path_for(key)?;
         // Each save has its own temporary file, so two saves of one key at
         // the same time do not write into the same file (#689).
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -237,7 +254,7 @@ where
     }
 
     async fn load(&self, key: &str) -> AgentResult<Option<State>> {
-        let path = self.path_for(key);
+        let path = self.path_for(key)?;
         match tokio::fs::read(&path).await {
             Ok(bytes) => {
                 let v: State =
@@ -266,7 +283,7 @@ where
     }
 
     async fn delete(&self, key: &str) -> AgentResult<()> {
-        let path = self.path_for(key);
+        let path = self.path_for(key)?;
         match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -597,5 +614,25 @@ mod tests {
                 "unexpected file {name:?}"
             );
         }
+    }
+
+    /// A key whose encoded name is too long for a file name is an error, not
+    /// an `ENAMETOOLONG` from the file system. A key at the limit works.
+    #[tokio::test]
+    async fn file_key_with_a_too_long_encoded_name_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let at_limit = "a".repeat(200);
+        cp.save(&at_limit, &state(1)).await.unwrap();
+        assert_eq!(cp.load(&at_limit).await.unwrap(), Some(state(1)));
+        assert_eq!(cp.list().await.unwrap(), vec![at_limit.clone()]);
+
+        for key in ["a".repeat(201), "\u{e9}".repeat(100)] {
+            let err = cp.save(&key, &state(2)).await.unwrap_err();
+            assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
+            assert!(cp.load(&key).await.is_err());
+            assert!(cp.delete(&key).await.is_err());
+        }
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 }
