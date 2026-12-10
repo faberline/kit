@@ -540,14 +540,14 @@ impl DiscreteDistribution for Geometric {
         if k == 0 {
             return 0.0;
         }
-        (1.0 - self.p).powi((k - 1) as i32) * self.p
+        (1.0 - self.p).powf((k - 1) as f64) * self.p
     }
 
     fn cdf(&self, k: u64) -> f64 {
         if k == 0 {
             return 0.0;
         }
-        1.0 - (1.0 - self.p).powi(k as i32)
+        1.0 - (1.0 - self.p).powf(k as f64)
     }
 
     fn mean(&self) -> f64 {
@@ -1061,6 +1061,21 @@ mod tests {
         assert!((Poisson::new(3.0).cdf(10_000_000_000) - 1.0).abs() < 1e-12);
         // Small k keeps the exact sum: e^-3 (1 + 3 + 4.5 + 4.5).
         assert!((Poisson::new(3.0).cdf(3) - 0.647_231_888_782_231_3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn geometric_pmf_and_cdf_of_a_huge_k_do_not_wrap() {
+        let g = Geometric::new(0.5);
+        assert_eq!(g.pmf((1 << 31) | 1), 0.0);
+        assert_eq!(g.pmf(u64::MAX), 0.0);
+        assert_eq!(g.cdf(1 << 31), 1.0);
+        assert_eq!(g.cdf(u64::MAX), 1.0);
+        // p = 1: the first trial always succeeds.
+        assert_eq!(Geometric::new(1.0).pmf(1), 1.0);
+        assert_eq!(Geometric::new(1.0).cdf(1), 1.0);
+        // scipy.stats.geom.cdf(3, 0.2) = 1 - 0.8^3
+        assert!((Geometric::new(0.2).cdf(3) - 0.488).abs() < 1e-15);
+        assert!((Geometric::new(0.2).pmf(3) - 0.128).abs() < 1e-15);
     }
 
     #[test]
