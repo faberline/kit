@@ -191,7 +191,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::std | Series.std | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
 | Series::var | Series.var | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
 | Series::median | Series.median | partial | crates/frame/src/frame/series.rs; error on empty or all-Null input; pandas gives NaN |
-| Series::rank | Series.rank | partial | crates/frame/src/frame/series.rs; average method, ascending only; Null gets the lowest rank, pandas gives NaN |
+| Series::rank | Series.rank | partial | crates/frame/src/frame/series.rs; average method, ascending only; a Null stays Null, as pandas gives NaN |
 | Series::duplicated | Series.duplicated | partial | crates/frame/src/frame/series.rs; keep is a string; any value other than first or last marks every copy |
 | Series::drop_duplicates | Series.drop_duplicates | partial | crates/frame/src/frame/series.rs; keep is a string; any value other than first or last drops every copy |
 | Series::isin | Series.isin | has | crates/frame/src/frame/series.rs |
@@ -262,12 +262,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | reshape::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | reshape::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column |
 | reshape::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; suffixes come from the first stub only; sep is the only split |
-| reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; string categories give Null, not 0; counts are floats |
+| reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas |
 | DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value |
 | DataFrame::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | DataFrame::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column |
 | DataFrame::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; suffixes come from the first stub only; sep is the only split |
-| DataFrame::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; string categories give Null, not 0; counts are floats |
+| DataFrame::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas |
 
 ## Expanding and Ewm
 
