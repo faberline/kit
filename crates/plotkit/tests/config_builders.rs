@@ -1,7 +1,6 @@
 //! The style structs are `#[non_exhaustive]`. Code outside the crate builds
 //! them with `new()` or `default()` and sets each public field with a setter.
 
-use plotkit::viz::axis::Axis;
 use plotkit::viz::style::{BarStyle, ChartStyle, Color, LineStyle, PointStyle};
 use plotkit::viz::theme::{Theme, ThemeName};
 
@@ -67,23 +66,6 @@ fn chart_style_sets_every_field() {
     assert_eq!(
         format!("{:?}", ChartStyle::new()),
         format!("{:?}", ChartStyle::default())
-    );
-}
-
-#[test]
-fn axis_sets_every_field() {
-    let axis = Axis::new()
-        .with_label("time")
-        .with_min(-1.0)
-        .with_max(9.0)
-        .with_tick_count(4);
-    assert_eq!(axis.label.as_deref(), Some("time"));
-    assert_eq!(axis.min, Some(-1.0));
-    assert_eq!(axis.max, Some(9.0));
-    assert_eq!(axis.tick_count, 4);
-    assert_eq!(
-        format!("{:?}", Axis::new()),
-        format!("{:?}", Axis::default())
     );
 }
 

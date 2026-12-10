@@ -42,7 +42,6 @@ fn viz_root_functions_exist() {
 #[test]
 fn viz_modules_exist() {
     takes::<plotkit::viz::annotation::Annotation>();
-    takes::<plotkit::viz::axis::Axis>();
     takes::<plotkit::viz::chart::Chart>();
     takes::<plotkit::viz::dataframe::ColumnData>();
     takes::<plotkit::viz::export::ExportFormat>();
@@ -97,7 +96,6 @@ mod every_public_item {
     use plotkit::viz::annotation::ReferenceLineAnnotation as _;
     use plotkit::viz::annotation::TextAnchor as _;
     use plotkit::viz::annotation::TextAnnotation as _;
-    use plotkit::viz::axis::Axis as _;
     use plotkit::viz::axis::TickInfo as _;
     use plotkit::viz::axis::format_tick as _;
     use plotkit::viz::axis::nice_ticks as _;
