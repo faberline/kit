@@ -153,6 +153,8 @@ impl SvgRenderer {
         opacity: f64,
         style: &ChartStyle,
     ) {
+        // Non-finite values have no bin. Skip them.
+        let data: Vec<f64> = data.iter().copied().filter(|v| v.is_finite()).collect();
         if data.is_empty() || bins == 0 {
             return;
         }
@@ -166,7 +168,7 @@ impl SvgRenderer {
         }
 
         let mut counts = vec![0usize; bins];
-        for &val in data {
+        for &val in &data {
             let idx = ((val - min_val) / bin_width).floor() as usize;
             let idx = idx.min(bins - 1);
             counts[idx] += 1;
@@ -194,6 +196,12 @@ impl SvgRenderer {
         color: &Color,
         style: &ChartStyle,
     ) {
+        // Non-finite values have no place in the statistics. Skip them.
+        let groups: Vec<Vec<f64>> = groups
+            .iter()
+            .map(|g| g.iter().copied().filter(|v| v.is_finite()).collect())
+            .collect();
+        let groups = groups.as_slice();
         if groups.is_empty() {
             return;
         }
@@ -416,6 +424,7 @@ impl SvgRenderer {
     }
 
     pub(crate) fn render_pie(&mut self, labels: &[String], values: &[f64], style: &ChartStyle) {
+        let values = &slice_values(values);
         if values.is_empty() {
             return;
         }
@@ -432,13 +441,35 @@ impl SvgRenderer {
         for (i, &val) in values.iter().enumerate() {
             let sweep = 2.0 * std::f64::consts::PI * val / total;
             let end_angle = start_angle + sweep;
+            if sweep <= 0.0 {
+                continue;
+            }
+            let color = &palette[i % palette.len()];
+
+            if sweep >= FULL_TURN - 1e-9 {
+                // One slice has all the total. An arc from a point to itself draws nothing.
+                self.elements.push(format!(
+                    r##"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
+                    cx, cy, r, color.to_hex()
+                ));
+                if let Some(label) = labels.get(i) {
+                    self.text(
+                        cx,
+                        cy + 4.0,
+                        label,
+                        &style.text_color.to_hex(),
+                        style.font_size * 0.85,
+                        "middle",
+                    );
+                }
+                break;
+            }
 
             let x1 = cx + r * start_angle.cos();
             let y1 = cy + r * start_angle.sin();
             let x2 = cx + r * end_angle.cos();
             let y2 = cy + r * end_angle.sin();
             let large_arc = if sweep > std::f64::consts::PI { 1 } else { 0 };
-            let color = &palette[i % palette.len()];
 
             self.elements.push(format!(
                 r##"<path d="M{:.1},{:.1} L{:.1},{:.1} A{:.1},{:.1} 0 {} 1 {:.1},{:.1} Z" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
@@ -705,6 +736,18 @@ fn kernel_density(data: &[f64], min_val: f64, max_val: f64, n_points: usize) -> 
         density.push(sum / (n * bandwidth));
     }
     density
+}
+
+/// One full turn in radians.
+pub(crate) const FULL_TURN: f64 = 2.0 * std::f64::consts::PI;
+
+/// Slice sizes of a pie or donut. A negative or non-finite value is not a
+/// slice size. It becomes 0, so the chart draws no slice for it.
+pub(crate) fn slice_values(values: &[f64]) -> Vec<f64> {
+    values
+        .iter()
+        .map(|&v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
+        .collect()
 }
 
 #[cfg(test)]
