@@ -149,6 +149,10 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
 }
 
 /// Write a DataFrame to a CSV file.
+///
+/// A null is an empty field. In a frame with one column, a null at the end of
+/// the column is a quoted empty field (`""`), because the reader drops blank
+/// records at the end of a file. `read_csv` reads that field as empty text.
 pub fn write_csv<P: AsRef<Path>>(df: &DataFrame, path: P) -> Result<()> {
     write_csv_with_options(df, path, CsvOptions::default())
 }
@@ -175,9 +179,21 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
         writeln!(writer, "{}", header).map_err(|e| FrameError::IoError(e.to_string()))?;
     }
 
+    // The reader drops blank records at the end of the file. A null row of a
+    // one-column frame is a blank record, so a null at the end is written as a
+    // quoted empty field, as pandas does. Then the row count survives a round trip.
+    let quoted_empty_from = match df.columns() {
+        [name] => df
+            .get(name)
+            .ok()
+            .and_then(|s| s.values().iter().rposition(|v| !v.is_null()))
+            .map_or(0, |last| last + 1),
+        _ => usize::MAX,
+    };
+
     // Write data rows
     for i in 0..df.nrows() {
-        let row: Vec<String> = df
+        let mut row: Vec<String> = df
             .columns()
             .iter()
             .map(|col| {
@@ -188,6 +204,9 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
                     .unwrap_or_default()
             })
             .collect();
+        if i >= quoted_empty_from && row[0].is_empty() {
+            row[0] = format!("{0}{0}", options.quote);
+        }
 
         writeln!(writer, "{}", row.join(&delim.to_string()))
             .map_err(|e| FrameError::IoError(e.to_string()))?;
@@ -591,6 +610,29 @@ mod tests {
         let df = read_csv(temp.path()).unwrap();
         assert_eq!(df.shape(), (1, 1));
         assert_eq!(df.get("n").unwrap().values(), &[Value::Int(1)]);
+    }
+
+    #[test]
+    fn one_column_trailing_nulls_keep_their_rows_on_round_trip() {
+        // pandas writes a quoted empty field for a null row of a one-column frame.
+        let df = DataFrame::from_columns(vec![(
+            "n",
+            Series::new(vec![Value::Int(1), Value::Null, Value::Int(3), Value::Null]),
+        )])
+        .unwrap();
+        let output = NamedTempFile::new().unwrap();
+        write_csv(&df, output.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(output.path()).unwrap(),
+            "n\n1\n\n3\n\"\"\n"
+        );
+        assert_eq!(read_csv(output.path()).unwrap().shape(), (4, 1));
+
+        let all_null =
+            DataFrame::from_columns(vec![("n", Series::new(vec![Value::Null, Value::Null]))])
+                .unwrap();
+        write_csv(&all_null, output.path()).unwrap();
+        assert_eq!(read_csv(output.path()).unwrap().shape(), (2, 1));
     }
 
     #[test]
