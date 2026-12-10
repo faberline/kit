@@ -677,8 +677,8 @@ mod tests {
         let back = read_csv(temp.path()).unwrap();
         for name in df.columns() {
             assert_eq!(
-                back.get(&name).unwrap().values(),
-                df.get(&name).unwrap().values()
+                back.get(name).unwrap().values(),
+                df.get(name).unwrap().values()
             );
         }
         assert_eq!(back.columns(), df.columns());
