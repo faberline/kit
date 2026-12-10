@@ -462,10 +462,37 @@ impl DiscreteDistribution for Binomial {
     }
 
     fn cdf(&self, k: u64) -> f64 {
-        if k >= self.n {
+        if k >= self.n || self.p == 0.0 {
             return 1.0;
         }
-        (0..=k).map(|i| self.pmf(i)).sum()
+        if self.p == 1.0 {
+            return 0.0;
+        }
+        let (n, p, q) = (self.n as f64, self.p, 1.0 - self.p);
+        let start = binomial_pmf_exact(self.n, k, p);
+        let mut term = start;
+        if k as f64 <= n * p {
+            // Lower tail: the terms fall as i goes down from k.
+            let mut sum = start;
+            for i in (1..=k).rev() {
+                term *= i as f64 / (n - i as f64 + 1.0) * q / p;
+                sum += term;
+                if term <= 1e-17 * sum {
+                    break;
+                }
+            }
+            return sum.min(1.0);
+        }
+        // Upper tail: the terms fall as i goes up from k + 1.
+        let mut upper = 0.0;
+        for i in k..self.n {
+            term *= (n - i as f64) / (i as f64 + 1.0) * p / q;
+            upper += term;
+            if term <= 1e-17 * upper {
+                break;
+            }
+        }
+        (1.0 - upper).max(0.0)
     }
 
     fn mean(&self) -> f64 {
@@ -498,17 +525,33 @@ impl DiscreteDistribution for Poisson {
     }
 
     fn cdf(&self, k: u64) -> f64 {
-        // Past the mode the terms fall, so the sum stops when a term is
-        // below the rounding error of the sum.
-        let mut sum = 0.0;
-        for i in 0..=k {
-            let term = self.pmf(i);
-            sum += term;
-            if i as f64 > self.lambda && term <= 1e-17 * sum {
+        let lambda = self.lambda;
+        let start = poisson_pmf_exact(k, lambda);
+        let mut term = start;
+        if k as f64 <= lambda {
+            // Lower tail: the terms fall as i goes down from k.
+            let mut sum = start;
+            for i in (1..=k).rev() {
+                term *= i as f64 / lambda;
+                sum += term;
+                if term <= 1e-17 * sum {
+                    break;
+                }
+            }
+            return sum.min(1.0);
+        }
+        // Upper tail: the terms fall as i goes up from k + 1.
+        let mut upper = 0.0;
+        let mut i = k as f64;
+        loop {
+            term *= lambda / (i + 1.0);
+            upper += term;
+            if term <= 1e-17 * upper {
                 break;
             }
+            i += 1.0;
         }
-        sum
+        (1.0 - upper).max(0.0)
     }
 
     fn mean(&self) -> f64 {
@@ -846,6 +889,63 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
     h
 }
 
+/// Stirling error ln n! - ((n + 1/2) ln n - n + ln sqrt(2 pi)) for an integer `n >= 1`.
+fn stirling_error(n: f64) -> f64 {
+    if n <= 15.0 {
+        return ln_gamma(n + 1.0) - (n + 0.5) * n.ln() + n - 0.5 * (2.0 * PI).ln();
+    }
+    let n2 = n * n;
+    (1.0 / 12.0
+        - (1.0 / 360.0 - (1.0 / 1260.0 - (1.0 / 1680.0 - 1.0 / (1188.0 * n2)) / n2) / n2) / n2)
+        / n
+}
+
+/// Deviance term x ln(x / np) + np - x without cancellation near `x = np`.
+fn bd0(x: f64, np: f64) -> f64 {
+    if (x - np).abs() >= 0.1 * (x + np) {
+        return x * (x / np).ln() + np - x;
+    }
+    let v = (x - np) / (x + np);
+    let mut s = (x - np) * v;
+    let mut ej = 2.0 * x * v;
+    let v2 = v * v;
+    for j in 1..1000 {
+        ej *= v2;
+        let next = s + ej / (2 * j + 1) as f64;
+        if next == s {
+            break;
+        }
+        s = next;
+    }
+    s
+}
+
+/// Binomial pmf for `0 < p < 1` by the saddle-point form, exact for a huge `n`.
+fn binomial_pmf_exact(n: u64, k: u64, p: f64) -> f64 {
+    let q = 1.0 - p;
+    let (nf, kf) = (n as f64, k as f64);
+    if k == 0 {
+        return (nf * (-p).ln_1p()).exp();
+    }
+    let rest = nf - kf;
+    (stirling_error(nf)
+        - stirling_error(kf)
+        - stirling_error(rest)
+        - bd0(kf, nf * p)
+        - bd0(rest, nf * q))
+    .exp()
+        * (nf / (2.0 * PI * kf * rest)).sqrt()
+}
+
+/// Poisson pmf by the saddle-point form, exact for a huge `k` or `lambda`.
+fn poisson_pmf_exact(k: u64, lambda: f64) -> f64 {
+    if k == 0 {
+        return (-lambda).exp();
+    }
+    let kf = k as f64;
+    (-stirling_error(kf) - bd0(kf, lambda)).exp() / (2.0 * PI * kf).sqrt()
+}
+
 /// Factorial n!
 pub fn factorial(n: u64) -> f64 {
     if n <= 1 {
@@ -1131,6 +1231,56 @@ mod tests {
         for (got, want) in cases {
             assert!(got.is_finite(), "got {got}");
             assert!((got / want - 1.0).abs() < 1e-9, "got {got}, want {want}");
+        }
+    }
+
+    #[test]
+    fn scratch() {
+        for (n, k) in [
+            (1e12, 5e11),
+            (1e9, 5e8),
+            (1e6, 5e5),
+            (1e6, 4.99e5),
+            (1e4, 5e3),
+        ] {
+            println!("binom {n} {k} {}", incomplete_beta(n - k, k + 1.0, 0.5));
+        }
+        for l in [1e12, 1e9, 1e6, 1e4] {
+            println!("pois {l} {}", 1.0 - regularized_gamma_p(l + 1.0, l));
+        }
+    }
+
+    #[test]
+    fn binomial_and_poisson_cdf_of_a_huge_parameter_return_at_once() {
+        // Symmetry: cdf(n / 2) = 1/2 + pmf(n / 2) / 2 with pmf = sqrt(2 / (pi n)).
+        let start = std::time::Instant::now();
+        let b = Binomial::new(1_000_000_000_000, 0.5).cdf(500_000_000_000);
+        assert!((b - 0.500_000_398_942_280_4).abs() < 1e-10, "got {b}");
+        // Poisson cdf(lambda) = 1/2 + (2/3) / sqrt(2 pi lambda) + O(lambda^-1.5).
+        let po = Poisson::new(1e12).cdf(1_000_000_000_000);
+        assert!((po - 0.500_000_265_961_520_3).abs() < 1e-10, "got {po}");
+        // Upper side of the mean, p = 1 and p = 0.
+        let up = Binomial::new(1_000_000_000_000, 0.5).cdf(500_000_000_001);
+        assert!(
+            (up - 0.500_000_398_942_280_4 - 7.978_845_608e-7).abs() < 1e-11,
+            "got {up}"
+        );
+        assert_eq!(Binomial::new(10, 1.0).cdf(3), 0.0);
+        assert_eq!(Binomial::new(10, 0.0).cdf(0), 1.0);
+        assert!(start.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn binomial_and_poisson_cdf_match_the_pmf_sum() {
+        let b = Binomial::new(40, 0.3);
+        let p = Poisson::new(7.5);
+        for k in [0_u64, 1, 5, 12, 13, 25, 39] {
+            let sum: f64 = (0..=k).map(|i| b.pmf(i)).sum();
+            assert!((b.cdf(k) - sum).abs() < 1e-12, "binomial k={k}");
+        }
+        for k in [0_u64, 1, 5, 7, 8, 15, 40] {
+            let sum: f64 = (0..=k).map(|i| p.pmf(i)).sum();
+            assert!((p.cdf(k) - sum).abs() < 1e-12, "poisson k={k}");
         }
     }
 }
