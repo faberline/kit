@@ -4,11 +4,30 @@ use super::{SessionInfo, SessionState, Storage};
 use crate::error::{AgentError, AgentResult};
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::fs;
+use tokio::io::AsyncWriteExt;
 use tracing::debug;
 
 /// The longest session id that `FileStorage` takes.
 pub const MAX_SESSION_ID_LEN: usize = 128;
+
+/// Counter that makes the temporary file name of each save unique in this
+/// process.
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Write `bytes` to the new file `tmp`, then rename `tmp` to `path`.
+async fn write_then_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(tmp)
+        .await?;
+    file.write_all(bytes).await?;
+    file.sync_all().await?;
+    drop(file);
+    fs::rename(tmp, path).await
+}
 
 /// File-based storage backend storing sessions as JSON files.
 ///
@@ -71,11 +90,17 @@ impl Storage for FileStorage {
         let path = self.session_path(&state.id)?;
         let json = serde_json::to_string_pretty(state)?;
 
+        // Each save has its own temporary file, so two saves of one session
+        // at the same time do not write into the same file (#695).
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let mut tmp_name = path.clone().into_os_string();
-        tmp_name.push(".tmp");
+        tmp_name.push(format!(".{}.{n}.tmp", std::process::id()));
         let tmp_path = PathBuf::from(tmp_name);
-        fs::write(&tmp_path, json).await?;
-        fs::rename(&tmp_path, &path).await?;
+        let result = write_then_rename(&tmp_path, &path, json.as_bytes()).await;
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp_path).await;
+        }
+        result?;
         debug!("Saved session {} to {:?}", state.id, path);
 
         Ok(())
@@ -300,6 +325,7 @@ mod tests {
         assert!(sessions.is_empty());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn test_file_storage_failed_save_keeps_old_file() {
         let (storage, temp) = create_temp_storage().await;
@@ -309,15 +335,74 @@ mod tests {
             .unwrap();
         let before = std::fs::read_to_string(temp.path().join("s1.json")).unwrap();
 
-        // A directory where the temporary file must go makes the save fail.
-        std::fs::create_dir(temp.path().join("s1.json.tmp")).unwrap();
+        // A root without write permission makes the save fail.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(temp.path(), mode(0o500)).unwrap();
+        let result = storage
+            .save_session(&SessionState::with_title("s1", "New"))
+            .await;
+        std::fs::set_permissions(temp.path(), mode(0o700)).unwrap();
+
+        assert!(result.is_err());
+        let after = std::fs::read_to_string(temp.path().join("s1.json")).unwrap();
+        assert_eq!(after, before);
+    }
+
+    /// Concurrent saves of one session leave one whole state and no
+    /// temporary file (#695).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn test_file_storage_concurrent_saves_keep_one_whole_state() {
+        let (storage, temp) = create_temp_storage().await;
+        let storage = std::sync::Arc::new(storage);
+        // Titles of different lengths, so mixed bytes do not parse as one.
+        let titles: Vec<String> = (0..64usize)
+            .map(|n| "x".repeat(n * 97 % 1000 + 1))
+            .collect();
+        for _round in 0..8 {
+            let tasks: Vec<_> = titles
+                .iter()
+                .cloned()
+                .map(|t| {
+                    let storage = storage.clone();
+                    tokio::spawn(async move {
+                        storage
+                            .save_session(&SessionState::with_title("s1", t))
+                            .await
+                    })
+                })
+                .collect();
+            for task in tasks {
+                task.await.unwrap().unwrap();
+            }
+            let loaded = storage.load_session("s1").await.unwrap().unwrap();
+            assert!(titles.contains(&loaded.title));
+            let names: Vec<_> = std::fs::read_dir(temp.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(names, vec![std::ffi::OsString::from("s1.json")]);
+        }
+    }
+
+    /// A save that fails after it made its temporary file removes it (#695).
+    #[tokio::test]
+    async fn test_file_storage_failed_rename_removes_temp_file() {
+        let (storage, temp) = create_temp_storage().await;
+        // A non-empty directory at the target path makes the rename fail.
+        std::fs::create_dir(temp.path().join("s1.json")).unwrap();
+        std::fs::write(temp.path().join("s1.json").join("inner"), b"x").unwrap();
+
         let result = storage
             .save_session(&SessionState::with_title("s1", "New"))
             .await;
 
         assert!(result.is_err());
-        let after = std::fs::read_to_string(temp.path().join("s1.json")).unwrap();
-        assert_eq!(after, before);
+        let names: Vec<_> = std::fs::read_dir(temp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("s1.json")]);
     }
 
     #[tokio::test]
