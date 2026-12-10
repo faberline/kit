@@ -471,7 +471,9 @@ impl NdArray<f64> {
 
     /// Least squares solution: min ||Ax - b||^2.
     ///
-    /// Uses QR decomposition for numerical stability.
+    /// Uses the SVD. For a rank-deficient or underdetermined system, `x` is
+    /// the minimum-norm solution, as in NumPy. A singular value counts as zero
+    /// when it is not larger than `eps * max(m, n) * s_max`.
     pub fn lstsq(&self, b: &NdArray<f64>) -> Result<LstsqResult> {
         if self.ndim() != 2 || b.ndim() != 1 {
             return Err(ArrayError::ShapeMismatch {
@@ -489,26 +491,24 @@ impl NdArray<f64> {
             });
         }
 
-        // QR decomposition: A = Q * R
-        let qr = self.qr()?;
-
-        // Compute Q^T * b
-        let qt_b = qr.q.t()?.dot(b)?;
-
-        // Solve R * x = Q^T * b (back substitution on top n rows)
-        let rank = m.min(n);
+        // Minimum-norm solution x = V * S^+ * U^T * b. A singular value is
+        // zero when it is not larger than eps * max(m, n) * s_max, as in NumPy
+        // with rcond=None, so the cutoff follows the scale of A.
+        let svd = self.svd()?;
+        let s_max = svd.s.first().copied().unwrap_or(0.0);
+        let cutoff = f64::EPSILON * m.max(n) as f64 * s_max;
+        let ut_b = svd.u.t()?.dot(b)?;
         let mut x = vec![0.0; n];
-
-        for i in (0..rank).rev() {
-            let r_ii = qr.r.data[i * n + i];
-            if r_ii.abs() < 1e-12 {
+        let mut eff_rank = 0;
+        for (i, &si) in svd.s.iter().enumerate() {
+            if si <= cutoff {
                 continue;
             }
-            let mut sum = qt_b.data[i];
-            for (j, xj) in x.iter().enumerate().take(n).skip(i + 1) {
-                sum -= qr.r.data[i * n + j] * *xj;
+            eff_rank += 1;
+            let coef = ut_b.data[i] / si;
+            for (j, xj) in x.iter_mut().enumerate() {
+                *xj += coef * svd.vt.data[i * n + j];
             }
-            x[i] = sum / r_ii;
         }
 
         // Compute residuals: ||Ax - b||^2
@@ -520,11 +520,6 @@ impl NdArray<f64> {
             .zip(b.data.iter())
             .map(|(&a, &bi)| (a - bi).powi(2))
             .sum();
-
-        // Effective rank
-        let eff_rank = (0..rank)
-            .filter(|&i| qr.r.data[i * n + i].abs() > 1e-10)
-            .count();
 
         Ok(LstsqResult {
             x: NdArray::new(x, vec![n])?,
