@@ -25,18 +25,9 @@ pub fn inject_schema_for_provider(
 ) -> (CompletionRequest, bool) {
     match provider_name {
         "openai" => {
-            // OpenAI: use response_format with json_schema
-            request.extras.insert(
-                "response_format".to_string(),
-                serde_json::json!({
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "structured_output",
-                        "strict": true,
-                        "schema": schema,
-                    }
-                }),
-            );
+            // OpenAI: the provider builds response_format from response_schema.
+            // It makes the schema strict, or sends strict: false when it cannot.
+            request.response_schema = Some(schema.clone());
             (request, false)
         }
         "anthropic" => {
@@ -190,7 +181,8 @@ mod tests {
         let schema = serde_json::json!({"type": "object"});
         let (req, extract) = inject_schema_for_provider(request, &schema, "openai");
         assert!(!extract);
-        assert!(req.extras.contains_key("response_format"));
+        assert_eq!(req.response_schema, Some(schema));
+        assert!(!req.extras.contains_key("response_format"));
     }
 
     #[test]
