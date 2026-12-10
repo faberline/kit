@@ -42,6 +42,8 @@ Change the item, make the public API block again in the same pull request, and a
 
 - frame: `GroupBy::agg` takes `&[(&str, &str)]`, a slice of (column name, aggregation name) pairs. Before, it took a `HashMap<&str, &str>`. The output columns follow the order of the slice. Before, their order was random.
 
+- frame: `GroupBy::sum`, `mean`, `var`, `std`, `median` and `agg` with these names return `FrameError::TypeMismatch` when a non-null cell is not numeric (#770). Before, they skipped a String cell, so `sum` gave `0.0` and the others gave `Null`.
+
 - frame: `Workbook::to_string` and `Workbook::save` return `FrameError::InvalidOperation` for a sheet name with a comma, `\n` or `\r` (#768). Before, the file did not read back. They write a null cell as `null`. Before, they wrote an empty cell, and a null row of a one-column sheet was lost on load.
 
 - frame: `DataFrame::from_columns` returns `FrameError::InvalidOperation` when two columns have the same name (#740). Before, it kept both columns, and `join` panicked on them. `read_csv` and the other readers refuse a duplicate header in the same way.

@@ -56,27 +56,21 @@ impl<'a> GroupBy<'a> {
 
     /// Sum aggregation.
     pub fn sum(&self) -> Result<DataFrame> {
-        self.aggregate(|series, indices| {
-            let vals: Vec<f64> = indices
-                .iter()
-                .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                .collect();
-            Value::Float(crate::frame::value::sum_f64(&vals))
+        self.try_aggregate(|series, indices| {
+            let vals = numeric_values(series, indices)?;
+            Ok(Value::Float(crate::frame::value::sum_f64(&vals)))
         })
     }
 
     /// Mean aggregation.
     pub fn mean(&self) -> Result<DataFrame> {
-        self.aggregate(|series, indices| {
-            let vals: Vec<f64> = indices
-                .iter()
-                .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                .collect();
-            if vals.is_empty() {
+        self.try_aggregate(|series, indices| {
+            let vals = numeric_values(series, indices)?;
+            Ok(if vals.is_empty() {
                 Value::Null
             } else {
                 Value::Float(vals.iter().sum::<f64>() / vals.len() as f64)
-            }
+            })
         })
     }
 
@@ -132,6 +126,14 @@ impl<'a> GroupBy<'a> {
     where
         F: Fn(&Series, &[usize]) -> Value,
     {
+        self.try_aggregate(|series, indices| Ok(agg_fn(series, indices)))
+    }
+
+    /// Like `aggregate`, but the function can fail, and the error is returned.
+    fn try_aggregate<F>(&self, agg_fn: F) -> Result<DataFrame>
+    where
+        F: Fn(&Series, &[usize]) -> Result<Value>,
+    {
         // Get non-groupby columns
         let agg_cols: Vec<&str> = self
             .df
@@ -166,7 +168,7 @@ impl<'a> GroupBy<'a> {
             let values: Vec<Value> = sorted_groups
                 .iter()
                 .map(|(_, indices)| agg_fn(series, indices))
-                .collect();
+                .collect::<Result<_>>()?;
             result_columns.push((col_name, values));
         }
 
@@ -294,29 +296,26 @@ impl<'a> GroupBy<'a> {
 
     /// Compute variance within each group.
     pub fn var(&self) -> Result<DataFrame> {
-        self.aggregate(|series, indices| {
-            let vals: Vec<f64> = indices
-                .iter()
-                .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                .collect();
+        self.try_aggregate(|series, indices| {
+            let vals = numeric_values(series, indices)?;
             if vals.len() < 2 {
-                return Value::Null;
+                return Ok(Value::Null);
             }
             let mean = vals.iter().sum::<f64>() / vals.len() as f64;
             let variance =
                 vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-            Value::Float(variance)
+            Ok(Value::Float(variance))
         })
     }
 
     /// Compute standard deviation within each group.
     pub fn std(&self) -> Result<DataFrame> {
-        self.aggregate(std_of)
+        self.try_aggregate(std_of)
     }
 
     /// Compute median within each group.
     pub fn median(&self) -> Result<DataFrame> {
-        self.aggregate(median_of)
+        self.try_aggregate(median_of)
     }
 
     /// Apply multiple aggregations.
@@ -367,50 +366,44 @@ impl<'a> GroupBy<'a> {
                 .iter()
                 .map(|(_, indices)| match agg_type {
                     "sum" => {
-                        let vals: Vec<f64> = indices
-                            .iter()
-                            .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                            .collect();
-                        Value::Float(crate::frame::value::sum_f64(&vals))
+                        let vals = numeric_values(series, indices)?;
+                        Ok(Value::Float(crate::frame::value::sum_f64(&vals)))
                     }
                     "mean" => {
-                        let vals: Vec<f64> = indices
-                            .iter()
-                            .filter_map(|&i| series.iloc(i).ok()?.as_float())
-                            .collect();
-                        if vals.is_empty() {
+                        let vals = numeric_values(series, indices)?;
+                        Ok(if vals.is_empty() {
                             Value::Null
                         } else {
                             Value::Float(vals.iter().sum::<f64>() / vals.len() as f64)
-                        }
+                        })
                     }
                     "count" => {
                         let count = indices
                             .iter()
                             .filter(|&&i| !series.iloc(i).map(|v| v.is_null()).unwrap_or(true))
                             .count();
-                        Value::Int(count as i64)
+                        Ok(Value::Int(count as i64))
                     }
-                    "min" => indices
+                    "min" => Ok(indices
                         .iter()
                         .filter_map(|&i| series.iloc(i).ok())
                         .filter(|v| !v.is_null())
                         .min()
                         .cloned()
-                        .unwrap_or(Value::Null),
-                    "max" => indices
+                        .unwrap_or(Value::Null)),
+                    "max" => Ok(indices
                         .iter()
                         .filter_map(|&i| series.iloc(i).ok())
                         .filter(|v| !v.is_null())
                         .max()
                         .cloned()
-                        .unwrap_or(Value::Null),
-                    "first" => first_non_null(series, indices),
-                    "last" => last_non_null(series, indices),
+                        .unwrap_or(Value::Null)),
+                    "first" => Ok(first_non_null(series, indices)),
+                    "last" => Ok(last_non_null(series, indices)),
                     "std" => std_of(series, indices),
                     _ => median_of(series, indices), // "median"; every other name was validated at the top
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             result_columns.push((col_name, values));
         }
 
@@ -423,18 +416,29 @@ impl<'a> GroupBy<'a> {
     }
 }
 
-/// Sample standard deviation (ddof = 1) of the non-null values; `Null` for fewer than 2.
-fn std_of(series: &Series, indices: &[usize]) -> Value {
-    let vals: Vec<f64> = indices
+/// The non-null values of the rows as `f64`. A non-null cell that is not
+/// numeric (a String) is `FrameError::TypeMismatch`.
+fn numeric_values(series: &Series, indices: &[usize]) -> Result<Vec<f64>> {
+    indices
         .iter()
-        .filter_map(|&i| series.iloc(i).ok()?.as_float())
-        .collect();
+        .filter_map(|&i| series.iloc(i).ok())
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            v.as_float()
+                .ok_or_else(|| FrameError::TypeMismatch("cannot convert to f64".into()))
+        })
+        .collect()
+}
+
+/// Sample standard deviation (ddof = 1) of the non-null values; `Null` for fewer than 2.
+fn std_of(series: &Series, indices: &[usize]) -> Result<Value> {
+    let vals = numeric_values(series, indices)?;
     if vals.len() < 2 {
-        return Value::Null;
+        return Ok(Value::Null);
     }
     let mean = vals.iter().sum::<f64>() / vals.len() as f64;
     let variance = vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-    Value::Float(variance.sqrt())
+    Ok(Value::Float(variance.sqrt()))
 }
 
 /// First non-null value of the group; `Null` when there is none.
@@ -459,20 +463,17 @@ fn last_non_null(series: &Series, indices: &[usize]) -> Value {
 }
 
 /// Median of the non-null values; `Null` when there are none.
-fn median_of(series: &Series, indices: &[usize]) -> Value {
-    let mut vals: Vec<f64> = indices
-        .iter()
-        .filter_map(|&i| series.iloc(i).ok()?.as_float())
-        .collect();
+fn median_of(series: &Series, indices: &[usize]) -> Result<Value> {
+    let mut vals = numeric_values(series, indices)?;
     if vals.is_empty() {
-        return Value::Null;
+        return Ok(Value::Null);
     }
     vals.sort_by(|a, b| a.total_cmp(b));
     let mid = vals.len() / 2;
     if vals.len().is_multiple_of(2) {
-        Value::Float((vals[mid - 1] + vals[mid]) / 2.0)
+        Ok(Value::Float((vals[mid - 1] + vals[mid]) / 2.0))
     } else {
-        Value::Float(vals[mid])
+        Ok(Value::Float(vals[mid]))
     }
 }
 

@@ -8,6 +8,7 @@ mod coverage_window;
 mod csv_short_row;
 mod duplicate_columns;
 mod frame;
+mod groupby_string;
 mod io_paths;
 mod prop_io;
 mod prop_ops;
