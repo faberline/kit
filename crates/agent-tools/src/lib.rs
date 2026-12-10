@@ -2,12 +2,12 @@
 //!
 //! Currently houses:
 //!
-//! | Module        | Issue  | Purpose                                  |
-//! |---------------|--------|------------------------------------------|
-//! | `mcp_client`  | #2063  | Consume external MCP servers as tools    |
-//! | `mcp_server`  | #2064  | Publish agentkit tools as an MCP server  |
-//! | stdio         | -      | Newline-delimited JSON over stdio        |
-//! | `bridge`      | #150   | Use MCP tools as agent tools            |
+//! | Module        | Purpose                                  |
+//! |---------------|------------------------------------------|
+//! | `mcp_client`  | Consume external MCP servers as tools    |
+//! | `mcp_server`  | Publish agentkit tools as an MCP server  |
+//! | `stdio`       | Newline-delimited JSON over stdio        |
+//! | `bridge`      | Use MCP tools as agent tools             |
 
 #![deny(missing_docs)]
 
