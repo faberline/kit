@@ -97,7 +97,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     let text = std::fs::read_to_string(path).map_err(|e| FrameError::IoError(e.to_string()))?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
 
-    let mut records = split_records(text, options.quote);
+    let mut records = split_records(text, options.delimiter, options.quote);
     while records.last().is_some_and(|r| r.trim().is_empty()) {
         records.pop();
     }
@@ -201,21 +201,39 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
 
 /// Split CSV text into records. A newline inside a quoted field stays in the
 /// record. A `\r` before the record's line end is removed.
-fn split_records(text: &str, quote: char) -> Vec<String> {
+fn split_records(text: &str, delimiter: char, quote: char) -> Vec<String> {
     let mut records = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
+    // A quote opens a quoted field only before any other text of the field.
+    let mut field_quoted = false;
+    let mut field_has_text = false;
 
     for c in text.chars() {
         if c == quote {
-            in_quotes = !in_quotes;
+            if in_quotes {
+                in_quotes = false;
+            } else if field_quoted || !field_has_text {
+                field_quoted = true;
+                in_quotes = true;
+            }
             current.push(c);
         } else if c == '\n' && !in_quotes {
             if current.ends_with('\r') {
                 current.pop();
             }
             records.push(std::mem::take(&mut current));
+            field_quoted = false;
+            field_has_text = false;
         } else {
+            if !in_quotes {
+                if c == delimiter {
+                    field_quoted = false;
+                    field_has_text = false;
+                } else if !field_quoted && !c.is_whitespace() {
+                    field_has_text = true;
+                }
+            }
             current.push(c);
         }
     }
@@ -273,12 +291,15 @@ fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
                 } else {
                     in_quotes = false;
                 }
-            } else {
-                if !quoted && current.trim().is_empty() {
+            } else if quoted || current.trim().is_empty() {
+                if !quoted {
                     current.clear();
                     quoted = true;
                 }
                 in_quotes = true;
+            } else {
+                // A quote inside an unquoted field is text.
+                current.push(c);
             }
         } else if c == delimiter && !in_quotes {
             cells.push(finish(&mut current, &mut quoted));
@@ -608,7 +629,33 @@ mod tests {
 
     #[test]
     fn split_records_keeps_a_last_record_without_line_end() {
-        assert_eq!(split_records("a\nb", '"'), vec!["a", "b"]);
+        assert_eq!(split_records("a\nb", ',', '"'), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn quote_inside_an_unquoted_field_is_text() {
+        let temp = temp_csv("item,size\npipe,12\"\nbolt,3\nnut,5\"\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(df.shape(), (3, 2));
+        assert_eq!(
+            df.get("size").unwrap().values(),
+            &[
+                Value::String("12\"".into()),
+                Value::String("3".into()),
+                Value::String("5\"".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn quote_after_spaces_still_opens_a_quoted_field() {
+        let temp = temp_csv("a,b\n  \"x,\ny\" ,2\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(df.shape(), (1, 2));
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            &[Value::String("x,\ny".into())]
+        );
     }
 
     #[test]
