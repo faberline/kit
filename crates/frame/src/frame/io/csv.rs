@@ -182,14 +182,7 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
     // The reader drops blank records at the end of the file. A null row of a
     // one-column frame is a blank record, so a null at the end is written as a
     // quoted empty field, as pandas does. Then the row count survives a round trip.
-    let quoted_empty_from = match df.columns() {
-        [name] => df
-            .get(name)
-            .ok()
-            .and_then(|s| s.values().iter().rposition(|v| !v.is_null()))
-            .map_or(0, |last| last + 1),
-        _ => usize::MAX,
-    };
+    let quoted_empty_from = quoted_empty_from(df);
 
     // Write data rows
     for i in 0..df.nrows() {
@@ -216,6 +209,24 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
     writer
         .flush()
         .map_err(|e| FrameError::IoError(e.to_string()))
+}
+
+/// The first row from which `write_csv` writes a null as a quoted empty field:
+/// the row after the last non-null value of a frame with one column. A frame
+/// with another number of columns has no such row.
+fn quoted_empty_from(df: &DataFrame) -> usize {
+    let [name] = df.columns() else {
+        return usize::MAX;
+    };
+    let mut from = 0;
+    if let Ok(series) = df.get(name) {
+        for (i, value) in series.values().iter().enumerate() {
+            if !value.is_null() {
+                from = i + 1;
+            }
+        }
+    }
+    from
 }
 
 /// Split CSV text into records. A newline inside a quoted field stays in the
