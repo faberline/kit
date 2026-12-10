@@ -904,13 +904,14 @@ impl DataFrame {
 
     /// Sample n distinct rows. The same seed gives the same rows in the same order.
     /// If n is larger than the row count, all rows are returned.
+    /// If n is 0, the result has no rows and keeps the columns.
     pub fn sample_seeded(&self, n: usize, seed: u64) -> Result<DataFrame> {
         use std::collections::HashSet;
 
         let nrows = self.nrows();
         let n = n.min(nrows);
         if n == 0 {
-            return Ok(DataFrame::new());
+            return self.head(0);
         }
 
         let mut state = seed;
