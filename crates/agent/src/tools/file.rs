@@ -216,12 +216,11 @@ impl WriteFileTool {
             if let Some(parent) = path.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
-            if let Ok(metadata) = tokio::fs::metadata(&path).await {
-                if !metadata.is_file() {
-                    return Err(AgentError::InvalidArguments(
-                        "Path is not a regular file".to_string(),
-                    ));
-                }
+            let existing = tokio::fs::metadata(&path).await;
+            if existing.is_ok_and(|metadata| !metadata.is_file()) {
+                return Err(AgentError::InvalidArguments(
+                    "Path is not a regular file".to_string(),
+                ));
             }
             tokio::fs::write(&path, &args.content).await?;
             Ok(())
