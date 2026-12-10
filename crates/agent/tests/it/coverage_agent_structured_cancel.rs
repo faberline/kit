@@ -128,8 +128,8 @@ async fn complete_structured_retries_then_succeeds() {
     assert!(requests[1].messages[1]
         .content
         .starts_with("Your previous response had a validation error: "));
-    assert!(requests[0].extras.contains_key("response_format"));
-    assert!(requests[1].extras.contains_key("response_format"));
+    assert_eq!(requests[0].response_schema, Some(schema()));
+    assert_eq!(requests[1].response_schema, Some(schema()));
 }
 
 #[tokio::test]
