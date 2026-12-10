@@ -24,6 +24,13 @@
 //!   attributes that change the JSON shape (`flatten`, `skip`,
 //!   `skip_deserializing`, `with`, `deserialize_with`, `tag`, `content`,
 //!   `untagged`, `transparent`, `from`, `try_from`) give a compile error.
+//! - **Serde default** — a field with `#[serde(default)]` or
+//!   `#[serde(default = "path")]`, and every field of a struct with
+//!   `#[serde(default)]`, is not in `required`, as serde accepts a reply
+//!   without it.
+//! - **Serde alias** — `#[serde(alias = "...")]` does not change the
+//!   serialized name, so the schema keeps the primary name. `Deserialize`
+//!   also accepts the alias; the schema does not list it.
 //!
 //! Recursion: each `Vec<T>` / `Option<T>` is unwrapped one layer at a
 //! time, so `Vec<Option<Vec<String>>>` is well-defined.
@@ -153,7 +160,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         field_inits.push(quote! {
             .field(#name_str, #expr)
         });
-        if is_required {
+        if is_required && !field_serde.default && !container_serde.default {
             required_names.push(quote! { #name_str });
         }
     }
@@ -194,14 +201,16 @@ const UNSUPPORTED_SERDE_FIELD_KEYS: &[&str] = &[
     "deserialize_with",
 ];
 
-/// The `#[serde(...)]` keys that change a field name in the JSON.
+/// The `#[serde(...)]` keys that change a field name or presence in the JSON.
 #[derive(Default)]
 struct SerdeAttrs {
     rename: Option<syn::LitStr>,
     rename_all: Option<syn::LitStr>,
+    /// `default` or `default = "path"`: serde fills a missing value.
+    default: bool,
 }
 
-/// Reads `rename` and `rename_all` from the `#[serde(...)]` attributes.
+/// Reads `rename`, `rename_all` and `default` from the `#[serde(...)]` attributes.
 /// Returns an error for a key in `unsupported`. Skips all other keys.
 fn parse_serde_attrs(attrs: &[syn::Attribute], unsupported: &[&str]) -> syn::Result<SerdeAttrs> {
     let mut out = SerdeAttrs::default();
@@ -223,6 +232,10 @@ fn parse_serde_attrs(attrs: &[syn::Attribute], unsupported: &[&str]) -> syn::Res
             match key.as_str() {
                 "rename" => out.rename = Some(parse_serde_name(&meta, "rename")?),
                 "rename_all" => out.rename_all = Some(parse_serde_name(&meta, "rename_all")?),
+                "default" => {
+                    out.default = true;
+                    skip_serde_value(&meta)?;
+                }
                 _ => skip_serde_value(&meta)?,
             }
             Ok(())
