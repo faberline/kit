@@ -114,21 +114,26 @@ pub fn expanding_sum(data: &[f64]) -> Vec<f64> {
 }
 
 /// Expanding-window std (population): `result[i] = std(data[0..=i])`.
+///
+/// Welford's update keeps the precision for values with a large mean. A NaN is
+/// skipped. The result is NaN until two non-NaN values are seen.
 pub fn expanding_std(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
-    let mut sum = 0.0;
-    let mut sum_sq = 0.0;
-    for (i, &x) in data.iter().enumerate() {
-        sum += x;
-        sum_sq += x * x;
-        let n = (i + 1) as f64;
-        if n < 2.0 {
-            result.push(f64::NAN);
-        } else {
-            let mean = sum / n;
-            let var = sum_sq / n - mean * mean;
-            result.push(var.max(0.0).sqrt());
+    let mut count = 0usize;
+    let mut mean = 0.0;
+    let mut m2 = 0.0;
+    for &x in data {
+        if !x.is_nan() {
+            count += 1;
+            let delta = x - mean;
+            mean += delta / count as f64;
+            m2 += delta * (x - mean);
         }
+        result.push(if count < 2 {
+            f64::NAN
+        } else {
+            (m2 / count as f64).max(0.0).sqrt()
+        });
     }
     result
 }
@@ -373,6 +378,22 @@ mod tests {
             &series_values(SeriesTimeSeriesExt::ewm(&s, 0.5)),
             &[1.0, 1.0, 7.0 / 3.0],
         );
+    }
+
+    #[test]
+    fn expanding_std_keeps_precision_for_large_values() {
+        // pandas Series([1e9, 1e9+1]).expanding(min_periods=2).std(ddof=0) -> [nan, 0.5]
+        let got = expanding_std(&[1e9, 1e9 + 1.0, 1e9 + 2.0]);
+        assert!(got[0].is_nan());
+        assert!((got[1] - 0.5).abs() < 1e-9);
+        assert!((got[2] - (2.0_f64 / 3.0).sqrt()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn expanding_std_skips_nan() {
+        let got = expanding_std(&[f64::NAN, 1.0, f64::NAN, 2.0]);
+        assert!(got[0].is_nan() && got[1].is_nan() && got[2].is_nan());
+        assert!((got[3] - 0.5).abs() < 1e-12);
     }
 
     #[test]
