@@ -418,7 +418,7 @@ fn parse_schema_f64_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<f6
 }
 
 /// True when `ty`, after peeling `Vec<T>` and `Option<T>`, is the struct
-/// itself (by name or as `Self`). The eager schema tree has no `$ref`,
+/// itself (a single-segment path by name or as `Self`). The eager schema tree has no `$ref`,
 /// so such a field would make `schema()` call itself without end.
 fn refers_to_struct(ty: &Type, struct_ident: &Ident) -> bool {
     if let Some(inner) =
@@ -429,9 +429,12 @@ fn refers_to_struct(ty: &Type, struct_ident: &Ident) -> bool {
     let Type::Path(TypePath { qself: None, path }) = ty else {
         return false;
     };
-    path.segments
-        .last()
-        .is_some_and(|seg| seg.ident == *struct_ident || seg.ident == "Self")
+    // A longer path, such as `v1::Config`, names another type.
+    path.segments.len() == 1
+        && path
+            .segments
+            .first()
+            .is_some_and(|seg| seg.ident == *struct_ident || seg.ident == "Self")
 }
 
 /// Build the per-field schema expression and decide whether the field
@@ -834,6 +837,15 @@ mod tests {
             let e = err(input);
             assert!(e.contains("cannot have the type of its own struct"), "{e}");
         }
+    }
+
+    #[test]
+    fn schema_field_with_same_last_segment_is_not_self_reference() {
+        let input: DeriveInput = parse_quote! {
+            struct Config { legacy: v1::Config, more: Vec<other::Config>, opt: Option<crate::old::Config> }
+        };
+        let o = out(input);
+        assert!(o.contains("<v1::Config>::schema()"), "{o}");
     }
 
     #[test]
