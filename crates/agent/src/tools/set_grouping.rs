@@ -201,9 +201,7 @@ mod tests {
     #[test]
     fn test_set_grouping_schema_describes_group_items() {
         let tool = SetGroupingTool::new(Arc::new(Mutex::new(GroupingState::default())));
-        let schema = tool
-            .input_schema()
-            .unwrap_or_else(|| tool.definition().to_json_schema());
+        let schema = tool.input_schema().unwrap();
         let items = &schema["properties"]["groups"]["items"];
         assert_eq!(items["type"], "object");
         assert_eq!(items["properties"]["paths"]["items"]["type"], "string");
