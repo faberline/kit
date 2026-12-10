@@ -48,7 +48,7 @@ The CI job "test: package list" runs `cargo package --list` for each crate. It c
 
 ## Upgrade
 
-Tags `v0.1.0` to `v0.5.0` and `v1.0.0-rc.1` exist. Before a release tag, run the upgrade check:
+Tags `v0.1.0` to `v0.5.0`, `v1.0.0-rc.1` and `v1.0.0-rc.2` exist. Before a release tag, run the upgrade check:
 
 ```sh
 python3 tools/upgrade/check.py v0.5.0 HEAD
