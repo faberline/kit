@@ -17,9 +17,7 @@ bench = false
 
 [dependencies]
 thiserror.workspace = true
-serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-rayon = { workspace = true, optional = true }
 arraykit = { path = "../arraykit", version = "1.0.0-rc.1" }
 
 [dev-dependencies]
@@ -31,8 +29,6 @@ criterion = "=0.5.1"
 [features]
 default = []
 io-extra = ["dep:serde_json"]
-serde = ["dep:serde"]
-parallel = ["dep:rayon"]
 
 [[bench]]
 name = "frame"
