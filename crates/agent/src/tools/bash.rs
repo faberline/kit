@@ -67,7 +67,8 @@ impl BashTool {
     }
 
     /// The shell process for `command`: an empty environment plus the
-    /// inherited variables, the working directory, piped output, and
+    /// inherited variables, the working directory, a null stdin (the shell
+    /// never reads the stdin of the host), piped output, and
     /// `kill_on_drop`, so a child that is still alive when the handle drops
     /// is killed, not left running. On Unix the shell leads a new process
     /// group, so a time limit can end its children too (#635).
@@ -83,6 +84,7 @@ impl BashTool {
         if let Some(ref dir) = self.working_dir {
             cmd.current_dir(dir);
         }
+        cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         cmd.kill_on_drop(true);

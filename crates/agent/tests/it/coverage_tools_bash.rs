@@ -278,3 +278,51 @@ async fn streaming_bash_invalid_utf8_on_stderr() {
         "got {collected:?}"
     );
 }
+
+// ---------- stdin ----------
+
+/// The shell must not read the stdin of the host. The outer run starts this
+/// test again as a child whose stdin is an open pipe that never gets data.
+/// A shell that inherits that pipe would wait for the time limit.
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_child_reads_eof_not_host_stdin() {
+    const INNER: &str = "KIT_BASH_STDIN_INNER";
+    if std::env::var_os(INNER).is_some() {
+        let started = std::time::Instant::now();
+        let result = BashTool::new()
+            .with_policy(allow(&["cat"]))
+            .execute(json!({"command": "cat", "timeout": 5000}))
+            .await
+            .unwrap();
+        assert_eq!(result["exit_code"], 0);
+        assert_eq!(result["stdout"], "");
+
+        let mut collected = 0;
+        let exit_code = StreamingBashTool::new()
+            .with_policy(allow(&["cat"]))
+            .execute_streaming("cat", Some(5000), |_| collected += 1)
+            .await
+            .unwrap();
+        assert_eq!(exit_code, 0);
+        assert_eq!(collected, 0);
+        assert!(started.elapsed() < Duration::from_secs(4));
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["bash_child_reads_eof_not_host_stdin", "--nocapture"])
+        .env(INNER, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let output = child.wait_with_output().unwrap();
+    drop(stdin);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
