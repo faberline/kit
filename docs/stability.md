@@ -22,7 +22,7 @@ python3 tools/public-api/update.py "${CARGO_TARGET_DIR:-target}/doc"
 
 The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing. The CI job "test: public API list" runs `--check` with a pinned nightly, and `gate` needs it.
 
-Some dependency types are public API too. The kit-http client method `HttpClient::stream` returns a `futures_core::Stream` of `bytes::Bytes`. So `bytes` 1.x and `futures-core` 0.3 are public dependencies of kit-http. A major version bump of either one is a breaking change of kit-http.
+Some dependency types are public API too. The kit-http client methods `HttpClient::execute_stream`, `send_stream` and `execute_builder_stream` return a `Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, HttpError>> + Send>>`. `futures` re-exports `futures_core::Stream`. So `bytes` 1.x and `futures` 0.3 are public dependencies of kit-http. A major version bump of either one is a breaking change of kit-http. The test `crates/kit-http/tests/stream_api.rs` fails to compile when one of these signatures changes.
 
 Cargo feature names and package names are public API too. [release.md](release.md) lists the package names.
 
