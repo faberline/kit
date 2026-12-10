@@ -22,6 +22,8 @@ python3 tools/public-api/update.py "${CARGO_TARGET_DIR:-target}/doc"
 
 The script needs the nightly rustdoc only for its JSON output. The crates build with the stable toolchain. `--check` reports a stale file and changes nothing. The CI job "test: public API list" runs `--check` with a pinned nightly, and `gate` needs it.
 
+Some dependency types are public API too. The kit-http client method `HttpClient::stream` returns a `futures_core::Stream` of `bytes::Bytes`. So `bytes` 1.x and `futures-core` 0.3 are public dependencies of kit-http. A major version bump of either one is a breaking change of kit-http.
+
 Cargo feature names and package names are public API too. [release.md](release.md) lists the package names.
 
 ## Rust version
@@ -152,6 +154,8 @@ Change the item, make the public API block again in the same pull request, and a
       fail()
   }
   ```
+
+- kit-http: `HttpError::UrlParse` holds a `String` and no longer a `url::ParseError`, so the `url` crate is not part of the public API (#723). `HttpError` no longer implements `From<url::ParseError>`. The `Display` text stays `URL parse error: <message>`.
 
 ## Breaking changes in 1.0.0-rc.1
 
