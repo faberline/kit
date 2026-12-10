@@ -103,7 +103,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `eig` | `numpy.linalg.eig` | partial; `f64` only; complex eigenvalues return an error | crates/arraykit/src/array/linalg_decomp.rs |
 | `eigh` | `numpy.linalg.eigh` | partial; `f64` only | crates/arraykit/src/array/linalg_decomp.rs |
 | `svd` | `numpy.linalg.svd` | partial; `f64` only | crates/arraykit/src/array/linalg_decomp.rs |
-| `lstsq` | `numpy.linalg.lstsq` | partial; `f64` only; `self` must be 2-D and `b` 1-D | crates/arraykit/src/array/linalg_decomp.rs |
+| `lstsq` | `numpy.linalg.lstsq` | partial; minimum-norm solution with a relative rank cutoff; `f64` only; `self` must be 2-D and `b` 1-D | crates/arraykit/src/array/linalg_decomp.rs |
 | `QrResult` | result of `numpy.linalg.qr` | has | crates/arraykit/src/array/linalg_decomp.rs |
 | `EigResult` | result of `numpy.linalg.eig` | has | crates/arraykit/src/array/linalg_decomp.rs |
 | `SvdResult` | result of `numpy.linalg.svd` | has | crates/arraykit/src/array/linalg_decomp.rs |
