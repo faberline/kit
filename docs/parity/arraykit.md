@@ -66,8 +66,8 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `var_pop` | `numpy.var` (ddof=0) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `std` | `numpy.std` (ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `std_pop` | `numpy.std` (ddof=0) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
-| `var_axis` | `numpy.var` (axis, ddof=1) | partial; f32 and f64 only; an axis of length 1 gives 0 (NumPy gives nan) | crates/arraykit/src/array/stats.rs |
-| `std_axis` | `numpy.std` (axis, ddof=1) | partial; f32 and f64 only; an axis of length 1 gives 0 (NumPy gives nan) | crates/arraykit/src/array/stats.rs |
+| `var_axis` | `numpy.var` (axis, ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
+| `std_axis` | `numpy.std` (axis, ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `argmin` | `numpy.argmin` | partial; a NaN is not returned (NumPy returns the index of the first NaN) | crates/arraykit/src/array/stats.rs |
 | `argmax` | `numpy.argmax` | partial; a tie gives the last index (NumPy gives the first); a NaN is not returned (NumPy returns the index of the first NaN) | crates/arraykit/src/array/stats.rs |
 | `cumsum` | `numpy.cumsum` | partial; no axis; keeps the input shape (NumPy returns 1-D) | crates/arraykit/src/array/stats.rs |
