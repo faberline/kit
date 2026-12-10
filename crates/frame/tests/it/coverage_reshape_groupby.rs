@@ -58,6 +58,31 @@ fn median_group_without_numbers_is_null() {
 }
 
 #[test]
+fn agg_names_a_repeated_or_key_column_with_the_aggregation() {
+    let df = sample();
+    let g = df.groupby(&["k"]).unwrap();
+    let r = g
+        .agg(&[("v", "sum"), ("v", "mean"), ("k", "count")])
+        .unwrap();
+    assert_eq!(r.columns(), ["k", "v_sum", "v_mean", "k_count"]);
+    assert_eq!(
+        column(&r, "v_sum"),
+        vec![Value::Float(4.0), Value::Float(5.0), Value::Float(0.0)]
+    );
+    assert_eq!(
+        column(&r, "v_mean"),
+        vec![Value::Float(2.0), Value::Float(5.0), Value::Null]
+    );
+    assert_eq!(
+        column(&r, "k_count"),
+        vec![Value::Int(2), Value::Int(1), Value::Int(2)]
+    );
+    // A column that is in one pair only keeps its name.
+    let one = g.agg(&[("v", "sum")]).unwrap();
+    assert_eq!(one.columns(), ["k", "v"]);
+}
+
+#[test]
 fn agg_mean_group_without_numbers_is_null() {
     let df = sample();
     let g = df.groupby(&["k"]).unwrap();
