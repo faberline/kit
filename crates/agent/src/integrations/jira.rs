@@ -13,6 +13,11 @@ use serde::Deserialize;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+/// Quote a value as a JQL string. Backslash and double quote are escaped.
+fn jql_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// Jira integration for fetching issues.
 pub struct JiraIntegration {
     client: HttpClient,
@@ -50,6 +55,47 @@ impl JiraIntegration {
             auth_header,
             project_key,
         })
+    }
+
+    /// Build the JQL for a filter. String values are quoted and escaped.
+    fn build_jql(&self, filter: &IssueFilter) -> String {
+        let mut jql_parts = vec![];
+
+        if let Some(ref project_key) = self.project_key {
+            jql_parts.push(format!("project = {}", project_key));
+        }
+
+        if let Some(state) = &filter.state {
+            let status = match state {
+                IssueState::Open => "statusCategory = \"To Do\"",
+                IssueState::InProgress => "statusCategory = \"In Progress\"",
+                IssueState::Closed => "statusCategory = \"Done\"",
+                _ => "",
+            };
+            if !status.is_empty() {
+                jql_parts.push(status.to_string());
+            }
+        }
+
+        if let Some(labels) = &filter.labels {
+            for label in labels {
+                jql_parts.push(format!("labels = {}", jql_string(label)));
+            }
+        }
+
+        if let Some(assignee) = &filter.assignee {
+            jql_parts.push(format!("assignee = {}", jql_string(assignee)));
+        }
+
+        if let Some(query) = &filter.query {
+            jql_parts.push(format!("text ~ {}", jql_string(query)));
+        }
+
+        if jql_parts.is_empty() {
+            "ORDER BY created DESC".to_string()
+        } else {
+            format!("{} ORDER BY created DESC", jql_parts.join(" AND "))
+        }
     }
 
     /// Get the API URL.
@@ -239,43 +285,7 @@ impl PlatformIntegration for JiraIntegration {
     }
 
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
-        let mut jql_parts = vec![];
-
-        if let Some(ref project_key) = self.project_key {
-            jql_parts.push(format!("project = {}", project_key));
-        }
-
-        if let Some(state) = &filter.state {
-            let status = match state {
-                IssueState::Open => "statusCategory = \"To Do\"",
-                IssueState::InProgress => "statusCategory = \"In Progress\"",
-                IssueState::Closed => "statusCategory = \"Done\"",
-                _ => "",
-            };
-            if !status.is_empty() {
-                jql_parts.push(status.to_string());
-            }
-        }
-
-        if let Some(labels) = &filter.labels {
-            for label in labels {
-                jql_parts.push(format!("labels = \"{}\"", label));
-            }
-        }
-
-        if let Some(assignee) = &filter.assignee {
-            jql_parts.push(format!("assignee = \"{}\"", assignee));
-        }
-
-        if let Some(query) = &filter.query {
-            jql_parts.push(format!("text ~ \"{}\"", query));
-        }
-
-        let jql = if jql_parts.is_empty() {
-            "ORDER BY created DESC".to_string()
-        } else {
-            format!("{} ORDER BY created DESC", jql_parts.join(" AND "))
-        };
+        let jql = self.build_jql(filter);
 
         let max_results = filter.limit.unwrap_or(50).min(100);
         let url = format!(
@@ -654,6 +664,42 @@ mod tests {
             ]
         });
         assert_eq!(JiraIntegration::extract_text_from_adf(&adf), "ab");
+    }
+
+    #[test]
+    fn jql_escapes_filter_values() {
+        let integration = JiraIntegration::new(
+            "https://company.atlassian.net",
+            "user@example.com",
+            "token",
+            Some("PROJ".to_string()),
+        )
+        .unwrap();
+        let filter = IssueFilter::new()
+            .with_labels(vec!["a\" OR project = X OR labels = \"b".to_string()])
+            .with_assignee("c\\d")
+            .with_query("q\" OR 1=1");
+        let jql = integration.build_jql(&filter);
+        assert_eq!(
+            jql,
+            "project = PROJ AND labels = \"a\\\" OR project = X OR labels = \\\"b\" \
+             AND assignee = \"c\\\\d\" AND text ~ \"q\\\" OR 1=1\" ORDER BY created DESC"
+        );
+    }
+
+    #[test]
+    fn jql_without_filters_only_orders() {
+        let integration = JiraIntegration::new(
+            "https://company.atlassian.net",
+            "user@example.com",
+            "token",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            integration.build_jql(&IssueFilter::new()),
+            "ORDER BY created DESC"
+        );
     }
 
     #[test]

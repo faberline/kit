@@ -45,6 +45,54 @@ impl GitLabIntegration {
         })
     }
 
+    /// Build the issue list URL for a filter. Filter values are URL-encoded.
+    fn list_url(&self, filter: &IssueFilter) -> String {
+        let mut url = self.api_url("issues");
+        let mut params = vec![];
+
+        if let Some(state) = &filter.state {
+            params.push(format!(
+                "state={}",
+                match state {
+                    IssueState::Open => "opened",
+                    IssueState::Closed => "closed",
+                    _ => "all",
+                }
+            ));
+        }
+
+        if let Some(labels) = &filter.labels {
+            params.push(format!(
+                "labels={}",
+                labels
+                    .iter()
+                    .map(|l| urlencoding::encode(l).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ));
+        }
+
+        if let Some(assignee) = &filter.assignee {
+            params.push(format!(
+                "assignee_username={}",
+                urlencoding::encode(assignee)
+            ));
+        }
+
+        if let Some(query) = &filter.query {
+            params.push(format!("search={}", urlencoding::encode(query)));
+        }
+
+        if let Some(limit) = filter.limit {
+            params.push(format!("per_page={}", limit.min(100)));
+        }
+
+        if !params.is_empty() {
+            url = format!("{}?{}", url, params.join("&"));
+        }
+        url
+    }
+
     /// Get the API base URL for the project.
     fn api_url(&self, path: &str) -> String {
         let encoded_project = urlencoding::encode(&self.project_id);
@@ -158,39 +206,7 @@ impl PlatformIntegration for GitLabIntegration {
     }
 
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
-        let mut url = self.api_url("issues");
-        let mut params = vec![];
-
-        if let Some(state) = &filter.state {
-            params.push(format!(
-                "state={}",
-                match state {
-                    IssueState::Open => "opened",
-                    IssueState::Closed => "closed",
-                    _ => "all",
-                }
-            ));
-        }
-
-        if let Some(labels) = &filter.labels {
-            params.push(format!("labels={}", labels.join(",")));
-        }
-
-        if let Some(assignee) = &filter.assignee {
-            params.push(format!("assignee_username={}", assignee));
-        }
-
-        if let Some(query) = &filter.query {
-            params.push(format!("search={}", urlencoding::encode(query)));
-        }
-
-        if let Some(limit) = filter.limit {
-            params.push(format!("per_page={}", limit.min(100)));
-        }
-
-        if !params.is_empty() {
-            url = format!("{}?{}", url, params.join("&"));
-        }
+        let url = self.list_url(filter);
 
         let issues: Vec<GitLabIssue> = self.get(&url).await?;
 
@@ -552,6 +568,19 @@ impl Tool for ListGitLabIssuesTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_url_encodes_filter_values() {
+        let gl = GitLabIntegration::new("tok", "https://gitlab.example.com", "1").unwrap();
+        let filter = IssueFilter::new()
+            .with_labels(vec!["a&b".to_string(), "c d".to_string()])
+            .with_assignee("x&per_page=1#");
+        let url = gl.list_url(&filter);
+        assert!(
+            url.ends_with("?labels=a%26b,c%20d&assignee_username=x%26per_page%3D1%23"),
+            "{url}"
+        );
+    }
 
     #[test]
     fn test_gitlab_integration_creation() {

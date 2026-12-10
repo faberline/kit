@@ -205,11 +205,18 @@ impl PlatformIntegration for GitHubIntegration {
         }
 
         if let Some(labels) = &filter.labels {
-            params.push(format!("labels={}", labels.join(",")));
+            params.push(format!(
+                "labels={}",
+                labels
+                    .iter()
+                    .map(|l| urlencoding::encode(l).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ));
         }
 
         if let Some(assignee) = &filter.assignee {
-            params.push(format!("assignee={}", assignee));
+            params.push(format!("assignee={}", urlencoding::encode(assignee)));
         }
 
         if let Some(limit) = filter.limit {
@@ -929,6 +936,23 @@ mod coverage_tests {
         assert!(
             first.contains("?state=closed&labels=a,b&assignee=zed&per_page=100"),
             "{first}"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_issues_encodes_labels_and_assignee() {
+        let (port, log) = serve(vec![("GET /repos/o/r/issues", 200, "[]".to_string())]);
+        let filter = IssueFilter::new()
+            .with_labels(vec!["a&b".to_string(), "c d".to_string()])
+            .with_assignee("x&per_page=1#");
+
+        gh(port).list_issues(&filter).await.unwrap();
+
+        let lines = request_lines(&log);
+        assert!(
+            lines[0].contains("?labels=a%26b,c%20d&assignee=x%26per_page%3D1%23 "),
+            "{}",
+            lines[0]
         );
     }
 
