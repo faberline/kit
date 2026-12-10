@@ -172,6 +172,9 @@ impl SyncAdapter for GitLabSyncAdapter {
     }
 
     async fn pull_code_index(&self, path: &str) -> AgentResult<CodeIndexProtocol> {
+        // Refuse an empty, `.` or `..` segment. GitLab wants the whole path in one
+        // segment, so `/` becomes `%2F`.
+        url_path::segments(path)?;
         let encoded_path = urlencoding::encode(path);
         let url = self.api_url(&format!("repository/files/{}/raw?ref=main", encoded_path));
 
@@ -265,5 +268,20 @@ mod tests {
         // branch is None → should return InvalidArguments
         let result = adapter.push_change(&change).await;
         assert!(matches!(result, Err(AgentError::InvalidArguments(_))));
+    }
+
+    /// A path with an empty, `.` or `..` segment is refused before a request is sent.
+    #[tokio::test]
+    async fn test_pull_code_index_refuses_a_path_that_changes_the_url() {
+        // Nothing listens on port 9: a request that goes out gives HttpError.
+        let adapter =
+            GitLabSyncAdapter::new("token", "http://127.0.0.1:9", "group/project").unwrap();
+        for path in ["..", ".", "", "a//b", "a/../b"] {
+            let result = adapter.pull_code_index(path).await;
+            assert!(
+                matches!(result, Err(AgentError::InvalidArguments(_))),
+                "{path:?}"
+            );
+        }
     }
 }
