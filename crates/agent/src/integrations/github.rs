@@ -948,12 +948,9 @@ mod coverage_tests {
 
         gh(port).list_issues(&filter).await.unwrap();
 
-        let lines = request_lines(&log);
-        assert!(
-            lines[0].contains("?labels=a%26b,c%20d&assignee=x%26per_page%3D1%23 "),
-            "{}",
-            lines[0]
-        );
+        let first = request_lines(&log).remove(0);
+        let want = "?labels=a%26b,c%20d&assignee=x%26per_page%3D1%23 ";
+        assert!(first.contains(want), "{first}");
     }
 
     #[tokio::test]
