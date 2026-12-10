@@ -983,6 +983,23 @@ async fn read_and_edit_refuse_a_fifo() {
     assert!(err.to_string().contains("not a regular file"), "{err}");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn write_file_refuses_a_fifo() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("pipe");
+    make_fifo(&path);
+    let tool = WriteFileTool::new().with_policy(allow_dir(dir.path()));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tool.execute(json!({"file_path": path_string(&path), "content": "x"})),
+    )
+    .await
+    .expect("write_file must not block on a FIFO")
+    .unwrap_err();
+    assert!(err.to_string().contains("not a regular file"), "{err}");
+}
+
 #[tokio::test]
 async fn read_file_rejects_invalid_utf8() {
     let dir = tempdir().unwrap();
