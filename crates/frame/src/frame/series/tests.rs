@@ -942,3 +942,19 @@ fn shift_by_isize_extremes_gives_all_null() {
         assert_eq!(shifted.values(), &[Value::Null, Value::Null, Value::Null]);
     }
 }
+
+#[test]
+fn interpolate_with_one_valid_value_forward_fills_like_pandas() {
+    // pandas: pd.Series([1.0, nan]).interpolate() -> [1.0, 1.0]
+    let s = Series::new(vec![Value::Float(1.0), Value::Null]);
+    assert_eq!(
+        s.interpolate().values(),
+        &[Value::Float(1.0), Value::Float(1.0)]
+    );
+    // pandas: pd.Series([nan, 1.0, nan]).interpolate() -> [nan, 1.0, 1.0]
+    let s = Series::new(vec![Value::Null, Value::Float(1.0), Value::Null]);
+    assert_eq!(
+        s.interpolate().values(),
+        &[Value::Null, Value::Float(1.0), Value::Float(1.0)]
+    );
+}

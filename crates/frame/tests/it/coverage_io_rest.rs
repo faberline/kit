@@ -266,10 +266,14 @@ fn abs_negative_float_becomes_positive() {
 // ---- interpolation ------------------------------------------------------
 
 #[test]
-fn interpolate_linear_with_one_number_keeps_nulls() {
+fn interpolate_linear_with_one_number_fills_forward() {
+    // pandas: pd.Series([nan, 2.0, nan]).interpolate() -> [nan, 2.0, 2.0]
     let s = Series::new(vec![Value::Null, Value::Float(2.0), Value::Null]);
     let out = s.interpolate_method("linear");
-    assert_eq!(out.values(), &[Value::Null, Value::Float(2.0), Value::Null]);
+    assert_eq!(
+        out.values(),
+        &[Value::Null, Value::Float(2.0), Value::Float(2.0)]
+    );
 }
 
 #[test]

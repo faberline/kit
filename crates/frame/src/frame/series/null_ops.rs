@@ -151,8 +151,8 @@ impl Series {
             })
             .collect();
 
-        if valid.len() < 2 {
-            // Not enough points to interpolate
+        if valid.is_empty() {
+            // No valid point: nothing to interpolate from
             return Series::from_parts(self.name.clone(), result, self.index.clone());
         }
 
