@@ -207,7 +207,7 @@ impl ContinuousDistribution for Gamma {
         if x <= 0.0 {
             return 0.0;
         }
-        lower_incomplete_gamma(self.shape, x / self.scale) / gamma_fn(self.shape)
+        regularized_gamma_p(self.shape, x / self.scale)
     }
 
     fn mean(&self) -> f64 {
@@ -349,7 +349,7 @@ impl ContinuousDistribution for ChiSquared {
         if x <= 0.0 {
             return 0.0;
         }
-        lower_incomplete_gamma(self.df / 2.0, x / 2.0) / gamma_fn(self.df / 2.0)
+        regularized_gamma_p(self.df / 2.0, x / 2.0)
     }
 
     fn mean(&self) -> f64 {
@@ -445,8 +445,14 @@ impl DiscreteDistribution for Binomial {
         if k > self.n {
             return 0.0;
         }
-        let coef = binomial_coef(self.n, k);
-        coef * self.p.powi(k as i32) * (1.0 - self.p).powi((self.n - k) as i32)
+        let (n, k) = (self.n as f64, k as f64);
+        let successes = if k == 0.0 { 0.0 } else { k * self.p.ln() };
+        let failures = if n == k {
+            0.0
+        } else {
+            (n - k) * (-self.p).ln_1p()
+        };
+        (ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0) + successes + failures).exp()
     }
 
     fn cdf(&self, k: u64) -> f64 {
@@ -479,7 +485,7 @@ impl Poisson {
 
 impl DiscreteDistribution for Poisson {
     fn pmf(&self, k: u64) -> f64 {
-        self.lambda.powi(k as i32) * (-self.lambda).exp() / factorial(k)
+        (k as f64 * self.lambda.ln() - self.lambda - ln_gamma(k as f64 + 1.0)).exp()
     }
 
     fn cdf(&self, k: u64) -> f64 {
@@ -674,6 +680,48 @@ pub fn lower_incomplete_gamma(s: f64, x: f64) -> f64 {
     }
 
     x.powf(s) * (-x).exp() * sum
+}
+
+/// Regularized lower incomplete gamma function P(s, x) = γ(s, x) / Γ(s).
+///
+/// The prefactor is computed in log space, so large `s` and `x` do not overflow.
+/// It uses the series for `x < s + 1` and the continued fraction for the upper
+/// tail otherwise. The caller passes `x > 0`. Returns NaN when the series does not converge.
+fn regularized_gamma_p(s: f64, x: f64) -> f64 {
+    let ln_pre = s * x.ln() - x - ln_gamma(s);
+    if x < s + 1.0 {
+        let mut term = 1.0 / s;
+        let mut sum = term;
+        for n in 1..1_000_000 {
+            term *= x / (s + n as f64);
+            sum += term;
+            if term < 1e-16 * sum {
+                return ln_pre.exp() * sum;
+            }
+        }
+        return f64::NAN;
+    }
+    // Continued fraction for Q(s, x) (modified Lentz).
+    const TINY: f64 = 1e-300;
+    let mut b = x + 1.0 - s;
+    let mut c = 1.0 / TINY;
+    let mut d = 1.0 / b;
+    let mut h = d;
+    for i in 1..1_000_000 {
+        let an = -(i as f64) * (i as f64 - s);
+        b += 2.0;
+        d = an * d + b;
+        d = if d.abs() < TINY { TINY } else { d };
+        c = b + an / c;
+        c = if c.abs() < TINY { TINY } else { c };
+        d = 1.0 / d;
+        let delta = d * c;
+        h *= delta;
+        if (delta - 1.0).abs() < 1e-15 {
+            break;
+        }
+    }
+    1.0 - ln_pre.exp() * h
 }
 
 /// ln Γ(a + b) − ln Γ(b).
@@ -964,6 +1012,48 @@ mod tests {
         assert!((ln_gamma_ratio(1.0, 1.0e4) - 9.210340371976184).abs() < 1e-11);
         assert!((ln_gamma_ratio(2.0, 2000.0) - 15.202304794125816).abs() < 1e-11);
         assert!((ln_gamma_ratio(3.0, 1.0e4) - 27.631321090931547).abs() < 1e-11);
+    }
+
+    fn assert_close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() <= 1e-9 * expected.abs().max(1e-300),
+            "{actual} != {expected}"
+        );
+    }
+
+    #[test]
+    fn chi_squared_and_gamma_cdf_are_finite_for_large_parameters() {
+        // Reference values: exact sums of the Poisson series for integer shape.
+        assert_close(ChiSquared::new(1000.0).cdf(1000.0), 0.505_947_146_170_760_4);
+        assert_close(
+            Gamma::new(1000.0, 1.0).cdf(900.0),
+            0.000_549_902_265_711_782_9,
+        );
+        assert_close(
+            Gamma::new(300.0, 2.0).cdf(500.0),
+            0.001_162_393_631_054_618_3,
+        );
+    }
+
+    #[test]
+    fn gamma_cdf_is_nan_when_the_series_does_not_converge() {
+        assert!(Gamma::new(1.0e14, 1.0).cdf(1.0e14).is_nan());
+    }
+
+    #[test]
+    fn binomial_and_poisson_are_finite_for_moderate_parameters() {
+        let b = Binomial::new(1000, 0.5);
+        assert_close(b.pmf(500), 0.025_225_018_178_360_8);
+        assert_close(b.cdf(480), 0.108_724_146_602_070_47);
+        assert_close(Binomial::new(2000, 0.3).pmf(600), 0.019_463_338_987_300_135);
+        assert_close(Binomial::new(5, 0.0).pmf(0), 1.0);
+        assert_eq!(Binomial::new(5, 0.0).pmf(2), 0.0);
+        assert_close(Binomial::new(5, 1.0).pmf(5), 1.0);
+        assert_eq!(Binomial::new(5, 1.0).pmf(4), 0.0);
+        let p = Poisson::new(200.0);
+        assert_close(p.pmf(200), 0.028_197_727_685_920_82);
+        assert_close(p.cdf(190), 0.252_932_592_299_320_8);
+        assert_close(Poisson::new(1000.0).pmf(1000), 0.012_614_611_348_721_5);
     }
 
     #[test]
