@@ -4,6 +4,7 @@
 //! translated to the appropriate grid position.
 
 use super::chart::Chart;
+use super::error::{Result, VizError};
 
 /// A grid of subplots, each cell holding an optional `Chart`.
 #[derive(Debug, Clone)]
@@ -81,6 +82,12 @@ impl SubplotGrid {
 
     /// Render the entire subplot grid to a single SVG string.
     ///
+    /// # Errors
+    ///
+    /// Returns `VizError::InvalidParameter` when the grid has no rows or no
+    /// columns, when the width or height is not finite or not positive, or
+    /// when a cell with a chart is too small for its padding.
+    ///
     /// # Examples
     ///
     /// ```
@@ -89,11 +96,27 @@ impl SubplotGrid {
     /// let mut grid = SubplotGrid::new(1, 2).size(800.0, 400.0);
     /// let chart = Chart::new().add_series(DataSeries::line(vec![1.0, 2.0], vec![1.0, 2.0]));
     /// grid.set(0, 0, chart);
-    /// let svg = grid.to_svg();
+    /// let svg = grid.to_svg().unwrap();
     /// assert!(svg.starts_with("<svg"));
     /// assert!(svg.contains("<g transform="));
     /// ```
-    pub fn to_svg(&self) -> String {
+    pub fn to_svg(&self) -> Result<String> {
+        if self.rows == 0 || self.cols == 0 {
+            return Err(VizError::InvalidParameter(format!(
+                "grid {} x {} must have at least one row and one column",
+                self.rows, self.cols
+            )));
+        }
+        if !(self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0)
+        {
+            return Err(VizError::InvalidParameter(format!(
+                "grid size {} x {} must be finite and positive",
+                self.width, self.height
+            )));
+        }
         let cell_w = self.width / self.cols as f64;
         let cell_h = self.height / self.rows as f64;
         let padding = 10.0;
@@ -118,6 +141,12 @@ impl SubplotGrid {
                     let ty = row as f64 * cell_h + padding;
                     let inner_w = cell_w - 2.0 * padding;
                     let inner_h = cell_h - 2.0 * padding;
+                    if inner_w <= 0.0 || inner_h <= 0.0 {
+                        return Err(VizError::InvalidParameter(format!(
+                            "cell size {} x {} is too small for the padding of {}",
+                            cell_w, cell_h, padding
+                        )));
+                    }
 
                     // Render sub-chart at cell size
                     let sub_chart = Chart {
@@ -151,7 +180,7 @@ impl SubplotGrid {
         }
 
         svg.push_str("</svg>");
-        svg
+        Ok(svg)
     }
 }
 
@@ -193,7 +222,7 @@ mod tests {
         grid.set(0, 0, chart_a);
         grid.set(0, 1, chart_b);
 
-        let svg = grid.to_svg();
+        let svg = grid.to_svg().unwrap();
         assert!(svg.contains("<svg"));
         assert!(svg.contains("</svg>"));
         assert!(svg.contains("Chart A"));
@@ -215,7 +244,7 @@ mod tests {
             ));
         let mut grid = SubplotGrid::new(1, 2).size(800.0, 400.0);
         grid.set(0, 0, chart.clone());
-        let svg = grid.to_svg();
+        let svg = grid.to_svg().unwrap();
 
         for text in ["Time (s)", "Requests", "peak"] {
             assert!(svg.contains(text), "the cell must draw {text:?}");
@@ -237,7 +266,7 @@ mod tests {
             Chart::new().add_series(DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0])),
         );
 
-        let svg = grid.to_svg();
+        let svg = grid.to_svg().unwrap();
         assert!(svg.contains("<svg"));
         // Only one <g transform> group expected
         let g_count = svg.matches("<g transform").count();
@@ -276,16 +305,43 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_smaller_than_the_margins_draws_no_negative_size() {
-        let mut grid = SubplotGrid::new(10, 1);
-        grid.set(
-            0,
-            0,
-            Chart::new().add_series(DataSeries::bar(vec!["a".into()], vec![1.0])),
-        );
-        let svg = grid.to_svg();
-        assert!(!svg.contains("width=\"-"), "{svg}");
-        assert!(!svg.contains("height=\"-"), "{svg}");
+    fn a_cell_smaller_than_the_margins_is_refused() {
+        let bar = || Chart::new().add_series(DataSeries::bar(vec!["a".into()], vec![1.0]));
+        // 1000 / 60 = 16.7 wide: the padding leaves no room.
+        let mut wide = SubplotGrid::new(1, 60);
+        wide.set(0, 0, bar());
+        assert!(matches!(wide.to_svg(), Err(VizError::InvalidParameter(_))));
+        // 800 / 100 = 8 high.
+        let mut tall = SubplotGrid::new(100, 1);
+        tall.set(0, 0, bar());
+        assert!(matches!(tall.to_svg(), Err(VizError::InvalidParameter(_))));
+        // An empty cell draws nothing, so a small cell is no error.
+        assert!(SubplotGrid::new(1, 60).to_svg().is_ok());
+    }
+
+    #[test]
+    fn a_bad_grid_size_is_refused() {
+        for (w, h) in [
+            (f64::NAN, 400.0),
+            (400.0, f64::INFINITY),
+            (0.0, 400.0),
+            (400.0, -1.0),
+        ] {
+            let mut grid = SubplotGrid::new(1, 1).size(w, h);
+            grid.set(0, 0, Chart::new());
+            assert!(
+                matches!(grid.to_svg(), Err(VizError::InvalidParameter(_))),
+                "{w} x {h}"
+            );
+        }
+        assert!(matches!(
+            SubplotGrid::new(0, 2).to_svg(),
+            Err(VizError::InvalidParameter(_))
+        ));
+        assert!(matches!(
+            SubplotGrid::new(2, 0).to_svg(),
+            Err(VizError::InvalidParameter(_))
+        ));
     }
 
     #[test]
