@@ -10,11 +10,11 @@ use super::chart::Chart;
 #[non_exhaustive]
 pub struct SubplotGrid {
     /// Number of grid rows.
-    pub rows: usize,
+    rows: usize,
     /// Number of grid columns.
-    pub cols: usize,
+    cols: usize,
     /// Cells in row-major order. The length is `rows * cols`. An empty cell is `None`.
-    pub charts: Vec<Option<Chart>>,
+    charts: Vec<Option<Chart>>,
     /// Total SVG width in pixels. The default is 1000.
     pub width: f64,
     /// Total SVG height in pixels. The default is 800.
@@ -33,6 +33,26 @@ impl SubplotGrid {
         }
     }
 
+    /// The number of grid rows.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The number of grid columns.
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
+    /// The chart at a grid position (0-indexed).
+    ///
+    /// Returns `None` for an empty cell and for a position outside the grid.
+    pub fn chart(&self, row: usize, col: usize) -> Option<&Chart> {
+        if row >= self.rows || col >= self.cols {
+            return None;
+        }
+        self.charts[row * self.cols + col].as_ref()
+    }
+
     /// Set the overall SVG dimensions.
     pub fn size(mut self, width: f64, height: f64) -> Self {
         self.width = width;
@@ -46,15 +66,15 @@ impl SubplotGrid {
     pub fn set(&mut self, row: usize, col: usize, chart: Chart) {
         assert!(
             row < self.rows,
-            "row {} out of bounds (max {})",
+            "row {} out of bounds ({} rows)",
             row,
-            self.rows - 1
+            self.rows
         );
         assert!(
             col < self.cols,
-            "col {} out of bounds (max {})",
+            "col {} out of bounds ({} cols)",
             col,
-            self.cols - 1
+            self.cols
         );
         self.charts[row * self.cols + col] = Some(chart);
     }
@@ -236,6 +256,23 @@ mod tests {
     fn test_subplot_out_of_bounds_col() {
         let mut grid = SubplotGrid::new(2, 2);
         grid.set(0, 3, Chart::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "row 0 out of bounds (0 rows)")]
+    fn set_on_a_grid_without_rows_panics_with_the_bounds_message() {
+        SubplotGrid::new(0, 1).set(0, 0, Chart::new());
+    }
+
+    #[test]
+    fn the_accessors_read_the_grid() {
+        let mut grid = SubplotGrid::new(2, 3);
+        assert_eq!((grid.rows(), grid.cols()), (2, 3));
+        assert!(grid.chart(1, 2).is_none());
+        grid.set(1, 2, Chart::new().title("T"));
+        assert!(grid.chart(1, 2).is_some());
+        assert!(grid.chart(2, 0).is_none());
+        assert!(grid.chart(0, 3).is_none());
     }
 
     #[test]
