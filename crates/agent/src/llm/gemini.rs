@@ -148,15 +148,27 @@ impl GeminiProvider {
                         .cloned()
                         .or_else(|| msg.name.clone())
                         .unwrap_or_else(|| id.clone());
-                    contents.push(GeminiContent {
-                        role: "user".to_string(),
-                        parts: vec![GeminiPart::FunctionResponse {
-                            function_response: GeminiFunctionResponse {
-                                name,
-                                response: serde_json::json!({ "result": msg.content }),
-                            },
-                        }],
-                    });
+                    let part = GeminiPart::FunctionResponse {
+                        function_response: GeminiFunctionResponse {
+                            name,
+                            response: serde_json::json!({ "result": msg.content }),
+                        },
+                    };
+                    // Gemini wants the responses to one model turn in one content.
+                    match contents.last_mut() {
+                        Some(GeminiContent { role, parts })
+                            if role == "user"
+                                && parts
+                                    .iter()
+                                    .all(|p| matches!(p, GeminiPart::FunctionResponse { .. })) =>
+                        {
+                            parts.push(part);
+                        }
+                        _ => contents.push(GeminiContent {
+                            role: "user".to_string(),
+                            parts: vec![part],
+                        }),
+                    }
                 }
             }
         }
@@ -597,6 +609,34 @@ mod tests {
         let (_, bare) = provider.convert_messages(&[Message::tool("zzz", "x")]);
         let value = serde_json::to_value(&bare).unwrap();
         assert_eq!(value[0]["parts"][0]["functionResponse"]["name"], "zzz");
+    }
+
+    #[test]
+    fn parallel_tool_responses_share_one_user_content() {
+        let provider = GeminiProvider::new("k").unwrap();
+        let call = |id: &str, name: &str| ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: serde_json::json!({}),
+        };
+        let messages = vec![
+            Message::user("go"),
+            Message::assistant("").with_tool_calls(vec![call("call_0", "a"), call("call_1", "b")]),
+            Message::tool("call_0", "ra"),
+            Message::tool("call_1", "rb"),
+            Message::user("next"),
+        ];
+        let (_, contents) = provider.convert_messages(&messages);
+        let value = serde_json::to_value(&contents).unwrap();
+        assert_eq!(value.as_array().unwrap().len(), 4);
+        assert_eq!(value[1]["parts"].as_array().unwrap().len(), 2);
+        let parts = value[2]["parts"].as_array().unwrap();
+        assert_eq!(value[2]["role"], "user");
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["functionResponse"]["name"], "a");
+        assert_eq!(parts[1]["functionResponse"]["name"], "b");
+        // A user text turn after the responses stays a separate content.
+        assert_eq!(value[3]["parts"][0]["text"], "next");
     }
 
     #[test]
