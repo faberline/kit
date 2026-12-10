@@ -1030,6 +1030,9 @@ mod tests {
             Gamma::new(300.0, 2.0).cdf(500.0),
             0.001_162_393_631_054_618_3,
         );
+        // Upper tail: the continued fraction.
+        assert_close(Gamma::new(1000.0, 1.0).cdf(1100.0), 0.998_940_676_746_07);
+        assert_close(ChiSquared::new(1000.0).cdf(1200.0), 0.999_987_744_057_669_4);
     }
 
     #[test]
