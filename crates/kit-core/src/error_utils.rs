@@ -74,11 +74,13 @@ fn authorization_regex() -> &'static Regex {
     REGEX.get_or_init(|| Regex::new(r"(?i)(authorization:)\s*\S+(\s+\S+)?").expect("valid regex"))
 }
 
-/// Regex for matching password and secret values (`password=...`, `secret: ...`)
+/// Regex for matching password and secret values (`password=...`, `secret: ...`,
+/// `"password":"..."`, `password="two words"`)
 fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?i)(password|passwd|pwd|secret)\s*[:=]\s*\S+").expect("valid regex")
+        Regex::new(r#"(?i)["']?(password|passwd|pwd|secret)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"#)
+            .expect("valid regex")
     })
 }
 
@@ -86,8 +88,10 @@ fn secret_value_regex() -> &'static Regex {
 fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?i)(authorization:\s*bearer|bearer|api[_-]?key|token)\s*[:=]?\s*\S+")
-            .expect("valid regex")
+        Regex::new(
+            r#"(?i)["']?(authorization:\s*bearer|bearer|api[_-]?key|token)["']?\s*[:=]?\s*(?:"[^"]*"|'[^']*'|\S+)"#,
+        )
+        .expect("valid regex")
     })
 }
 
@@ -106,11 +110,14 @@ fn auth_header_regex() -> &'static Regex {
 ///
 /// # Security
 /// Removes:
-/// - Connection strings (mongodb://..., mongodb+srv://..., https://...)
-/// - Credentials (username:password)
-/// - IP addresses and ports
-/// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`)
-/// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers
+/// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
+/// - Credentials in `http://` and `https://` URLs (`user:password@host`). The rest of an
+///   `https://` URL without credentials stays.
+/// - IPv4 addresses and their ports. IPv6 addresses stay.
+/// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
+///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces
+/// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers,
+///   in the same forms
 ///
 /// # Example
 /// ```
@@ -384,5 +391,33 @@ mod tests {
             categorize_error("Something went wrong"),
             ErrorCategory::Unknown
         );
+    }
+
+    #[test]
+    fn test_sanitize_json_form_secrets() {
+        for error in [
+            r#"bad body {"password":"hunter2"}"#,
+            r#"bad body {"token": "abc123"}"#,
+            r#"bad body {"secret" : "s3cr3t"}"#,
+            r#"bad body {"api_key":"k-999"}"#,
+        ] {
+            let sanitized = sanitize_error(error, false);
+            for leak in ["hunter2", "abc123", "s3cr3t", "k-999"] {
+                assert!(!sanitized.contains(leak), "{error} -> {sanitized}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_sanitize_quoted_values_with_spaces() {
+        for error in [
+            r#"password="correct horse battery""#,
+            "secret: 'correct horse battery'",
+            r#"token="correct horse battery""#,
+        ] {
+            let sanitized = sanitize_error(error, false);
+            assert!(!sanitized.contains("horse"), "{error} -> {sanitized}");
+            assert!(!sanitized.contains("battery"), "{error} -> {sanitized}");
+        }
     }
 }
