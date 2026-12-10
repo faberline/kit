@@ -46,6 +46,9 @@ pub struct ExtractedRequest {
     pub auth: ExtractedAuth,
     /// Timeout in milliseconds for this request, if one is set.
     pub timeout_ms: Option<u64>,
+    /// The first `Request` cookie that `check_cookie` refuses. The conversion joins the cookies
+    /// into one header, so `build_reqwest` could not find the bad cookie later.
+    invalid_cookie: Option<Cookie>,
 }
 
 /// Prints all fields. Secret header values and the authentication secret
@@ -172,6 +175,11 @@ impl From<Request> for ExtractedRequest {
         // Serialize cookies into a single Cookie header on the client side
         // (server-side handlers fill `cookies` for the dispatcher; here we
         // only emit them when the caller built them via Request::cookie).
+        let invalid_cookie = req
+            .cookies
+            .iter()
+            .find(|c| check_cookie(c).is_err())
+            .cloned();
         if !req.cookies.is_empty() {
             let joined = req
                 .cookies
@@ -203,6 +211,7 @@ impl From<Request> for ExtractedRequest {
             timeout_ms: req
                 .timeout
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+            invalid_cookie,
         }
     }
 }
@@ -219,6 +228,7 @@ impl ExtractedRequest {
             body: ExtractedBody::None,
             auth: ExtractedAuth::None,
             timeout_ms: None,
+            invalid_cookie: None,
         }
     }
 
@@ -261,12 +271,16 @@ impl ExtractedRequest {
     /// # Errors
     ///
     /// Returns [`HttpError::InvalidRequest`] when a multipart field has an
-    /// invalid MIME type.
+    /// invalid MIME type, or when the [`Request`] that this value comes from
+    /// has a cookie that [`check_cookie`] refuses.
     pub(crate) fn build_reqwest(
         &self,
         client: &reqwest::Client,
         base_url: Option<&str>,
     ) -> HttpResult<reqwest::RequestBuilder> {
+        if let Some(cookie) = &self.invalid_cookie {
+            check_cookie(cookie)?;
+        }
         let full_url = if let Some(base) = base_url {
             if self.url.starts_with("http://") || self.url.starts_with("https://") {
                 self.url.clone()
