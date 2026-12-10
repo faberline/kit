@@ -221,6 +221,8 @@ impl<'r> Validator<'r> {
             .as_i64()
             .map(|v| v as f64)
             .or_else(|| value.as_u64().map(|v| v as f64))
+            // JSON Schema 2020-12: a number with a zero fraction is an integer.
+            .or_else(|| value.as_f64().filter(|v| v.is_finite() && v.fract() == 0.0))
         else {
             self.push(format!(
                 "{path}: expected integer, got {}",
