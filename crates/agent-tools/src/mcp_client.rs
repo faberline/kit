@@ -1,4 +1,4 @@
-//! agentkit MCP client (#2063).
+//! agentkit MCP client.
 //!
 //! Implements the client half of the Model Context Protocol so agentkit
 //! agents can consume tools published by an external MCP server as if
@@ -15,14 +15,14 @@
 //! | `tools/call`    | Invoke a discovered tool by name with JSON args             |
 //!
 //! Higher-level features (resources, prompts, sampling, notifications)
-//! are deferred to follow-up issues; the transport trait is designed to
-//! grow without breaking callers.
+//! are not there yet. [`McpTransport`] is a public trait that anyone can
+//! implement, so a new method of it will have a default body. A new required
+//! method would break each implementor.
 //
 // HANDWRITE-BEGIN reason: no rust-runtime generator emits a JSON-RPC
 // state machine + per-method typed wrapper yet. Closing this gap
 // requires a `jsonrpc-client` section type (planned alongside the
-// `mcp-server` issue #2064 — both can share the same generator once it
-// lands).
+// MCP server — both can share the same generator once it lands).
 
 use std::sync::Mutex;
 

@@ -1,14 +1,15 @@
-//! agentkit MCP server (#2064).
+//! agentkit MCP server.
 //!
 //! Symmetric counterpart to [`crate::mcp_client`]. Lets agentkit
 //! publish its own tools to any MCP-aware client (Claude Desktop,
 //! Cursor, etc.).
 //!
-//! The server is built around a single entry point — [`McpServer::handle_request`] —
-//! which takes one JSON-RPC envelope and returns the response envelope.
-//! Wiring this to a transport (stdio, SSE, websocket) is the caller's
-//! concern; a thin `serve_stdio_loop` driver can be added later
-//! without touching the protocol implementation.
+//! A transport calls [`McpServer::handle_message`] with one JSON-RPC
+//! envelope. It returns the reply, or `None` for a notification, which gets
+//! no reply. [`McpServer::handle_request`] always returns a reply and is for
+//! callers that know the message is a request. [`crate::serve_stdio`] is the
+//! driver for newline-delimited JSON over stdio. Other transports (SSE,
+//! websocket) are the concern of the caller.
 //!
 //! Methods implemented in this first slice:
 //!
@@ -19,7 +20,7 @@
 //! | `tools/call`  | Dispatch to the handler registered under `params.name`    |
 //! | `ping`        | Return an empty result                                    |
 //
-// HANDWRITE-BEGIN reason: shares the JSON-RPC server gap with #2063 —
+// HANDWRITE-BEGIN reason: shares the JSON-RPC server gap with the MCP client —
 // no rust-runtime generator emits a typed JSON-RPC method router yet.
 // Both will move into CODEGEN markers once the `jsonrpc-server`
 // section type lands.

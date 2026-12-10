@@ -1,4 +1,4 @@
-//! Use the tools of a remote MCP server as agent tools (#150).
+//! Use the tools of a remote MCP server as agent tools.
 //!
 //! [`McpBridgeTool`] wraps one [`McpTool`] of an [`McpClient`] and implements
 //! [`agent::Tool`], so an `Agent` can call it like any other tool. Register it
