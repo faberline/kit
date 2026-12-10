@@ -166,11 +166,19 @@ impl<T: LinalgOps> NdArray<T> {
 
 // Advanced linear algebra for f64
 impl NdArray<f64> {
-    /// Pivot threshold for singularity: `eps * n * max |a_ij|`.
-    fn singular_tol(&self) -> f64 {
-        let n = self.dims()[0] as f64;
-        let max_abs = self.data.iter().fold(0.0_f64, |a, &x| a.max(x.abs()));
-        f64::EPSILON * n * max_abs
+    /// Pivot thresholds for singularity: `eps * n * max |a_ik|` for column `k`.
+    ///
+    /// Each column has its own scale, so a badly scaled non-singular matrix
+    /// such as `diag(1, 1e-17)` is not singular. A pivot that rounding left
+    /// near zero in a column of normal size is singular.
+    fn singular_tols(&self) -> Vec<f64> {
+        let n = self.dims()[0];
+        (0..n)
+            .map(|k| {
+                let col_max = (0..n).fold(0.0_f64, |a, i| a.max(self.data[i * n + k].abs()));
+                f64::EPSILON * n as f64 * col_max
+            })
+            .collect()
     }
 
     /// Matrix determinant (for square matrices).
@@ -206,7 +214,7 @@ impl NdArray<f64> {
         // LU decomposition for larger matrices. Only an exactly zero pivot gives
         // zero: a tolerance relative to the largest entry would turn a badly
         // scaled non-singular matrix into 0.0.
-        let (lu, _piv, sign) = match self.lu_decompose_with_tol(0.0) {
+        let (lu, _piv, sign) = match self.lu_decompose_with_tol(&vec![0.0; n]) {
             Ok(t) => t,
             // A singular matrix has determinant 0.0.
             Err(ArrayError::InvalidOperation(_)) => return Ok(0.0),
@@ -221,14 +229,16 @@ impl NdArray<f64> {
 
     /// LU decomposition with partial pivoting.
     /// Returns (LU matrix, pivot indices, sign of permutation).
-    /// Returns an error when a pivot is not larger than `singular_tol`.
+    /// Returns an error when a pivot is not larger than its column threshold
+    /// from `singular_tols`.
     fn lu_decompose(&self) -> Result<(NdArray<f64>, Vec<usize>, i32)> {
-        self.lu_decompose_with_tol(self.singular_tol())
+        self.lu_decompose_with_tol(&self.singular_tols())
     }
 
-    /// LU decomposition that returns an error when a pivot is not larger than
-    /// `tol`. With `tol` zero, only an exactly zero pivot is an error.
-    fn lu_decompose_with_tol(&self, tol: f64) -> Result<(NdArray<f64>, Vec<usize>, i32)> {
+    /// LU decomposition that returns an error when the pivot of column `k` is
+    /// not larger than `tols[k]`. With zero thresholds, only an exactly zero
+    /// pivot is an error.
+    fn lu_decompose_with_tol(&self, tols: &[f64]) -> Result<(NdArray<f64>, Vec<usize>, i32)> {
         let n = self.dims()[0];
         let mut lu = self.data.clone();
         let mut piv: Vec<usize> = (0..n).collect();
@@ -255,7 +265,7 @@ impl NdArray<f64> {
                 sign = -sign;
             }
 
-            if lu[k * n + k].abs() <= tol {
+            if lu[k * n + k].abs() <= tols[k] {
                 return Err(ArrayError::InvalidOperation("matrix is singular".into()));
             }
 
@@ -297,7 +307,7 @@ impl NdArray<f64> {
             aug[i * 2 * n + n + i] = 1.0;
         }
 
-        let tol = self.singular_tol();
+        let tols = self.singular_tols();
 
         // Gaussian elimination with partial pivoting
         for k in 0..n {
@@ -312,7 +322,7 @@ impl NdArray<f64> {
                 }
             }
 
-            if max_val <= tol {
+            if max_val <= tols[k] {
                 return Err(ArrayError::InvalidOperation("matrix is singular".into()));
             }
 
