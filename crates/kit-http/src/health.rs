@@ -57,7 +57,7 @@ pub struct HealthCheck {
 }
 
 impl HealthCheck {
-    /// Constructor generated from `x-constructor`. Returns `Err(String)` when
+    /// Creates the value from its fields. Returns `Err(String)` when
     /// a validation rule fails.
     pub fn new(
         name: String,
@@ -76,12 +76,12 @@ impl HealthCheck {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HealthManager {
-    /// Registered checks, aggregated by `aggregate_status()` (lowest-health wins).
+    /// Registered checks.
     pub checks: Vec<HealthCheck>,
 }
 
 impl HealthManager {
-    /// Constructor generated from `x-constructor`. Returns `Err(String)` when
+    /// Creates the value from its fields. Returns `Err(String)` when
     /// a validation rule fails.
     pub fn new(checks: Vec<crate::health::HealthCheck>) -> Result<Self, String> {
         Ok(Self { checks })

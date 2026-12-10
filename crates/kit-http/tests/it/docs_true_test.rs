@@ -12,9 +12,16 @@ fn visit(dir: &Path, hits: &mut Vec<String>) {
             for (n, line) in text.lines().enumerate() {
                 let doc = line.trim_start().starts_with("//");
                 if doc
-                    && ["kit-http-binding", "BaseModel", ".score/", "kit.http"]
-                        .iter()
-                        .any(|bad| line.contains(bad))
+                    && [
+                        "kit-http-binding",
+                        "BaseModel",
+                        ".score/",
+                        "kit.http",
+                        "aggregate_status",
+                        "x-constructor",
+                    ]
+                    .iter()
+                    .any(|bad| line.contains(bad))
                 {
                     hits.push(format!("{}:{}", path.display(), n + 1));
                 }

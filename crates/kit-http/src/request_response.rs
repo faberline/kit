@@ -44,7 +44,7 @@ impl std::fmt::Debug for Cookie {
 }
 
 impl Cookie {
-    /// Constructor generated from `x-constructor`. Returns `Err(String)` when
+    /// Creates the value from its fields. Returns `Err(String)` when
     /// a validation rule fails.
     pub fn new(
         name: String,
@@ -113,7 +113,7 @@ impl std::fmt::Debug for Request {
 }
 
 impl Request {
-    /// Constructor generated from `x-constructor`. Returns `Err(String)` when
+    /// Creates the value from its fields. Returns `Err(String)` when
     /// a validation rule fails.
     pub fn new(
         method: String,
@@ -174,7 +174,7 @@ impl std::fmt::Debug for Response {
 }
 
 impl Response {
-    /// Constructor generated from `x-constructor`. Returns `Err(String)` when
+    /// Creates the value from its fields. Returns `Err(String)` when
     /// a validation rule fails.
     pub fn new(
         status_code: u16,

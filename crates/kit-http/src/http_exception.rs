@@ -29,7 +29,7 @@ impl std::fmt::Debug for HTTPException {
 }
 
 impl HTTPException {
-    /// Constructor generated from `x-constructor`. Returns `Err(String)` when
+    /// Creates the value from its fields. Returns `Err(String)` when
     /// a validation rule fails.
     pub fn new(
         status_code: u16,
