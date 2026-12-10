@@ -54,8 +54,8 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::{
-    parse_macro_input, Data, DataStruct, DeriveInput, Expr, ExprLit, Fields, GenericArgument,
-    Ident, Lit, Meta, PathArguments, Type, TypePath,
+    parse_macro_input, Data, DataStruct, DeriveInput, Expr, ExprLit, ExprUnary, Fields,
+    GenericArgument, Ident, Lit, Meta, PathArguments, Type, TypePath, UnOp,
 };
 
 /// Derives `AgentSchema` for a struct with named fields.
@@ -395,16 +395,26 @@ fn parse_schema_usize_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<
 
 fn parse_schema_f64_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<f64> {
     let value: Expr = meta.value()?.parse()?;
-    match value {
+    // `-90` is a unary minus on a literal, not a literal.
+    let (negative, value) = match value {
+        Expr::Unary(ExprUnary {
+            op: UnOp::Neg(_),
+            expr,
+            ..
+        }) => (true, *expr),
+        other => (false, other),
+    };
+    let magnitude = match value {
         Expr::Lit(ExprLit {
             lit: Lit::Int(lit), ..
-        }) => lit.base10_parse::<f64>(),
+        }) => lit.base10_parse::<f64>()?,
         Expr::Lit(ExprLit {
             lit: Lit::Float(lit),
             ..
-        }) => lit.base10_parse::<f64>(),
-        _ => Err(meta.error("#[schema(...)] numeric constraints must be numeric literals")),
-    }
+        }) => lit.base10_parse::<f64>()?,
+        _ => return Err(meta.error("#[schema(...)] numeric constraints must be numeric literals")),
+    };
+    Ok(if negative { -magnitude } else { magnitude })
 }
 
 /// True when `ty`, after peeling `Vec<T>` and `Option<T>`, is the struct
