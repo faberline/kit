@@ -88,7 +88,8 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 /// A quoted field may contain a newline. A leading UTF-8 byte order mark is
 /// removed. Blank lines are skipped, except in a file with exactly one column,
 /// where a blank line inside the data is a null row. Blank lines at the end of
-/// the file are always dropped.
+/// the file are always dropped. Blank lines before the header are skipped when
+/// `skip_blank_lines` is set.
 ///
 /// A data row with fewer fields than the header is an error:
 /// `FrameError::ShapeMismatch`. The reader does not pad it with null. A data
@@ -104,7 +105,14 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     {
         records.pop();
     }
-    let mut records = records.into_iter();
+    let mut records = records.into_iter().peekable();
+    // A blank line before the header is not the header, as in pandas.
+    if options.has_header && options.skip_blank_lines {
+        while records
+            .next_if(|r| is_blank(r, options.delimiter))
+            .is_some()
+        {}
+    }
 
     let mut columns: Vec<Vec<Cell>> = Vec::new();
     let mut column_names: Vec<String> = Vec::new();
@@ -815,6 +823,17 @@ mod tests {
                 Value::String(String::new())
             ]
         );
+    }
+
+    #[test]
+    fn leading_blank_lines_are_skipped_before_the_header() {
+        for text in ["\na,b\n1,2\n", "\r\n\r\na,b\r\n1,2\r\n"] {
+            let mut temp = NamedTempFile::new().unwrap();
+            temp.write_all(text.as_bytes()).unwrap();
+            let df = read_csv(temp.path()).unwrap();
+            assert_eq!(df.columns(), vec!["a", "b"]);
+            assert_eq!(df.shape(), (1, 2));
+        }
     }
 
     #[test]
