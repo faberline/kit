@@ -464,7 +464,16 @@ impl<T: ArrayElement> NdArray<T> {
     /// Broadcast this array to a target shape.
     pub fn broadcast_to(&self, target: &Shape) -> Result<Self> {
         let broadcast_strides = self.shape.broadcast_strides(target)?;
-        let mut result = Vec::with_capacity(target.size());
+        let size = target.size();
+        if size
+            .checked_mul(std::mem::size_of::<T>().max(1))
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+        {
+            return Err(ArrayError::InvalidOperation(
+                "broadcast_to: the target shape is too large".into(),
+            ));
+        }
+        let mut result = Vec::with_capacity(size);
 
         let mut index = vec![0usize; target.ndim()];
         for _ in 0..target.size() {
