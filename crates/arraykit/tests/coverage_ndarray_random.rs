@@ -287,3 +287,14 @@ fn rand_poisson_fills_shape_with_non_negative_integers() {
     let again = NdArray::<f64>::rand_poisson(&mut KitRng::new(3), 4.0, vec![2, 6]);
     assert_eq!(a.data(), again.data());
 }
+
+#[test]
+fn randint_accepts_a_range_wider_than_i64_max() {
+    let mut rng = KitRng::new(1);
+    for _ in 0..100 {
+        let v = rng.randint(i64::MIN, i64::MAX);
+        assert!(v < i64::MAX);
+        let w = rng.randint(-1, i64::MAX);
+        assert!((-1..i64::MAX).contains(&w));
+    }
+}
