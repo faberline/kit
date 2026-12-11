@@ -526,11 +526,23 @@ fn infer_tick_info(series: &[DataSeries]) -> (Option<TickInfo>, Option<TickInfo>
     }
 }
 
+/// Escape `s` for XML text and attribute values. A character that XML 1.0
+/// forbids (a control character other than tab, line feed and carriage return,
+/// and U+FFFE and U+FFFF) is dropped.
 pub(crate) fn escape_xml(s: &str) -> String {
+    let s: String = s.chars().filter(|&c| is_xml_char(c)).collect();
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// Return `true` if XML 1.0 allows `c` in a document.
+fn is_xml_char(c: char) -> bool {
+    !matches!(
+        c,
+        '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
+    )
 }
 
 /// Viridis-like colormap approximation.
@@ -609,6 +621,12 @@ pub(crate) fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_xml_drops_characters_that_xml_forbids() {
+        assert_eq!(escape_xml("a\u{1}b\u{0}c\u{b}\u{1f}d\u{fffe}e"), "abcde");
+        assert_eq!(escape_xml("a\tb\nc\rd"), "a\tb\nc\rd");
+    }
 
     #[test]
     fn test_map_y_zero_range_returns_plot_middle() {
