@@ -49,9 +49,12 @@ pub fn lfilter(b: &[f64], a: &[f64], x: &[f64]) -> Vec<f64> {
 /// Returns `(y, zf)`: the output and the final delay line.
 ///
 /// # Panics
-/// Panics when `a[0]` is zero, or when `zi` has the wrong length.
+/// Panics when `a[0]` is zero or not finite, or when `zi` has the wrong length.
 pub fn lfilter_with_state(b: &[f64], a: &[f64], x: &[f64], zi: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    assert!(!a.is_empty() && a[0].abs() > 1e-14, "a[0] must be nonzero");
+    assert!(
+        !a.is_empty() && a[0] != 0.0 && a[0].is_finite(),
+        "a[0] must be nonzero"
+    );
     let a0 = a[0];
 
     let n = b.len().max(a.len());
@@ -88,7 +91,7 @@ pub fn lfilter_with_state(b: &[f64], a: &[f64], x: &[f64], zi: &[f64]) -> (Vec<f
 /// this function returns an empty state for it.
 ///
 /// # Panics
-/// Panics when `a[0]` is zero, or when the steady-state system is singular
+/// Panics when `a[0]` is zero or not finite, or when the steady-state system is singular
 /// (a pole at z = 1).
 ///
 /// ```
@@ -97,7 +100,10 @@ pub fn lfilter_with_state(b: &[f64], a: &[f64], x: &[f64], zi: &[f64]) -> (Vec<f
 /// assert!(zi.is_empty());
 /// ```
 pub fn lfilter_zi(b: &[f64], a: &[f64]) -> Vec<f64> {
-    assert!(!a.is_empty() && a[0].abs() > 1e-14, "a[0] must be nonzero");
+    assert!(
+        !a.is_empty() && a[0] != 0.0 && a[0].is_finite(),
+        "a[0] must be nonzero"
+    );
     let a0 = a[0];
 
     let n = b.len().max(a.len());
@@ -264,6 +270,21 @@ pub fn butter(order: usize, wn: f64, ftype: FilterType) -> Vec<SosSection> {
 mod tests {
     use super::*;
     use std::f64::consts::FRAC_1_SQRT_2;
+
+    #[test]
+    fn lfilter_accepts_a_small_nonzero_a0() {
+        // SciPy divides by a[0] and fails only for a[0] == 0.
+        assert_eq!(lfilter(&[1e-15], &[1e-15], &[1.0]), vec![1.0]);
+        assert!(lfilter_zi(&[1e-15, 1e-15], &[1e-15, 0.5])
+            .iter()
+            .all(|v| v.is_finite()));
+    }
+
+    #[test]
+    #[should_panic(expected = "a[0] must be nonzero")]
+    fn lfilter_rejects_a_zero_a0() {
+        lfilter(&[1.0], &[0.0], &[1.0]);
+    }
 
     #[test]
     fn test_lfilter_fir() {
