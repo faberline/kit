@@ -145,6 +145,26 @@ async fn read_timeout_limits_the_wait_for_the_body() {
     assert!(result.is_err(), "{result:?}");
 }
 
+/// A stalled body in `execute_stream` is a timeout, not a connection error,
+/// as for `execute`.
+#[tokio::test]
+async fn execute_stream_reports_a_stalled_body_as_a_timeout() {
+    use futures::StreamExt;
+
+    let base = slow_body_server(&["body"], Duration::from_millis(600)).await;
+    let config = HttpClientConfig::new().read_timeout(Duration::from_millis(200));
+    let client = HttpClient::new(config).unwrap();
+
+    let mut stream = client
+        .send_stream(Request::get(format!("{base}/x")))
+        .await
+        .unwrap();
+    let error = stream.next().await.unwrap().unwrap_err();
+
+    assert!(error.is_timeout(), "{error:?}");
+    assert!(!error.is_connect(), "{error:?}");
+}
+
 /// Each successful read restarts `read_timeout`. A body in pieces that each
 /// arrive inside the timeout succeeds, although the total time is longer.
 #[tokio::test]
