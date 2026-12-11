@@ -166,7 +166,7 @@ fn bracket_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
         )
         .expect("valid regex")
     })
@@ -739,6 +739,19 @@ mod tests {
             ] {
                 assert!(!sanitized.contains(leak), "{error} -> {sanitized}");
             }
+        }
+    }
+
+    #[test]
+    fn test_sanitize_suffixed_secret_key_with_bracket_value() {
+        for error in [
+            r#"{"secret_key": ["hunter2"]}"#,
+            r#"aws_secret_access_key: {"v": "hunter2"}"#,
+            r#"{"password_hash": ["hunter2"]}"#,
+        ] {
+            let sanitized = sanitize_error(error, false);
+            assert!(!sanitized.contains("hunter2"), "{error} -> {sanitized}");
+            assert!(sanitized.contains("[REDACTED]"), "{error} -> {sanitized}");
         }
     }
 
