@@ -498,6 +498,9 @@ impl DiscreteDistribution for Binomial {
     }
 
     fn cdf(&self, k: u64) -> f64 {
+        if !(0.0..=1.0).contains(&self.p) {
+            return f64::NAN;
+        }
         if k >= self.n || self.p == 0.0 {
             return 1.0;
         }
@@ -1082,6 +1085,14 @@ mod tests {
         assert_eq!(factorial(u64::MAX), f64::INFINITY);
         assert_eq!(factorial(171), f64::INFINITY);
         assert!(factorial(170).is_finite());
+    }
+
+    #[test]
+    fn binomial_cdf_is_nan_for_an_invalid_p_field() {
+        for p in [f64::NAN, f64::INFINITY, -0.5, 1.5] {
+            assert!(Binomial { n: u64::MAX, p }.cdf(0).is_nan(), "p = {p}");
+            assert!(Binomial { n: 10, p }.cdf(20).is_nan(), "p = {p}");
+        }
     }
 
     #[test]
