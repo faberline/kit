@@ -95,6 +95,15 @@ impl NdArray<f64> {
             });
         }
 
+        // An empty array has nothing to sort. Return it at once, so a huge empty
+        // dim does not set the run time.
+        if self.size() == 0 {
+            return Ok(NdArray {
+                data: Vec::new(),
+                shape: self.shape.clone(),
+            });
+        }
+
         if self.ndim() == 1 {
             let mut sorted = self.data.clone();
             sorted.sort_by(nan_last);
@@ -182,6 +191,15 @@ impl NdArray<f64> {
             return Err(ArrayError::InvalidAxis {
                 axis,
                 ndim: self.ndim(),
+            });
+        }
+
+        // An empty array has nothing to sort. Return it at once, so a huge empty
+        // dim does not set the run time.
+        if self.size() == 0 {
+            return Ok(NdArray {
+                data: Vec::new(),
+                shape: self.shape.clone(),
             });
         }
 
