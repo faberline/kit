@@ -28,6 +28,19 @@ fn linalg(e: impl std::fmt::Display) -> LinearModelError {
     LinearModelError::Linalg(e.to_string())
 }
 
+/// Returns a zeroed `p * p` buffer, or an error if its size cannot be allocated.
+fn zeroed_gram(p: usize) -> Result<Vec<f64>> {
+    let len = p.checked_mul(p).ok_or_else(|| {
+        LinearModelError::InvalidInput(format!("{p} features need a gram matrix that is too large"))
+    })?;
+    let mut a: Vec<f64> = Vec::new();
+    a.try_reserve_exact(len).map_err(|_| {
+        LinearModelError::InvalidInput(format!("{p} features need a gram matrix that is too large"))
+    })?;
+    a.resize(len, 0.0);
+    Ok(a)
+}
+
 /// Checks `x` (2-D) and `y` (1-D) and returns `(n_samples, n_features)`.
 fn check_xy(x: &NdArray<f64>, y: &NdArray<f64>) -> Result<(usize, usize)> {
     if x.ndim() != 2 || y.ndim() != 1 {
@@ -208,6 +221,11 @@ impl Ridge {
     }
 
     /// Fits the model; the intercept is not penalised.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidInput` if `alpha` is not finite or is negative, or if the
+    /// `n_features * n_features` normal matrix cannot be allocated.
     pub fn fit(&mut self, x: &NdArray<f64>, y: &NdArray<f64>) -> Result<()> {
         if !self.alpha.is_finite() || self.alpha < 0.0 {
             return Err(LinearModelError::InvalidInput(
@@ -215,11 +233,11 @@ impl Ridge {
             ));
         }
         let (n, p) = check_xy(x, y)?;
+        let mut a = zeroed_gram(p)?;
         let (xc, yc, x_mean, y_mean) = centre(x, y, n, p)?;
         let xd = xc.data();
         let yd = yc.data();
         // A = XᵀX + alpha·I and b = Xᵀy, with plain loops.
-        let mut a = vec![0.0; p * p];
         let mut b = vec![0.0; p];
         for i in 0..n {
             for j in 0..p {
@@ -267,6 +285,24 @@ impl Ridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zeroed_gram_returns_an_error_for_a_size_that_cannot_be_allocated() {
+        // 1 << 32 squared overflows usize; 1 << 31 squared is 2^62 values, which is too large.
+        assert!(matches!(
+            zeroed_gram(1 << 32),
+            Err(LinearModelError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            zeroed_gram(1 << 31),
+            Err(LinearModelError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn zeroed_gram_returns_zeros() {
+        assert_eq!(zeroed_gram(2).unwrap(), vec![0.0; 4]);
+    }
 
     fn arr(data: Vec<f64>, shape: Vec<usize>) -> NdArray<f64> {
         NdArray::new(data, shape).unwrap()
