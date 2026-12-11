@@ -89,21 +89,24 @@ fn redact_ipv6(text: &str) -> String {
             if !is_word(before) && !is_word(after) && parses(text) {
                 return "[IP_REDACTED]".to_string();
             }
-            // A trailing '.' or ':' is punctuation of the sentence, not of the address.
-            let core = text.trim_end_matches(['.', ':']);
-            let trail = &text[core.len()..];
-            // One leading ':' that follows a word (`addr:fe80::1`) is a separator.
-            let (lead, core) = match core.strip_prefix(':') {
-                Some(rest) if is_word(before) && !rest.starts_with(':') => (":", rest),
-                _ => ("", core),
-            };
-            let before_ok = !lead.is_empty() || !is_word(before);
-            let after_ok = !trail.is_empty() || !is_word(after);
-            if before_ok && after_ok && parses(core) {
-                format!("{lead}[IP_REDACTED]{trail}")
-            } else {
-                text.to_string()
+            // A trailing '.' or ':' can be punctuation of the sentence. An address can end in
+            // "::" too, so try the longest core first and cut one character at a time.
+            let max_cut = text.len() - text.trim_end_matches(['.', ':']).len();
+            for cut in 0..=max_cut {
+                let core = &text[..text.len() - cut];
+                let trail = &text[core.len()..];
+                // One leading ':' that follows a word (`addr:fe80::1`) is a separator.
+                let (lead, core) = match core.strip_prefix(':') {
+                    Some(rest) if is_word(before) && !rest.starts_with(':') => (":", rest),
+                    _ => ("", core),
+                };
+                let before_ok = !lead.is_empty() || !is_word(before);
+                let after_ok = !trail.is_empty() || !is_word(after);
+                if before_ok && after_ok && parses(core) {
+                    return format!("{lead}[IP_REDACTED]{trail}");
+                }
             }
+            text.to_string()
         })
         .to_string()
 }
@@ -604,6 +607,12 @@ mod tests {
                 "connect [IP_REDACTED]: connection refused",
             ),
             ("peer addr:fe80::1", "peer addr:[IP_REDACTED]"),
+            ("connected to 2001:db8::.", "connected to [IP_REDACTED]."),
+            (
+                "connect fe80::: connection refused",
+                "connect [IP_REDACTED]: connection refused",
+            ),
+            ("peer addr:2001:db8::.", "peer addr:[IP_REDACTED]."),
         ] {
             assert_eq!(sanitize_error(input, false), expected, "{input}");
         }
