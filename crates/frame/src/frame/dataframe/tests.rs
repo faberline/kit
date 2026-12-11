@@ -778,6 +778,20 @@ fn insert_and_assign_name_the_series_after_the_column() {
 }
 
 #[test]
+fn test_sample_position_reaches_rows_above_2_pow_31() {
+    for nrows in [1u64, 10, 1 << 31, 1 << 32, 1 << 40] {
+        let mut state = 7u64;
+        let draws: Vec<u64> = (0..200)
+            .map(|_| sample_position(&mut state, nrows))
+            .collect();
+        assert!(draws.iter().all(|&p| p < nrows));
+        if nrows > 1 << 31 {
+            assert!(draws.iter().any(|&p| p >= 1 << 31), "nrows {nrows}");
+        }
+    }
+}
+
+#[test]
 fn test_column_series_carry_the_frame_index() {
     let mut df = DataFrame::from_columns(vec![("x", Series::new(vec![10i64, 20, 30]))]).unwrap();
     df.set_index(Index::int(vec![100, 200, 300])).unwrap();
