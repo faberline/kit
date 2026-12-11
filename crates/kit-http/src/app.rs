@@ -64,9 +64,11 @@ impl Route {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Endpoint {
-    /// HTTP method in upper case.
+    /// HTTP method in upper case. [`Endpoint::new`] normalizes it. Preflight and
+    /// OpenAPI normalize it again when they read it.
     pub method: String,
-    /// Request path. It always starts with `/`.
+    /// Request path. It starts with `/`. [`Endpoint::new`] normalizes it. Preflight
+    /// and OpenAPI normalize it again when they read it.
     pub path: String,
     /// Name of the handler function, if one is set.
     pub handler_name: Option<String>,
@@ -589,7 +591,8 @@ impl App {
         let normalized_method = normalize_method(method);
         let normalized_path = normalize_path(path);
         let Some(endpoint) = self.endpoints().iter().find(|endpoint| {
-            endpoint.method == normalized_method && endpoint.path == normalized_path
+            normalize_method(&endpoint.method) == normalized_method
+                && normalize_path(&endpoint.path) == normalized_path
         }) else {
             return json!({
                 "matched": false,
@@ -634,8 +637,8 @@ impl App {
         json!({
             "matched": true,
             "status_code": status_code,
-            "method": endpoint.method,
-            "path": endpoint.path,
+            "method": normalized_method,
+            "path": normalized_path,
             "request_model": endpoint.request_model,
             "response_model": endpoint.response_model,
             "body": body,
@@ -725,11 +728,11 @@ impl App {
             operation.insert("responses".to_string(), Value::Object(responses));
 
             let path_entry = paths
-                .entry(endpoint.path.clone())
+                .entry(normalize_path(&endpoint.path))
                 .or_insert_with(|| Value::Object(Map::new()));
             if let Value::Object(methods) = path_entry {
                 methods.insert(
-                    endpoint.method.to_ascii_lowercase(),
+                    normalize_method(&endpoint.method).to_ascii_lowercase(),
                     Value::Object(operation),
                 );
             }
@@ -1155,7 +1158,10 @@ fn model_ref(name: &str) -> Value {
 fn parameter_openapi_value(parameter: &RouteParameter) -> Value {
     let mut parameter_doc = Map::new();
     parameter_doc.insert("name".to_string(), json!(parameter.name));
-    parameter_doc.insert("in".to_string(), json!(parameter.location));
+    parameter_doc.insert(
+        "in".to_string(),
+        json!(normalize_parameter_location(&parameter.location)),
+    );
     parameter_doc.insert("required".to_string(), json!(parameter.required));
     if let Some(description) = &parameter.description {
         parameter_doc.insert("description".to_string(), json!(description));
@@ -1189,7 +1195,8 @@ fn validate_route_parameters(
     let mut detail = Vec::new();
 
     for parameter in &endpoint.parameters {
-        let raw = match parameter.location.as_str() {
+        let location = normalize_parameter_location(&parameter.location);
+        let raw = match location.as_str() {
             "header" => lookup_header(headers, &parameter.name),
             _ => query.get(&parameter.name).cloned(),
         };
@@ -1211,10 +1218,10 @@ fn validate_route_parameters(
         if parameter.required {
             errors.push(format!(
                 "{}.{}: missing required parameter",
-                parameter.location, parameter.name
+                location, parameter.name
             ));
             detail.push(json!({
-                "loc": [parameter.location, parameter.name],
+                "loc": [location, parameter.name],
                 "msg": "Field required",
                 "type": "missing",
             }));

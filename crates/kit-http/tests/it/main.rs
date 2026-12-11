@@ -23,6 +23,7 @@ mod debug_redact_heads_test;
 mod debug_redact_test;
 mod docs_true_test;
 mod duplicate_headers_test;
+mod endpoint_unnormalized_fields_test;
 mod health_test;
 mod http_exception_test;
 mod record_builders;
