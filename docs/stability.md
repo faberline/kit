@@ -36,6 +36,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes in 1.0.0-rc.2
 
+- agent-derive: `#[derive(AgentSchema)]` gives a compile error for `min_length` or `max_length` on a field that is not a `String` (or `Option<String>`), and for `ge`, `le`, `minimum` or `maximum` on a field that is not a number (#984). Before, such a field compiled and the schema did not check the constraint.
 - frame: `Series::where_cond` and `Series::mask` return `Result<Series>` (#976). They return `FrameError::ShapeMismatch` when `cond` has another length than the series. Before, they returned a `Series`. A `cond` of the wrong length gave a series with fewer values than index labels, and `loc` panicked on it.
 - frame: `read_csv` reads the text `NaN` (any case, any sign) as `Null` (#897). Before, it gave `Value::Float(NaN)`, which `isna` and `dropna` did not see.
 - frame: `Series::ewm_span`, `ewm_alpha`, `ewm_halflife` and `Ewm::with_span`, `with_alpha`, `with_halflife` panic for a value pandas refuses: span below 1, alpha outside (0, 1], halflife not above 0, or a non-finite span or halflife (#890). Before, they gave inf or NaN, or clamped alpha to 1.

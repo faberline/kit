@@ -68,7 +68,9 @@ use syn::{
 /// `#[serde(rename_all = "...")]` on the struct.
 ///
 /// Compile errors: the macro rejects tuple structs, unit structs, enums and
-/// unsupported field types (see the crate docs).
+/// unsupported field types (see the crate docs). It also rejects
+/// `min_length`/`max_length` on a field that is not a `String`, and `ge`/`le`
+/// on a field that is not a number, because the schema checks them only there.
 ///
 /// # Example
 ///
@@ -145,6 +147,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 "AgentSchema: a field cannot have the type of its own struct, because the schema has no `$ref` and would recurse without end.",
             ));
         }
+        check_constraint_types(field, &field_attrs)?;
         let (mut expr, is_required) = schema_expr_for(&field.ty)?;
         if let Some(description) = field_attrs.description {
             expr = quote! { #expr.description(#description) };
@@ -371,6 +374,33 @@ fn parse_schema_field_attrs(field: &syn::Field) -> syn::Result<FieldSchemaAttrs>
         })?;
     }
     Ok(out)
+}
+
+/// Gives an error when `min_length`/`max_length` is set on a field that is not
+/// a `String`, or `ge`/`le` on a field that is not a number. `agent::Schema`
+/// checks these keys only on strings and numbers, so on any other type they
+/// would compile and check nothing.
+fn check_constraint_types(field: &syn::Field, attrs: &FieldSchemaAttrs) -> syn::Result<()> {
+    let mut ty = &field.ty;
+    while let Some(inner) = extract_generic_inner(ty, "Option") {
+        ty = inner;
+    }
+    let kind = primitive_for(ty);
+    if (attrs.min_length.is_some() || attrs.max_length.is_some()) && kind != Some("string") {
+        return Err(syn::Error::new_spanned(
+            &field.ty,
+            "AgentSchema: `min_length` and `max_length` apply only to `String` fields (or `Option<String>`), because the schema checks them only on JSON strings.",
+        ));
+    }
+    if (attrs.minimum.is_some() || attrs.maximum.is_some())
+        && !matches!(kind, Some("number" | "integer"))
+    {
+        return Err(syn::Error::new_spanned(
+            &field.ty,
+            "AgentSchema: `ge`, `le`, `minimum` and `maximum` apply only to number fields (or `Option` of a number), because the schema checks them only on JSON numbers.",
+        ));
+    }
+    Ok(())
 }
 
 fn parse_schema_string_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<String> {
@@ -943,8 +973,10 @@ mod tests {
     fn schema_attrs_emit_calls() {
         let input: DeriveInput = parse_quote! {
             struct S {
-                #[schema(description = "hi", min_length = 2, max_length = 9, ge = 1, le = 10)]
-                a: String
+                #[schema(description = "hi", min_length = 2, max_length = 9)]
+                a: String,
+                #[schema(ge = 1, le = 10)]
+                b: Option<i32>
             }
         };
         let s = out(input);
@@ -953,6 +985,30 @@ mod tests {
         assert!(s.contains(".max_length(9usize)"), "{s}");
         assert!(s.contains(".minimum(1.0)"), "{s}");
         assert!(s.contains(".maximum(10.0)"), "{s}");
+    }
+
+    #[test]
+    fn length_constraint_on_non_string_is_an_error() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(min_length = 1, max_length = 3)] ids: Vec<String> }
+        };
+        assert!(err(input).contains("apply only to `String` fields"));
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(max_length = 3)] n: i32 }
+        };
+        assert!(err(input).contains("apply only to `String` fields"));
+    }
+
+    #[test]
+    fn number_constraint_on_non_number_is_an_error() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(ge = 0)] name: String }
+        };
+        assert!(err(input).contains("apply only to number fields"));
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(le = 5)] xs: Vec<i32> }
+        };
+        assert!(err(input).contains("apply only to number fields"));
     }
 
     #[test]
