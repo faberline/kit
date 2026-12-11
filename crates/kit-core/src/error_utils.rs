@@ -81,15 +81,28 @@ fn redact_ipv6(text: &str) -> String {
     bare_ipv6_regex()
         .replace_all(&bracketed, |caps: &regex::Captures| {
             let m = caps.get(0).expect("group 0");
+            let text = m.as_str();
             let before = bracketed[..m.start()].chars().next_back();
             let after = bracketed[m.end()..].chars().next();
-            if !is_word(before)
-                && !is_word(after)
-                && m.as_str().parse::<std::net::Ipv6Addr>().is_ok()
-            {
-                "[IP_REDACTED]".to_string()
+            let parses = |t: &str| t.parse::<std::net::Ipv6Addr>().is_ok();
+            // The whole run is the address.
+            if !is_word(before) && !is_word(after) && parses(text) {
+                return "[IP_REDACTED]".to_string();
+            }
+            // A trailing '.' or ':' is punctuation of the sentence, not of the address.
+            let core = text.trim_end_matches(['.', ':']);
+            let trail = &text[core.len()..];
+            // One leading ':' that follows a word (`addr:fe80::1`) is a separator.
+            let (lead, core) = match core.strip_prefix(':') {
+                Some(rest) if is_word(before) && !rest.starts_with(':') => (":", rest),
+                _ => ("", core),
+            };
+            let before_ok = !lead.is_empty() || !is_word(before);
+            let after_ok = !trail.is_empty() || !is_word(after);
+            if before_ok && after_ok && parses(core) {
+                format!("{lead}[IP_REDACTED]{trail}")
             } else {
-                m.as_str().to_string()
+                text.to_string()
             }
         })
         .to_string()
@@ -585,6 +598,12 @@ mod tests {
             ("peer fe80::1 gone", "peer [IP_REDACTED] gone"),
             ("peer ::1", "peer [IP_REDACTED]"),
             ("peer ::ffff:10.0.0.1", "peer [IP_REDACTED]"),
+            ("connected to 2001:db8::1.", "connected to [IP_REDACTED]."),
+            (
+                "connect fe80::1: connection refused",
+                "connect [IP_REDACTED]: connection refused",
+            ),
+            ("peer addr:fe80::1", "peer addr:[IP_REDACTED]"),
         ] {
             assert_eq!(sanitize_error(input, false), expected, "{input}");
         }
