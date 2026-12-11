@@ -326,7 +326,11 @@ impl ToolExecutor {
     ) -> AgentResult<serde_json::Value> {
         timeout(self.timeout_duration, tool.execute(arguments))
             .await
-            .map_err(|_| AgentError::Timeout(self.timeout_duration.as_secs()))?
+            .map_err(|_| {
+                AgentError::Timeout(crate::cancellation_timeout::timeout_secs(
+                    self.timeout_duration,
+                ))
+            })?
     }
 }
 
@@ -385,6 +389,40 @@ mod tests {
         async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
             Ok(arguments)
         }
+    }
+
+    struct SlowTool;
+
+    #[async_trait]
+    impl Tool for SlowTool {
+        fn name(&self) -> &str {
+            "slow"
+        }
+
+        fn description(&self) -> &str {
+            "Sleep for two seconds"
+        }
+
+        fn parameters(&self) -> Vec<ToolParameter> {
+            Vec::new()
+        }
+
+        async fn execute(&self, _arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(serde_json::Value::Null)
+        }
+    }
+
+    /// A limit under one second is rounded up in the error (#1072).
+    #[tokio::test]
+    async fn sub_second_limit_reports_one_second() {
+        let executor = ToolExecutor::new(Arc::new(ToolRegistry::new()))
+            .with_timeout(Duration::from_millis(100));
+        let err = executor
+            .execute_with_timeout(Arc::new(SlowTool), serde_json::Value::Null)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::Timeout(1)), "got {err:?}");
     }
 
     #[test]

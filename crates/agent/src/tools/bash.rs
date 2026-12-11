@@ -208,7 +208,9 @@ impl BashTool {
             Ok(status) => status,
             Err(_) => {
                 kill_tree(&mut child, pid).await;
-                return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
+                return Err(AgentError::CommandTimeout(
+                    crate::cancellation_timeout::timeout_secs(timeout_duration),
+                ));
             }
         };
         let status = status
@@ -535,7 +537,9 @@ impl StreamingBashTool {
             Ok(status) => status,
             Err(_) => {
                 kill_tree(&mut child, pid).await;
-                return Err(AgentError::CommandTimeout(timeout_duration.as_secs()));
+                return Err(AgentError::CommandTimeout(
+                    crate::cancellation_timeout::timeout_secs(timeout_duration),
+                ));
             }
         };
 
@@ -801,6 +805,23 @@ mod tests {
         Arc::new(policy)
     }
 
+    /// A limit under one second is rounded up in the error (#1072).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sub_second_limit_reports_one_second() {
+        let tool = BashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .with_timeout(Duration::from_millis(500));
+        let err = tool
+            .execute(serde_json::json!({ "command": "sleep 2" }))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AgentError::CommandTimeout(1)),
+            "expected CommandTimeout(1), got {err:?}"
+        );
+    }
+
     #[test]
     fn time_limit_is_capped_by_the_policy() {
         let tool = BashTool::new()
@@ -921,9 +942,10 @@ mod tests {
 
         let elapsed = started.elapsed();
         assert!(elapsed < Duration::from_secs(5), "timeout took {elapsed:?}");
+        // The 500 ms limit is rounded up to 1 s, not shown as 0 (#1072).
         assert!(
-            matches!(err, AgentError::CommandTimeout(_)),
-            "expected CommandTimeout, got {err:?}"
+            matches!(err, AgentError::CommandTimeout(1)),
+            "expected CommandTimeout(1), got {err:?}"
         );
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let pid = pid.trim();
