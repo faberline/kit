@@ -1,5 +1,5 @@
 //! Graph runtime publishes a typed event stream when an event bus is
-//! attached (#2058 — graph half).
+//! attached.
 
 use std::sync::Arc;
 

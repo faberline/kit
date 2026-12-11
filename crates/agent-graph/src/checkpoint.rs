@@ -1,13 +1,11 @@
-//! Checkpoint trait + Memory + File impls (#2040).
+//! Checkpoint trait with a memory impl and a file impl.
 //!
 //! A `Checkpoint<State>` is a key/value store of graph states. Callers
 //! save under a stable key (e.g. `"thread-42:after-tool-call"`), then
-//! `load` it later to resume — the basis for human-in-the-loop pause /
-//! resume (#2041), parallel branches (#2042), and the visualizer's
-//! state-inspector (#2053).
+//! `load` it later. `Graph::run` does not use a checkpoint: the caller
+//! saves and loads the states.
 //!
-//! Ships with two impls in this slice; a SQL impl is deferred so it can
-//! pull in a proper migration story alongside #2050 (VectorStore).
+//! The crate has two impls: `MemoryCheckpoint` and `FileCheckpoint`.
 
 // HANDWRITE-BEGIN reason: no generator for a typed key/value persistence
 // trait that lifts `State: Serialize + DeserializeOwned` through async

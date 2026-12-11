@@ -1,4 +1,4 @@
-//! Structured event log for the graph runtime (#2058 — graph half).
+//! Structured event log for the graph runtime.
 //!
 //! Mirrors the agent-side `AgentEvent` shape from `agent::events`. Each
 //! state change of `Graph::run` is published to an attached
