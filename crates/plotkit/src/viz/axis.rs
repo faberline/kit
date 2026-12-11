@@ -55,11 +55,13 @@ const MAX_TICK_COUNT: usize = 1000;
 pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
     if is_constant_range(data_min, data_max) {
         // Constant data
+        // The end ticks drop float noise, so `v - 1.0` is 0 and not -1.1e-16 for v = 1 - 1e-16.
         let v = data_min;
+        let (low, high) = (clean(v - 1.0, 1e-9), clean(v + 1.0, 1e-9));
         return TickInfo {
-            min: v - 1.0,
-            max: v + 1.0,
-            ticks: vec![v - 1.0, v, v + 1.0],
+            min: low,
+            max: high,
+            ticks: vec![low, v, high],
             step: 1.0,
         };
     }
@@ -249,6 +251,16 @@ mod tests {
         let info = nice_ticks(0.0, 1.0, usize::MAX);
         assert!(info.ticks.len() <= 2100, "{}", info.ticks.len());
         assert!(info.ticks.len() >= 2);
+    }
+
+    #[test]
+    fn constant_data_with_float_noise_has_clean_end_ticks() {
+        let v = 0.7 + 0.2 + 0.1;
+        let info = nice_ticks(v, v, 5);
+        let labels: Vec<String> = info.ticks.iter().map(|&t| format_tick(t)).collect();
+        assert_eq!(labels, ["0", "1", "2"]);
+        assert_eq!(info.min, info.ticks[0]);
+        assert_eq!(info.max, info.ticks[2]);
     }
 
     #[test]
