@@ -537,7 +537,9 @@ mod series_tests {
     #[test]
     fn test_series_mask() {
         let s = Series::new(vec![1, 2, 3, 4, 5]);
-        let masked = s.mask(&[false, true, false, true, false], &Value::Int(0));
+        let masked = s
+            .mask(&[false, true, false, true, false], &Value::Int(0))
+            .unwrap();
         assert_eq!(masked.iloc(0).unwrap(), &Value::Int(1));
         assert_eq!(masked.iloc(1).unwrap(), &Value::Int(0));
         assert_eq!(masked.iloc(2).unwrap(), &Value::Int(3));
@@ -547,7 +549,9 @@ mod series_tests {
     #[test]
     fn test_series_where_cond() {
         let s = Series::new(vec![1, 2, 3, 4, 5]);
-        let result = s.where_cond(&[true, false, true, false, true], &Value::Int(-1));
+        let result = s
+            .where_cond(&[true, false, true, false, true], &Value::Int(-1))
+            .unwrap();
         assert_eq!(result.iloc(0).unwrap(), &Value::Int(1));
         assert_eq!(result.iloc(1).unwrap(), &Value::Int(-1));
         assert_eq!(result.iloc(2).unwrap(), &Value::Int(3));
