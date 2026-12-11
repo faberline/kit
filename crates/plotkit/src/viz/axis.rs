@@ -106,7 +106,13 @@ pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
 fn clean(v: f64, step: f64) -> f64 {
     let decimals = (-step.log10().floor()).max(0.0) as i32 + 1;
     let p = 10f64.powi(decimals);
-    (v * p).round() / p
+    let scaled = v * p;
+    if !p.is_finite() || !scaled.is_finite() {
+        // The scale would overflow: the value is too large or the step too small
+        // for float noise to matter, so keep the value as it is.
+        return v;
+    }
+    scaled.round() / p
 }
 
 /// Format a tick value for display.
@@ -216,6 +222,23 @@ mod tests {
         assert_eq!(nice_ticks(1.0, 1.0 + f64::EPSILON, 5).step, 1.0);
         assert!(!is_constant_range(f64::NAN, 1.0));
         assert!(!is_constant_range(0.0, f64::INFINITY));
+    }
+
+    #[test]
+    fn extreme_ranges_give_finite_ticks() {
+        let big = nice_ticks(0.0, 1e308, 5);
+        assert!(big.max.is_finite() && big.max >= 1e308, "{big:?}");
+        assert!(big.ticks.len() >= 2);
+        let small = nice_ticks(0.0, 1e-307, 5);
+        assert!(small.min.is_finite() && small.max.is_finite(), "{small:?}");
+        assert!(small.ticks.len() >= 2);
+        let svg = crate::viz::Chart::new()
+            .add_series(crate::viz::DataSeries::line(
+                vec![1.0, 2.0],
+                vec![0.0, 1e-307],
+            ))
+            .to_svg();
+        assert!(!svg.unwrap().contains("NaN"));
     }
 
     #[test]
