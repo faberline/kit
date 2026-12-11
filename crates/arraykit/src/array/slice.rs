@@ -104,48 +104,44 @@ impl AxisSlice {
                     });
                 }
 
-                // Default values depend on step direction (NumPy semantics)
-                let (default_start, default_stop) = if step > 0 {
-                    (0isize, len as isize)
-                } else {
-                    ((len as isize) - 1, -1isize) // -1 means before index 0
+                // Same rules as CPython `PySlice_AdjustIndices` (NumPy).
+                // A positive step clamps to [0, len].
+                // A negative step clamps to [-1, len - 1].
+                let ilen = len as isize;
+                let (lower, upper) = if step > 0 { (0, ilen) } else { (-1, ilen - 1) };
+                let adjust = |raw: isize| -> isize {
+                    let shifted = if raw < 0 { raw + ilen } else { raw };
+                    shifted.clamp(lower, upper)
                 };
-
-                let raw_start = start.unwrap_or(default_start);
-                let raw_stop = stop.unwrap_or(default_stop);
-
-                // Normalize negative indices
-                let norm_start = if raw_start < 0 {
-                    ((len as isize) + raw_start).max(0) as usize
-                } else {
-                    (raw_start as usize).min(len)
+                let mut norm_start = match start {
+                    Some(v) => adjust(*v),
+                    None if step > 0 => 0,
+                    None => ilen - 1,
                 };
-
-                // Keep stop as isize to handle -1 correctly for negative steps
-                // For negative step with None stop, keep -1 as-is (means "before index 0")
-                // For explicit negative stop like arr[4:-2:-1], normalize it
-                let norm_stop = if stop.is_none() && step < 0 {
-                    raw_stop // Keep -1 as-is for default negative step stop
-                } else if raw_stop < 0 {
-                    (len as isize) + raw_stop // Normalize explicit negative indices
-                } else {
-                    (raw_stop as usize).min(len) as isize
+                let mut norm_stop = match stop {
+                    Some(v) => adjust(*v),
+                    None if step > 0 => ilen,
+                    None => -1,
                 };
 
                 // Calculate output length
                 let output_len = if step > 0 {
-                    if norm_stop <= (norm_start as isize) {
+                    if norm_stop <= norm_start {
                         0
                     } else {
-                        ((norm_stop - norm_start as isize + step - 1) / step) as usize
+                        ((norm_stop - norm_start + step - 1) / step) as usize
                     }
+                } else if norm_start <= norm_stop {
+                    0
                 } else {
-                    if (norm_start as isize) <= norm_stop {
-                        0
-                    } else {
-                        (((norm_start as isize) - norm_stop - step - 1) / (-step)) as usize
-                    }
+                    ((norm_start - norm_stop - step - 1) / (-step)) as usize
                 };
+                if output_len == 0 {
+                    // An empty result must not hold a start of -1.
+                    norm_start = 0;
+                    norm_stop = 0;
+                }
+                let norm_start = norm_start as usize;
 
                 Ok(NormalizedSlice {
                     start: norm_start,
