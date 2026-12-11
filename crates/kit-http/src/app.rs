@@ -977,22 +977,37 @@ impl BackgroundTask {
 /// assert_eq!(drained.len(), 1);
 /// assert!(tasks.is_empty());
 /// ```
+///
+/// The list is serialized as `{"tasks": [...]}`. Deserialization refuses a task with an empty name
+/// and ignores any `task_count` key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "BackgroundTasksWire")]
 #[non_exhaustive]
 pub struct BackgroundTasks {
-    /// Number of tasks. It equals `tasks.len()` after each method call.
-    pub task_count: usize,
-    /// The tasks, in the order they were added.
-    pub tasks: Vec<BackgroundTask>,
+    tasks: Vec<BackgroundTask>,
+}
+
+#[derive(Deserialize)]
+struct BackgroundTasksWire {
+    #[serde(default)]
+    tasks: Vec<BackgroundTask>,
+}
+
+impl TryFrom<BackgroundTasksWire> for BackgroundTasks {
+    type Error = String;
+
+    fn try_from(wire: BackgroundTasksWire) -> Result<Self, Self::Error> {
+        if wire.tasks.iter().any(|task| task.name.is_empty()) {
+            return Err("a background task has an empty name".to_string());
+        }
+        Ok(Self { tasks: wire.tasks })
+    }
 }
 
 impl BackgroundTasks {
     /// Creates an empty list.
     pub fn new() -> Self {
-        Self {
-            task_count: 0,
-            tasks: Vec::new(),
-        }
+        Self { tasks: Vec::new() }
     }
 
     /// Adds a task.
@@ -1003,7 +1018,6 @@ impl BackgroundTasks {
             return false;
         }
         self.tasks.push(task);
-        self.task_count = self.tasks.len();
         true
     }
 
@@ -1031,6 +1045,16 @@ impl BackgroundTasks {
         self.tasks.len()
     }
 
+    /// Returns the number of tasks. It equals [`BackgroundTasks::len`].
+    pub fn task_count(&self) -> usize {
+        self.tasks.len()
+    }
+
+    /// Returns the tasks, in the order they were added.
+    pub fn tasks(&self) -> &[BackgroundTask] {
+        &self.tasks
+    }
+
     /// Returns `true` when the list has no tasks.
     pub fn is_empty(&self) -> bool {
         self.tasks.is_empty()
@@ -1038,9 +1062,7 @@ impl BackgroundTasks {
 
     /// Removes all tasks and returns them in order.
     pub fn drain(&mut self) -> Vec<BackgroundTask> {
-        let tasks = std::mem::take(&mut self.tasks);
-        self.task_count = 0;
-        tasks
+        std::mem::take(&mut self.tasks)
     }
 
     /// Returns the tasks as a JSON array of objects with the keys `name`, `payload` and `queue`.

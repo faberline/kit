@@ -812,7 +812,7 @@ fn app_background_tasks_new_is_empty() {
     let tasks = BackgroundTasks::new();
     assert_eq!(tasks.len(), 0);
     assert!(tasks.is_empty());
-    assert_eq!(tasks.task_count, 0);
+    assert_eq!(tasks.task_count(), 0);
     assert_eq!(BackgroundTasks::default(), BackgroundTasks::new());
 }
 
@@ -822,7 +822,7 @@ fn app_background_tasks_add_rejects_blank_name() {
     assert!(!tasks.add_task(BackgroundTask::new("  ")));
     assert_eq!(tasks.len(), 0);
     assert!(tasks.add_task(BackgroundTask::new("a")));
-    assert_eq!(tasks.task_count, 1);
+    assert_eq!(tasks.task_count(), 1);
 }
 
 #[test]
@@ -833,7 +833,7 @@ fn app_background_tasks_add_named_task_counts() {
     assert!(tasks.add_named_task("c", None, None));
     assert!(!tasks.add_named_task(" ", None, None));
     assert_eq!(tasks.len(), 3);
-    assert_eq!(tasks.task_count, 3);
+    assert_eq!(tasks.task_count(), 3);
     assert!(!tasks.is_empty());
 }
 
@@ -862,7 +862,7 @@ fn app_background_tasks_drain_returns_all_in_order() {
     let names: Vec<&str> = drained.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["a", "b"]);
     assert_eq!(tasks.len(), 0);
-    assert_eq!(tasks.task_count, 0);
+    assert_eq!(tasks.task_count(), 0);
     assert!(tasks.is_empty());
 }
 
@@ -950,4 +950,17 @@ fn app_background_task_and_tasks_traits() {
     let mut tasks = BackgroundTasks::new();
     tasks.add_task(BackgroundTask::new("a"));
     roundtrip(&tasks, "BackgroundTasks");
+}
+
+#[test]
+fn app_background_tasks_deserialize_checks_count_and_names() {
+    let t: BackgroundTasks = serde_json::from_str(r#"{"task_count":3,"tasks":[]}"#).unwrap();
+    assert_eq!(t.len(), 0);
+    assert_eq!(t.task_count(), 0);
+    let bad = r#"{"tasks":[{"name":"","payload_json":null,"queue":null}]}"#;
+    assert!(serde_json::from_str::<BackgroundTasks>(bad).is_err());
+    let mut tasks = BackgroundTasks::new();
+    tasks.add_task(BackgroundTask::new("a"));
+    assert_eq!(tasks.tasks().len(), 1);
+    assert_eq!(tasks.tasks()[0].name, "a");
 }
