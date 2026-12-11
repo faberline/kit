@@ -33,6 +33,15 @@ pub enum AxisIndex {
     Single(usize),
 }
 
+/// All indices of an axis. The result is empty when the array is empty.
+fn full_range(dim: usize, empty: bool) -> Vec<usize> {
+    if empty {
+        Vec::new()
+    } else {
+        (0..dim).collect()
+    }
+}
+
 impl<T: ArrayElement> NdArray<T> {
     /// Fancy indexing: select elements using an integer index array.
     ///
@@ -214,6 +223,10 @@ impl<T: ArrayElement> NdArray<T> {
             });
         }
 
+        // An empty array has no element to select. Every selection stays empty then,
+        // so the function does not build the full index range of a huge empty axis.
+        let empty = self.size() == 0;
+
         // Compute selected indices per axis
         let mut axis_selections: Vec<Vec<usize>> = Vec::with_capacity(self.ndim());
         let mut output_dims: Vec<Option<usize>> = Vec::new();
@@ -222,7 +235,7 @@ impl<T: ArrayElement> NdArray<T> {
             let dim = self.dims()[ax];
             match idx {
                 AxisIndex::Full => {
-                    axis_selections.push((0..dim).collect());
+                    axis_selections.push(full_range(dim, empty));
                     output_dims.push(Some(dim));
                 }
                 AxisIndex::Fancy(inds) => {
@@ -270,7 +283,7 @@ impl<T: ArrayElement> NdArray<T> {
         // Remaining axes get full range
         for ax in indices.len()..self.ndim() {
             let dim = self.dims()[ax];
-            axis_selections.push((0..dim).collect());
+            axis_selections.push(full_range(dim, empty));
             output_dims.push(Some(dim));
         }
 

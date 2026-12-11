@@ -1,5 +1,6 @@
 //! An empty array with a huge dim prints and slices in time that does not depend on that dim.
 
+use arraykit::array::indexing::AxisIndex;
 use arraykit::array::{AxisSlice, NdArray, SliceInfo};
 
 #[test]
@@ -26,4 +27,12 @@ fn slice_to_an_empty_range_returns_an_empty_array() {
         step: None,
     }]);
     assert_eq!(a.slice(&info).unwrap().dims(), &[0]);
+}
+
+#[test]
+fn advanced_index_of_an_empty_array_with_a_huge_dim_is_fast() {
+    let a = NdArray::<f64>::zeros(vec![1usize << 40, 0]);
+    let r = a.advanced_index(&[AxisIndex::Full]).unwrap();
+    assert_eq!(r.dims(), &[1usize << 40, 0]);
+    assert!(r.data().is_empty());
 }
