@@ -33,6 +33,30 @@ fn binomial_with_a_huge_n_returns() {
 }
 
 #[test]
+fn binomial_with_a_huge_n_has_binomial_moments() {
+    // The acceptance step of BTRS must not lose the small difference of two huge
+    // ln_gamma values. Mean n*p and variance n*p*(1-p) hold within 5 standard errors.
+    let count = 100_000usize;
+    for (n, p) in [(1u64 << 50, 0.5f64), (1 << 52, 1e-14), (1 << 40, 0.3)] {
+        let draws = draws_in_time(n, p, count);
+        let (mean, var) = mean_var(&draws);
+        let n_f = n as f64;
+        let want_mean = n_f * p;
+        let want_var = n_f * p * (1.0 - p);
+        let se_mean = (want_var / count as f64).sqrt();
+        let se_var = want_var * (2.0 / count as f64).sqrt();
+        assert!(
+            (mean - want_mean).abs() < 5.0 * se_mean,
+            "n {n} p {p} mean {mean} want {want_mean}"
+        );
+        assert!(
+            (var - want_var).abs() < 5.0 * se_var,
+            "n {n} p {p} variance {var} want {want_var}"
+        );
+    }
+}
+
+#[test]
 fn binomial_with_a_huge_n_and_high_p_stays_in_range() {
     // The failure count is about 1e-3 * n: far from n, and the result never exceeds n.
     for d in draws_in_time(u64::MAX, 0.999, 100) {
