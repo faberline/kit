@@ -1013,15 +1013,34 @@ impl NdArray<f64> {
             max = (max + step).min(f64::MAX);
         }
 
-        let bin_width = (max - min) / bins as f64;
         let mut counts = vec![0usize; bins];
-        let bin_edges: Vec<f64> = (0..=bins).map(|i| min + i as f64 * bin_width).collect();
+        // When `max - min` overflows, work with halved values so that finite
+        // input gives finite edges and correct counts.
+        let wide = !(max - min).is_finite();
+        let bin_edges: Vec<f64> = if wide {
+            (0..=bins)
+                .map(|i| {
+                    let t = i as f64 / bins as f64;
+                    min * (1.0 - t) + max * t
+                })
+                .collect()
+        } else {
+            let bin_width = (max - min) / bins as f64;
+            (0..=bins).map(|i| min + i as f64 * bin_width).collect()
+        };
+        let bin_width = (max - min) / bins as f64;
+        let half_range = max / 2.0 - min / 2.0;
 
         for &val in &self.data {
             if val.is_nan() {
                 continue;
             }
-            let mut bin_idx = ((val - min) / bin_width).floor() as usize;
+            let pos = if wide {
+                (val / 2.0 - min / 2.0) / half_range * bins as f64
+            } else {
+                (val - min) / bin_width
+            };
+            let mut bin_idx = pos.floor() as usize;
             if bin_idx >= bins {
                 bin_idx = bins - 1;
             }

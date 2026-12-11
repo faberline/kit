@@ -43,3 +43,23 @@ fn histogram_panics_with_a_message_when_bins_plus_one_overflows() {
         .unwrap()
         .histogram(usize::MAX);
 }
+
+#[test]
+fn histogram_range_wider_than_f64_max_has_finite_edges_and_correct_counts() {
+    let arr = NdArray::new(vec![-1e308, 1e308], vec![2]).unwrap();
+    let (counts, edges) = arr.histogram(2);
+    assert_eq!(counts, vec![1, 1]);
+    assert_eq!(edges, vec![-1e308, 0.0, 1e308]);
+}
+
+#[test]
+fn histogram_wide_range_counts_infinities_in_end_bins() {
+    let arr = NdArray::new(
+        vec![-1e308, 1e308, f64::NEG_INFINITY, f64::INFINITY],
+        vec![4],
+    )
+    .unwrap();
+    let (counts, edges) = arr.histogram(2);
+    assert_eq!(counts, vec![2, 2]);
+    assert!(edges.iter().all(|e| e.is_finite()));
+}
