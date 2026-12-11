@@ -186,7 +186,14 @@ fn chi2_survival(x: f64, df: f64) -> f64 {
     if x <= 0.0 {
         return 1.0;
     }
-    1.0 - regularized_lower_gamma(df / 2.0, x / 2.0)
+    let (a, half_x) = (df / 2.0, x / 2.0);
+    if half_x < a + 1.0 {
+        1.0 - regularized_lower_gamma(a, half_x)
+    } else {
+        // The continued fraction gives the upper tail, so a tiny tail does not
+        // round to zero.
+        gamma_cf(a, half_x)
+    }
 }
 
 /// Regularized lower incomplete gamma function P(a, x) = gamma(a, x) / Gamma(a).
@@ -409,6 +416,22 @@ mod tests {
     fn chi2_survival_is_one_for_non_positive_x() {
         assert_eq!(chi2_survival(0.0, 3.0), 1.0);
         assert_eq!(chi2_survival(-2.0, 3.0), 1.0);
+    }
+
+    #[test]
+    fn chi2_survival_keeps_a_tiny_upper_tail() {
+        // For df = 2 the survival function is exp(-x / 2).
+        let p = chi2_survival(200.0, 2.0);
+        assert!(((p - (-100.0_f64).exp()) / p).abs() < 1e-9, "p = {p}");
+        let p = chi2_survival(1.0, 2.0);
+        assert!((p - (-0.5_f64).exp()).abs() < 1e-12, "p = {p}");
+    }
+
+    #[test]
+    fn regularized_lower_gamma_uses_the_continued_fraction_for_large_x() {
+        // P(1, x) = 1 - exp(-x).
+        let p = regularized_lower_gamma(1.0, 5.0);
+        assert!((p - (1.0 - (-5.0_f64).exp())).abs() < 1e-12, "p = {p}");
     }
 
     #[test]

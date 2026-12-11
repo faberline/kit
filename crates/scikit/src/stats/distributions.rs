@@ -766,7 +766,11 @@ fn regularized_gamma_p(s: f64, x: f64) -> f64 {
         }
         return f64::NAN;
     }
-    // Continued fraction for Q(s, x) (modified Lentz).
+    1.0 - ln_pre.exp() * gamma_cf(s, x)
+}
+
+/// Continued fraction for Q(s, x) without the prefactor (modified Lentz).
+fn gamma_cf(s: f64, x: f64) -> f64 {
     const TINY: f64 = 1e-300;
     let mut b = x + 1.0 - s;
     let mut c = 1.0 / TINY;
@@ -786,7 +790,44 @@ fn regularized_gamma_p(s: f64, x: f64) -> f64 {
             break;
         }
     }
-    1.0 - ln_pre.exp() * h
+    h
+}
+
+/// Regularized upper incomplete gamma function Q(s, x) = 1 - P(s, x).
+///
+/// For the upper tail it uses the continued fraction directly, so a small
+/// tail does not round to zero as `1 - P` does.
+fn regularized_gamma_q(s: f64, x: f64) -> f64 {
+    if x == f64::INFINITY {
+        return 0.0;
+    }
+    if x < s + 1.0 {
+        return 1.0 - regularized_gamma_p(s, x);
+    }
+    (s * x.ln() - x - ln_gamma(s)).exp() * gamma_cf(s, x)
+}
+
+/// Chi-squared survival function P(X > x) for `df` degrees of freedom.
+///
+/// The upper tail is exact down to the smallest f64, as `scipy.stats.chi2.sf`.
+pub(crate) fn chi2_sf(df: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 1.0;
+    }
+    regularized_gamma_q(df / 2.0, x / 2.0)
+}
+
+/// Two-sided p-value P(|T| > t) of a Student t variable with `df` degrees of
+/// freedom. It is `I_x(df / 2, 1 / 2)` with `x = df / (df + t^2)`, so a small
+/// tail does not round to zero.
+pub(crate) fn student_t_two_sided_p(df: f64, t: f64) -> f64 {
+    incomplete_beta(df / 2.0, 0.5, df / (df + t * t))
+}
+
+/// F survival function P(X > x) for `d1` and `d2` degrees of freedom. It is
+/// `I_y(d2 / 2, d1 / 2)` with `y = d2 / (d2 + d1 x)`.
+pub(crate) fn f_sf(d1: f64, d2: f64, x: f64) -> f64 {
+    incomplete_beta(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * x))
 }
 
 /// ln Γ(a + b) − ln Γ(b).
@@ -1282,5 +1323,36 @@ mod tests {
             let sum: f64 = (0..=k).map(|i| p.pmf(i)).sum();
             assert!((p.cdf(k) - sum).abs() < 1e-12, "poisson k={k}");
         }
+    }
+
+    #[test]
+    fn survival_functions_keep_a_tiny_upper_tail() {
+        let close = |actual: f64, expected: f64| {
+            assert!(
+                ((actual - expected) / expected).abs() < 1e-9,
+                "actual {actual}, expected {expected}"
+            );
+        };
+        // chi2 with df = 2 has sf = exp(-x / 2).
+        close(chi2_sf(2.0, 200.0), (-100.0_f64).exp());
+        // chi2 with df = 1: sf = erfc(sqrt(x / 2)).
+        close(chi2_sf(1.0, 100.0), 1.523_970_604_832_105e-23);
+        // Small x uses the lower series: sf = exp(-x / 2) for df = 2.
+        close(chi2_sf(2.0, 1.0), (-0.5_f64).exp());
+        assert_eq!(chi2_sf(2.0, 0.0), 1.0);
+        assert_eq!(chi2_sf(2.0, -1.0), 1.0);
+        assert_eq!(chi2_sf(2.0, f64::INFINITY), 0.0);
+        // t with df = 1 (Cauchy): p = (2 / pi) * atan(1 / t).
+        close(student_t_two_sided_p(1.0, 1e20), 2.0 / PI * 1e-20);
+        // t with df = 2: p = 1 - t / sqrt(t^2 + 2).
+        close(student_t_two_sided_p(2.0, 1000.0), 9.999_985_000_024_999e-7);
+        assert_eq!(student_t_two_sided_p(2.0, 0.0), 1.0);
+        assert_eq!(student_t_two_sided_p(2.0, f64::INFINITY), 0.0);
+        assert!(student_t_two_sided_p(2.0, f64::NAN).is_nan());
+        // F with d1 = 2, d2 = 2: sf = 1 / (1 + x).
+        close(f_sf(2.0, 2.0, 1e20), 1e-20);
+        close(f_sf(2.0, 2.0, 1.0), 0.5);
+        assert_eq!(f_sf(2.0, 2.0, f64::INFINITY), 0.0);
+        assert_eq!(f_sf(2.0, 2.0, 0.0), 1.0);
     }
 }
