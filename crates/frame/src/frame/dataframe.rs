@@ -148,7 +148,15 @@ impl DataFrame {
             });
         }
         self.index = index;
+        self.sync_column_indexes();
         Ok(())
+    }
+
+    /// Give every column Series the row index of the frame.
+    fn sync_column_indexes(&mut self) {
+        for col in &mut self.columns {
+            col.replace_index(self.index.clone());
+        }
     }
 
     /// Get a column by name.
@@ -194,6 +202,8 @@ impl DataFrame {
         if self.columns.is_empty() {
             self.index = Index::Range(series.len());
         }
+
+        series.replace_index(self.index.clone());
 
         // Check if column already exists
         if let Some(idx) = self.column_names.iter().position(|n| n == name) {
@@ -278,7 +288,7 @@ impl DataFrame {
             .map(|(name, col)| Ok((name.as_str(), col.iloc_many(positions)?)))
             .collect();
         let mut result = DataFrame::from_columns(columns?)?;
-        result.index = self.index.slice(positions)?;
+        result.set_index(self.index.slice(positions)?)?;
         Ok(result)
     }
 
@@ -454,6 +464,7 @@ impl DataFrame {
     /// Reset index to range.
     pub fn reset_index(&mut self) {
         self.index = Index::Range(self.nrows());
+        self.sync_column_indexes();
     }
 
     /// Iterate over rows as (index_label, row_data).

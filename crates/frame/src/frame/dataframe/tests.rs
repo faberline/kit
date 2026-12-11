@@ -776,3 +776,29 @@ fn insert_and_assign_name_the_series_after_the_column() {
         .unwrap();
     assert_eq!(out.get("c").unwrap().name(), Some("c"));
 }
+
+#[test]
+fn test_column_series_carry_the_frame_index() {
+    let mut df = DataFrame::from_columns(vec![("x", Series::new(vec![10i64, 20, 30]))]).unwrap();
+    df.set_index(Index::int(vec![100, 200, 300])).unwrap();
+    let s = df.get("x").unwrap();
+    assert_eq!(s.index().to_values(), df.index().to_values());
+    assert_eq!(s.loc(&Value::Int(200)).unwrap(), &Value::Int(20));
+    assert!(s.loc(&Value::Int(1)).is_err());
+
+    // insert, iloc and reset_index keep the columns in step with the frame.
+    df.insert("y", Series::new(vec![1i64, 2, 3])).unwrap();
+    let y = df.get("y").unwrap();
+    assert_eq!(y.loc(&Value::Int(300)).unwrap(), &Value::Int(3));
+    let sub = df.iloc(&[2, 0]).unwrap();
+    let x = sub.get("x").unwrap();
+    assert_eq!(x.loc(&Value::Int(100)).unwrap(), &Value::Int(10));
+    assert_eq!(x.index().to_values(), sub.index().to_values());
+    df.reset_index();
+    let x = df.get("x").unwrap();
+    assert_eq!(x.loc(&Value::Int(1)).unwrap(), &Value::Int(20));
+    assert_eq!(
+        df.get("y").unwrap().index().to_values(),
+        df.index().to_values()
+    );
+}

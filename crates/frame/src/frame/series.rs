@@ -108,6 +108,11 @@ impl Series {
         self.column.is_empty()
     }
 
+    /// Replace the index. The caller checks that the length matches.
+    pub(crate) fn replace_index(&mut self, index: Index) {
+        self.index = index;
+    }
+
     /// Get the index.
     pub fn index(&self) -> &Index {
         &self.index
