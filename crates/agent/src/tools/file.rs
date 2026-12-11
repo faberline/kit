@@ -12,7 +12,7 @@ use walkdir::WalkDir;
 
 /// Read a regular file as text. Refuse a FIFO, a device or a directory. Read at
 /// most `limit` bytes. End the whole operation after `timeout`.
-async fn read_regular_file(
+pub(crate) async fn read_regular_file(
     path: &Path,
     limit: usize,
     timeout: Duration,

@@ -8,6 +8,7 @@
 
 use crate::error::AgentResult;
 use crate::security::SecurityPolicy;
+use crate::tools::file::read_regular_file;
 use crate::tools::tool::{Tool, ToolParameter};
 use crate::tools::walk::{self, Kind};
 use async_trait::async_trait;
@@ -18,7 +19,10 @@ use std::sync::Arc;
 /// Tool that reads workspace manifest files and extracts component information.
 ///
 /// The path must pass `SecurityPolicy::checked_path`. A manifest that is a
-/// symbolic link is not read (#592).
+/// symbolic link, or a directory with the name of a manifest, is not read
+/// (#592). The tool reads at most `SecurityPolicy::max_file_bytes` of a
+/// manifest, within `SecurityPolicy::file_timeout`. A manifest that it cannot
+/// read gives an entry with an `error` field.
 pub struct ReadManifestTool {
     policy: Arc<SecurityPolicy>,
 }
@@ -43,6 +47,9 @@ impl Default for ReadManifestTool {
         Self::new()
     }
 }
+
+/// A manifest parser: the file content in, a JSON summary or an error text out.
+type Parser = fn(&str) -> Result<serde_json::Value, String>;
 
 #[derive(Debug, Deserialize)]
 struct ReadManifestArgs {
@@ -84,30 +91,28 @@ impl Tool for ReadManifestTool {
 
         let mut manifests: Vec<serde_json::Value> = Vec::new();
 
-        // --- Cargo.toml ---
-        let cargo_path = base.join("Cargo.toml");
-        if walk::kind(&cargo_path) != Kind::Other {
-            let content = tokio::fs::read_to_string(&cargo_path).await?;
-            let entry = parse_cargo_toml(&content)
-                .unwrap_or_else(|e| serde_json::json!({ "file": "Cargo.toml", "error": e }));
-            manifests.push(entry);
-        }
-
-        // --- package.json ---
-        let pkg_path = base.join("package.json");
-        if walk::kind(&pkg_path) != Kind::Other {
-            let content = tokio::fs::read_to_string(&pkg_path).await?;
-            let entry = parse_package_json(&content)
-                .unwrap_or_else(|e| serde_json::json!({ "file": "package.json", "error": e }));
-            manifests.push(entry);
-        }
-
-        // --- pyproject.toml ---
-        let py_path = base.join("pyproject.toml");
-        if walk::kind(&py_path) != Kind::Other {
-            let content = tokio::fs::read_to_string(&py_path).await?;
-            let entry = parse_pyproject_toml(&content)
-                .unwrap_or_else(|e| serde_json::json!({ "file": "pyproject.toml", "error": e }));
+        let manifest_files: [(&str, Parser); 3] = [
+            ("Cargo.toml", parse_cargo_toml),
+            ("package.json", parse_package_json),
+            ("pyproject.toml", parse_pyproject_toml),
+        ];
+        for (file, parse) in manifest_files {
+            let path = base.join(file);
+            if walk::kind(&path) != Kind::File {
+                continue;
+            }
+            let entry = match read_regular_file(
+                &path,
+                self.policy.max_file_bytes,
+                self.policy.file_timeout,
+                "Manifest too large",
+            )
+            .await
+            {
+                Ok(content) => parse(&content)
+                    .unwrap_or_else(|e| serde_json::json!({ "file": file, "error": e })),
+                Err(e) => serde_json::json!({ "file": file, "error": e.to_string() }),
+            };
             manifests.push(entry);
         }
 
@@ -389,5 +394,49 @@ version = "1.0.0"
         assert!(ReadManifestTool::new()
             .with_policy(Arc::new(policy))
             .requires_approval());
+    }
+
+    #[tokio::test]
+    async fn a_directory_named_like_a_manifest_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("Cargo.toml")).unwrap();
+        std::fs::write(dir.path().join("package.json"), "{\"name\": \"web\"}").unwrap();
+
+        let result = ReadManifestTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .execute(serde_json::json!({ "path": dir.path() }))
+            .await
+            .unwrap();
+        let manifests = result["manifests"].as_array().unwrap();
+        assert_eq!(manifests.len(), 1, "{result}");
+        assert_eq!(manifests[0]["package_name"], "web");
+    }
+
+    #[tokio::test]
+    async fn a_manifest_above_max_file_bytes_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"big\"\n").unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![dir.path().to_path_buf()])
+            .with_blocked_paths(vec![])
+            .with_max_file_bytes(8)
+            .build();
+
+        let result = ReadManifestTool::new()
+            .with_policy(Arc::new(policy))
+            .execute(serde_json::json!({ "path": dir.path() }))
+            .await
+            .unwrap();
+        let manifests = result["manifests"].as_array().unwrap();
+        assert_eq!(manifests.len(), 2, "{result}");
+        assert_eq!(manifests[0]["file"], "Cargo.toml");
+        assert!(manifests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("too large"));
+        assert!(manifests[0].get("package_name").is_none());
+        assert_eq!(manifests[1]["file"], "package.json");
+        assert!(manifests[1].get("error").is_none());
     }
 }
