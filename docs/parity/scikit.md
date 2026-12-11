@@ -160,7 +160,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | stats::zscore | scipy.stats.zscore | partial | crates/scikit/src/stats/descriptive.rs; sample std with ddof 1; SciPy default ddof 0; NaN for one value or zero std, as SciPy |
 | stats::moment | scipy.stats.moment | has | crates/scikit/src/stats/descriptive.rs |
 | stats::raw_moment | none (kit helper) | has | crates/scikit/src/stats/descriptive.rs |
-| stats::mode | scipy.stats.mode | partial | crates/scikit/src/stats/descriptive.rs; first mode met on a tie; SciPy returns the smallest |
+| stats::mode | scipy.stats.mode | has | crates/scikit/src/stats/descriptive.rs; the smallest value wins a tie, as SciPy; test_mode_tie_picks_smallest |
 | stats::median | numpy.median | has | crates/scikit/src/stats/descriptive.rs |
 | stats::iqr | scipy.stats.iqr | has | crates/scikit/src/stats/descriptive.rs |
 | stats::percentile | numpy.percentile | has | crates/scikit/src/stats/descriptive.rs |
