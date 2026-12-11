@@ -57,3 +57,33 @@ fn poisson_above_2_pow_53_stays_near_lambda() {
         assert!((k - lambda).abs() < 1e10, "seed {seed}: draw {k}");
     }
 }
+
+#[test]
+fn poisson_with_a_huge_lambda_has_poisson_moments() {
+    // The acceptance step of PTRS must not lose the small difference of two huge
+    // values. Mean and variance both equal lambda, within 5 standard errors.
+    let n = 100_000usize;
+    for (i, lambda) in [1e14_f64, 1e15, (1u64 << 52) as f64, (1u64 << 53) as f64]
+        .into_iter()
+        .enumerate()
+    {
+        let mut rng = KitRng::new(100 + i as u64);
+        // Work with the offset from lambda, so that the sums stay accurate.
+        let xs: Vec<f64> = (0..n)
+            .map(|_| rng.poisson(lambda) as f64 - lambda)
+            .collect();
+        let nf = n as f64;
+        let mean = xs.iter().sum::<f64>() / nf;
+        let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / nf;
+        let se_mean = (lambda / nf).sqrt();
+        assert!(
+            mean.abs() < 5.0 * se_mean,
+            "lambda {lambda} mean offset {mean}"
+        );
+        let ratio = var / lambda;
+        assert!(
+            (ratio - 1.0).abs() < 5.0 * (2.0 / nf).sqrt(),
+            "lambda {lambda} variance ratio {ratio}"
+        );
+    }
+}
