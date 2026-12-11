@@ -254,6 +254,11 @@ impl SecurityPolicy {
     ///   `allowed_commands`.
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
+    /// - Parentheses (`(` and `)`) are refused. They can define a shell
+    ///   function with the name of an allowed command (`ls () ( cat x ); ls`)
+    ///   or start a subshell. A brace group is refused too, because its
+    ///   inner command is not an allowed command or its `}` is not a plain
+    ///   command name.
     ///
     /// The check does not parse quotes. A control character inside quotes
     /// also splits the command, so such a command can be refused although
@@ -278,6 +283,13 @@ impl SecurityPolicy {
         if command.contains("$(") || command.contains(['`', '<', '>']) {
             return Err(AgentError::CommandNotAllowed(format!(
                 "Command substitution and redirection are not allowed: '{}'",
+                command
+            )));
+        }
+
+        if command.contains(['(', ')']) {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Parentheses are not allowed, because they can define a shell function or start a subshell: '{}'",
                 command
             )));
         }
@@ -859,6 +871,32 @@ mod tests {
 
         assert!(policy.check_command("ls && echo done").is_ok());
         assert!(policy.check_command("ls -la | echo; echo x &").is_ok());
+    }
+
+    #[test]
+    fn shell_function_definitions_are_refused() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["ls".into()])
+            .build();
+
+        for command in [
+            "ls () ( cat /etc/hosts ); ls",
+            "ls ()(cat x);ls",
+            "ls () { cat x; }; ls",
+            "(cat x)",
+            "ls (",
+            "ls )",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(err, AgentError::CommandNotAllowed(_)),
+                "{command:?}: {err:?}"
+            );
+        }
+        assert!(policy.check_command("ls -la").is_ok());
+        assert!(SecurityPolicy::permissive()
+            .check_command("ls () ( cat x ); ls")
+            .is_ok());
     }
 
     #[test]
