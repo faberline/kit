@@ -625,18 +625,32 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | scikit | scikit::signal/stft::with_padded | constructor or builder |
 | scikit | scikit::signal/stft::with_scaling | constructor or builder |
 | scikit | scikit::signal/stft::with_window | constructor or builder |
+| scikit | scikit::sparse/csc::data | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csc::from_dense | constructor or conversion |
 | scikit | scikit::sparse/csc::get | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csc::indices | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csc::indptr | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csc::into_parts | constructor or conversion |
+| scikit | scikit::sparse/csc::ncols | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csc::new | constructor or conversion |
 | scikit | scikit::sparse/csc::nnz | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csc::nrows | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csc::shape | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csc::to_csr | conversion between types or containers |
 | scikit | scikit::sparse/csc::to_dense | conversion between types or containers |
+| scikit | scikit::sparse/csr::data | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csr::eye | constructor or conversion |
 | scikit | scikit::sparse/csr::from_coo | constructor or conversion |
 | scikit | scikit::sparse/csr::from_dense | constructor or conversion |
 | scikit | scikit::sparse/csr::get | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csr::indices | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csr::indptr | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csr::into_parts | constructor or conversion |
+| scikit | scikit::sparse/csr::ncols | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csr::new | constructor or conversion |
 | scikit | scikit::sparse/csr::nnz | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csr::nrows | accessor, returns stored data or metadata |
+| scikit | scikit::sparse/csr::shape | accessor, returns stored data or metadata |
 | scikit | scikit::sparse/csr::to_csc | conversion between types or containers |
 | scikit | scikit::sparse/csr::to_dense | conversion between types or containers |
 | scikit | scikit::spatial/kdtree::dim | accessor, returns stored data or metadata |

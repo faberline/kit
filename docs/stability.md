@@ -72,6 +72,7 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 - frame, plotkit: the Cargo features `serde` and `parallel` of `frame` and the Cargo feature `serde` of `plotkit` are removed (#759). No code used them, so they added no `Serialize`, `Deserialize` or parallel code. Remove the feature name from a manifest that names it.
 - scikit: `mannwhitneyu` returns `U1` of the first sample as `statistic`, as SciPy does (#899). Before, it returned `min(U1, U2)`, so a call with the samples swapped gave the same value. The p-value is the same.
 - scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>`. They refuse a row or column index out of range, an `indptr` that does not start at 0, decreases or does not end at the entry count, and input arrays of different lengths. Before, an out-of-range index put a value into the wrong cell or panicked, and a length mismatch panicked (#654).
+- scikit: the fields of `CsrMatrix` and `CscMatrix` are private. Read them with `nrows`, `ncols`, `shape`, `indptr`, `indices`, `data` and `into_parts`. Build a matrix with `new`, `from_dense` or `from_coo`. Before, a caller could write a field and break the checks of `new` (#1216).
 
 - frame: `DataFrame::rename` returns `Result<()>`. It returns `FrameError::InvalidOperation` and changes nothing when two columns get the same name. It also sets the series names. Before, it returned `()`, it allowed duplicate names (so `join` panicked and `write_csv` wrote one column twice), and the series kept the old name (#777).
 
@@ -222,7 +223,6 @@ These public types stay exhaustive, because they never get a new variant or fiel
 
 - plotkit `Color` (`r`, `g`, `b`) and scikit `fft::Complex` (`re`, `im`): the fields are the value.
 - scikit `SosSection` (`b`, `a`): the coefficients of one second-order section, fixed by the definition.
-- scikit `CsrMatrix` and `CscMatrix`: the fields are the three arrays and the shape of the CSR and CSC formats.
 - scikit `Normal`, `Uniform`, `Exponential`, `Gamma`, `Beta`, `StudentT`, `ChiSquared`, `FDistribution`, `Binomial`, `Poisson`, `Geometric`: the fields are the parameters that define the distribution.
 - scikit `ArimaOrder` (`p`, `d`, `q`): the order of an ARIMA model, fixed by the definition.
 - scikit `Neighbor` (`index`, `distance`) and agent-graph `Edge` (`from`, `to`): a pair whose two parts are its meaning.

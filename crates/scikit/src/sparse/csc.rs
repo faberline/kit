@@ -7,22 +7,69 @@ use super::error::{check_compressed, Minor, SparseError};
 ///
 /// Stores nonzero values column by column. Efficient for column slicing
 /// and certain linear algebra operations.
+///
+/// The fields are private, so the checks of [`new`](CscMatrix::new) always hold.
+/// Read them with the accessors.
+///
+/// ```compile_fail
+/// use scikit::sparse::CscMatrix;
+///
+/// let mut m = CscMatrix::new(2, 2, vec![0, 1, 2], vec![0, 1], vec![1.0, 1.0]).unwrap();
+/// m.indices[0] = 3;
+/// ```
 #[derive(Debug, Clone)]
 pub struct CscMatrix {
     /// Number of rows.
-    pub nrows: usize,
+    pub(super) nrows: usize,
     /// Number of columns.
-    pub ncols: usize,
+    pub(super) ncols: usize,
     /// Column pointers: `indptr[j]..indptr[j+1]` gives the range of
     /// nonzero entries in column `j`. Length = ncols + 1.
-    pub indptr: Vec<usize>,
+    pub(super) indptr: Vec<usize>,
     /// Row indices of nonzero entries. Length = nnz.
-    pub indices: Vec<usize>,
+    pub(super) indices: Vec<usize>,
     /// Values of nonzero entries. Length = nnz.
-    pub data: Vec<f64>,
+    pub(super) data: Vec<f64>,
 }
 
 impl CscMatrix {
+    /// Number of rows.
+    pub fn nrows(&self) -> usize {
+        self.nrows
+    }
+
+    /// Number of columns.
+    pub fn ncols(&self) -> usize {
+        self.ncols
+    }
+
+    /// The shape as `(nrows, ncols)`.
+    pub fn shape(&self) -> (usize, usize) {
+        (self.nrows, self.ncols)
+    }
+
+    /// The pointer array. Its length is the number of columns plus 1.
+    pub fn indptr(&self) -> &[usize] {
+        &self.indptr
+    }
+
+    /// The row indices of the stored entries.
+    pub fn indices(&self) -> &[usize] {
+        &self.indices
+    }
+
+    /// The values of the stored entries.
+    pub fn data(&self) -> &[f64] {
+        &self.data
+    }
+
+    /// Split the matrix into `(nrows, ncols, indptr, indices, data)`.
+    ///
+    /// Pass the parts to [`new`](Self::new) to build the matrix again.
+    pub fn into_parts(self) -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
+        (self.nrows, self.ncols, self.indptr, self.indices, self.data)
+    }
+
     /// Create a CSC matrix from raw components.
     ///
     /// # Errors
@@ -385,5 +432,17 @@ mod tests {
     fn new_returns_an_error_when_the_column_count_overflows() {
         let err = CscMatrix::new(1, usize::MAX, vec![], vec![], vec![]).unwrap_err();
         assert!(matches!(err, super::SparseError::LengthMismatch(_)));
+    }
+
+    #[test]
+    fn accessors_return_the_constructor_input() {
+        let m = CscMatrix::new(2, 3, vec![0, 1, 2, 2], vec![1, 0], vec![1.0, 2.0]).unwrap();
+        assert_eq!((m.nrows(), m.ncols(), m.shape()), (2, 3, (2, 3)));
+        assert_eq!(m.indptr(), &[0, 1, 2, 2]);
+        assert_eq!(m.indices(), &[1, 0]);
+        assert_eq!(m.data(), &[1.0, 2.0]);
+        let (r, c, p, i, d) = m.into_parts();
+        assert_eq!((r, c), (2, 3));
+        assert_eq!((p, i, d), (vec![0, 1, 2, 2], vec![1, 0], vec![1.0, 2.0]));
     }
 }
