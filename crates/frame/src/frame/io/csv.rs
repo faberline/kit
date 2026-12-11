@@ -956,6 +956,16 @@ mod tests {
     }
 
     #[test]
+    fn leading_blank_line_of_a_two_column_file_is_shape_mismatch_when_not_skipped() {
+        let options = CsvOptions::new()
+            .with_has_header(false)
+            .with_skip_blank_lines(false);
+        let temp = temp_csv("\n1,2\n3,4\n");
+        let result = read_csv_with_options(temp.path(), options);
+        assert!(matches!(result, Err(FrameError::ShapeMismatch { .. })));
+    }
+
+    #[test]
     fn empty_column_name_survives_a_round_trip() {
         let df = DataFrame::from_columns(vec![("", Series::new(vec![1i64, 2]))]).unwrap();
         let output = NamedTempFile::new().unwrap();
