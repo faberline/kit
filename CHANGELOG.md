@@ -4,6 +4,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: a deep `CancellationToken` child chain does not overflow the stack. `is_cancelled`, `cancelled` and the drop of the chain use loops. Before, a chain of 1,000,000 children aborted the process. (#1455)
+- agent: `EventBus::with_capacity` clamps the capacity to at most 1,048,576. Before, `usize::MAX` panicked and a capacity such as `1 << 40` aborted the process. (#1453)
+- frame: `read_csv_with_options` returns `FrameError::ShapeMismatch` for a file with no header, `skip_blank_lines` off, a blank first line and a first data row of more than one field. Before, the blank line set the column count to 1, and the reader dropped every other column without an error. Breaking: this input gave `Ok` before (#1451)
+- kit-core: `sanitize_error` takes linear time on a long run of dots or hex digits next to one colon. Before, the IPv6 cut loop scanned the whole run in each pass, so a 1 MiB message took many seconds. (#1447)
+- arraykit: `advanced_index` and `take` return `ArrayError::InvalidOperation` for a result that is too large. Before, `advanced_index` panicked with "capacity overflow" when the outer-product size saturated. (#1446)
+- agent: `check_command` refuses shell expansion other than a plain `$NAME` or `${NAME}` when the policy does not allow all commands. It also refuses `[` in a word that has a `$`. Before, an allowed `echo` could run any command through `${x:=$'...'}` and an arithmetic subscript. (#1445)
+- frame: `SeriesRolling::min_periods` panics with the message `min_periods N must be <= window M` when `min_periods` is above the window, as pandas raises `ValueError`. Before, every rolling result was `Null`, because a window never holds more values than its size. Breaking: code that set a larger `min_periods` now panics (#1442)
+- scikit: `find_peaks` with a `distance` filter now keeps the peak with the higher index when peaks have equal height, as SciPy does. Before, it kept the lower index. (#1441)
+
 - arraykit: `qr`, `svd` and `lstsq` return an error when the result matrix is too large. Before, an empty matrix with a huge dim, such as `[2^33, 0]`, overflowed the size of Q, U or V^T, or tried to build a basis of that length. (#1438)
 - arraykit, scikit: `trim_mean` returns the median for a huge or infinite proportion. Before, `k * 2` overflowed and panicked in a debug build. (#1436)
 - arraykit: `take`, `advanced_index` and `fancy_index` do not overflow on an empty array with huge dims. Before, the unchecked dim product panicked in a debug build. They now return an empty array. (#1434)
