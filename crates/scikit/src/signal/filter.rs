@@ -26,6 +26,10 @@ pub struct SosSection {
 /// `b` = numerator coefficients, `a` = denominator coefficients.
 /// Uses direct form II transposed.
 ///
+/// # Panics
+///
+/// Panics when `a` is empty, or when `a[0]` is zero or not finite.
+///
 /// # Examples
 ///
 /// ```
@@ -175,6 +179,10 @@ fn solve_linear(mut m: Vec<Vec<f64>>, mut rhs: Vec<f64>) -> Vec<f64> {
 }
 
 /// Filter data using cascaded second-order sections.
+///
+/// # Panics
+///
+/// Panics when a section has `a[0]` that is zero or not finite.
 pub fn sosfilt(sos: &[SosSection], x: &[f64]) -> Vec<f64> {
     let mut data = x.to_vec();
     for section in sos {
@@ -313,6 +321,28 @@ mod tests {
     #[should_panic(expected = "a[0] must be nonzero")]
     fn lfilter_rejects_a_zero_a0() {
         lfilter(&[1.0], &[0.0], &[1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a[0] must be nonzero")]
+    fn lfilter_rejects_an_empty_a() {
+        lfilter(&[1.0], &[], &[1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a[0] must be nonzero")]
+    fn lfilter_rejects_a_nan_a0() {
+        lfilter(&[1.0], &[f64::NAN], &[1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a[0] must be nonzero")]
+    fn sosfilt_rejects_a_section_with_a_zero_a0() {
+        let section = SosSection {
+            b: [1.0, 0.0, 0.0],
+            a: [0.0, 0.0, 0.0],
+        };
+        sosfilt(&[section], &[1.0, 2.0]);
     }
 
     #[test]
