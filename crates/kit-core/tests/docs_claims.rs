@@ -25,3 +25,13 @@ fn docs_do_not_claim_shared_use_of_the_error_items() {
 fn readme_names_the_connection_strings_that_the_sanitizer_removes() {
     assert!(read("README.md").contains("MongoDB connection strings"));
 }
+
+#[test]
+fn duplicates_table_does_not_claim_shared_use_of_kit_core() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let table = std::fs::read_to_string(format!("{dir}/../../docs/duplicates.md"))
+        .expect("docs/duplicates.md");
+    for banned in ["used by all kit crates", "shared across kit crates"] {
+        assert!(!table.contains(banned), "docs/duplicates.md says: {banned}");
+    }
+}
