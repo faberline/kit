@@ -93,16 +93,21 @@ fn redact_ipv6(text: &str) -> String {
             // A trailing '.' or ':' can be punctuation of the sentence. An address can end in
             // "::" too, so try the longest core first and cut one character at a time.
             let max_cut = text.len() - text.trim_end_matches(['.', ':']).len();
+            // Find the first ':' and test its word once. A cut moves only the end of the core.
+            let colon = text.find(':');
+            let word_is_hex =
+                colon.is_some_and(|i| text[..i].chars().all(|c| c.is_ascii_hexdigit()));
             for cut in 0..=max_cut {
                 let core = &text[..text.len() - cut];
                 let trail = &text[core.len()..];
                 // A ':' that follows a word (`addr:fe80::1`) is a separator. The word can end in
                 // hex letters (`remote:fe80::1`), and the run takes them in.
-                let (lead, core) = match core.find(':') {
+                let (lead, core) = match colon {
                     Some(i)
-                        if is_word(before)
-                            && !core[i + 1..].starts_with(':')
-                            && core[..i].chars().all(|c| c.is_ascii_hexdigit()) =>
+                        if i < core.len()
+                            && is_word(before)
+                            && word_is_hex
+                            && !core[i + 1..].starts_with(':') =>
                     {
                         (&core[..=i], &core[i + 1..])
                     }
@@ -399,6 +404,19 @@ pub fn categorize_error(error_msg: &str) -> ErrorCategory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_takes_linear_time_on_a_long_run_next_to_a_colon() {
+        let n = 1usize << 19;
+        for input in [
+            ".".repeat(2 * n) + ":",
+            "0".repeat(n) + ":" + &".".repeat(n),
+        ] {
+            let start = std::time::Instant::now();
+            assert_eq!(sanitize_error(&input, false), input);
+            assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        }
+    }
 
     #[test]
     fn sanitize_redacts_ipv6_after_a_word_that_ends_in_a_hex_letter() {
