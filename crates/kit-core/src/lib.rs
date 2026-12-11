@@ -1,6 +1,7 @@
-//! Common utilities for kit crates
+//! Small shared error, error-sanitizing and HTTP scalar types.
 //!
-//! This crate provides shared functionality used across all kit crates.
+//! `kit-http` uses the HTTP types. The other kit crates have their own error types and do not
+//! use [`KitError`].
 
 #![deny(missing_docs)]
 

@@ -5,7 +5,9 @@ use thiserror::Error;
 /// Result type alias for kit operations. The error type is [`KitError`].
 pub type Result<T> = std::result::Result<T, KitError>;
 
-/// Unified error type for all kit operations.
+/// A general error type for applications and services that use kit-core.
+///
+/// The other kit crates have their own error types.
 ///
 /// Each variant holds a message string. Use [`KitError::is_retryable`] and
 /// [`KitError::is_constraint_violation`] to sort an error by how to handle it.
