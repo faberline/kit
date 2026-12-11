@@ -45,6 +45,7 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `SecurityPolicy::check_command` refuses more commands when the policy does not allow all commands (#1445). It refuses every `$` expansion except a plain `$NAME` or `${NAME}`, for example `${x:=...}`, `$'...'`, `$"..."`, `$[...]` and `$((...))`, and it refuses `[` in a word that has a `$`. Before, an allowed command such as `echo` could run any other command through these expansions. A command that used them now returns `CommandNotAllowed`.
 - frame: `SeriesRolling::min_periods` panics when `min_periods` is above the window (#1442), as pandas raises `ValueError`. Before, the rolling result was `Null` everywhere, with no error.
 - frame: `read_csv_with_options` returns `FrameError::ShapeMismatch` for a file with no header, `skip_blank_lines` off, a blank first line and a first data row with more than one field (#1451). Before, it returned `Ok` with only the first column.
+- frame: the column `Series` of a `DataFrame` carry the row index of the frame (#1486). A `Series` that you insert takes the index of the frame, and its own index is dropped. `df.get(name)` after `set_index` returns a `Series` with the frame index, so `loc` on it uses the frame labels. Before, a column kept the range index `0..n`.
 
 ## Breaking changes in 1.0.0-rc.4
 
