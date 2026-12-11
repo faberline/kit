@@ -64,14 +64,18 @@ pub fn kaiser(n: usize, beta: f64) -> Vec<f64> {
 }
 
 /// Modified Bessel function of the first kind, order 0 (series expansion).
+///
+/// The result is infinite when it overflows `f64`, for |x| above about 713.
 fn bessel_i0(x: f64) -> f64 {
     let mut sum = 1.0;
     let mut term = 1.0;
     let x2 = x * x / 4.0;
-    for k in 1..50 {
+    // The terms grow until k is about |x| / 2 and then fall. Sum until a term
+    // is below the rounding error. A sum that overflows ends the loop too.
+    for k in 1..100_000 {
         term *= x2 / (k as f64 * k as f64);
         sum += term;
-        if term < 1e-16 * sum {
+        if !sum.is_finite() || term < 1e-17 * sum {
             break;
         }
     }
@@ -81,6 +85,51 @@ fn bessel_i0(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kaiser_large_beta_matches_exact_series() {
+        // Reference: the I0 series summed with 80 decimal places. It agrees
+        // with scipy.signal.windows.kaiser(9, beta).
+        let cases: [(f64, [f64; 5]); 2] = [
+            (
+                80.0,
+                [
+                    4.040112818732364e-34,
+                    2.124485461881146e-12,
+                    2.380054368310523e-05,
+                    0.08012666866498504,
+                    1.0,
+                ],
+            ),
+            (
+                100.0,
+                [
+                    9.31314002444635e-43,
+                    2.4348297524131967e-15,
+                    1.6325887570331622e-06,
+                    0.04245798430408745,
+                    1.0,
+                ],
+            ),
+        ];
+        for (beta, half) in cases {
+            let w = kaiser(9, beta);
+            for (i, want) in half.iter().enumerate() {
+                for got in [w[i], w[8 - i]] {
+                    assert!(
+                        ((got - want) / want).abs() < 1e-9,
+                        "beta {beta} index {i}: got {got}, want {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kaiser_beta_too_large_for_f64_gives_nan_not_a_hang() {
+        // I0(1000) overflows, so the window has no finite value.
+        assert!(kaiser(5, 1000.0).iter().any(|v| v.is_nan()));
+    }
 
     #[test]
     fn test_hann_symmetry() {
