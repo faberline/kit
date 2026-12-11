@@ -355,17 +355,33 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The most dangling links that `resolve` follows before it gives up.
+const MAX_LINK_DEPTH: usize = 40;
+
 /// Resolve symlinks in `path`, also for a path that does not exist yet.
 ///
 /// The nearest ancestor that exists is canonicalized, and the components
 /// below it are appended as written. `check_path` refuses `..` before this
 /// runs, so the appended components cannot leave the resolved ancestor.
+/// A dangling symlink is not an existing ancestor, but a write through it
+/// creates its target. So `resolve` reads such a link and resolves the
+/// target instead (#984).
 fn resolve(path: &Path) -> PathBuf {
+    resolve_at(path, 0)
+}
+
+fn resolve_at(path: &Path, depth: usize) -> PathBuf {
     let mut existing = path;
     let mut rest = Vec::new();
     loop {
         if let Ok(real) = existing.canonicalize() {
             return rest.iter().rev().fold(real, |acc, c| acc.join(c));
+        }
+        if depth < MAX_LINK_DEPTH {
+            if let (Ok(link), Some(parent)) = (std::fs::read_link(existing), existing.parent()) {
+                let real = resolve_at(&parent.join(link), depth + 1);
+                return rest.iter().rev().fold(real, |acc, c| acc.join(c));
+            }
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
@@ -748,6 +764,39 @@ mod tests {
             Err(AgentError::PathNotAllowed(_))
         ));
         assert!(policy.check_path(&root.path().join("in.txt")).is_ok());
+    }
+
+    /// A dangling symlink whose target is outside the allowed root is refused,
+    /// also through a relative link, a chain of links and a link loop (#984).
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_out_of_root_is_refused() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let target = outside.path().join("new_file");
+        std::os::unix::fs::symlink(&target, root.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("link"), root.path().join("chain")).unwrap();
+        std::os::unix::fs::symlink("link", root.path().join("rel")).unwrap();
+        std::os::unix::fs::symlink("inside", root.path().join("ok")).unwrap();
+        std::os::unix::fs::symlink("loop", root.path().join("loop")).unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![root.path().to_path_buf()])
+            .with_blocked_paths(vec![])
+            .build();
+
+        for name in ["link", "chain", "rel"] {
+            assert!(
+                matches!(
+                    policy.check_path(&root.path().join(name)),
+                    Err(AgentError::PathNotAllowed(_))
+                ),
+                "{name}"
+            );
+        }
+        assert!(policy.check_path(&root.path().join("ok")).is_ok());
+        assert!(!target.exists());
+        // A loop ends after a fixed number of steps.
+        let _ = policy.check_path(&root.path().join("loop"));
     }
 
     /// An allowed root given through a symlink allows the real path.
