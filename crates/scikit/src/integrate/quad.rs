@@ -12,9 +12,24 @@ pub struct QuadResult {
     pub neval: usize,
 }
 
+/// Maximum number of function evaluations of one [`quad`] call.
+///
+/// The recursion stops when it reaches this budget, so a tolerance that
+/// rounding error cannot meet (for example `0.0`) ends in bounded time.
+const MAX_EVALS: usize = 200_000;
+
 /// Adaptive quadrature using recursive Simpson's rule.
 ///
 /// Integrates `f` over `[a, b]` with absolute tolerance `tol`.
+///
+/// A subinterval also stops when its estimate changes by no more than
+/// rounding error, so `tol = 0.0` ends.
+///
+/// `error` is the sum of the local estimates `|S2 - S1| / 15` of the
+/// accepted subintervals. The call uses at most 200 000 evaluations of
+/// `f`. When it reaches that limit, or when `f` returns NaN or infinity,
+/// the recursion stops and `error` is larger than `tol` (NaN for a NaN
+/// integrand).
 ///
 /// # Example
 ///
@@ -26,8 +41,8 @@ pub struct QuadResult {
 /// ```
 pub fn quad<F: Fn(f64) -> f64>(f: F, a: f64, b: f64, tol: f64) -> QuadResult {
     let mut neval = 0;
-    let value = adaptive_simpson(&f, a, b, tol, 50, &mut neval);
-    let error = tol; // conservative estimate
+    let mut error = 0.0;
+    let value = adaptive_simpson(&f, a, b, tol, 50, &mut neval, &mut error);
     QuadResult {
         value,
         error,
@@ -42,6 +57,7 @@ fn adaptive_simpson<F: Fn(f64) -> f64>(
     tol: f64,
     max_depth: usize,
     neval: &mut usize,
+    error: &mut f64,
 ) -> f64 {
     let mid = (a + b) / 2.0;
     let fa = f(a);
@@ -51,20 +67,20 @@ fn adaptive_simpson<F: Fn(f64) -> f64>(
 
     let s_whole = (b - a) / 6.0 * (fa + 4.0 * fm + fb);
 
-    adaptive_simpson_recursive(f, a, b, tol, s_whole, fa, fb, fm, max_depth, neval)
+    adaptive_simpson_recursive(f, a, b, tol, s_whole, [fa, fb, fm], max_depth, neval, error)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn adaptive_simpson_recursive<F: Fn(f64) -> f64>(
     f: &F,
     a: f64,
     b: f64,
     tol: f64,
     s_prev: f64,
-    fa: f64,
-    fb: f64,
-    fm: f64,
+    [fa, fb, fm]: [f64; 3],
     depth: usize,
     neval: &mut usize,
+    error: &mut f64,
 ) -> f64 {
     let mid = (a + b) / 2.0;
     let m1 = (a + mid) / 2.0;
@@ -77,13 +93,39 @@ fn adaptive_simpson_recursive<F: Fn(f64) -> f64>(
     let s_left = h / 12.0 * (fa + 4.0 * f1 + fm);
     let s_right = h / 12.0 * (fm + 4.0 * f2 + fb);
     let s_combined = s_left + s_right;
+    let diff = (s_combined - s_prev).abs();
 
-    if depth == 0 || (s_combined - s_prev).abs() < 15.0 * tol {
+    if depth == 0
+        || *neval >= MAX_EVALS
+        || !s_combined.is_finite()
+        || diff < 15.0 * tol
+        || diff <= 8.0 * f64::EPSILON * s_combined.abs()
+    {
+        *error += diff / 15.0;
         return s_combined + (s_combined - s_prev) / 15.0;
     }
 
-    adaptive_simpson_recursive(f, a, mid, tol / 2.0, s_left, fa, fm, f1, depth - 1, neval)
-        + adaptive_simpson_recursive(f, mid, b, tol / 2.0, s_right, fm, fb, f2, depth - 1, neval)
+    adaptive_simpson_recursive(
+        f,
+        a,
+        mid,
+        tol / 2.0,
+        s_left,
+        [fa, fm, f1],
+        depth - 1,
+        neval,
+        error,
+    ) + adaptive_simpson_recursive(
+        f,
+        mid,
+        b,
+        tol / 2.0,
+        s_right,
+        [fm, fb, f2],
+        depth - 1,
+        neval,
+        error,
+    )
 }
 
 /// Trapezoid rule for evenly spaced data.
@@ -204,6 +246,38 @@ fn gauss_legendre_nodes(n: usize) -> Result<(Vec<f64>, Vec<f64>), String> {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn test_quad_zero_tol_returns() {
+        for tol in [0.0, 1e-20] {
+            let result = quad(|x| x.sin(), 0.0, 1.0, tol);
+            assert!(
+                (result.value - (1.0 - 1.0_f64.cos())).abs() < 1e-12,
+                "got {}",
+                result.value
+            );
+            assert!(result.neval < 400_000, "neval {}", result.neval);
+            assert!(result.error.is_finite() && result.error < 1e-10);
+        }
+    }
+
+    #[test]
+    fn test_quad_nan_integrand_returns() {
+        let result = quad(|x| if x > 0.5 { f64::NAN } else { x }, 0.0, 1.0, 1e-8);
+        assert!(result.value.is_nan());
+        assert!(result.neval < 400_000, "neval {}", result.neval);
+    }
+
+    #[test]
+    fn test_quad_error_is_not_tol() {
+        let result = quad(|x| x * x, 0.0, 1.0, 1e-3);
+        assert!(result.error != 1e-3);
+        assert!(result.error <= 1e-3);
+        // A hard integrand that hits the budget reports a larger error.
+        let hard = quad(|x| (1.0 / (x + 1e-9)).sin(), 0.0, 1.0, 1e-14);
+        assert!(hard.error > 1e-14, "error {}", hard.error);
+        assert!(hard.neval < 400_000);
+    }
 
     #[test]
     fn test_quad_polynomial() {
