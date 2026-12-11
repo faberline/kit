@@ -349,3 +349,21 @@ async fn bash_child_reads_eof_not_host_stdin() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_execute_refuses_expansion_that_runs_a_command() {
+    let dir = tempdir().unwrap();
+    let tool = BashTool::new()
+        .with_policy(allow(&["echo"]))
+        .with_working_dir(dir.path().to_string_lossy().into_owned());
+    let command = "echo ${x:=$'b[\\x24\\x28touch pwned\\x29]'} ${a[x]}";
+
+    let result = tool.execute(json!({ "command": command })).await;
+
+    assert!(
+        matches!(result, Err(AgentError::CommandNotAllowed(_))),
+        "got {result:?}"
+    );
+    assert!(!dir.path().join("pwned").exists());
+}

@@ -288,6 +288,13 @@ impl SecurityPolicy {
             )));
         }
 
+        if let Some(bad) = unsafe_expansion(command) {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Shell expansion in '{}' is not allowed: only a plain $NAME or ${{NAME}} is allowed",
+                bad
+            )));
+        }
+
         if command.contains(['(', ')']) {
             return Err(AgentError::CommandNotAllowed(format!(
                 "Parentheses are not allowed, because they can define a shell function or start a subshell: '{}'",
@@ -369,6 +376,37 @@ impl SecurityPolicy {
 }
 
 /// True when `word` has only `A-Z`, `a-z`, `0-9`, `.`, `_`, `+` and `-` (#587).
+/// Find a word with a shell expansion that can run code: a `$` that is not a
+/// plain `$NAME` or `${NAME}`, or a `[` in a word that also has a `$`
+/// (an arithmetic subscript evaluates the value of a variable).
+fn unsafe_expansion(command: &str) -> Option<&str> {
+    let is_name = |s: &str| {
+        s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    command
+        .split([' ', '\t', '\n'])
+        .filter(|word| word.contains('$'))
+        .find(|word| {
+            if word.contains('[') {
+                return true;
+            }
+            word.split('$').skip(1).any(|part| {
+                let name = match part.strip_prefix('{') {
+                    Some(braced) => braced.split('}').next().filter(|_| braced.contains('}')),
+                    None => Some(
+                        part.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                            .next()
+                            .unwrap_or(""),
+                    ),
+                };
+                !name.is_some_and(is_name)
+            })
+        })
+}
+
 fn is_plain_command_name(word: &str) -> bool {
     word.bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
@@ -1172,5 +1210,51 @@ mod tests {
         assert!(policy.requires_approval("write_file"));
         assert!(policy.requires_approval("bash"));
         assert!(!policy.requires_approval("read_file"));
+    }
+
+    #[test]
+    fn check_command_refuses_expansion_that_runs_code() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into()])
+            .build();
+        for command in [
+            "echo ${x:=$'b[\\x24\\x28touch pwned\\x29]'} ${a[x]}",
+            "echo ${x:=y}",
+            "echo $'a'",
+            "echo $\"a\"",
+            "echo $[1+1]",
+            "echo $((1+1))",
+            "echo a[$x]",
+            "echo $",
+            "echo $1",
+            "echo ${x",
+            "echo ${}",
+            "echo ${x-y}",
+            "echo $x$",
+            "echo ok; echo $?",
+        ] {
+            assert!(
+                matches!(
+                    policy.check_command(command),
+                    Err(AgentError::CommandNotAllowed(_))
+                ),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_command_allows_a_plain_variable() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["echo".into()])
+            .build();
+        for command in [
+            "echo $HOME",
+            "echo ${HOME}",
+            "echo $a_1 ${_b}/x \"$x\"",
+            "echo $x$y",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
     }
 }
