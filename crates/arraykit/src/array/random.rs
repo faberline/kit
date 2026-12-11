@@ -55,6 +55,29 @@ fn ln_gamma(x: f64) -> f64 {
     gl
 }
 
+/// The tail of Stirling's formula: `ln(x!)` minus
+/// `(x + 0.5) * ln(x + 1) - (x + 1) + 0.5 * ln(2 * pi)`, for an integer `x >= 0`.
+fn stirling_tail(x: f64) -> f64 {
+    const TABLE: [f64; 10] = [
+        0.081_061_466_795_327_26,
+        0.041_340_695_955_409_29,
+        0.027_677_925_684_998_34,
+        0.020_790_672_103_765_09,
+        0.016_644_691_189_821_19,
+        0.013_876_128_823_070_75,
+        0.011_896_709_945_891_77,
+        0.010_411_265_261_972_09,
+        0.009_255_462_182_712_733,
+        0.008_330_563_433_362_87,
+    ];
+    if x <= 9.0 {
+        return TABLE[x as usize];
+    }
+    let t = 1.0 / (x + 1.0);
+    let t2 = t * t;
+    (1.0 / 12.0 - (1.0 / 360.0 - t2 / 1260.0) * t2) * t
+}
+
 impl KitRng {
     /// Default multiplier for PCG.
     const MULTIPLIER: u128 = 6364136223846793005;
@@ -154,7 +177,9 @@ impl KitRng {
     /// The cost does not depend on `n`: a small mean `n * min(p, 1 - p)` takes a
     /// short waiting-time loop, and a large mean takes BTRS (Hormann 1993). The
     /// draw uses `f64` arithmetic and is exact for `n` up to 2^53, up to the
-    /// rounding of `ln_gamma`. A larger `n` does not fit an `f64`: the draw is then
+    /// rounding of the Stirling series. The acceptance step has no large terms that
+    /// cancel, so the moments hold for a huge `n` too. A larger `n` does not fit an
+    /// `f64`: the draw is then
     /// approximate, and it never exceeds `n`.
     pub fn binomial(&mut self, n: u64, p: f64) -> u64 {
         if p.is_nan() || p <= 0.0 {
@@ -218,9 +243,13 @@ impl KitRng {
         let c = n_f * q + 0.5;
         let vr = 0.92 - 4.2 / b;
         let alpha = (2.83 + 5.1 / b) * spq;
-        let lpq = (q / (1.0 - q)).ln();
         let m = ((n_f + 1.0) * q).floor();
-        let h = ln_gamma(m + 1.0) + ln_gamma(n_f - m + 1.0);
+        // q * (n + 2) as a sum of two parts, so that `j - q * (n + 2)` is exact enough.
+        let n2 = n_f + 2.0;
+        let q_n2 = q * n2;
+        let q_n2_err = q.mul_add(n2, -q_n2);
+        let offset = |j: f64| (j - q_n2) - q_n2_err;
+        let tail_m = stirling_tail(m) + stirling_tail(n_f - m);
         loop {
             let u = self.next_f64() - 0.5;
             let v = self.next_f64();
@@ -234,7 +263,18 @@ impl KitRng {
                 return (k as u64).min(n);
             }
             let v = (v * alpha / (a / (us * us) + b)).ln();
-            if v <= h - ln_gamma(k + 1.0) - ln_gamma(n_f - k + 1.0) + (k - m) * lpq {
+            // ln(p(k) / p(m)) in a form with no large terms that cancel (as in
+            // TensorFlow Probability and JAX): Stirling's formula with its tail,
+            // and `ln_1p` for the ratios that are close to 1.
+            let n_m = n_f - m + 1.0;
+            let n_k = n_f - k + 1.0;
+            let bound = (m + 0.5) * (offset(m + 1.0) / (q * n_m)).ln_1p()
+                + (n_f + 1.0) * ((k - m) / n_k).ln_1p()
+                + (k + 0.5) * (-offset(k + 1.0) / ((1.0 - q) * (k + 1.0))).ln_1p()
+                + tail_m
+                - stirling_tail(k)
+                - stirling_tail(n_f - k);
+            if v <= bound {
                 return (k as u64).min(n);
             }
         }
@@ -528,6 +568,20 @@ mod tests {
         let mut sorted = data.clone();
         sorted.sort();
         assert_eq!(sorted, original);
+    }
+
+    #[test]
+    fn stirling_tail_matches_ln_gamma() {
+        for x in 0..60 {
+            let x = x as f64;
+            let stirling = (x + 0.5) * (x + 1.0).ln() - (x + 1.0) + 0.5 * (2.0 * PI).ln();
+            let want = ln_gamma(x + 1.0) - stirling;
+            assert!(
+                (stirling_tail(x) - want).abs() < 1e-10,
+                "x {x}: {} against {want}",
+                stirling_tail(x)
+            );
+        }
     }
 
     #[test]
