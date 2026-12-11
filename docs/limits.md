@@ -8,6 +8,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 - `pad`, `diff` and `gradient` accept only 1-D arrays. `rot90` accepts only 2-D arrays. Other input returns `ArrayError::InvalidOperation` (`crates/arraykit/src/array/window.rs`).
 - `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
+- `KitRng::binomial` takes constant time for any `n`. For `n` above 2^53 the draw is approximate, because an `f64` cannot hold `n` (`crates/arraykit/src/array/random.rs`).
 - [reference-coverage.md](reference-coverage.md) lists where a result differs from NumPy, for example `norm` of a 2-D array and an index on every axis.
 
 ## frame

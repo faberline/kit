@@ -150,6 +150,12 @@ impl KitRng {
     /// Generate a binomial random variable: number of successes in n trials.
     ///
     /// A `p` that is NaN or at most 0 gives 0. A `p` of 1 or more gives `n`.
+    ///
+    /// The cost does not depend on `n`: a small mean `n * min(p, 1 - p)` takes a
+    /// short waiting-time loop, and a large mean takes BTRS (Hormann 1993). The
+    /// draw uses `f64` arithmetic and is exact for `n` up to 2^53, up to the
+    /// rounding of `ln_gamma`. A larger `n` does not fit an `f64`: the draw is then
+    /// approximate, and it never exceeds `n`.
     pub fn binomial(&mut self, n: u64, p: f64) -> u64 {
         if p.is_nan() || p <= 0.0 {
             return 0;
@@ -169,30 +175,68 @@ impl KitRng {
             return count;
         }
 
-        // Exact for every n: count the successes with geometric gaps
-        // (the waiting-time method). Work with q = min(p, 1 - p) so that
-        // the loop is short. Cost: O(n * min(p, 1 - p)).
+        // Work with q = min(p, 1 - p) so that the count is the smaller side.
         let flip = p > 0.5;
         let q = if flip { 1.0 - p } else { p };
-        let log_fail = (-q).ln_1p(); // ln(1 - q), negative
         let n_f = n as f64;
-        let mut position = 0.0_f64;
-        let mut successes = 0u64;
-        loop {
-            let mut u = self.next_f64();
-            while u <= 0.0 {
-                u = self.next_f64();
+        let successes = if n_f * q >= 10.0 {
+            // A large mean: BTRS, a draw in constant time.
+            self.binomial_btrs(n, q)
+        } else {
+            // A small mean: count the successes with geometric gaps (the
+            // waiting-time method). Cost: O(n * q), under 10 steps.
+            let log_fail = (-q).ln_1p(); // ln(1 - q), negative
+            let mut position = 0.0_f64;
+            let mut successes = 0u64;
+            loop {
+                let mut u = self.next_f64();
+                while u <= 0.0 {
+                    u = self.next_f64();
+                }
+                position += (u.ln() / log_fail).floor() + 1.0;
+                if position > n_f {
+                    break;
+                }
+                successes += 1;
             }
-            position += (u.ln() / log_fail).floor() + 1.0;
-            if position > n_f {
-                break;
-            }
-            successes += 1;
-        }
+            successes
+        };
         if flip {
             n - successes
         } else {
             successes
+        }
+    }
+
+    /// BTRS, the transformed rejection method of Hormann (1993), for
+    /// `n * q >= 10` and `q <= 0.5`. The cost does not depend on `n`.
+    fn binomial_btrs(&mut self, n: u64, q: f64) -> u64 {
+        let n_f = n as f64;
+        let spq = (n_f * q * (1.0 - q)).sqrt();
+        let b = 1.15 + 2.53 * spq;
+        let a = -0.0873 + 0.0248 * b + 0.01 * q;
+        let c = n_f * q + 0.5;
+        let vr = 0.92 - 4.2 / b;
+        let alpha = (2.83 + 5.1 / b) * spq;
+        let lpq = (q / (1.0 - q)).ln();
+        let m = ((n_f + 1.0) * q).floor();
+        let h = ln_gamma(m + 1.0) + ln_gamma(n_f - m + 1.0);
+        loop {
+            let u = self.next_f64() - 0.5;
+            let v = self.next_f64();
+            let us = 0.5 - u.abs();
+            let k = ((2.0 * a / us + b) * u + c).floor();
+            if k < 0.0 || k > n_f {
+                continue;
+            }
+            if us >= 0.07 && v <= vr {
+                // n as f64 can round up above n when n is above 2^53.
+                return (k as u64).min(n);
+            }
+            let v = (v * alpha / (a / (us * us) + b)).ln();
+            if v <= h - ln_gamma(k + 1.0) - ln_gamma(n_f - k + 1.0) + (k - m) * lpq {
+                return (k as u64).min(n);
+            }
         }
     }
 
@@ -365,10 +409,11 @@ mod tests {
 
     #[test]
     fn binomial_retries_when_waiting_time_uniform_is_zero() {
-        // n above 30 takes the waiting-time method; its first uniform is 0.0.
+        // n above 30 with a mean under 10 takes the waiting-time method; its first
+        // uniform is 0.0.
         let mut rng = KitRng { state: 0, inc: 1 };
-        let value = rng.binomial(31, 0.5);
-        assert!(value <= 31);
+        let value = rng.binomial(40, 0.2);
+        assert!(value <= 40);
     }
 
     #[test]
