@@ -298,7 +298,10 @@ fn write_canonical(value: &Value, out: &mut String) {
             // JSON Schema 2020-12 compares numbers by value: a float with a
             // zero fraction is written like the integer that equals it (#1285).
             Some(float)
-                if number.is_f64() && float.fract() == 0.0 && float.abs() < 2f64.powi(63) =>
+                if number.is_f64()
+                    && float.fract() == 0.0
+                    && float >= -(2f64.powi(63))
+                    && float < 2f64.powi(63) =>
             {
                 out.push_str(&(float as i64).to_string());
             }

@@ -452,6 +452,20 @@ fn app_validation_unique_items_follows_json_value_equality() {
 }
 
 #[test]
+fn app_validation_unique_items_i64_min_equals_its_float() {
+    // -2^63 is the lowest i64, and the float -2^63 has the same value.
+    err1(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([i64::MIN, -9223372036854775808.0_f64]),
+        "$: expected unique items",
+    );
+    ok(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([i64::MIN, -9223372036854777856.0_f64]),
+    );
+}
+
+#[test]
 fn app_validation_unique_items_many_distinct_items() {
     let items: Vec<Value> = (0..20_000).map(|i| json!({ "id": i })).collect();
     ok(
