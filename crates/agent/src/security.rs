@@ -8,9 +8,9 @@ use std::time::Duration;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SecurityPolicy {
-    /// Directories that file tools can reach. A path is allowed only under one of them, unless `allow_all_paths` is set.
+    /// Directories that file tools can reach. A path is allowed only under one of them, unless `allow_all_paths` is set. A relative entry is joined to `working_directory`.
     pub allowed_paths: Vec<PathBuf>,
-    /// Directories that file tools can never reach. This list wins over the allowed paths.
+    /// Directories that file tools can never reach. This list wins over the allowed paths. A relative entry is joined to `working_directory`, also when it does not exist yet.
     pub blocked_paths: Vec<PathBuf>,
     /// Names of the tools that need user approval before they run.
     pub approval_required: HashSet<String>,
@@ -209,7 +209,8 @@ impl SecurityPolicy {
         let normalized = self.normalize_path(path)?;
 
         for blocked in &self.blocked_paths {
-            if normalized.starts_with(blocked) || normalized.starts_with(resolve(blocked)) {
+            let blocked = self.root(blocked);
+            if normalized.starts_with(&blocked) || normalized.starts_with(resolve(&blocked)) {
                 return Err(AgentError::PathNotAllowed(format!(
                     "Path '{}' is in blocked directory '{}'",
                     normalized.display(),
@@ -223,7 +224,7 @@ impl SecurityPolicy {
         }
 
         for allowed in &self.allowed_paths {
-            if normalized.starts_with(resolve(allowed)) {
+            if normalized.starts_with(resolve(&self.root(allowed))) {
                 return Ok(());
             }
         }
@@ -335,11 +336,22 @@ impl SecurityPolicy {
         self.approval_required.contains(tool_name)
     }
 
+    /// A relative `allowed_paths` or `blocked_paths` entry is joined to
+    /// `working_directory`, as a relative tool path is. The process current
+    /// directory does not change what an entry means.
+    fn root(&self, entry: &Path) -> PathBuf {
+        if entry.is_absolute() {
+            entry.to_path_buf()
+        } else {
+            self.working_directory.join(entry)
+        }
+    }
+
     fn normalize_path(&self, path: &Path) -> AgentResult<PathBuf> {
         let normalized = if path.is_absolute() {
             let resolved = resolve(path);
             let under = |root: &Path| path.starts_with(root) || resolved.starts_with(resolve(root));
-            let under_allowed_root = self.allowed_paths.iter().any(|a| under(a));
+            let under_allowed_root = self.allowed_paths.iter().any(|a| under(&self.root(a)));
             if !self.allow_absolute_paths && !under(&self.working_directory) && !under_allowed_root
             {
                 return Err(AgentError::PathNotAllowed(format!(
@@ -706,6 +718,54 @@ mod tests {
         assert!(policy.check_path(&dir.path().join("a.txt")).is_ok());
         assert!(matches!(
             policy.check_path(&other.path().join("a.txt")),
+            Err(AgentError::PathNotAllowed(_))
+        ));
+    }
+
+    #[test]
+    fn relative_blocked_entry_is_joined_to_working_directory_when_missing() {
+        let wd = tempdir().unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_working_directory(wd.path().to_path_buf())
+            .with_allowed_paths(vec![wd.path().to_path_buf()])
+            .with_blocked_paths(vec![PathBuf::from("secrets")])
+            .build();
+        assert!(matches!(
+            policy.check_path(Path::new("secrets/key.pem")),
+            Err(AgentError::PathNotAllowed(_))
+        ));
+        assert!(policy.check_path(Path::new("other/key.pem")).is_ok());
+        assert!(!wd.path().join("secrets").exists());
+    }
+
+    #[test]
+    fn relative_blocked_entry_ignores_process_cwd() {
+        // The process cwd (the crate dir) has a `src` directory; the entry
+        // must still mean `<working_directory>/src`.
+        let wd = tempdir().unwrap();
+        std::fs::create_dir(wd.path().join("src")).unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_working_directory(wd.path().to_path_buf())
+            .with_allowed_paths(vec![wd.path().to_path_buf()])
+            .with_blocked_paths(vec![PathBuf::from("src")])
+            .build();
+        assert!(matches!(
+            policy.check_path(Path::new("src/config")),
+            Err(AgentError::PathNotAllowed(_))
+        ));
+    }
+
+    #[test]
+    fn relative_allowed_entry_is_joined_to_working_directory() {
+        let wd = tempdir().unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_working_directory(wd.path().to_path_buf())
+            .with_allowed_paths(vec![PathBuf::from("sub")])
+            .with_blocked_paths(vec![])
+            .build();
+        assert!(policy.check_path(Path::new("sub/a.txt")).is_ok());
+        assert!(matches!(
+            policy.check_path(Path::new("other/a.txt")),
             Err(AgentError::PathNotAllowed(_))
         ));
     }
