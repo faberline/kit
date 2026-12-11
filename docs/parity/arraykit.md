@@ -47,7 +47,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `abs` | `numpy.abs` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `abs_int` | `numpy.abs` (integer) | partial; only `i32` and `i64` | crates/arraykit/src/array/math.rs |
 | `clip` | `numpy.clip` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
-| `where_cond` | `numpy.where` (two arrays) | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
+| `where_cond` | `numpy.where` (two arrays) | partial; `f32` and `f64` only; the shapes must be equal, there is no broadcasting | crates/arraykit/src/array/math.rs |
 | `pow` | `numpy.power` (scalar exponent) | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `sin` | `numpy.sin` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `cos` | `numpy.cos` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
@@ -134,7 +134,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `sort_axis` | `numpy.sort` (axis) | partial; `f64` only | crates/arraykit/src/array/search.rs |
 | `argsort_axis` | `numpy.argsort` (axis) | partial; `f64` only | crates/arraykit/src/array/search.rs |
 | `unique_full` | `numpy.unique` (with counts and indices) | partial; `f64` only | crates/arraykit/src/array/search.rs |
-| `where_select` | `numpy.where` (three arguments) | partial; `f64` only | crates/arraykit/src/array/search.rs |
+| `where_select` | `numpy.where` (three arguments) | partial; `f64` only; the shapes must be equal, there is no broadcasting | crates/arraykit/src/array/search.rs |
 | `nonzero` | `numpy.nonzero` | partial; `bool` input only | crates/arraykit/src/array/search.rs |
 | `UniqueResult` | result of `numpy.unique` | has | crates/arraykit/src/array/search.rs |
 | `Rolling::new` | `pandas.DataFrame.rolling` | partial; 1-D arrays only, a 2-D array gives `InvalidOperation` | crates/arraykit/src/array/window.rs |

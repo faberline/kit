@@ -325,16 +325,20 @@ impl NdArray<f64> {
     /// Conditional element selection: np.where(condition, x, y).
     ///
     /// Returns elements from `x` where condition is true, else from `y`.
+    /// The three arrays must have the same shape; there is no broadcasting.
+    /// Another shape, even with the same size, gives `ArrayError::ShapeMismatch`.
     pub fn where_select(
         condition: &NdArray<bool>,
         x: &NdArray<f64>,
         y: &NdArray<f64>,
     ) -> Result<NdArray<f64>> {
-        if condition.size() != x.size() || condition.size() != y.size() {
-            return Err(ArrayError::ShapeMismatch {
-                expected: condition.dims().to_vec(),
-                got: x.dims().to_vec(),
-            });
+        for other in [x, y] {
+            if condition.dims() != other.dims() {
+                return Err(ArrayError::ShapeMismatch {
+                    expected: condition.dims().to_vec(),
+                    got: other.dims().to_vec(),
+                });
+            }
         }
 
         let data: Vec<f64> = condition

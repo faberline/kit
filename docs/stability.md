@@ -52,6 +52,7 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 - arraykit: `NdArray::bool_index_array` returns `ArrayError::ShapeMismatch` unless the mask has the same shape as the array, as NumPy does (#1039). Before, a mask of another shape with the same number of elements was accepted and applied in row-major order.
 - agent: `GitHubSyncAdapter::with_api_base` returns `AgentResult<Self>` (#1063). It returns `AgentError::ConfigError` when the base URL is not `https` and its host is not `localhost`, `127.0.0.1` or `::1`. Before, it returned `Self` and accepted any string, so the bearer token could travel over plain http to a remote host. A call must handle the `Result`, for example with `?`.
 - arraykit: `Rolling::new` and `NdArray::rolling` return `ArrayError::InvalidOperation` for an array that is not 1-dimensional (#1069). Before, a 2-D array was rolled over the flattened data, and the window crossed the row boundary.
+- arraykit: `NdArray::where_select` and `NdArray::where_cond` return `ArrayError::ShapeMismatch` unless all arrays have the same shape (#1142). Before, they checked only the number of elements, and arrays of another shape with the same size were paired in row-major order.
 
 ## Breaking changes in 1.0.0-rc.2
 

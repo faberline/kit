@@ -180,13 +180,22 @@ impl<T: FloatOps> NdArray<T> {
     /// Conditional selection: where(condition, x, y).
     ///
     /// Returns elements from `self` where condition is true, otherwise from `other`.
+    /// `condition` has one value for each element of `self`, in row-major order.
+    /// `other` must have the same shape as `self`; there is no broadcasting.
+    /// Another shape, even with the same size, gives `ArrayError::ShapeMismatch`.
     pub fn where_cond(&self, condition: &[bool], other: &NdArray<T>) -> Result<Self> {
         use super::error::ArrayError;
 
-        if condition.len() != self.size() || other.size() != self.size() {
+        if condition.len() != self.size() {
             return Err(ArrayError::ShapeMismatch {
                 expected: self.dims().to_vec(),
                 got: vec![condition.len()],
+            });
+        }
+        if other.dims() != self.dims() {
+            return Err(ArrayError::ShapeMismatch {
+                expected: self.dims().to_vec(),
+                got: other.dims().to_vec(),
             });
         }
 
