@@ -141,6 +141,26 @@ fn test_series_cumprod() {
 }
 
 #[test]
+fn cumsum_and_cumprod_skip_a_nan_as_pandas_does() {
+    let sum = Series::new(vec![1.0, f64::NAN, 2.0]).cumsum();
+    assert_eq!(sum.iloc(0).unwrap(), &Value::Float(1.0));
+    assert!(sum.iloc(1).unwrap().as_float().unwrap().is_nan());
+    assert_eq!(sum.iloc(2).unwrap(), &Value::Float(3.0));
+    let prod = Series::new(vec![2.0, f64::NAN, 3.0]).cumprod();
+    assert_eq!(prod.iloc(0).unwrap(), &Value::Float(2.0));
+    assert!(prod.iloc(1).unwrap().as_float().unwrap().is_nan());
+    assert_eq!(prod.iloc(2).unwrap(), &Value::Float(6.0));
+}
+
+#[test]
+fn cumprod_gives_null_for_a_null_value() {
+    let s = Series::new(vec![Value::Int(2), Value::Null, Value::Int(3)]);
+    let prod = s.cumprod();
+    assert_eq!(prod.iloc(1).unwrap(), &Value::Null);
+    assert_eq!(prod.iloc(2).unwrap(), &Value::Float(6.0));
+}
+
+#[test]
 fn test_series_shift() {
     let s = Series::new(vec![1, 2, 3, 4, 5]);
     let shifted = s.shift(2);

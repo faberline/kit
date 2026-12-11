@@ -7,6 +7,9 @@ impl Series {
     // === Cumulative operations ===
 
     /// Cumulative sum.
+    ///
+    /// A `Float(NaN)` is skipped, as in pandas: the output is NaN at its own
+    /// position and later outputs ignore it.
     pub fn cumsum(&self) -> Series {
         let mut acc = 0.0;
         let data: Vec<Value> = self
@@ -14,6 +17,9 @@ impl Series {
             .iter()
             .map(|v| {
                 if let Some(val) = v.as_float() {
+                    if val.is_nan() {
+                        return Value::Float(f64::NAN);
+                    }
                     acc += val;
                     Value::Float(acc)
                 } else {
@@ -26,6 +32,9 @@ impl Series {
     }
 
     /// Cumulative product.
+    ///
+    /// A `Float(NaN)` is skipped, as in pandas: the output is NaN at its own
+    /// position and later outputs ignore it.
     pub fn cumprod(&self) -> Series {
         let mut acc = 1.0;
         let data: Vec<Value> = self
@@ -33,6 +42,9 @@ impl Series {
             .iter()
             .map(|v| {
                 if let Some(val) = v.as_float() {
+                    if val.is_nan() {
+                        return Value::Float(f64::NAN);
+                    }
                     acc *= val;
                     Value::Float(acc)
                 } else {
