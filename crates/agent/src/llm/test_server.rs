@@ -13,9 +13,7 @@ pub(super) async fn serve(status: u16, content_type: &str, reply: Option<String>
     let content_type = content_type.to_string();
     tokio::spawn(async move {
         loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                continue;
-            };
+            let (mut socket, _) = listener.accept().await.unwrap();
             let reply = reply.clone();
             let content_type = content_type.clone();
             tokio::spawn(async move {

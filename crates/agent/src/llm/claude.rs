@@ -716,9 +716,7 @@ mod tests {
         )
         .await;
         let provider = ClaudeProvider::with_base_url(KEY, url).unwrap();
-        let Err(err) = provider.complete_stream(key_request()).await else {
-            panic!("expected an error");
-        };
+        let err = provider.complete_stream(key_request()).await.err().unwrap();
         assert_redacted(&err);
     }
 
@@ -761,9 +759,7 @@ mod tests {
         let provider = ClaudeProvider::with_base_url(KEY, url).unwrap();
         let err = provider.complete(key_request()).await.unwrap_err();
         assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
-        let Err(err) = provider.complete_stream(key_request()).await else {
-            panic!("expected an error");
-        };
+        let err = provider.complete_stream(key_request()).await.err().unwrap();
         assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
     }
 
