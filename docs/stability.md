@@ -177,6 +177,7 @@ Change the item, make the public API block again in the same pull request, and a
   ```
 
 - kit-http: `HttpError::UrlParse` holds a `String` and no longer a `url::ParseError`, so the `url` crate is not part of the public API (#723). `HttpError` no longer implements `From<url::ParseError>`. The `Display` text stays `URL parse error: <message>`.
+- arraykit: the trait `NumericOps` has four new required methods, `elem_add`, `elem_sub`, `elem_mul` and `elem_div`. A type outside arraykit that implements `NumericOps` must add them. Integer `add`, `sub`, `mul`, `div`, `add_scalar` and `mul_scalar` now wrap on overflow in every build, and an integer division by zero gives 0 (#983).
 
 ## Breaking changes in 1.0.0-rc.1
 

@@ -2559,3 +2559,33 @@ fn svd_and_lstsq_keep_scale_for_huge_and_tiny_entries() {
         }
     }
 }
+
+#[test]
+fn integer_ops_do_not_panic_and_wrap_in_every_build() {
+    let a = NdArray::new(vec![i32::MAX, i32::MIN, 7, i32::MIN], vec![4]).unwrap();
+    let b = NdArray::new(vec![1, 1, 0, -1], vec![4]).unwrap();
+    assert_eq!(
+        a.add(&b).unwrap().data(),
+        &[i32::MIN, i32::MIN + 1, 7, i32::MAX]
+    );
+    assert_eq!(
+        a.sub(&b).unwrap().data(),
+        &[i32::MAX - 1, i32::MAX, 7, i32::MIN + 1]
+    );
+    assert_eq!(
+        a.mul(&b).unwrap().data(),
+        &[i32::MAX, i32::MIN, 0, i32::MIN]
+    );
+    assert_eq!(
+        a.div(&b).unwrap().data(),
+        &[i32::MAX, i32::MIN, 0, i32::MIN]
+    );
+    assert_eq!(a.add_scalar(1).data()[0], i32::MIN);
+    assert_eq!(a.mul_scalar(2).data()[0], -2);
+    let c = NdArray::new(vec![i64::MAX, i64::MIN], vec![2]).unwrap();
+    let d = NdArray::new(vec![1i64, -1], vec![2]).unwrap();
+    assert_eq!(c.add(&d).unwrap().data(), &[i64::MIN, i64::MAX]);
+    assert_eq!(c.div(&d).unwrap().data(), &[i64::MAX, i64::MIN]);
+    let z = NdArray::new(vec![0i64, 0], vec![2]).unwrap();
+    assert_eq!(c.div(&z).unwrap().data(), &[0, 0]);
+}
