@@ -326,27 +326,24 @@ mod tests {
 
     #[test]
     fn constructors_refuse_a_mask_of_another_length() {
-        let shape = |e: FrameError| {
-            matches!(
-                e,
-                FrameError::ShapeMismatch {
-                    expected: 1,
-                    actual: 2
-                }
-            )
-        };
-        assert!(shape(
-            Column::from_bools(vec![true], vec![false, false]).unwrap_err()
-        ));
-        assert!(shape(
-            Column::from_ints(vec![1], vec![false, false]).unwrap_err()
-        ));
-        assert!(shape(
-            Column::from_floats(vec![1.0], vec![false, false]).unwrap_err()
-        ));
-        assert!(shape(
-            Column::from_strings(vec!["a".to_string()], vec![false, false]).unwrap_err()
-        ));
+        let msg = |e: FrameError| e.to_string();
+        let want = "shape mismatch: expected 1, got 2";
+        assert_eq!(
+            msg(Column::from_bools(vec![true], vec![false, false]).unwrap_err()),
+            want
+        );
+        assert_eq!(
+            msg(Column::from_ints(vec![1], vec![false, false]).unwrap_err()),
+            want
+        );
+        assert_eq!(
+            msg(Column::from_floats(vec![1.0], vec![false, false]).unwrap_err()),
+            want
+        );
+        assert_eq!(
+            msg(Column::from_strings(vec!["a".to_string()], vec![false, false]).unwrap_err()),
+            want
+        );
         assert!(Column::from_ints(vec![1, 2], vec![false]).is_err());
     }
 
