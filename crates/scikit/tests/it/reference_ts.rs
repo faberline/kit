@@ -308,7 +308,7 @@ fn forecast_matches_statsmodels() {
     for (p, d) in [(2, 0), (1, 1), (2, 1)] {
         let key = format!("arima_forecast_{p}{d}0");
         let m = ArimaModel::fit(&b, ArimaOrder::new(p, d, 0)).unwrap();
-        check_vec(&m.forecast(&b, 5), &key);
+        check_vec(&m.forecast(&b, 5).unwrap(), &key);
     }
 }
 
