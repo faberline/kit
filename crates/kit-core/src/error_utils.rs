@@ -102,6 +102,49 @@ fn auth_header_regex() -> &'static Regex {
     })
 }
 
+/// Regex for a secret or token key that is followed by `[` or `{` (a JSON array or object value)
+fn bracket_value_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
+        )
+        .expect("valid regex")
+    })
+}
+
+/// Redacts a JSON array or object that is the value of a secret or token key (#1174).
+/// The whole balanced bracket group goes. An unbalanced group goes to the end of the text.
+fn redact_bracket_values(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = 0;
+    while let Some(caps) = bracket_value_regex().captures(&text[rest..]) {
+        let whole = caps.get(0).expect("group 0");
+        let open = rest + whole.end() - 1;
+        let mut depth = 0usize;
+        let mut end = text.len();
+        for (i, c) in text[open..].char_indices() {
+            match c {
+                '[' | '{' => depth += 1,
+                ']' | '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&text[rest..rest + whole.start()]);
+        out.push_str(&caps[1]);
+        out.push_str(": [REDACTED]");
+        rest = end;
+    }
+    out.push_str(&text[rest..]);
+    out
+}
+
 // ============================================================================
 // Error Sanitization
 // ============================================================================
@@ -163,6 +206,9 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
     sanitized = ip_address_regex()
         .replace_all(&sanitized, "[IP_REDACTED]")
         .to_string();
+
+    // Remove JSON arrays and objects that are the value of a secret key
+    sanitized = redact_bracket_values(&sanitized);
 
     // Remove Authorization headers with any scheme (Basic, Bearer, ...)
     sanitized = authorization_regex()
@@ -421,6 +467,26 @@ mod tests {
             assert!(!sanitized.contains(value), "{error} -> {sanitized}");
             assert!(sanitized.contains("[REDACTED]"), "{error} -> {sanitized}");
         }
+    }
+
+    /// The value of a secret key is redacted when it is a JSON array or object (#1174).
+    #[test]
+    fn sanitize_secret_with_json_array_or_object_value() {
+        for (input, secret) in [
+            (r#"{"password":["hunter2"]}"#, "hunter2"),
+            (r#"{"token": ["abc123"]}"#, "abc123"),
+            (r#"api_key: ["k-999"]"#, "k-999"),
+            (r#"{"client_secret": {"value": "s3cr3t"}}"#, "s3cr3t"),
+            ("{'password': ['hunter2']}", "hunter2"),
+            ("password=[ hunter2 ]", "hunter2"),
+            ("password=[a, [b], c] tail", "c]"),
+            (r#"x token: ["unclosed", "tail9""#, "tail9"),
+        ] {
+            let out = sanitize_error(input, false);
+            assert!(!out.contains(secret), "{input} -> {out}");
+        }
+        let out = sanitize_error(r#"secret: ["a"] ok"#, false);
+        assert!(out.ends_with("ok"), "{out}");
     }
 
     #[test]
