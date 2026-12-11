@@ -21,7 +21,9 @@ pub struct KitRng {
 }
 
 /// Natural log of the gamma function for `x >= 1`: a Stirling series, with
-/// a shift up for `x < 7` (the method of NumPy `loggam`).
+/// a shift up for `x < 7` (the method of NumPy `loggam`). Only the tests use it, as
+/// the reference for `stirling_tail`.
+#[cfg(test)]
 fn ln_gamma(x: f64) -> f64 {
     const A: [f64; 10] = [
         8.333333333333333e-02,
@@ -312,7 +314,6 @@ impl KitRng {
         // For larger lambda, use the PTRS algorithm (Hormann 1993), which is
         // exact and is the algorithm of NumPy.
         let slam = lambda.sqrt();
-        let loglam = lambda.ln();
         let b = 0.931 + 2.53 * slam;
         let a = -0.059 + 0.02483 * b;
         let inv_alpha = 1.1239 + 1.1328 / (b - 3.4);
@@ -328,9 +329,14 @@ impl KitRng {
             if k < 0.0 || (us < 0.013 && v > us) {
                 continue;
             }
-            if v.ln() + inv_alpha.ln() - (a / (us * us) + b).ln()
-                <= -lambda + k * loglam - ln_gamma(k + 1.0)
-            {
+            // ln p(k) as a sum of small terms: `-lambda + k * ln(lambda) - ln(k!)` loses
+            // all digits for a huge lambda, where each term is near 1e17.
+            let d = k + 1.0 - lambda;
+            let ln_pmf = k * (-d / (k + 1.0)).ln_1p() + d
+                - 0.5 * (k + 1.0).ln()
+                - 0.5 * (2.0 * PI).ln()
+                - stirling_tail(k);
+            if v.ln() + inv_alpha.ln() - (a / (us * us) + b).ln() <= ln_pmf {
                 return k as u64;
             }
         }
