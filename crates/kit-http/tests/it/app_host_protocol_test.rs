@@ -311,7 +311,7 @@ fn background_tasks_record_queue_handoff_metadata() {
     ));
 
     assert_eq!(tasks.len(), 2);
-    assert_eq!(tasks.task_count, 2);
+    assert_eq!(tasks.task_count(), 2);
     let value = tasks.tasks_value();
     assert_eq!(value[0]["name"].as_str(), Some("send_email"));
     assert_eq!(value[0]["payload"]["user_id"].as_i64(), Some(42));
@@ -323,7 +323,7 @@ fn background_tasks_record_queue_handoff_metadata() {
     let drained = tasks.drain();
     assert_eq!(drained.len(), 2);
     assert!(tasks.is_empty());
-    assert_eq!(tasks.task_count, 0);
+    assert_eq!(tasks.task_count(), 0);
 }
 
 #[test]
