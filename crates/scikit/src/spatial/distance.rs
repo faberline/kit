@@ -46,6 +46,10 @@ pub fn chebyshev(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// Minkowski distance of order `p` between two points.
+///
+/// # Panics
+///
+/// Panics if `a` and `b` differ in length, or if `p` is below 1 or NaN.
 pub fn minkowski(a: &[f64], b: &[f64], p: f64) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     assert!(p >= 1.0, "p must be >= 1");
@@ -64,6 +68,10 @@ pub fn minkowski(a: &[f64], b: &[f64], p: f64) -> f64 {
 /// The result is clipped to [0, 2]. A zero vector gives 1. A small non-zero
 /// vector is not treated as zero, and a very large vector does not overflow.
 /// The result is NaN when an element is NaN, as in SciPy.
+///
+/// # Panics
+///
+/// Panics if `a` and `b` differ in length.
 pub fn cosine_distance(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     // Scale each vector by its largest absolute element. The squares then
@@ -165,6 +173,30 @@ pub fn squareform(condensed: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "dimension mismatch")]
+    fn minkowski_panics_for_different_lengths() {
+        minkowski(&[1.0, 2.0], &[1.0], 2.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "p must be >= 1")]
+    fn minkowski_panics_for_p_below_one() {
+        minkowski(&[1.0], &[2.0], 0.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "p must be >= 1")]
+    fn minkowski_panics_for_nan_p() {
+        minkowski(&[1.0], &[2.0], f64::NAN);
+    }
+
+    #[test]
+    #[should_panic(expected = "dimension mismatch")]
+    fn cosine_distance_panics_for_different_lengths() {
+        cosine_distance(&[1.0, 2.0], &[1.0]);
+    }
 
     #[test]
     fn cosine_distance_does_not_overflow_or_underflow() {
