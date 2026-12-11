@@ -133,6 +133,15 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         }
     };
 
+    // `#[schema(...)]` has no container keys yet. Silent acceptance would make a later
+    // container key a breaking change (#1097).
+    if let Some(attr) = input.attrs.iter().find(|a| a.path().is_ident("schema")) {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "AgentSchema: #[schema(...)] applies only to fields",
+        ));
+    }
+
     let container_serde = parse_serde_attrs(&input.attrs, UNSUPPORTED_SERDE_CONTAINER_KEYS)?;
     let mut field_inits = Vec::new();
     let mut required_names = Vec::new();
@@ -865,6 +874,21 @@ mod tests {
     }
 
     // --- AgentSchema, `expand` ---
+
+    #[test]
+    fn schema_attribute_on_the_struct_errors() {
+        // A container `#[schema(...)]` has no meaning yet, so it must not compile (#1097).
+        for attr in [
+            quote!(#[schema(description = "A person")]),
+            quote!(#[schema(bogus_key = 1)]),
+        ] {
+            let input: DeriveInput = parse_quote! {
+                #attr
+                struct S { a: String }
+            };
+            assert!(err(input).contains("applies only to fields"));
+        }
+    }
 
     #[test]
     fn schema_self_referential_field_errors() {

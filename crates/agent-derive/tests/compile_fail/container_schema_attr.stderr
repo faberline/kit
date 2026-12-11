@@ -1,0 +1,5 @@
+error: AgentSchema: #[schema(...)] applies only to fields
+ --> tests/compile_fail/container_schema_attr.rs:5:1
+  |
+5 | #[schema(description = "A person", bogus_key = 1)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
