@@ -752,7 +752,8 @@ pub(crate) fn histogram_layout(
     }
     let min_val = data.iter().copied().fold(f64::INFINITY, f64::min);
     let max_val = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    if is_constant_range(min_val, max_val) {
+    // A range that overflows f64 has no finite bin width.
+    if is_constant_range(min_val, max_val) || !(max_val - min_val).is_finite() {
         return None;
     }
     let bin_width = (max_val - min_val) / bins as f64;
@@ -854,6 +855,16 @@ mod tests {
         ys.sort();
         ys.dedup();
         assert_eq!(ys.len(), 3, "{d}");
+    }
+
+    #[test]
+    fn a_histogram_whose_range_overflows_draws_no_nan() {
+        assert!(histogram_layout(&[-1e308, 1e308], 2).is_none());
+        let svg = render_series(crate::viz::series_data::DataSeries::histogram(
+            vec![-1e308, 1e308],
+            2,
+        ));
+        assert!(!svg.contains("NaN"), "{svg}");
     }
 
     #[test]
