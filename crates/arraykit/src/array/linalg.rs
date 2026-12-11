@@ -4,7 +4,7 @@
 
 use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
-use super::ndarray::NdArray;
+use super::ndarray::{try_zeros_vec, NdArray};
 use super::ops::NumericOps;
 use std::ops::{Add, Mul};
 
@@ -47,7 +47,7 @@ impl<T: LinalgOps> NdArray<T> {
         }
 
         let k = k1;
-        let mut result = vec![T::zero(); m * n];
+        let mut result = try_zeros_vec::<T>(&[m, n])?;
 
         for i in 0..m {
             for j in 0..n {
@@ -90,7 +90,7 @@ impl<T: LinalgOps> NdArray<T> {
                         got: other.dims().to_vec(),
                     });
                 }
-                let mut result = vec![T::zero(); m];
+                let mut result = try_zeros_vec::<T>(&[m])?;
                 for (i, out) in result.iter_mut().enumerate() {
                     let mut sum = T::zero();
                     for j in 0..k {
@@ -120,7 +120,7 @@ impl<T: LinalgOps> NdArray<T> {
 
         let m = self.size();
         let n = other.size();
-        let mut result = vec![T::zero(); m * n];
+        let mut result = try_zeros_vec::<T>(&[m, n])?;
 
         for i in 0..m {
             for j in 0..n {
