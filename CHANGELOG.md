@@ -4,6 +4,27 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-http: the `Endpoint` doc names `Endpoint::new` as the constructor. Before, it named `Endpoint::route`, which returns a `Route`. (#950)
+- kit-http: the docs of `HealthManager::checks` and of seven constructors no longer name the method `aggregate_status()` or a generator `x-constructor`. Before, they named things that do not exist. (#948)
+- frame: `write_csv` and `write_csv_with_options` write a null that follows the last non-null value of a one-column frame as a quoted empty field (`""`), as pandas does. `read_csv` reads that field as empty text. Before, the null was a blank line that `read_csv` dropped at the end of the file, so `[1, Null]` read back with 1 row and `[Null, Null]` with 0 rows (#946)
+- frame: `Series::astype("int")` gives `Null` for NaN, infinity and a float outside the `i64` range, and parses a text value such as `"5"` as an integer (text that is not an integer gives `Null`). `astype("bool")` converts a float: non-zero gives `true`, zero gives `false`, NaN gives `Null`. Before, NaN gave `Int(0)`, infinity gave `Int(i64::MAX)`, `"5"` gave `Null`, and every float gave `Null` for `bool` (#944)
+- docs: the frame parity rows for Series::rank and cross_tab state the current behaviour. Before, they said that rank gives Null the lowest rank and that cross_tab gives Null and float counts. (#942)
+- arraykit: `NdArray::svd` and `lstsq` scale the matrix by its largest absolute entry before the Jacobi sweeps and scale the singular values back. Before, `svd` of `[[1e160]]` gave `s = [inf]` and of `[[1e-170]]` gave `[0]`, and `lstsq` gave `x = [0]` and rank 0 for such a matrix. NumPy gives `[1e160]`, `[1e-170]`, and `x = [1]` with rank 1. (#940)
+- frame: `Series::interpolate` and `interpolate_method("linear")` forward-fill the nulls after a single valid value and keep the leading nulls, as pandas does: `[1.0, Null]` gives `[1.0, 1.0]`. Before, a series with one valid value kept all its nulls, unlike a series with two or more valid values (#936)
+- frame: a right join returns its rows in the order of the right frame, and an outer join sorts its rows by key, as pandas does. Before, both joins returned the left rows first and then the unmatched right rows. (#934)
+- scikit, arraykit: `geometric_mean` and `harmonic_mean` (and the `NdArray` methods) return 0.0 for an input that holds a zero and no negative value, as `scipy.stats.gmean` and `hmean`. A negative value still gives NaN. Before, a zero gave NaN. (#933)
+- arraykit: `NdArray::allclose` treats equal infinities as close and an infinity as not close to any other value, as NumPy `isclose`. Before, `allclose([inf, 1], [inf, 1])` gave false because `inf - inf` is NaN, and `allclose([1.0], [inf])` gave true. (#931)
+- frame: `Series::shift(isize::MIN)` gives an all-Null series of the same length, as any shift with |n| not below the length does. Before, a debug build panicked with "attempt to negate with overflow" (#927)
+- kit-http: a request sends one `Authorization`, one `Cookie` and one `Content-Type` header. `bearer_auth` or `basic_auth` replaces a user `Authorization` header, `Request::cookie` joins into a user `Cookie` header, a multipart body replaces a user `Content-Type` header, and `AuthMiddleware` replaces an existing credential. Before, the request sent two lines for each of these names. (#926)
+- frame: the columnar reader returns an error that names an unknown column type tag. Before, it read the column as all nulls, so a corrupt file or a file from a newer writer loaded without any error. (#924)
+- frame: `Series::abs` gives `Float(9.223372036854776e18)` for `Int(i64::MIN)`, because that value has no `i64` absolute value. Before, a debug build panicked with "attempt to negate with overflow" and a release build returned the negative `i64::MIN` (#920)
+- frame: DataFrame::sample and sample_seeded with n = 0 keep the columns and return no rows. Before, they returned a frame with no columns, so a read of a column gave a missing-column error. (#917)
+- kit-core: `sanitize_error` removes the value of a `password`, `secret`, `pwd`, `token`, `api_key` or `Authorization` key in JSON that is escaped inside a string (`{\"password\":\"...\"}`). Before, the value stayed in the message. (#916)
+- arraykit: `NdArray::zscore` of one element returns NaN, as `scipy.stats.zscore` with `ddof=1`. Before, it returned the input value, for example `[5.0]`. (#915)
+- agent-derive: `AgentSchema` accepts a field whose type is another struct with the same last path segment, such as `v1::Config` inside `Config`. Before, the derive reported a false self-reference. Only a single-segment path that names the struct, or `Self`, is refused. (#914)
+- agent: `EstimateTokenizer::truncate` keeps the text for a very large `max_tokens`. Before, `max_tokens * chars_per_token` overflowed u32: a debug build panicked and a release build returned a wrong or empty cut. (#913)
+- agent: OpenAI strict mode covers `$defs` and `definitions`, and sends `strict: false` for a schema with `oneOf`, `allOf` or `not`. Before, `strictify_schema` copied these keywords as they were and sent `strict: true`, so OpenAI returned HTTP 400. (#912)
+
 ## 1.0.0-rc.2 - 2026-12-11
 
 - agent: `ToolCall` has a new field `thought_signature` (`Option<String>`). `GeminiProvider` reads the `thoughtSignature` of a function call, in a response and in a stream, and sends it back on the same part. Before, Gemini 3 models answered HTTP 400 on the second turn of a tool loop (#909)
