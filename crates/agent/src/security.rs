@@ -793,6 +793,10 @@ mod tests {
                 "{name}"
             );
         }
+        assert!(matches!(
+            policy.check_path(&root.path().join("link").join("sub").join("new.txt")),
+            Err(AgentError::PathNotAllowed(_))
+        ));
         assert!(policy.check_path(&root.path().join("ok")).is_ok());
         assert!(!target.exists());
         // A loop ends after a fixed number of steps.
