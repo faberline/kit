@@ -212,6 +212,12 @@ impl SliceInfo {
 
     /// Normalize all slices for iteration.
     pub fn normalize_all(&self, input_shape: &[usize]) -> Result<Vec<NormalizedSlice>> {
+        if self.slices.len() > input_shape.len() {
+            return Err(ArrayError::InvalidAxis {
+                axis: self.slices.len(),
+                ndim: input_shape.len(),
+            });
+        }
         let mut result = Vec::with_capacity(input_shape.len());
 
         for (i, slice) in self.slices.iter().enumerate() {
