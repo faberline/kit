@@ -79,7 +79,8 @@ impl ArimaModel {
 
         // Step 2: Estimate AR coefficients via Yule-Walker
         let ar_coeffs = if order.p > 0 {
-            yule_walker(&centered, order.p)?
+            let scale = diffed.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            yule_walker(&centered, order.p, scale)?
         } else {
             Vec::new()
         };
@@ -267,7 +268,10 @@ fn undifference_forecast(forecast_diff: &[f64], original: &[f64], d: usize) -> V
 /// Estimate AR coefficients via Yule-Walker using Durbin-Levinson recursion.
 ///
 /// More numerically stable than solving the full Toeplitz system directly.
-fn yule_walker(data: &[f64], p: usize) -> Result<Vec<f64>> {
+///
+/// `scale` is the largest absolute value of the series before centering. It
+/// sets the limit under which the variance is only rounding noise.
+fn yule_walker(data: &[f64], p: usize, scale: f64) -> Result<Vec<f64>> {
     let n = data.len();
     if n < p + 1 {
         return Err(TsError::InsufficientData {
@@ -288,7 +292,7 @@ fn yule_walker(data: &[f64], p: usize) -> Result<Vec<f64>> {
         r[k] /= n as f64;
     }
 
-    if r[0].abs() < 1e-15 {
+    if super::acf::is_constant(r[0], scale, n) {
         return Ok(vec![0.0; p]);
     }
 
@@ -445,6 +449,28 @@ mod tests {
             (phi - 0.7).abs() < 0.15,
             "AR(1) coeff = {phi}, expected ~0.7"
         );
+    }
+
+    #[test]
+    fn ar_fit_of_small_scale_data_matches_unscaled_data() {
+        let mut data = vec![0.0; 200];
+        let mut rng = 7u64;
+        for i in 1..200 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let noise = ((rng >> 33) as f64 / u32::MAX as f64 - 0.5) * 0.5;
+            data[i] = 0.7 * data[i - 1] + noise;
+        }
+        let small: Vec<f64> = data.iter().map(|x| x * 1e-9).collect();
+        let a = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 0)).unwrap();
+        let b = ArimaModel::fit(&small, ArimaOrder::new(1, 0, 0)).unwrap();
+        assert!(a.ar_coeffs[0].abs() > 0.3);
+        assert!((a.ar_coeffs[0] - b.ar_coeffs[0]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ar_fit_of_constant_series_gives_zero_coefficients() {
+        let model = ArimaModel::fit(&[0.1; 20], ArimaOrder::new(2, 0, 0)).unwrap();
+        assert_eq!(model.ar_coeffs, vec![0.0, 0.0]);
     }
 
     #[test]
@@ -624,7 +650,7 @@ mod tests {
 
     #[test]
     fn yule_walker_rejects_series_shorter_than_order_plus_one() {
-        let err = yule_walker(&[1.0, 2.0], 2).unwrap_err();
+        let err = yule_walker(&[1.0, 2.0], 2, 2.0).unwrap_err();
         assert!(
             matches!(err, TsError::InsufficientData { need: 3, got: 2 }),
             "unexpected error: {err:?}"
