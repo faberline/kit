@@ -460,7 +460,7 @@ fn format_csv_value(value: &Value, delimiter: char, quote: char) -> String {
 /// Quote a field that contains the delimiter, the quote character, `\n` or
 /// `\r`. A quote character in the field becomes two quote characters.
 fn quote_field(s: &str, delimiter: char, quote: char) -> String {
-    if s.contains([delimiter, quote, '\n', '\r']) || s != s.trim() {
+    if s.is_empty() || s.contains([delimiter, quote, '\n', '\r']) || s != s.trim() {
         format!(
             "{}{}{}",
             quote,
@@ -913,5 +913,19 @@ mod tests {
         let temp = temp_csv("\n\n1,2\n");
         let df = read_csv_with_options(temp.path(), options).unwrap();
         assert_eq!(df.shape(), (1, 2));
+    }
+
+    #[test]
+    fn empty_column_name_survives_a_round_trip() {
+        let df = DataFrame::from_columns(vec![("", Series::new(vec![1i64, 2]))]).unwrap();
+        let output = NamedTempFile::new().unwrap();
+        write_csv(&df, output.path()).unwrap();
+        let back = read_csv(output.path()).unwrap();
+        assert_eq!(back.shape(), (2, 1));
+        assert_eq!(back.columns(), &[""]);
+        assert_eq!(
+            back.get("").unwrap().values(),
+            &[Value::Int(1), Value::Int(2)]
+        );
     }
 }
