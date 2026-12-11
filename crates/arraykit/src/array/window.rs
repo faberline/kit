@@ -403,7 +403,19 @@ impl NdArray<f64> {
                 if xi == x1 {
                     return y1;
                 }
-                y0 + (y1 - y0) * (xi - x0) / (x1 - x0)
+                let r = y0 + (y1 - y0) * (xi - x0) / (x1 - x0);
+                if !r.is_nan() {
+                    return r;
+                }
+                // NumPy's fallbacks for an infinite neighbour value: the slope form from
+                // the right knot, then the common value when both knots are equal.
+                let slope = (y1 - y0) / (x1 - x0);
+                let r = slope * (xi - x1) + y1;
+                if r.is_nan() && y0 == y1 {
+                    y0
+                } else {
+                    r
+                }
             })
             .collect()
     }
