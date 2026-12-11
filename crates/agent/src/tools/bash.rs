@@ -714,6 +714,13 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pid_gone_within_2s_is_false_for_a_live_process() {
+        // This test process is alive, so the helper waits the full 2 s.
+        assert!(!pid_gone_within_2s(&std::process::id().to_string()).await);
+    }
+
     /// Wait up to 2 s for `pid` to disappear. Returns true when it is gone.
     #[cfg(unix)]
     async fn pid_gone_within_2s(pid: &str) -> bool {

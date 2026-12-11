@@ -215,11 +215,10 @@ impl NdArray<f64> {
         // LU decomposition for larger matrices. Only an exactly zero pivot gives
         // zero: a tolerance relative to the largest entry would turn a badly
         // scaled non-singular matrix into 0.0.
-        let (lu, _piv, sign) = match self.lu_decompose_with_tol(&vec![0.0; n]) {
-            Ok(t) => t,
-            // A singular matrix has determinant 0.0.
-            Err(ArrayError::InvalidOperation(_)) => return Ok(0.0),
-            Err(e) => return Err(e),
+        // A singular matrix has determinant 0.0. The decomposition fails only
+        // for a singular matrix.
+        let Ok((lu, _piv, sign)) = self.lu_decompose_with_tol(&vec![0.0; n]) else {
+            return Ok(0.0);
         };
         let mut det = sign as f64;
         for i in 0..n {

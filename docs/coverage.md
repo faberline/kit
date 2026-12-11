@@ -36,7 +36,6 @@ that the job report shows.
 - **Numeric guard**: a guard against a division by zero or a non-converging iteration.
   No known input reaches it. It stays, because a wrong result is not acceptable.
 - **OS failure**: an error from the operating system that a test cannot cause.
-- **Test helper**: a retry path in a test helper. The test passes on its first try.
 
 ## How llvm-cov counts
 
@@ -64,10 +63,6 @@ line of its file with that text.
 | `agent/src/tools/analysis.rs` | `made.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))` | OS failure | Same as the line above, with redirects off. |
 | `agent/src/tools/bash.rs` | `.map_err(\|e\| AgentError::CommandFailed(format!("Command execution failed: {}", e)))?;` | OS failure | `child.wait()` fails only on an OS error for a child that the process started. |
 | `agent/src/tools/bash.rs` | `.map_err(\|e\| AgentError::CommandFailed(format!("Failed to wait for command: {}", e)))?;` | OS failure | Same as the row above, in `StreamingBashTool`. |
-| `agent/src/tools/bash.rs` | `}` | Test helper | `pid_gone_within_2s` retries while the process is alive. The process is gone at the first check. |
-| `agent/src/tools/bash.rs` | `tokio::time::sleep(Duration::from_millis(100)).await;` | Test helper | Same as the row above. |
-| `agent/src/tools/bash.rs` | `false` | Test helper | Same as the row above. |
-| `arraykit/src/array/linalg.rs` | `Err(e) => return Err(e),` | Unreachable guard | `lu_decompose` returns only `InvalidOperation`, which the arm above handles. |
 | `arraykit/src/array/linalg_decomp.rs` | `continue;` | Unreachable guard | Two lines. In `qr`, after the `norm < 1e-14` check, `col[0] + sign * norm` has a size of at least `norm`. In `eig`, the Householder vector is not zero after the norm check above it. |
 | `arraykit/src/array/linalg_decomp.rs` | `let off = off_sq(&a);` | Numeric guard | `eigh` (Jacobi) did not converge. Jacobi converges for each finite symmetric matrix. |
 | `arraykit/src/array/linalg_decomp.rs` | `if !(off == 0.0 \|\| off < 1e-30 * total) {` | Numeric guard | Same as the row above. |
@@ -80,9 +75,7 @@ line of its file with that text.
 | `arraykit/src/array/linalg_decomp.rs` | `));` | Numeric guard | Same as the row above. |
 | `frame/src/frame/io/json.rs` | `Value::Null` | Unreachable guard | Without the `arbitrary_precision` feature of `serde_json`, `as_f64` of a number is always `Some`. |
 | `frame/src/frame/io/json.rs` | `out.map_err(\|e\| FrameError::IoError(e.to_string()))` | Unreachable guard | Serialization of a `serde_json::Value` to a string does not fail. |
-| `frame/src/frame/series.rs` | `.unwrap_or_else(\|_\| self.clone())` | Unreachable guard | Two lines. The positions are below the length, so `iloc_many` does not fail. |
-| `frame/src/frame/series.rs` | `self.filter(&mask).unwrap_or_else(\|_\| self.clone())` | Unreachable guard | The mask has the length of the series, so `filter` does not fail. |
-| `frame/src/frame/series/null_ops.rs` | `self.filter(&mask).unwrap_or_else(\|_\| self.clone())` | Unreachable guard | Same as `series.rs`. |
+| `frame/src/frame/series.rs` | `selected.unwrap_or_else(\|_\| self.clone())` | Unreachable guard | `or_self` takes a selection that cannot fail: the positions are below the length, and the mask has the length of the series. |
 | `kit-http/src/client/response.rs` | `_ => return format!("{version:?}"),` | Unreachable guard | The match lists each `http::Version` that the `http` crate defines. The `_` arm is for a future version. |
 | `scikit/src/signal/filtfilt.rs` | `FiltfiltPad::None => unreachable!("edge is 0 for FiltfiltPad::None"),` | Unreachable guard | The pad length is 0 for `FiltfiltPad::None`, so this arm does not run. |
 | `scikit/src/ts/acf.rs` | `d = 1e-30;` | Numeric guard | Lentz method: a denominator below `1e-30`. No known input makes it. |
@@ -91,7 +84,7 @@ line of its file with that text.
 | `scikit/src/ts/arima.rs` | `coeffs[..k - 1].copy_from_slice(&phi[k - 1][1..k]);` | Unreachable guard | Same as the row above. |
 | `scikit/src/ts/arima.rs` | `return Ok(coeffs);` | Unreachable guard | Same as the row above. |
 
-Count: 34 lines. Unreachable guard 16, numeric guard 11, OS failure 4, test helper 3.
+Count: 27 lines. Unreachable guard 12, numeric guard 11, OS failure 4.
 
 ### Lines that only Linux covers
 
