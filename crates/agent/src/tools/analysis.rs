@@ -1,4 +1,4 @@
-//! Analysis tools for the AnalystAgent.
+//! Analysis tools that an agent can call to gather input and findings.
 //!
 //! These tools support requirements analysis workflows:
 //! - AskUserTool: Pause execution to gather user input

@@ -6,13 +6,13 @@
 //!
 //! # Protocols
 //!
-//! | Protocol | Key Fields | Agent |
-//! |----------|-----------|-------|
-//! | [`ProjectProtocol`] | id, name, repo_url, platform | RestructureCodebaseAgent |
-//! | [`IssueProtocol`] | id, title, description, status, priority, labels, acceptance_criteria | RestructureIssueAgent |
-//! | [`SpecProtocol`] | id, path, content, format, version, sync_target | ChangeSpecAgent, CodebaseToSpecAgent |
-//! | [`ChangeProtocol`] | id, project_id, issue_ids, spec_ids, branch, status | CodeAgent |
-//! | [`CodeIndexProtocol`] | module_path, endpoints, models, dependencies | ReferenceCodebaseContextAgent |
+//! | Protocol | Key Fields |
+//! |----------|-----------|
+//! | [`ProjectProtocol`] | id, name, repo_url, platform |
+//! | [`IssueProtocol`] | id, title, description, status, priority, labels, acceptance_criteria |
+//! | [`SpecProtocol`] | id, path, content, format, version, sync_target |
+//! | [`ChangeProtocol`] | id, project_id, issue_ids, spec_ids, branch, status |
+//! | [`CodeIndexProtocol`] | module_path, endpoints, models, dependencies |
 
 mod change;
 mod code_index;

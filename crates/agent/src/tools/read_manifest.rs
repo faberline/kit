@@ -2,9 +2,7 @@
 //!
 //! Reads known workspace manifest files (`Cargo.toml`, `package.json`,
 //! `pyproject.toml`) at a given directory path, extracting top-level components
-//! and workspace members for use by [`RestructureCodebaseAgent`].
-//!
-//! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
+//! and workspace members. An agent can use them to plan how to group a codebase.
 
 use crate::error::AgentResult;
 use crate::security::SecurityPolicy;

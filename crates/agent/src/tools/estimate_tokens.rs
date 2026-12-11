@@ -1,10 +1,8 @@
 //! EstimateTokensTool — heuristic token count for a file or directory.
 //!
 //! Calculates an approximate token count by counting total lines in a path
-//! and multiplying by `TOKENS_PER_LINE` (3). The result informs
-//! [`RestructureCodebaseAgent`]'s budget-constrained grouping loop.
-//!
-//! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
+//! and multiplying by `TOKENS_PER_LINE` (3). An agent can use the result to
+//! keep a group of paths inside a token budget.
 
 use crate::error::AgentResult;
 use crate::security::SecurityPolicy;
