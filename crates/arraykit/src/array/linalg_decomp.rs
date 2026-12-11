@@ -1,7 +1,7 @@
 //! Matrix decompositions: QR, Cholesky, Eigenvalue, SVD, Least Squares.
 
 use super::error::{ArrayError, Result};
-use super::ndarray::NdArray;
+use super::ndarray::{try_vec_with_capacity, try_zeros_vec, NdArray};
 
 /// Result of QR decomposition: A = Q * R.
 #[non_exhaustive]
@@ -61,7 +61,7 @@ impl NdArray<f64> {
         // Work on a copy for R
         let mut r_data = self.data.clone();
         // Q starts as identity
-        let mut q_data = vec![0.0; m * m];
+        let mut q_data = try_zeros_vec::<f64>(&[m, m])?;
         for i in 0..m {
             q_data[i * m + i] = 1.0;
         }
@@ -124,7 +124,7 @@ impl NdArray<f64> {
         }
 
         // Transpose Q (we accumulated H^T, so Q = (H1 H2 ... Hk)^T needs transpose)
-        let mut qt = vec![0.0; m * m];
+        let mut qt = try_zeros_vec::<f64>(&[m, m])?;
         for i in 0..m {
             for j in 0..m {
                 qt[i * m + j] = q_data[j * m + i];
@@ -424,6 +424,11 @@ impl NdArray<f64> {
 
         let m = self.dims()[0];
         let n = self.dims()[1];
+
+        // U is m x m and V^T is n x n, and they can be large for an empty matrix.
+        // Check that they fit before any work.
+        try_vec_with_capacity::<f64>(&[m, m])?;
+        try_vec_with_capacity::<f64>(&[n, n])?;
 
         if self.data.iter().any(|x| !x.is_finite()) {
             return Err(ArrayError::InvalidOperation(
