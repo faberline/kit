@@ -127,12 +127,12 @@ pub fn filtfilt_with(b: &[f64], a: &[f64], x: &[f64], options: &FiltfiltOptions)
                 ext.extend_from_slice(x);
                 ext.extend((0..edge).map(|k| x[n - 2 - k]));
             }
-            FiltfiltPad::Constant => {
+            // `FiltfiltPad::None` has `edge == 0`, so it does not reach this arm.
+            FiltfiltPad::Constant | FiltfiltPad::None => {
                 ext.extend(std::iter::repeat_n(x[0], edge));
                 ext.extend_from_slice(x);
                 ext.extend(std::iter::repeat_n(x[n - 1], edge));
             }
-            FiltfiltPad::None => unreachable!("edge is 0 for FiltfiltPad::None"),
         }
         ext
     } else {

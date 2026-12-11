@@ -88,10 +88,9 @@ impl NdArray<f64> {
 
             let sign = if col[0] >= 0.0 { 1.0 } else { -1.0 };
             col[0] += sign * norm;
+            // The column has a maximum of 1 after the scaling, so `norm` is at
+            // least 1 and `col_norm` is at least `norm`: no zero division.
             let col_norm = col.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if col_norm < 1e-14 {
-                continue;
-            }
             for v in &mut col {
                 *v /= col_norm;
             }
@@ -578,10 +577,8 @@ fn hessenberg(a: &mut [f64], n: usize) {
             *vi = a[i * n + k];
         }
         v[k + 1] -= alpha;
+        // `norm` is not zero, so `v[k + 1]` has a size of at least `norm`: `vv` is not zero.
         let vv: f64 = v.iter().map(|x| x * x).sum();
-        if vv == 0.0 {
-            continue;
-        }
         // A = H A: the rows k+1.. of every column
         for j in 0..n {
             let s: f64 = (k + 1..n).map(|i| v[i] * a[i * n + j]).sum();
