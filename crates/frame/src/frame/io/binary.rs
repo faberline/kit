@@ -413,22 +413,30 @@ impl DataFrame {
 mod tests {
     use super::*;
 
-    /// A writer that fails every write.
-    struct FailingSink;
+    /// A writer that fails on write, or fails on flush.
+    struct FailingSink {
+        fail_write: bool,
+    }
 
     impl Write for FailingSink {
-        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("disk full"))
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.fail_write {
+                Err(std::io::Error::other("disk full"))
+            } else {
+                Ok(buf.len())
+            }
         }
         fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
+            Err(std::io::Error::other("flush failed"))
         }
     }
 
     #[test]
     fn buffered_write_reports_the_error_of_the_final_write() {
         let df = DataFrame::from_columns(vec![("a", Series::new(vec![1i64, 2, 3]))]).unwrap();
-        let result = write_columnar_buffered(&df, FailingSink);
+        let result = write_columnar_buffered(&df, FailingSink { fail_write: true });
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+        let result = write_columnar_buffered(&df, FailingSink { fail_write: false });
         assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
     }
 
