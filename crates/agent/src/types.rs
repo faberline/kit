@@ -245,7 +245,7 @@ impl TokenUsage {
     }
 }
 
-/// Role within a governed agent team (#1545). Distinct from the chat-level
+/// Role within a governed agent team. Distinct from the chat-level
 /// `Role` enum above, which models message authorship in a single
 /// conversation. `AgentRole` models which functional seat in a multi-agent
 /// SDD pipeline a given agent fills.
@@ -268,8 +268,7 @@ pub enum AgentRole {
 }
 
 /// A governed agent team — an ordered set of roles that collaborate on one
-/// SDD workflow run. Used by the cue backend to invoke `kit-agent`
-/// for end-to-end Prompt-to-Governed-App execution (#1545).
+/// SDD workflow run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AgentTeam {
@@ -286,8 +285,8 @@ impl AgentTeam {
 
 /// Admin review-ticket payload emitted when an agent run touches a
 /// governance-flagged surface (deployment tests, SaaS API usage, costly
-/// resources, PII access, high-risk capabilities). Carries the eight fields
-/// required by #1545 acceptance criterion #3.
+/// resources, PII access, high-risk capabilities). Carries the fields of one
+/// review ticket.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ReviewTicket {

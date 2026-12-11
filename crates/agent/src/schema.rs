@@ -3,7 +3,7 @@
 //! Mirrors pydantic's `TypeAdapter` construction surface: callers describe a
 //! JSON shape programmatically, then call [`Schema::to_json_schema`] to emit
 //! draft-07 compatible output. Foundation primitive for the pydantic-style
-//! typed I/O track — validator engine (#1950) and derive macro (#1952) layer
+//! typed I/O track — validator engine and derive macro layer
 //! on top.
 //!
 //! ```
@@ -861,7 +861,7 @@ mod tests {
         assert_eq!(err.message, "expected >= 0");
     }
 
-    // ─── validator engine tests (P2 / #1950) ───────────────────────────
+    // ─── validator engine tests (P2) ───────────────────────────
 
     mod validate {
         use super::*;

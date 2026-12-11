@@ -1,4 +1,4 @@
-//! Eval trait + dataset runner (#2060).
+//! Eval trait + dataset runner.
 //!
 //! Deterministic testing harness for any async "system under test"
 //! shaped like `Input -> Output`. A typical use is wiring an
@@ -318,8 +318,7 @@ impl EvalReport {
 
 /// Driver that runs an [`Eval`] across a [`Dataset`] and scores each
 /// case with the provided [`Scorer`]. Cases run sequentially in this
-/// slice; parallel fan-out is a future extension once cancellation
-/// (#2070) lands.
+/// slice; the runner has no parallel fan-out.
 pub struct DatasetRunner<S> {
     scorer: S,
 }

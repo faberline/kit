@@ -1,8 +1,8 @@
 //! `Agent<Deps, Output>` — generic typed agent runtime with a tool-dispatch
 //! run loop.
 //!
-//! The agent is parameterised over a `Deps` bag (typed dependency injection,
-//! #2034) and an `Output` type (typed structured result, #2032). One call to
+//! The agent is parameterised over a `Deps` bag (typed dependency
+//! injection) and an `Output` type (typed structured result). One call to
 //! `Agent::run(input)` drives the loop:
 //!
 //! 1. build the message list (system prompt + user input + accumulated tool
@@ -13,9 +13,9 @@
 //! 4. otherwise parse the reply as JSON, validate against `Output`'s schema,
 //!    deserialize into `Output`, and return
 //!
-//! The validator-retry loop (#2033) and structured-output coercion (#2032) are
+//! The validator-retry loop and structured-output coercion are
 //! layered on top of this base. The agent also supports cancellation and an
-//! overall timeout (#2070): set them on the builder and they bound one whole
+//! overall timeout: set them on the builder and they bound one whole
 //! run. `run_with_usage` returns the token usage summed over all LLM turns.
 
 // HANDWRITE-BEGIN reason: codegen has no Rust generator for `changes`-section
@@ -175,7 +175,7 @@ where
     }
 }
 
-/// Closure type for dynamic system prompts (#2034). The closure is invoked
+/// Closure type for dynamic system prompts. The closure is invoked
 /// once at the start of `run` with a borrow of the agent's `Deps` bag, so
 /// callers can interpolate per-instance configuration (user id, locale, …)
 /// into the system message.
@@ -267,7 +267,7 @@ where
     ///
     /// On validation failure, the agent feeds the error back to the LLM and
     /// asks for a corrected reply, up to [`max_revisions`](AgentBuilder::max_revisions)
-    /// attempts (#2033 — validator + retry-with-feedback).
+    /// attempts (validator + retry-with-feedback).
     ///
     /// # Errors
     ///
@@ -634,7 +634,7 @@ where
     /// Dynamic system prompt — the closure runs once per `run` call with a
     /// borrow of the agent's `Deps` bag, so callers can interpolate
     /// per-instance state (user id, locale, …) into the system message.
-    /// Replaces any previous static or dynamic prompt (#2034).
+    /// Replaces any previous static or dynamic prompt.
     pub fn system_prompt_fn<F>(mut self, f: F) -> Self
     where
         F: Fn(&Deps) -> String + Send + Sync + 'static,
@@ -724,7 +724,7 @@ where
         self
     }
 
-    /// Cap on validator-feedback rounds (#2033). When the LLM's final reply
+    /// Cap on validator-feedback rounds. When the LLM's final reply
     /// fails schema validation, the agent feeds the error back and asks for a
     /// corrected reply up to this many times before failing with
     /// `AgentError::MaxRevisionsExceeded`. Default: 2.
@@ -733,7 +733,7 @@ where
         self
     }
 
-    /// Attach a typed event bus (#2058). Every state change during
+    /// Attach a typed event bus. Every state change during
     /// `Agent::run` is published to the bus; subscribers receive
     /// [`AgentEvent`]s through their own queues. Publishing is
     /// fire-and-forget — if no subscriber is listening the events are
