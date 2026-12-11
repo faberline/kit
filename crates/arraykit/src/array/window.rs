@@ -467,6 +467,21 @@ impl NdArray<f64> {
 }
 
 // Rotate 90 degrees for 2D arrays
+/// Source offsets of a counterclockwise quarter turn of an `m` by `n` array.
+/// The result is empty, and the function does no loop work, when `m * n` is 0.
+fn rot90_sources(m: usize, n: usize) -> Vec<usize> {
+    if m == 0 || n == 0 {
+        return Vec::new();
+    }
+    let mut sources = Vec::with_capacity(m * n);
+    for j in (0..n).rev() {
+        for i in 0..m {
+            sources.push(i * n + j);
+        }
+    }
+    sources
+}
+
 impl<T: ArrayElement> NdArray<T> {
     /// Rotate array 90 degrees counterclockwise.
     /// Supports only 2-D arrays; other input returns `ArrayError::InvalidOperation`.
@@ -487,13 +502,10 @@ impl<T: ArrayElement> NdArray<T> {
 
         for _ in 0..k {
             let (old_m, old_n) = (result.dims()[0], result.dims()[1]);
-            let mut new_data = Vec::with_capacity(old_m * old_n);
-
-            for j in (0..old_n).rev() {
-                for i in 0..old_m {
-                    new_data.push(result.data[i * old_n + j]);
-                }
-            }
+            let new_data: Vec<T> = rot90_sources(old_m, old_n)
+                .into_iter()
+                .map(|src| result.data[src])
+                .collect();
 
             result = Self {
                 data: new_data,
