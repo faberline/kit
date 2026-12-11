@@ -4,7 +4,7 @@
 //! GitLab, and Jira for fetching issues and project information.
 
 mod github;
-mod gitlab;
+pub(crate) mod gitlab;
 mod jira;
 
 pub use github::GitHubIntegration;

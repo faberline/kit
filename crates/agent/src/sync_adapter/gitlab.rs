@@ -28,13 +28,16 @@ pub struct GitLabSyncAdapter {
     project_id: String,
 }
 
+use crate::integrations::gitlab::decode_project_id;
+
 impl GitLabSyncAdapter {
     /// Create a new GitLab sync adapter.
     ///
     /// # Arguments
     /// * `token` — GitLab personal access token
     /// * `base_url` — GitLab instance base URL (e.g. `"https://gitlab.com"`)
-    /// * `project_id` — Project ID or URL-encoded path (e.g. `"group/project"`)
+    /// * `project_id` — Project ID or path (e.g. `"group/project"`). A path that is
+    ///   already URL-encoded (e.g. `"group%2Fproject"`) is decoded once, so both forms work.
     pub fn new(
         token: impl Into<String>,
         base_url: impl Into<String>,
@@ -47,8 +50,21 @@ impl GitLabSyncAdapter {
             client,
             token: token.into(),
             base_url,
-            project_id: project_id.into(),
+            project_id: decode_project_id(project_id.into()),
         })
+    }
+
+    /// The web URL that GitLab returns. It is right for a numeric project ID too.
+    /// A response without it gets a URL built from the project path.
+    fn issue_web_url(&self, issue: &GitLabIssueResponse) -> String {
+        if issue.web_url.is_empty() {
+            format!(
+                "{}/{}/-/issues/{}",
+                self.base_url, self.project_id, issue.iid
+            )
+        } else {
+            issue.web_url.clone()
+        }
     }
 
     fn api_url(&self, path: &str) -> String {
@@ -118,10 +134,7 @@ impl SyncAdapter for GitLabSyncAdapter {
         });
 
         let created: GitLabIssueResponse = self.post(&url, body).await?;
-        let issue_url = format!(
-            "{}/{}/-/issues/{}",
-            self.base_url, self.project_id, created.iid
-        );
+        let issue_url = self.issue_web_url(&created);
 
         Ok(SyncResult::created(created.iid.to_string(), issue_url))
     }
@@ -210,6 +223,8 @@ impl SyncAdapter for GitLabSyncAdapter {
 #[derive(Debug, Deserialize)]
 struct GitLabIssueResponse {
     iid: u64,
+    #[serde(default)]
+    web_url: String,
     title: String,
     description: Option<String>,
     state: String,
@@ -241,6 +256,52 @@ mod tests {
             url,
             "https://gitlab.com/api/v4/projects/group%2Fproject/issues"
         );
+    }
+
+    #[test]
+    fn test_gitlab_api_url_encoded_path_is_not_encoded_twice() {
+        let adapter =
+            GitLabSyncAdapter::new("token", "https://gitlab.com", "group%2Fproject").unwrap();
+        assert_eq!(
+            adapter.api_url("issues"),
+            "https://gitlab.com/api/v4/projects/group%2Fproject/issues"
+        );
+    }
+
+    #[test]
+    fn test_gitlab_api_url_numeric_id() {
+        let adapter = GitLabSyncAdapter::new("token", "https://gitlab.com", "123").unwrap();
+        assert_eq!(
+            adapter.api_url("issues"),
+            "https://gitlab.com/api/v4/projects/123/issues"
+        );
+    }
+
+    #[test]
+    fn test_issue_web_url_prefers_the_returned_url_and_falls_back_to_the_path() {
+        let adapter = GitLabSyncAdapter::new("token", "https://gitlab.com", "123").unwrap();
+        let mut issue: GitLabIssueResponse = serde_json::from_str(
+            r#"{"iid":7,"title":"t","description":null,"state":"opened","labels":[],"web_url":"https://gitlab.com/group/project/-/issues/7"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            adapter.issue_web_url(&issue),
+            "https://gitlab.com/group/project/-/issues/7"
+        );
+        issue.web_url = String::new();
+        assert_eq!(
+            adapter.issue_web_url(&issue),
+            "https://gitlab.com/123/-/issues/7"
+        );
+    }
+
+    #[test]
+    fn test_gitlab_issue_response_reads_web_url() {
+        let r: GitLabIssueResponse = serde_json::from_str(
+            r#"{"iid":7,"title":"t","description":null,"state":"opened","labels":[],"web_url":"https://gitlab.com/group/project/-/issues/7"}"#,
+        )
+        .unwrap();
+        assert_eq!(r.web_url, "https://gitlab.com/group/project/-/issues/7");
     }
 
     #[test]

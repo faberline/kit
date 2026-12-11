@@ -36,13 +36,21 @@ pub struct GitLabIntegration {
     project_id: String,
 }
 
+/// Decode a project path that the caller already URL-encoded, so `api_url` encodes it once.
+pub(crate) fn decode_project_id(project_id: String) -> String {
+    urlencoding::decode(&project_id)
+        .map(|decoded| decoded.into_owned())
+        .unwrap_or(project_id)
+}
+
 impl GitLabIntegration {
     /// Create a new GitLab integration.
     ///
     /// # Arguments
     /// * `token` - GitLab personal access token
     /// * `base_url` - GitLab instance URL (e.g., `https://gitlab.com`)
-    /// * `project_id` - Project ID or URL-encoded path (e.g., "group/project")
+    /// * `project_id` - Project ID or path (e.g., "group/project"). A path that is
+    ///   already URL-encoded (e.g., "group%2Fproject") is decoded once, so both forms work.
     pub fn new(
         token: impl Into<String>,
         base_url: impl Into<String>,
@@ -56,7 +64,7 @@ impl GitLabIntegration {
             client,
             token: token.into(),
             base_url,
-            project_id: project_id.into(),
+            project_id: decode_project_id(project_id.into()),
         })
     }
 
@@ -620,6 +628,31 @@ mod tests {
             url,
             "https://gitlab.com/api/v4/projects/group%2Fproject/issues/1"
         );
+    }
+
+    #[test]
+    fn test_gitlab_api_url_encoded_path_is_not_encoded_twice() {
+        for id in ["group/project", "group%2Fproject"] {
+            let gl = GitLabIntegration::new("token", "https://gitlab.com", id).unwrap();
+            assert_eq!(
+                gl.api_url("issues"),
+                "https://gitlab.com/api/v4/projects/group%2Fproject/issues"
+            );
+        }
+    }
+
+    #[test]
+    fn test_gitlab_api_url_numeric_id() {
+        let gl = GitLabIntegration::new("token", "https://gitlab.com", "123").unwrap();
+        assert_eq!(
+            gl.api_url("issues"),
+            "https://gitlab.com/api/v4/projects/123/issues"
+        );
+    }
+
+    #[test]
+    fn test_decode_project_id_keeps_invalid_utf8_input() {
+        assert_eq!(decode_project_id("a%FFb".into()), "a%FFb");
     }
 
     #[test]
