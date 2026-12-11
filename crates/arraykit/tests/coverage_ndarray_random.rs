@@ -298,3 +298,10 @@ fn randint_accepts_a_range_wider_than_i64_max() {
         assert!((-1..i64::MAX).contains(&w));
     }
 }
+
+#[test]
+fn binomial_with_nan_probability_returns_zero() {
+    assert_eq!(KitRng::new(1).binomial(31, f64::NAN), 0);
+    assert_eq!(KitRng::new(1).binomial(1000, f64::NAN), 0);
+    assert_eq!(KitRng::new(1).binomial(5, f64::NAN), 0);
+}
