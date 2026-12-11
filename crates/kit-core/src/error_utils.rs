@@ -1,7 +1,7 @@
-//! Error sanitization utilities shared across kit crates
+//! Error sanitization utilities for applications
 //!
-//! This module provides common utilities for error handling and sanitization
-//! that are used by multiple crates.
+//! No other kit crate calls these functions. `kit-http` has its own copy of the
+//! same pattern.
 //!
 //! # Security Features
 //! - Removes connection strings from error messages
