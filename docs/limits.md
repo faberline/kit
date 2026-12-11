@@ -1,6 +1,6 @@
 # Limits
 
-These limits hold for 0.x. Each limit names the code that sets it.
+These limits hold for 1.x. Each limit names the code that sets it.
 
 The list of missing features is in the [Not there yet](../README.md#not-there-yet) section of the README.
 
