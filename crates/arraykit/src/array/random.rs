@@ -111,8 +111,10 @@ impl KitRng {
     }
 
     /// Generate a binomial random variable: number of successes in n trials.
+    ///
+    /// A `p` that is NaN or at most 0 gives 0. A `p` of 1 or more gives `n`.
     pub fn binomial(&mut self, n: u64, p: f64) -> u64 {
-        if p <= 0.0 {
+        if p.is_nan() || p <= 0.0 {
             return 0;
         }
         if p >= 1.0 {
