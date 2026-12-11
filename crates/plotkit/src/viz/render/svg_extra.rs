@@ -1,5 +1,6 @@
 //! Rendering methods for additional chart types: Polar, Donut, Surface3D.
 
+use crate::viz::series_data::clamp_hole_ratio;
 use crate::viz::style::ChartStyle;
 
 use super::svg::{viridis, SvgRenderer};
@@ -136,7 +137,7 @@ impl SvgRenderer {
         let cx = self.width / 2.0;
         let cy = self.height / 2.0;
         let outer_r = (self.plot_width().min(self.plot_height()) / 2.0) * 0.8;
-        let inner_r = outer_r * hole_ratio.clamp(0.0, 0.95);
+        let inner_r = outer_r * clamp_hole_ratio(hole_ratio);
         let palette = style.series_palette();
 
         let mut start_angle: f64 = -std::f64::consts::FRAC_PI_2;
@@ -352,6 +353,23 @@ mod tests {
         );
         let svg = r.build_svg();
         assert!(svg.contains("<path"));
+    }
+
+    #[test]
+    fn test_render_donut_non_finite_hole_ratio() {
+        use crate::viz::series_data::DataSeries;
+        let style = ChartStyle::default();
+        for ratio in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut r = SvgRenderer::new(400.0, 300.0);
+            r.render_donut(&["A".into(), "B".into()], &[1.0, 2.0], ratio, &style);
+            let svg = r.build_svg();
+            assert!(svg.contains("<path"));
+            assert!(!svg.contains("NaN") && !svg.contains("inf"));
+            match DataSeries::donut(vec!["A".into()], vec![1.0], ratio) {
+                DataSeries::Donut { hole_ratio, .. } => assert_eq!(hole_ratio, 0.5),
+                _ => unreachable!(),
+            }
+        }
     }
 
     #[test]

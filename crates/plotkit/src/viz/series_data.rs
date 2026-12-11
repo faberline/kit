@@ -128,6 +128,16 @@ pub enum DataSeries {
     },
 }
 
+/// The hole ratio of a donut. A finite ratio is clamped to 0.0-0.95. A ratio
+/// that is NaN or infinite is 0.5.
+pub(crate) fn clamp_hole_ratio(hole_ratio: f64) -> f64 {
+    if hole_ratio.is_finite() {
+        hole_ratio.clamp(0.0, 0.95)
+    } else {
+        0.5
+    }
+}
+
 impl DataSeries {
     /// Create a line series from x and y vectors.
     ///
@@ -272,12 +282,13 @@ impl DataSeries {
     /// Create a donut chart from labels, values, and hole ratio.
     ///
     /// `hole_ratio` is the inner radius as a fraction of the outer radius (0.0-1.0).
-    /// Use 0.4-0.6 for a typical donut.
+    /// Use 0.4-0.6 for a typical donut. A ratio outside 0.0-0.95 is clamped.
+    /// A ratio that is NaN or infinite becomes 0.5.
     pub fn donut(labels: Vec<String>, values: Vec<f64>, hole_ratio: f64) -> Self {
         DataSeries::Donut {
             labels,
             values,
-            hole_ratio: hole_ratio.clamp(0.0, 0.95),
+            hole_ratio: clamp_hole_ratio(hole_ratio),
         }
     }
 
