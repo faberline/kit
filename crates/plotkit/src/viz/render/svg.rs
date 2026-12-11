@@ -487,6 +487,7 @@ fn shared_axes(series: &[DataSeries]) -> Option<SharedAxes> {
         if is_area {
             // An area is drawn from its baseline at zero, as render_area does.
             y_min = y_min.min(0.0);
+            y_max = y_max.max(0.0);
         }
     }
 
@@ -980,6 +981,36 @@ mod tests {
             .unwrap();
         // Three finite points, then the return to the baseline: four `L`.
         assert_eq!(d.matches('L').count(), 4);
+    }
+
+    #[test]
+    fn test_negative_area_stays_inside_the_plot() {
+        let style = ChartStyle::default();
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        let series = vec![DataSeries::area(
+            vec![0.0, 1.0, 2.0],
+            vec![-3.0, -2.0, -1.0],
+        )];
+        let svg = r.render(&None, &series, &style);
+        let d = svg
+            .split("<path d=\"")
+            .nth(1)
+            .expect("area path")
+            .split('"')
+            .next()
+            .unwrap();
+        let top = r.margin.top;
+        let bottom = r.margin.top + r.plot_height();
+        let mut count = 0;
+        for point in d.split(['M', 'L', 'Z']).filter(|p| !p.trim().is_empty()) {
+            let y: f64 = point.trim().split(',').nth(1).unwrap().parse().unwrap();
+            assert!(
+                y >= top - 0.1 && y <= bottom + 0.1,
+                "y {y} outside {top}..{bottom}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 5);
     }
 
     #[test]
