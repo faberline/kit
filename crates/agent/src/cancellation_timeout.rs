@@ -40,6 +40,20 @@ struct Inner {
     parent: Option<CancellationToken>,
 }
 
+impl Drop for Inner {
+    /// Drop a long chain of parents in a loop. A recursive drop overflows
+    /// the stack for a deep chain.
+    fn drop(&mut self) {
+        let mut next = self.parent.take();
+        while let Some(token) = next {
+            next = match Arc::try_unwrap(token.inner) {
+                Ok(mut inner) => inner.parent.take(),
+                Err(_) => None,
+            };
+        }
+    }
+}
+
 /// Cooperative cancellation handle.
 ///
 /// Cloning a token is `O(1)` and produces another handle to the same
@@ -82,31 +96,32 @@ impl CancellationToken {
 
     /// Snapshot the current state without awaiting.
     pub fn is_cancelled(&self) -> bool {
-        *self.inner.cancelled.borrow()
-            || self
-                .inner
-                .parent
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
+        let mut inner = &*self.inner;
+        loop {
+            if *inner.cancelled.borrow() {
+                return true;
+            }
+            match &inner.parent {
+                Some(parent) => inner = &*parent.inner,
+                None => return false,
+            }
+        }
     }
 
     /// Future that resolves the next time the token is cancelled. If
     /// the token is already cancelled when awaited, resolves
     /// immediately on the next poll.
     pub async fn cancelled(&self) {
-        let mut cancelled = self.inner.cancelled.subscribe();
-        let own = cancelled.wait_for(|is_cancelled| *is_cancelled);
-        match &self.inner.parent {
-            None => {
-                let _ = own.await;
-            }
-            Some(parent) => {
-                tokio::select! {
-                    _ = own => {}
-                    () = Box::pin(parent.cancelled()) => {}
-                }
-            }
+        let mut waits = Vec::new();
+        let mut inner = Some(&*self.inner);
+        while let Some(link) = inner {
+            let mut receiver = link.cancelled.subscribe();
+            waits.push(Box::pin(async move {
+                let _ = receiver.wait_for(|is_cancelled| *is_cancelled).await;
+            }));
+            inner = link.parent.as_ref().map(|parent| &*parent.inner);
         }
+        futures::future::select_all(waits).await;
     }
 
     /// Build a child token. Child tokens cancel themselves when the
@@ -226,6 +241,35 @@ where
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_deep_child_chain_does_not_overflow_the_stack() {
+        let root = CancellationToken::new();
+        let mut t = root.clone();
+        for _ in 0..1_000_000 {
+            t = t.child();
+        }
+        assert!(!t.is_cancelled());
+        let shared = t.child();
+        drop(t);
+        assert!(!shared.is_cancelled());
+        root.cancel();
+        assert!(shared.is_cancelled());
+        drop(shared);
+        drop(root);
+    }
+
+    #[tokio::test]
+    async fn a_deep_child_chain_wakes_on_root_cancel() {
+        let root = CancellationToken::new();
+        let mut t = root.clone();
+        for _ in 0..2_000 {
+            t = t.child();
+        }
+        root.cancel();
+        t.cancelled().await;
+        assert!(t.is_cancelled());
+    }
 
     /// One future type for every check in the test below, so one
     /// instance of each helper runs each branch.
