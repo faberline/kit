@@ -44,3 +44,26 @@ fn rot90_of_an_empty_array_with_a_huge_dim_is_fast() {
     assert_eq!(r.dims(), &[1usize << 40, 0]);
     assert!(r.data().is_empty());
 }
+
+#[test]
+fn sort_axis_of_an_empty_array_with_a_huge_dim_is_fast() {
+    let a = NdArray::<f64>::zeros(vec![1usize << 40, 0]);
+    let r = a.sort_axis(1).unwrap();
+    assert_eq!(r.dims(), &[1usize << 40, 0]);
+    assert!(r.data().is_empty());
+}
+
+#[test]
+fn argsort_axis_of_an_empty_array_with_a_huge_dim_is_fast() {
+    let a = NdArray::<f64>::zeros(vec![1usize << 40, 0]);
+    let r = a.argsort_axis(1).unwrap();
+    assert_eq!(r.dims(), &[1usize << 40, 0]);
+    assert!(r.data().is_empty());
+}
+
+#[test]
+fn sort_axis_of_an_empty_array_with_huge_strides_does_not_overflow() {
+    let a = NdArray::<f64>::zeros(vec![0, 1usize << 40, 1usize << 40]);
+    assert!(a.sort_axis(0).unwrap().data().is_empty());
+    assert!(a.argsort_axis(0).unwrap().data().is_empty());
+}
