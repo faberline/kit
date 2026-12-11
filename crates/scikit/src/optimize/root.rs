@@ -151,7 +151,8 @@ where
 /// Simpler but slower alternative to Brent's method.
 ///
 /// `tol` is the tolerance on `x`: the search stops when half the bracket is
-/// narrower than `tol + 4 * eps * |x|`, or when `f(x)` is exactly zero.
+/// narrower than `tol + 4 * eps * |x|`, or when `f(x)` is exactly zero. An end point where `f` is exactly zero is
+/// returned at once.
 pub fn bisect<F>(f: F, a: f64, b: f64, tol: f64, max_iter: usize) -> Result<f64>
 where
     F: Fn(f64) -> f64,
@@ -159,11 +160,18 @@ where
     let mut a = a;
     let mut b = b;
     let mut fa = f(a);
+    let fb = f(b);
 
-    if same_sign(fa, f(b)) {
+    if same_sign(fa, fb) {
         return Err(OptimizeError::InvalidBounds(
             "f(a) and f(b) must have opposite signs".into(),
         ));
+    }
+    if fa == 0.0 {
+        return Ok(a);
+    }
+    if fb == 0.0 {
+        return Ok(b);
     }
 
     for _ in 0..max_iter {
@@ -301,6 +309,8 @@ mod tests {
         assert_eq!(brentq(|x| x - 4.0, 1.0, 4.0, 1e-12, 100).unwrap(), 4.0);
         assert_eq!(newton(|x| x - 2.0, |_| 1.0, 2.0, 1e-12, 100).unwrap(), 2.0);
         assert_eq!(bisect(|x| x - 2.0, 0.0, 4.0, 1e-12, 100).unwrap(), 2.0);
+        assert_eq!(bisect(|x| x - 1.0, 1.0, 4.0, 1e-12, 100).unwrap(), 1.0);
+        assert_eq!(bisect(|x| x - 4.0, 1.0, 4.0, 1e-12, 100).unwrap(), 4.0);
     }
 
     #[test]
