@@ -762,3 +762,17 @@ fn fillna_and_applymap_keep_the_row_index() {
     assert!(matches!(mapped.index(), Index::String(l) if l == &["a", "b"]));
     assert_eq!(mapped.loc_row(&"a".into()).unwrap()["x"], Value::Int(1));
 }
+
+#[test]
+fn insert_and_assign_name_the_series_after_the_column() {
+    let mut df = DataFrame::from_columns(vec![("a", Series::new(vec![1i64, 2]))]).unwrap();
+    df.insert("b", Series::new(vec![3i64, 4])).unwrap();
+    assert_eq!(df.get("b").unwrap().name(), Some("b"));
+    df.insert("b", Series::with_name(vec![5i64, 6], "x"))
+        .unwrap();
+    assert_eq!(df.get("b").unwrap().name(), Some("b"));
+    let out = df
+        .assign(vec![("c", Series::with_name(vec![7i64, 8], "y"))])
+        .unwrap();
+    assert_eq!(out.get("c").unwrap().name(), Some("c"));
+}
