@@ -77,7 +77,8 @@ fn redact_ipv6(text: &str) -> String {
             caps[0].to_string()
         }
     });
-    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    // Only ASCII letters, digits and '_' touch an address. A CJK character does not (#1410).
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
     bare_ipv6_regex()
         .replace_all(&bracketed, |caps: &regex::Captures| {
             let m = caps.get(0).expect("group 0");
@@ -95,9 +96,16 @@ fn redact_ipv6(text: &str) -> String {
             for cut in 0..=max_cut {
                 let core = &text[..text.len() - cut];
                 let trail = &text[core.len()..];
-                // One leading ':' that follows a word (`addr:fe80::1`) is a separator.
-                let (lead, core) = match core.strip_prefix(':') {
-                    Some(rest) if is_word(before) && !rest.starts_with(':') => (":", rest),
+                // A ':' that follows a word (`addr:fe80::1`) is a separator. The word can end in
+                // hex letters (`remote:fe80::1`), and the run takes them in.
+                let (lead, core) = match core.find(':') {
+                    Some(i)
+                        if is_word(before)
+                            && !core[i + 1..].starts_with(':')
+                            && core[..i].chars().all(|c| c.is_ascii_hexdigit()) =>
+                    {
+                        (&core[..=i], &core[i + 1..])
+                    }
                     _ => ("", core),
                 };
                 let before_ok = !lead.is_empty() || !is_word(before);
@@ -261,8 +269,8 @@ fn redact_bracket_values(text: &str) -> String {
 /// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The scheme
 ///   stays. The rest of a URL without user info stays.
 /// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). An IPv4 address
-///   is found next to a letter, `_` or CJK text too. A bare IPv6
-///   address has no port, as `fe80::1:80` is one address.
+///   is found next to a letter, `_` or CJK text too. A bare IPv6 address is found after
+///   `word:` and next to CJK text. It has no port, as `fe80::1:80` is one address.
 /// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
 ///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces.
 ///   A quoted value without a closing quote goes to the end of the text.
@@ -391,6 +399,36 @@ pub fn categorize_error(error_msg: &str) -> ErrorCategory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_redacts_ipv6_after_a_word_that_ends_in_a_hex_letter() {
+        for (input, want) in [
+            (
+                "connect to remote:fe80::1",
+                "connect to remote:[IP_REDACTED]",
+            ),
+            ("node:2001:db8::5", "node:[IP_REDACTED]"),
+            ("source:fe80::1", "source:[IP_REDACTED]"),
+            ("device:fe80::1.", "device:[IP_REDACTED]."),
+            ("std::io::Error", "std::io::Error"),
+            ("de::Error", "de::Error"),
+        ] {
+            assert_eq!(sanitize_error(input, false), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn sanitize_redacts_ipv6_next_to_cjk_text() {
+        for (input, want) in [
+            ("连接2001:db8::1失败", "连接[IP_REDACTED]失败"),
+            ("连接fe80::1失败", "连接[IP_REDACTED]失败"),
+            ("地址::1失败", "地址[IP_REDACTED]失败"),
+            ("连接[fd00::1]:5432失败", "连接[IP_REDACTED]失败"),
+            ("std::io::Error", "std::io::Error"),
+        ] {
+            assert_eq!(sanitize_error(input, false), want, "{input}");
+        }
+    }
 
     #[test]
     fn sanitize_redacts_to_the_end_when_a_quoted_value_has_no_closing_quote() {
