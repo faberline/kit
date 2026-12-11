@@ -365,10 +365,8 @@ mod tests {
             let svg = r.build_svg();
             assert!(svg.contains("<path"));
             assert!(!svg.contains("NaN") && !svg.contains("inf"));
-            match DataSeries::donut(vec!["A".into()], vec![1.0], ratio) {
-                DataSeries::Donut { hole_ratio, .. } => assert_eq!(hole_ratio, 0.5),
-                _ => unreachable!(),
-            }
+            let series = DataSeries::donut(vec!["A".into()], vec![1.0], ratio);
+            assert!(matches!(series, DataSeries::Donut { hole_ratio, .. } if hole_ratio == 0.5));
         }
     }
 
