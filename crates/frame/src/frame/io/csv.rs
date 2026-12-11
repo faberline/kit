@@ -131,11 +131,14 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     // count is not known yet, so they are null rows only if the file has one column.
     let mut leading_blank = 0usize;
     for line in records {
+        let blank = is_blank(&line, options.delimiter);
+        // A blank line before the first row does not set the column count.
+        if blank && column_names.is_empty() {
+            leading_blank += 1;
+            continue;
+        }
         // A blank line is skipped, except in a one-column file (a null row).
-        if options.skip_blank_lines && is_blank(&line, options.delimiter) && columns.len() != 1 {
-            if column_names.is_empty() {
-                leading_blank += 1;
-            }
+        if options.skip_blank_lines && blank && columns.len() != 1 {
             continue;
         }
 
@@ -145,6 +148,13 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
         if column_names.is_empty() {
             column_names = (0..fields.len()).map(|i| format!("col_{}", i)).collect();
             columns = vec![Vec::new(); fields.len()];
+            // A blank line is a row of one field, so it does not fit more columns.
+            if leading_blank > 0 && fields.len() > 1 && !options.skip_blank_lines {
+                return Err(FrameError::ShapeMismatch {
+                    expected: fields.len(),
+                    actual: 1,
+                });
+            }
             if fields.len() == 1 {
                 let null = Cell {
                     text: String::new(),
