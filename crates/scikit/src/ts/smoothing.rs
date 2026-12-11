@@ -68,7 +68,10 @@ impl SesResult {
     ///
     /// # Panics
     ///
-    /// Panics if `h` values do not fit in memory, for example `h = usize::MAX`.
+    /// Panics with `capacity overflow` if the `h` values would be larger than
+    /// `isize::MAX` bytes, for example `h = usize::MAX`. If they are smaller
+    /// than that but the allocator cannot provide the memory, the process
+    /// aborts instead of panicking.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         vec![self.level; h]
     }
@@ -134,7 +137,10 @@ impl HoltResult {
     ///
     /// # Panics
     ///
-    /// Panics if `h` values do not fit in memory, for example `h = usize::MAX`.
+    /// Panics with `capacity overflow` if the `h` values would be larger than
+    /// `isize::MAX` bytes, for example `h = usize::MAX`. If they are smaller
+    /// than that but the allocator cannot provide the memory, the process
+    /// aborts instead of panicking.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         (1..=h)
             .map(|i| self.level + self.trend * i as f64)
@@ -376,7 +382,10 @@ impl HoltWintersResult {
     ///
     /// # Panics
     ///
-    /// Panics if `h` values do not fit in memory, for example `h = usize::MAX`.
+    /// Panics with `capacity overflow` if the `h` values would be larger than
+    /// `isize::MAX` bytes, for example `h = usize::MAX`. If they are smaller
+    /// than that but the allocator cannot provide the memory, the process
+    /// aborts instead of panicking.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         let m = self.params.period;
         (1..=h)
