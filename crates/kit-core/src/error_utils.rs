@@ -51,7 +51,7 @@ fn url_user_info_regex() -> &'static Regex {
 fn ip_address_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?\b").expect("valid regex")
+        Regex::new(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?").expect("valid regex")
     })
 }
 
@@ -111,12 +111,32 @@ fn redact_ipv6(text: &str) -> String {
         .to_string()
 }
 
+/// Replaces each match of an IPv4 regex with `replacement`. An ASCII digit before or after a
+/// match means it is part of a longer number, so it stays. A letter, `_` or a CJK character does
+/// not block a match, unlike a Unicode `\b` (#1410).
+fn redact_ipv4(text: &str, regex: &Regex, replacement: &str) -> String {
+    regex
+        .replace_all(text, |caps: &regex::Captures| {
+            let m = caps.get(0).expect("group 0");
+            let before = text[..m.start()].chars().next_back();
+            let after = text[m.end()..].chars().next();
+            if before.is_some_and(|c| c.is_ascii_digit())
+                || after.is_some_and(|c| c.is_ascii_digit())
+            {
+                m.as_str().to_string()
+            } else {
+                replacement.to_string()
+            }
+        })
+        .to_string()
+}
+
 /// Regex for matching internal IP addresses
 fn internal_ip_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r"\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?::\d+)?\b",
+            r"(?:10\.\d{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?::\d+)?",
         )
         .expect("valid regex")
     })
@@ -240,7 +260,8 @@ fn redact_bracket_values(text: &str) -> String {
 /// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
 /// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The scheme
 ///   stays. The rest of a URL without user info stays.
-/// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). A bare IPv6
+/// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). An IPv4 address
+///   is found next to a letter, `_` or CJK text too. A bare IPv6
 ///   address has no port, as `fe80::1:80` is one address.
 /// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
 ///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces.
@@ -280,14 +301,10 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
     sanitized = redact_ipv6(&sanitized);
 
     // Remove internal IP addresses
-    sanitized = internal_ip_regex()
-        .replace_all(&sanitized, "[INTERNAL_IP]")
-        .to_string();
+    sanitized = redact_ipv4(&sanitized, internal_ip_regex(), "[INTERNAL_IP]");
 
     // Remove regular IP addresses
-    sanitized = ip_address_regex()
-        .replace_all(&sanitized, "[IP_REDACTED]")
-        .to_string();
+    sanitized = redact_ipv4(&sanitized, ip_address_regex(), "[IP_REDACTED]");
 
     // Remove JSON arrays and objects that are the value of a secret key
     sanitized = redact_bracket_values(&sanitized);
@@ -419,6 +436,21 @@ mod tests {
         }
         let out = sanitize_error(r#"{"authorization":"Bearer a\"bc"}"#, false);
         assert!(!out.contains("bc"), "{out}");
+    }
+
+    #[test]
+    fn sanitize_removes_ipv4_that_touches_a_letter_or_cjk_text() {
+        for (input, expected) in [
+            ("连接10.0.0.5:5432失败", "连接[INTERNAL_IP]失败"),
+            ("db_10.0.0.5 down", "db_[INTERNAL_IP] down"),
+            ("地址 10.0.0.5:5432失败", "地址 [INTERNAL_IP]失败"),
+            ("连接8.8.8.8失败", "连接[IP_REDACTED]失败"),
+            ("at 12:34:56", "at 12:34:56"),
+            ("v1.2.3.4567", "v1.2.3.4567"),
+            ("n 1110.0.0.5", "n 1110.0.0.5"),
+        ] {
+            assert_eq!(sanitize_error(input, false), expected, "input: {input}");
+        }
     }
 
     #[test]
