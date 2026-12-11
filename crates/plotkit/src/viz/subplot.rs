@@ -148,8 +148,6 @@ impl SubplotGrid {
                         )));
                     }
 
-                    chart.check_series()?;
-
                     // Render sub-chart at cell size
                     let sub_chart = Chart {
                         title: chart.title.clone(),
@@ -164,7 +162,7 @@ impl SubplotGrid {
 
                     // The same drawing as `Chart::to_svg`, with the axis
                     // labels and the annotations (#579).
-                    let inner_svg = sub_chart.render_svg();
+                    let inner_svg = sub_chart.render_svg()?;
 
                     // Strip outer <svg> and </svg> tags to embed as a group
                     let inner_content = strip_svg_wrapper(&inner_svg);

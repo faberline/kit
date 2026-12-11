@@ -11,13 +11,14 @@ use plotkit::viz::{Chart, ChartStyle, Color, DataSeries, VizError};
 fn svg(series: Vec<DataSeries>) -> String {
     let style = ChartStyle::default();
     let mut r = SvgRenderer::new(400.0, 300.0);
-    r.render(&None, &series, &style)
+    r.render(&None, &series, &style).unwrap()
 }
 
 fn svg_full(series: Vec<DataSeries>, anns: Vec<Annotation>) -> String {
     let style = ChartStyle::default();
     let mut r = SvgRenderer::new(400.0, 300.0);
     r.render_full(&None, &None, &None, &series, &style, &anns)
+        .unwrap()
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -296,14 +297,16 @@ fn svg_annotation_circle_with_stroke_has_stroke() {
 fn svg_annotation_render_full_axis_labels_without_annotations() {
     let style = ChartStyle::default();
     let mut r = SvgRenderer::new(400.0, 300.0);
-    let svg = r.render_full(
-        &None,
-        &Some("X axis".to_string()),
-        &Some("Y axis".to_string()),
-        &[],
-        &style,
-        &[],
-    );
+    let svg = r
+        .render_full(
+            &None,
+            &Some("X axis".to_string()),
+            &Some("Y axis".to_string()),
+            &[],
+            &style,
+            &[],
+        )
+        .unwrap();
     assert!(svg.contains(">X axis</text>"));
     assert!(svg.contains(">Y axis</text>"));
     assert!(svg.contains("rotate(-90,"));

@@ -3,6 +3,8 @@
 use super::svg_series::{bar_y_ticks, box_y_ticks, finite_groups, histogram_layout};
 use crate::viz::annotation::Annotation;
 use crate::viz::axis::{format_tick, is_constant_range, TickInfo};
+use crate::viz::chart::MAX_HISTOGRAM_BINS;
+use crate::viz::error::{Result, VizError};
 use crate::viz::series_data::DataSeries;
 use crate::viz::style::{series_color, ChartStyle, Color};
 
@@ -67,13 +69,45 @@ impl SvgRenderer {
         self.height - self.margin.top - self.margin.bottom
     }
 
+    /// Refuse a canvas that is not finite and positive, and a series that the
+    /// renderer cannot draw: a histogram with more than `MAX_HISTOGRAM_BINS`
+    /// bins.
+    fn check(&self, series: &[DataSeries]) -> Result<()> {
+        if !(self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0)
+        {
+            return Err(VizError::InvalidParameter(format!(
+                "chart size {} x {} must be finite and positive",
+                self.width, self.height
+            )));
+        }
+        for s in series {
+            if let DataSeries::Histogram { bins, .. } = s {
+                if *bins > MAX_HISTOGRAM_BINS {
+                    return Err(VizError::InvalidParameter(format!(
+                        "histogram bin count {bins} is above the limit of {MAX_HISTOGRAM_BINS}"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Render a complete chart to SVG string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VizError::InvalidParameter`] when the canvas size is not
+    /// finite and positive, or when a histogram has more than 10 000 bins.
     pub fn render(
         &mut self,
         title: &Option<String>,
         series: &[DataSeries],
         style: &ChartStyle,
-    ) -> String {
+    ) -> Result<String> {
+        self.check(series)?;
         self.elements.clear();
         self.font_family = escape_xml(&style.font_family);
 
@@ -211,10 +245,14 @@ impl SvgRenderer {
         // Legend (for multi-series charts)
         self.render_legend(series, style, &palette);
 
-        self.build_svg()
+        Ok(self.build_svg())
     }
 
     /// Render a complete chart with annotations, axis labels, etc.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::render`].
     pub fn render_full(
         &mut self,
         title: &Option<String>,
@@ -223,12 +261,12 @@ impl SvgRenderer {
         series: &[DataSeries],
         style: &ChartStyle,
         annotations: &[Annotation],
-    ) -> String {
+    ) -> Result<String> {
         // Use the standard render pipeline first
-        let svg = self.render(title, series, style);
+        let svg = self.render(title, series, style)?;
 
         if annotations.is_empty() && x_label.is_none() && y_label.is_none() {
-            return svg;
+            return Ok(svg);
         }
 
         // Re-render with annotations and axis labels
@@ -279,7 +317,7 @@ impl SvgRenderer {
         }
 
         result.push_str("</svg>");
-        result
+        Ok(result)
     }
 
     pub(crate) fn draw_axes(
@@ -623,6 +661,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn render_refuses_a_bad_size_and_a_huge_histogram() {
+        let style = ChartStyle::default();
+        let hist = |bins| vec![DataSeries::histogram(vec![1.0, 2.0, 3.0], bins)];
+        for bins in [usize::MAX, MAX_HISTOGRAM_BINS + 1] {
+            let mut r = SvgRenderer::new(800.0, 600.0);
+            let result = r.render(&None, &hist(bins), &style);
+            assert!(matches!(result, Err(VizError::InvalidParameter(_))));
+            let result = r.render_full(&None, &None, &None, &hist(bins), &style, &[]);
+            assert!(matches!(result, Err(VizError::InvalidParameter(_))));
+        }
+        for (w, h) in [(f64::NAN, 600.0), (800.0, f64::INFINITY), (0.0, 600.0)] {
+            let mut r = SvgRenderer::new(w, h);
+            let result = r.render(&None, &hist(3), &style);
+            assert!(matches!(result, Err(VizError::InvalidParameter(_))));
+        }
+    }
+
+    #[test]
     fn escape_xml_drops_characters_that_xml_forbids() {
         assert_eq!(escape_xml("a\u{1}b\u{0}c\u{b}\u{1f}d\u{fffe}e"), "abcde");
         assert_eq!(escape_xml("a\tb\nc\rd"), "a\tb\nc\rd");
@@ -799,7 +855,7 @@ mod tests {
         let mut r = SvgRenderer::new(400.0, 300.0);
         r.rect(0.0, 0.0, 1.0, 1.0, "#000", 1.0);
         let series = vec![DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0])];
-        r.render(&Some("Title".into()), &series, &style);
+        r.render(&Some("Title".into()), &series, &style).unwrap();
         assert!(r.elements.len() > 1);
     }
 
@@ -808,7 +864,7 @@ mod tests {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);
         let series = vec![DataSeries::line(vec![1.0, 2.0], vec![3.0, 4.0])];
-        let svg = r.render(&Some("My Chart".into()), &series, &style);
+        let svg = r.render(&Some("My Chart".into()), &series, &style).unwrap();
         assert!(svg.contains("My Chart"));
     }
 
@@ -820,7 +876,7 @@ mod tests {
             DataSeries::line(vec![0.0, 1.0, 2.0], vec![0.0, 1.0, 2.0]),
             DataSeries::line(vec![0.0, 1.0, 2.0], vec![0.0, 100.0, 200.0]),
         ];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         // Last point y of each path, in series order.
         let last_ys: Vec<f64> = svg
@@ -849,7 +905,7 @@ mod tests {
             DataSeries::line(vec![0.0, 1.0, 2.0], vec![0.0, 1.0, 2.0]),
             DataSeries::line(vec![0.0, 1.0, 2.0], vec![0.0, 100.0, 200.0]),
         ];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
         let expected = format!(
             r#"<line x1="60.0" y1="40.0" x2="60.0" y2="250.0" stroke="{}" stroke-width="1" />"#,
             style.text_color.to_hex()
@@ -865,7 +921,7 @@ mod tests {
             vec!["a".to_string(), "b".to_string()],
             vec![1.0, 2.0],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
         assert!(svg.starts_with("<svg"));
     }
 
@@ -898,7 +954,7 @@ mod tests {
             vec!["a".to_string(), "b".to_string()],
             vec![2.0, -2.0],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         let ticks = crate::viz::axis::nice_ticks(-2.0, 2.0, 5);
         let zero_y = r.map_y(0.0, ticks.min, ticks.max);
@@ -935,7 +991,7 @@ mod tests {
             vec!["a".to_string(), "b".to_string()],
             vec![1.0, f64::NAN],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         assert!(!svg.contains("NaN"));
         assert_eq!(bar_rect_starts(&svg).len(), 1, "NaN bar draws no rect");
@@ -950,7 +1006,7 @@ mod tests {
             vec![0.0, 1.0, 2.0],
             vec![0.0, f64::NAN, 2.0],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         assert!(!svg.contains("NaN"));
         let d = svg
@@ -973,7 +1029,7 @@ mod tests {
             vec![0.0, 1.0, 2.0],
             vec![0.0, f64::NAN, 2.0],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         assert!(!svg.contains("NaN"));
         assert_eq!(svg.matches("<circle").count(), 2);
@@ -987,7 +1043,7 @@ mod tests {
             vec![0.0, 1.0, 2.0, 3.0],
             vec![1.0, f64::NAN, 2.0, 3.0],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         assert!(!svg.contains("NaN"));
         let d = svg
@@ -1009,7 +1065,7 @@ mod tests {
             vec![0.0, 1.0, 2.0],
             vec![-3.0, -2.0, -1.0],
         )];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
         let d = svg
             .split("<path d=\"")
             .nth(1)
@@ -1036,7 +1092,7 @@ mod tests {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);
         let series = vec![DataSeries::line(vec![0.0, 1.0], vec![f64::NAN, f64::NAN])];
-        let svg = r.render(&None, &series, &style);
+        let svg = r.render(&None, &series, &style).unwrap();
 
         assert!(!svg.contains("NaN"));
         assert!(!svg.contains("inf"));
