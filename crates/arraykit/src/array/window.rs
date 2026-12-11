@@ -346,6 +346,9 @@ impl NdArray<f64> {
                 if xp.is_empty() || xp.len() != fp.len() {
                     return f64::NAN;
                 }
+                if xi.is_nan() {
+                    return f64::NAN;
+                }
                 if xi <= xp[0] {
                     return fp[0];
                 }
