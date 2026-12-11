@@ -164,6 +164,10 @@ pub fn rfft(input: &[f64]) -> Vec<Complex> {
 /// Inverse FFT for real-valued signals (from rfft output).
 ///
 /// `n` is the original signal length.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn irfft(input: &[Complex], n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -183,6 +187,10 @@ pub fn irfft(input: &[Complex], n: usize) -> Vec<f64> {
 /// Return the DFT sample frequencies.
 ///
 /// `n` = window length, `d` = sample spacing.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn fftfreq(n: usize, d: f64) -> Vec<f64> {
     let mut freqs = Vec::with_capacity(n);
     let val = 1.0 / (n as f64 * d);
@@ -199,6 +207,10 @@ pub fn fftfreq(n: usize, d: f64) -> Vec<f64> {
 /// Return the positive DFT sample frequencies (for rfft).
 ///
 /// `n = 0` gives an empty vector, as `rfft(&[])` does.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn rfftfreq(n: usize, d: f64) -> Vec<f64> {
     let val = 1.0 / (n as f64 * d);
     (0..n.min(n / 2 + 1)).map(|i| i as f64 * val).collect()
@@ -253,6 +265,24 @@ fn fft_radix2(data: &mut [Complex], inverse: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn irfft_panics_for_a_length_that_cannot_be_allocated() {
+        irfft(&[], usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn fftfreq_panics_for_a_length_that_cannot_be_allocated() {
+        fftfreq(usize::MAX, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn rfftfreq_panics_for_a_length_that_cannot_be_allocated() {
+        rfftfreq(usize::MAX, 1.0);
+    }
 
     #[test]
     fn norm_does_not_overflow_or_underflow() {
