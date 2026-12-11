@@ -284,3 +284,12 @@ fn pad_reports_an_error_when_the_size_overflows() {
     // 2 * pad_width fits, but the sum with the size overflows.
     assert!(a.pad(usize::MAX / 2).is_err());
 }
+
+#[test]
+fn pad_reports_an_error_when_the_memory_cannot_be_reserved() {
+    let a = arr(vec![1.0, 2.0], vec![2]);
+    // The size fits in usize, but the byte count is more than isize::MAX.
+    assert!(a.pad(usize::MAX / 4).is_err());
+    // The size is smaller, but the byte count is still more than isize::MAX.
+    assert!(a.pad(1usize << 61).is_err());
+}

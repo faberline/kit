@@ -307,7 +307,8 @@ impl<T: ArrayElement> NdArray<T> {
 
     /// Pad array with zeros.
     /// Supports only 1-D arrays; other input returns `ArrayError::InvalidOperation`.
-    /// Returns `ArrayError::InvalidOperation` too when the padded size does not fit in `usize`.
+    /// Returns `ArrayError::InvalidOperation` too when the padded size does not fit in `usize`
+    /// or when the memory for the result cannot be reserved.
     pub fn pad(&self, pad_width: usize) -> Result<Self> {
         if self.ndim() != 1 {
             return Err(ArrayError::InvalidOperation(format!(
@@ -322,7 +323,10 @@ impl<T: ArrayElement> NdArray<T> {
             .checked_mul(2)
             .and_then(|p| p.checked_add(n))
             .ok_or_else(overflow)?;
-        let mut data = vec![T::zero(); new_size];
+        let mut data = Vec::new();
+        data.try_reserve_exact(new_size)
+            .map_err(|_| ArrayError::InvalidOperation("pad: cannot reserve memory".into()))?;
+        data.resize(new_size, T::zero());
         for (i, &v) in self.data.iter().enumerate() {
             data[pad_width + i] = v;
         }
