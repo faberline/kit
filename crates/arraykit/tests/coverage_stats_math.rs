@@ -329,3 +329,11 @@ fn order_statistics_of_data_with_nan_are_nan() {
     // An invalid q is still None.
     assert_eq!(arr.percentile(101.0), None);
 }
+
+#[test]
+fn abs_int_of_min_wraps_in_every_build() {
+    let a = NdArray::new(vec![i32::MIN, -1, 0], vec![3]).unwrap();
+    assert_eq!(a.abs_int().data(), &[i32::MIN, 1, 0]);
+    let b = NdArray::new(vec![i64::MIN, -1, 0], vec![3]).unwrap();
+    assert_eq!(b.abs_int().data(), &[i64::MIN, 1, 0]);
+}
