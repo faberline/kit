@@ -149,15 +149,19 @@ impl SvgRenderer {
         opacity: f64,
         style: &ChartStyle,
     ) {
-        let Some((counts, x_ticks, y_ticks)) = histogram_layout(data, bins) else {
+        let Some((counts, x_ticks, y_ticks, first_edge, bin_width)) = histogram_layout(data, bins)
+        else {
             return;
         };
 
         self.draw_axes(&x_ticks.ticks, &y_ticks.ticks, &x_ticks, &y_ticks, style);
 
-        let bar_w = self.plot_width() / bins as f64;
         for (i, &count) in counts.iter().enumerate() {
-            let bx = self.margin.left + i as f64 * bar_w;
+            // Each bin edge goes through the drawn axis, so that a bar
+            // covers its true value range.
+            let lo = first_edge + i as f64 * bin_width;
+            let bx = self.map_x(lo, x_ticks.min, x_ticks.max);
+            let bar_w = self.map_x(lo + bin_width, x_ticks.min, x_ticks.max) - bx;
             let bar_h = count as f64 / (y_ticks.max - y_ticks.min) * self.plot_height();
             let by = self.margin.top + self.plot_height() - bar_h;
             // The gap between two bars is 1 pixel, and at most a tenth of a
@@ -736,12 +740,12 @@ pub(crate) fn bar_y_ticks(values: &[f64]) -> TickInfo {
     nice_ticks(y_min, y_max, 5)
 }
 
-/// Bin counts and x and y ticks of a histogram.
+/// Bin counts, x and y ticks, first bin edge and bin width of a histogram.
 /// Non-finite values have no bin. Returns `None` when nothing can be drawn.
 pub(crate) fn histogram_layout(
     data: &[f64],
     bins: usize,
-) -> Option<(Vec<usize>, TickInfo, TickInfo)> {
+) -> Option<(Vec<usize>, TickInfo, TickInfo, f64, f64)> {
     let data: Vec<f64> = data.iter().copied().filter(|v| v.is_finite()).collect();
     if data.is_empty() || bins == 0 {
         return None;
@@ -762,6 +766,8 @@ pub(crate) fn histogram_layout(
         counts,
         nice_ticks(min_val, max_val, 5),
         nice_ticks(0.0, max_count as f64, 5),
+        min_val,
+        bin_width,
     ))
 }
 
@@ -859,6 +865,24 @@ mod tests {
             3,
         ));
         assert!(svg.matches("<rect").count() > 3, "{svg}");
+    }
+
+    #[test]
+    fn histogram_bars_line_up_with_the_axis_ticks() {
+        let svg = render_series(crate::viz::series_data::DataSeries::histogram(
+            vec![0.5, 9.7],
+            2,
+        ));
+        let r = SvgRenderer::new(400.0, 300.0);
+        let x0 = r.map_x(0.5, 0.0, 10.0);
+        let x_mid = r.map_x(5.1, 0.0, 10.0);
+        let x1 = r.map_x(9.7, 0.0, 10.0);
+        let gap = ((x_mid - x0) * 0.1).min(1.0);
+        for x in [x0, x_mid] {
+            assert!(svg.contains(&format!("<rect x=\"{x:.1}\" ")), "{x} {svg}");
+        }
+        let w2 = x1 - x_mid - gap;
+        assert!(svg.contains(&format!("width=\"{w2:.1}\"")), "{w2} {svg}");
     }
 
     #[test]
