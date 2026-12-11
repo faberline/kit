@@ -1233,11 +1233,9 @@ mod tests {
             "echo $x$",
             "echo ok; echo $?",
         ] {
+            let error = policy.check_command(command).unwrap_err();
             assert!(
-                matches!(
-                    policy.check_command(command),
-                    Err(AgentError::CommandNotAllowed(_))
-                ),
+                matches!(error, AgentError::CommandNotAllowed(_)),
                 "{command}"
             );
         }
