@@ -100,8 +100,9 @@ impl KitRng {
         if low >= high {
             return low;
         }
-        let range = (high - low) as u64;
-        low + (self.next_u64() % range) as i64
+        // Wrapping math keeps ranges wider than i64::MAX in bounds.
+        let range = high.wrapping_sub(low) as u64;
+        low.wrapping_add((self.next_u64() % range) as i64)
     }
 
     /// Generate a Bernoulli trial (true with probability p).
