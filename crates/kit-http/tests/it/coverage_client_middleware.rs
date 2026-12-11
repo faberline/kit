@@ -271,6 +271,21 @@ fn url_for_log_drops_the_query_and_the_user() {
     assert_eq!(url_for_log("/v1/items"), "/v1/items");
 }
 
+#[test]
+fn url_for_log_drops_user_info_when_the_url_does_not_parse() {
+    use kit_http::client::middleware::url_for_log;
+    assert_eq!(
+        url_for_log("http://user:secret@host:99999/x?k=v"),
+        "http://host:99999/x"
+    );
+    assert_eq!(
+        url_for_log("http://user:secret@host:99999"),
+        "http://host:99999"
+    );
+    assert_eq!(url_for_log("http://a@b@bad host/x"), "http://bad host/x");
+    assert_eq!(url_for_log("not a url?k=v"), "not a url");
+}
+
 /// A middleware that adds one header, then calls the next one.
 struct Tag(&'static str);
 
