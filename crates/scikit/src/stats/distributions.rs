@@ -949,7 +949,9 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
     d = 1.0 / d;
     let mut h = d;
 
-    for m in 1..=100 {
+    // The fraction needs about sqrt(max(a, b)) steps to converge.
+    let max_iter = 100 + (10.0 * a.max(b).sqrt()).min(1.0e6) as u32;
+    for m in 1..=max_iter {
         let m = m as f64;
         let m2 = 2.0 * m;
 
@@ -1085,6 +1087,16 @@ mod tests {
         assert_eq!(factorial(u64::MAX), f64::INFINITY);
         assert_eq!(factorial(171), f64::INFINITY);
         assert!(factorial(170).is_finite());
+    }
+
+    #[test]
+    fn beta_cdf_is_symmetric_for_large_equal_shapes() {
+        for shape in [1e3, 1e5, 1e6] {
+            let cdf = Beta::new(shape, shape).cdf(0.5);
+            assert!((cdf - 0.5).abs() < 1e-6, "shape = {shape}, cdf = {cdf}");
+            let inc = incomplete_beta(shape, shape, 0.5);
+            assert!((inc - 0.5).abs() < 1e-6, "shape = {shape}, inc = {inc}");
+        }
     }
 
     #[test]
