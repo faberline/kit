@@ -358,10 +358,16 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
 /// * `y` - Second variable (must have same length as x)
 ///
 /// # Returns
-/// Correlation coefficient and p-value. Returns NaN if invalid input.
+/// Correlation coefficient and p-value. Returns NaN if invalid input or if an
+/// input holds NaN. A `-0.0` and a `0.0` tie.
 pub fn spearmanr(x: &[f64], y: &[f64]) -> TestResult {
     // Validate inputs
     if x.len() != y.len() || x.len() < 3 {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
+
+    // A NaN has no rank. SciPy propagates it (nan_policy="propagate").
+    if x.iter().chain(y.iter()).any(|v| v.is_nan()) {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
@@ -377,14 +383,14 @@ pub fn spearmanr(x: &[f64], y: &[f64]) -> TestResult {
 fn to_ranks(values: &[f64]) -> Vec<f64> {
     let n = values.len();
     let mut indexed: Vec<(usize, f64)> = values.iter().enumerate().map(|(i, &v)| (i, v)).collect();
-    indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
+    indexed.sort_by(|a, b| crate::cmp_nan_last(a.1, b.1));
 
     let mut ranks = vec![0.0; n];
     let mut i = 0;
     while i < n {
         // Group i..j holds equal values; their 1-based positions are i+1..=j
         let mut j = i;
-        while j < n && indexed[j].1.total_cmp(&indexed[i].1) == Ordering::Equal {
+        while j < n && crate::cmp_nan_last(indexed[j].1, indexed[i].1) == Ordering::Equal {
             j += 1;
         }
         let avg = ((i + 1) + j) as f64 / 2.0;
@@ -463,6 +469,11 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
+    // A NaN has no rank. SciPy propagates it (nan_policy="propagate").
+    if x.iter().chain(y.iter()).any(|v| v.is_nan()) {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
+
     let n1 = x.len() as f64;
     let n2 = y.len() as f64;
 
@@ -483,12 +494,12 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
     let mean_u = n1 * n2 / 2.0;
     let n = n1 + n2;
     let mut sorted = all.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    sorted.sort_by(|a, b| crate::cmp_nan_last(*a, *b));
     let mut tie_sum = 0.0;
     let mut i = 0;
     while i < sorted.len() {
         let mut j = i;
-        while j < sorted.len() && sorted[j].total_cmp(&sorted[i]) == Ordering::Equal {
+        while j < sorted.len() && crate::cmp_nan_last(sorted[j], sorted[i]) == Ordering::Equal {
             j += 1;
         }
         let t = (j - i) as f64;
@@ -642,5 +653,22 @@ mod tests {
         assert_eq!(swapped.statistic, 31.5);
         assert_eq!(direct.statistic, 10.5);
         assert!((swapped.pvalue - direct.pvalue).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rank_tests_propagate_nan_and_tie_signed_zeros() {
+        // SciPy: nan_policy="propagate" gives nan for a NaN input.
+        let r = spearmanr(&[1.0, 2.0, f64::NAN], &[1.0, 2.0, 3.0]);
+        assert!(r.statistic.is_nan() && r.pvalue.is_nan());
+        let r = spearmanr(&[1.0, 2.0, 3.0], &[1.0, f64::NAN, 3.0]);
+        assert!(r.statistic.is_nan() && r.pvalue.is_nan());
+        let r = mannwhitneyu(&[f64::NAN], &[1.0, 2.0]);
+        assert!(r.statistic.is_nan() && r.pvalue.is_nan());
+        let r = mannwhitneyu(&[1.0, 2.0], &[f64::NAN]);
+        assert!(r.statistic.is_nan() && r.pvalue.is_nan());
+        // SciPy: mannwhitneyu([0.0], [-0.0]) has U1 = 0.5.
+        assert_eq!(mannwhitneyu(&[0.0], &[-0.0]).statistic, 0.5);
+        // SciPy ranks [-0.0, 0.0, 1.0] as 1.5, 1.5, 3.
+        assert_eq!(to_ranks(&[-0.0, 0.0, 1.0]), vec![1.5, 1.5, 3.0]);
     }
 }
