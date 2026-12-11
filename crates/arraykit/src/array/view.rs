@@ -181,7 +181,12 @@ impl<'a, T: ArrayElement> ArrayView<'a, T> {
             }
             if !norm.is_index {
                 dims.push(norm.output_len);
-                strides.push(stride * norm.step as usize);
+                // One element never uses its stride: skip the product, it can overflow.
+                strides.push(if norm.output_len > 1 {
+                    stride * norm.step as usize
+                } else {
+                    stride
+                });
             }
         }
         debug_assert_eq!(dims, out_dims);
