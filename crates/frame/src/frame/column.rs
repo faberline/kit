@@ -3,8 +3,11 @@
 use super::value::Value;
 
 /// A column of one type. The second vector is the null mask: `true` means null.
-/// Both vectors have the same length. A null slot holds a placeholder
-/// (`false`, `0`, `0.0`, `""`) that nobody may read as a value.
+/// Both vectors should have the same length; [`Column::from_values`] makes them
+/// so. The fields are public, so a caller can build a column with a shorter mask:
+/// then [`Column::len`] is the length of the data, and a slot beyond the mask is
+/// not null. A null slot holds a placeholder (`false`, `0`, `0.0`, `""`) that
+/// nobody may read as a value.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Column {
@@ -89,11 +92,11 @@ impl Column {
         }
     }
 
-    /// Return `true` when slot `i` is null. Panics when `i >= len`.
+    /// Return `true` when slot `i` is null. A slot beyond the null mask is not null.
     pub fn is_null(&self, i: usize) -> bool {
         match self {
             Column::Bool(_, m) | Column::Int(_, m) | Column::Float(_, m) | Column::Str(_, m) => {
-                m[i]
+                m.get(i).copied().unwrap_or(false)
             }
         }
     }
@@ -220,6 +223,21 @@ mod tests {
         let c = Column::from_values(&[Value::Int(0), Value::Null]);
         assert_eq!(c.get(0), Value::Int(0));
         assert_eq!(c.get(1), Value::Null);
+    }
+
+    #[test]
+    fn a_mask_shorter_than_the_data_does_not_panic() {
+        // The fields are public, so a caller can build a column whose mask is short.
+        // A slot beyond the mask is not null.
+        let c = Column::Int(vec![1, 2], vec![false]);
+        assert_eq!(c.len(), 2);
+        assert!(!c.is_null(1));
+        assert_eq!(c.to_values(), vec![Value::Int(1), Value::Int(2)]);
+        let c = Column::Str(vec!["a".to_string(), String::new()], vec![true]);
+        assert_eq!(
+            c.to_values(),
+            vec![Value::Null, Value::String(String::new())]
+        );
     }
 
     #[test]
