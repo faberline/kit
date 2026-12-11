@@ -224,7 +224,13 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
 ///
 /// # Returns
 /// Chi-square statistic and p-value. Returns NaN for both if the table has fewer
-/// than 2 rows or fewer than 2 columns.
+/// than 2 rows or fewer than 2 columns, or if a row sum or a column sum is not
+/// finite or is `<= 0`. In that case an expected frequency is 0 or NaN, and SciPy
+/// raises `ValueError`.
+///
+/// # Panics
+///
+/// Panics if `observed.len()` is not `rows * cols`.
 pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResult {
     if rows < 2 || cols < 2 {
         return TestResult::new(f64::NAN, f64::NAN);
@@ -240,6 +246,14 @@ pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResul
         .map(|c| (0..rows).map(|r| observed[r * cols + c]).sum())
         .collect();
 
+    if row_sums
+        .iter()
+        .chain(col_sums.iter())
+        .any(|&s| !s.is_finite() || s <= 0.0)
+    {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
+
     let total: f64 = row_sums.iter().sum();
 
     // Calculate expected frequencies and chi-square statistic
@@ -248,9 +262,7 @@ pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResul
         for c in 0..cols {
             let expected = row_sums[r] * col_sums[c] / total;
             let obs = observed[r * cols + c];
-            if expected > 0.0 {
-                chi2 += (obs - expected).powi(2) / expected;
-            }
+            chi2 += (obs - expected).powi(2) / expected;
         }
     }
 
@@ -524,6 +536,26 @@ mod tests {
             let result = chi2_contingency(&observed, rows, cols);
             assert!(result.statistic.is_nan() && result.pvalue.is_nan());
         }
+    }
+
+    #[test]
+    fn chi2_contingency_zero_row_or_column_sum_is_nan() {
+        // SciPy raises ValueError for a zero expected frequency.
+        for observed in [
+            [0.0, 0.0, 5.0, 5.0],
+            [0.0, 5.0, 0.0, 5.0],
+            [0.0; 4],
+            [f64::INFINITY, 1.0, 1.0, 1.0],
+        ] {
+            let result = chi2_contingency(&observed, 2, 2);
+            assert!(result.statistic.is_nan() && result.pvalue.is_nan());
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn chi2_contingency_panics_on_length_mismatch() {
+        chi2_contingency(&[1.0, 2.0, 3.0], 2, 2);
     }
 
     #[test]
