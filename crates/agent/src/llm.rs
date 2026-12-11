@@ -8,6 +8,8 @@ mod openai;
 mod openai_stream;
 mod provider;
 mod sse;
+#[cfg(test)]
+mod test_server;
 
 pub use claude::ClaudeProvider;
 pub use gemini::GeminiProvider;
