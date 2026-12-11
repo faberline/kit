@@ -10,8 +10,10 @@ use std::f64::consts::PI;
 
 /// A small PCG-style generator. Its streams are not the same as NumPy `PCG64`.
 ///
-/// Implements the PCG-XSH-RR variant with 64-bit state and 32-bit output,
-/// extended to 64-bit output via two calls.
+/// The generator is a linear congruential generator with a 128-bit state and
+/// the 64-bit PCG multiplier. Its output is the XSH-RR function of PCG32 on
+/// the state, which gives 32 bits. Two calls make one 64-bit value. It is not
+/// PCG32 and it does not reproduce the PCG32 reference streams.
 #[derive(Debug, Clone)]
 pub struct KitRng {
     state: u128,
