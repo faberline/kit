@@ -187,3 +187,16 @@ fn pearsonr_length_mismatch_is_nan() {
 fn spearmanr_short_input_is_nan() {
     assert!(both_nan(spearmanr(&[1.0, 2.0], &[2.0, 1.0])));
 }
+
+#[test]
+fn near_constant_data_gives_nan_as_scipy() {
+    // The mean of three 0.1 is 0.10000000000000002, so m2 is 1.9e-34, not 0.
+    // SciPy gives nan for each of these.
+    assert!(skew(&[0.1, 0.1, 0.1]).is_nan());
+    assert!(kurtosis(&[0.1; 6]).is_nan());
+    assert!(zscore(&[0.1, 0.1, 0.1]).iter().all(|v| v.is_nan()));
+    // Data with a real spread keep a finite result.
+    assert!(skew(&[1.0, 2.0, 3.0, 10.0]).is_finite());
+    assert!(kurtosis(&[1.0, 2.0, 3.0, 10.0, 4.0]).is_finite());
+    assert!(zscore(&[1.0, 2.0, 3.0]).iter().all(|v| v.is_finite()));
+}
