@@ -64,7 +64,6 @@ fn error_display_every_variant() {
             AgentError::ContextOverflow,
             "Context overflow: token budget exceeded",
         ),
-        (AgentError::StreamError("x".into()), "Streaming error: x"),
         (
             AgentError::ConfigError("x".into()),
             "Configuration error: x",
@@ -122,11 +121,10 @@ fn error_display_from_variants_keep_inner_text() {
 fn error_is_retriable() {
     assert!(AgentError::LLMError("x".into()).is_retriable());
     assert!(AgentError::Timeout(1).is_retriable());
-    assert!(AgentError::StreamError("x".into()).is_retriable());
     assert!(AgentError::HttpError("x".into()).is_retriable());
     assert!(!AgentError::ToolError("x".into()).is_retriable());
     assert!(!AgentError::Cancelled.is_retriable());
-    assert!(!AgentError::StreamingError("x".into()).is_retriable());
+    assert!(AgentError::StreamingError("x".into()).is_retriable());
 }
 
 #[test]

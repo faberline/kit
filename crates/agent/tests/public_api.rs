@@ -211,7 +211,6 @@ fn agent_error_label(e: &AgentError) -> &'static str {
         AgentError::MalformedLLMResponse(_) => "malformed_llm_response",
         AgentError::PlatformError(_) => "platform_error",
         AgentError::ContextOverflow => "context_overflow",
-        AgentError::StreamError(_) => "stream_error",
         AgentError::ConfigError(_) => "config_error",
         AgentError::Timeout(_) => "timeout",
         AgentError::Cancelled => "cancelled",
@@ -271,7 +270,6 @@ fn agent_error_variants_are_stable() {
         ),
         (AgentError::PlatformError("x".into()), "platform_error"),
         (AgentError::ContextOverflow, "context_overflow"),
-        (AgentError::StreamError("x".into()), "stream_error"),
         (AgentError::ConfigError("x".into()), "config_error"),
         (AgentError::Timeout(5), "timeout"),
         (AgentError::Cancelled, "cancelled"),
@@ -307,7 +305,7 @@ fn agent_error_variants_are_stable() {
         (AgentError::IoError(io_err), "io_error"),
         (AgentError::Other(anyhow::anyhow!("x")), "other"),
     ];
-    assert_eq!(cases.len(), 36);
+    assert_eq!(cases.len(), 35);
     for (value, label) in &cases {
         assert_eq!(agent_error_label(value), *label);
     }
