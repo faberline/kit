@@ -2,7 +2,7 @@
 
 ## Versioning
 
-kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.3`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
+kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.4`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
 
 ## What is public API
 
@@ -36,11 +36,19 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
-## Breaking changes after 1.0.0-rc.3
+## Breaking changes in 1.0.0-rc.4
+
+These changes are in the tag `v1.0.0-rc.4`. [CHANGELOG.md](../CHANGELOG.md) lists them under `1.0.0-rc.4`.
 
 - plotkit: `SvgRenderer::render` and `SvgRenderer::render_full` return `Result<String, VizError>` (#1276). Before, they returned `String`. They return `VizError::InvalidParameter` for a canvas size that is not finite and positive, and for a histogram with more than 10 000 bins. Add `?` or `.unwrap()` to each call.
 - scikit: `CubicSpline::new` returns `Result<CubicSpline, CubicSplineError>` (#1257). It returns `CubicSplineError::NotStrictlyIncreasing` when `x` is not finite and strictly increasing, as SciPy raises `ValueError`. It also returns `InsufficientData` for fewer than 2 points and `LengthMismatch` when `x` and `y` differ in length. Before, it returned `Self`, panicked on the last two, and gave NaN or a wrong spline for a duplicate or unsorted `x`. Add `?` or `.unwrap()` at each call. `interp1d` with `InterpKind::CubicSpline` panics for such an `x`.
 - frame: `Column` is a struct with private fields. Before, it was an enum with the variants `Bool`, `Int`, `Float` and `Str`, each with public data and mask vectors, so a caller could build a column whose mask had another length than its data (#1120). Build a column with `Column::from_values`, or with `Column::from_bools`, `from_ints`, `from_floats` or `from_strings`. These return `FrameError::ShapeMismatch` when the mask and the data differ in length. Read a column with `Column::nulls` and with `Column::as_bools`, `as_ints`, `as_floats` or `as_strings`. A `match` on the variants must use the `as_*` methods.
+- agent: the variant `AgentError::StreamError` is removed (#1215). No code made it. Use `AgentError::StreamingError`, which providers return for a failed stream. `AgentError::is_retriable` now returns `true` for `StreamingError`. Before, it returned `false`, so a caller that retried only a retriable error did not retry an idle timeout or a network drop in a stream.
+- agent: the field `ContextManager::model` is private (#1233). Read the model name with the new method `ContextManager::model()`. Before, the field was public and writable, and a write did not change the tokenizer, so the manager counted tokens for another model than the field named.
+- arraykit: `Rolling::min_periods` returns `Result<Rolling<T>>` (#1152). It returns `ArrayError::InvalidOperation` when `min_periods` is above the window, as pandas does. Before, it returned `Rolling<T>`, and a value above the window gave sums of windows that held fewer values than `min_periods`. A call must handle the `Result`, for example with `?`.
+- arraykit: `NdArray::expand_dims` returns `Result<NdArray<T>>` (#1148). It returns `ArrayError::InvalidAxis` when `axis` is above the number of dimensions. Before, it returned `NdArray<T>` and put the new axis last for such an `axis`. A call must handle the `Result`, for example with `?`.
+- arraykit: `NdArray::where_select` and `NdArray::where_cond` return `ArrayError::ShapeMismatch` unless all arrays have the same shape (#1142). Before, they checked only the number of elements, and arrays of another shape with the same size were paired in row-major order.
+- scikit: the fields of `CsrMatrix` and `CscMatrix` are private. Read them with `nrows`, `ncols`, `shape`, `indptr`, `indices`, `data` and `into_parts`. Build a matrix with `new`, `from_dense` or `from_coo`. Before, a caller could write a field and break the checks of `new` (#1216).
 
 ## Breaking changes in 1.0.0-rc.3
 
@@ -55,12 +63,7 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 - arraykit: the traits `StatOps` and `LinalgOps` now require `NumericOps`. A type outside arraykit that implements one of them must also implement `NumericOps`. Integer `sum`, `sum_axis`, `mean`, `cumsum`, `cumprod`, `matmul`, `dot`, `outer`, `trace` and the rolling `sum` and `mean` wrap on overflow in every build (#1037).
 - arraykit: `NdArray::bool_index_array` returns `ArrayError::ShapeMismatch` unless the mask has the same shape as the array, as NumPy does (#1039). Before, a mask of another shape with the same number of elements was accepted and applied in row-major order.
 - agent: `GitHubSyncAdapter::with_api_base` returns `AgentResult<Self>` (#1063). It returns `AgentError::ConfigError` when the base URL is not `https` and its host is not `localhost`, `127.0.0.1` or `::1`. Before, it returned `Self` and accepted any string, so the bearer token could travel over plain http to a remote host. A call must handle the `Result`, for example with `?`.
-- agent: the variant `AgentError::StreamError` is removed (#1215). No code made it. Use `AgentError::StreamingError`, which providers return for a failed stream. `AgentError::is_retriable` now returns `true` for `StreamingError`. Before, it returned `false`, so a caller that retried only a retriable error did not retry an idle timeout or a network drop in a stream.
-- agent: the field `ContextManager::model` is private (#1233). Read the model name with the new method `ContextManager::model()`. Before, the field was public and writable, and a write did not change the tokenizer, so the manager counted tokens for another model than the field named.
 - arraykit: `Rolling::new` and `NdArray::rolling` return `ArrayError::InvalidOperation` for an array that is not 1-dimensional (#1069). Before, a 2-D array was rolled over the flattened data, and the window crossed the row boundary.
-- arraykit: `Rolling::min_periods` returns `Result<Rolling<T>>` (#1152). It returns `ArrayError::InvalidOperation` when `min_periods` is above the window, as pandas does. Before, it returned `Rolling<T>`, and a value above the window gave sums of windows that held fewer values than `min_periods`. A call must handle the `Result`, for example with `?`.
-- arraykit: `NdArray::expand_dims` returns `Result<NdArray<T>>` (#1148). It returns `ArrayError::InvalidAxis` when `axis` is above the number of dimensions. Before, it returned `NdArray<T>` and put the new axis last for such an `axis`. A call must handle the `Result`, for example with `?`.
-- arraykit: `NdArray::where_select` and `NdArray::where_cond` return `ArrayError::ShapeMismatch` unless all arrays have the same shape (#1142). Before, they checked only the number of elements, and arrays of another shape with the same size were paired in row-major order.
 
 ## Breaking changes in 1.0.0-rc.2
 
@@ -75,7 +78,6 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 - frame, plotkit: the Cargo features `serde` and `parallel` of `frame` and the Cargo feature `serde` of `plotkit` are removed (#759). No code used them, so they added no `Serialize`, `Deserialize` or parallel code. Remove the feature name from a manifest that names it.
 - scikit: `mannwhitneyu` returns `U1` of the first sample as `statistic`, as SciPy does (#899). Before, it returned `min(U1, U2)`, so a call with the samples swapped gave the same value. The p-value is the same.
 - scikit: `CsrMatrix::new`, `CsrMatrix::from_coo` and `CscMatrix::new` return `Result<_, SparseError>`. They refuse a row or column index out of range, an `indptr` that does not start at 0, decreases or does not end at the entry count, and input arrays of different lengths. Before, an out-of-range index put a value into the wrong cell or panicked, and a length mismatch panicked (#654).
-- scikit: the fields of `CsrMatrix` and `CscMatrix` are private. Read them with `nrows`, `ncols`, `shape`, `indptr`, `indices`, `data` and `into_parts`. Build a matrix with `new`, `from_dense` or `from_coo`. Before, a caller could write a field and break the checks of `new` (#1216).
 
 - frame: `DataFrame::rename` returns `Result<()>`. It returns `FrameError::InvalidOperation` and changes nothing when two columns get the same name. It also sets the series names. Before, it returned `()`, it allowed duplicate names (so `join` panicked and `write_csv` wrote one column twice), and the series kept the old name (#777).
 
