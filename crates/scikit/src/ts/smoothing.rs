@@ -209,19 +209,27 @@ impl HoltWintersParams {
 }
 
 /// Result of Holt-Winters smoothing.
+///
+/// The fields are private, so a caller cannot make them disagree. Read them
+/// with [`fitted`](Self::fitted), [`params`](Self::params),
+/// [`level`](Self::level), [`trend`](Self::trend) and
+/// [`seasonal_components`](Self::seasonal_components).
+///
+/// ```compile_fail
+/// use scikit::ts::{holt_winters, HoltWintersParams, HwSeasonal};
+/// let data: Vec<f64> = (0..16).map(|i| 10.0 + (i % 4) as f64).collect();
+/// let params = HoltWintersParams::new(0.5, 0.5, 0.5, 4, HwSeasonal::Additive);
+/// let mut r = holt_winters(&data, &params).unwrap();
+/// r.params = HoltWintersParams::new(0.5, 0.5, 0.5, 0, HwSeasonal::Additive);
+/// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct HoltWintersResult {
-    /// One-step fitted value at each input point, same length as the data.
-    pub fitted: Vec<f64>,
-    /// The parameters used.
-    pub params: HoltWintersParams,
-    /// Final level.
-    pub level: f64,
-    /// Final trend (change per step).
-    pub trend: f64,
-    /// Final seasonal components, `period` values.
-    pub seasonal_components: Vec<f64>,
+    fitted: Vec<f64>,
+    params: HoltWintersParams,
+    level: f64,
+    trend: f64,
+    seasonal_components: Vec<f64>,
 }
 
 /// Holt-Winters triple exponential smoothing.
@@ -329,6 +337,31 @@ fn hw_multiplicative(data: &[f64], params: &HoltWintersParams) -> Result<HoltWin
 }
 
 impl HoltWintersResult {
+    /// One-step fitted value at each input point, same length as the data.
+    pub fn fitted(&self) -> &[f64] {
+        &self.fitted
+    }
+
+    /// The parameters used.
+    pub fn params(&self) -> &HoltWintersParams {
+        &self.params
+    }
+
+    /// Final level.
+    pub fn level(&self) -> f64 {
+        self.level
+    }
+
+    /// Final trend (change per step).
+    pub fn trend(&self) -> f64 {
+        self.trend
+    }
+
+    /// Final seasonal components, `period` values.
+    pub fn seasonal_components(&self) -> &[f64] {
+        &self.seasonal_components
+    }
+
     /// Forecast `h` steps ahead.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         let m = self.params.period;
@@ -406,6 +439,19 @@ mod tests {
         assert_eq!(result.fitted.len(), 48);
         let fc = result.forecast(12);
         assert_eq!(fc.len(), 12);
+    }
+
+    #[test]
+    fn test_holt_winters_getters() {
+        let data: Vec<f64> = (0..16).map(|i| 10.0 + (i % 4) as f64).collect();
+        let params = HoltWintersParams::new(0.5, 0.5, 0.5, 4, HwSeasonal::Additive);
+        let r = holt_winters(&data, &params).unwrap();
+        assert_eq!(r.fitted().len(), 16);
+        assert_eq!(r.params().period, 4);
+        assert_eq!(r.seasonal_components().len(), 4);
+        assert!(r.level().is_finite());
+        assert!(r.trend().is_finite());
+        assert_eq!(r.forecast(4).len(), 4);
     }
 
     #[test]
