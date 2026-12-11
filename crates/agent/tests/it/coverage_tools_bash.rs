@@ -239,29 +239,52 @@ async fn streaming_bash_exit_code_is_returned() {
 #[tokio::test]
 async fn streaming_bash_invalid_utf8_on_stdout() {
     let mut collected: Vec<StreamOutput> = Vec::new();
-    // One line of bytes that are not UTF-8. The stdout read stops with an error.
+    // One line of bytes that are not UTF-8, then a good line. The tool
+    // decodes the bad line lossily and goes on reading.
     let exit_code = StreamingBashTool::new()
         .with_policy(Arc::new(SecurityPolicy::permissive()))
-        .execute_streaming("printf '\\377\\n'", Some(5000), |output| {
+        .execute_streaming("printf '\\377\\nok\\n'", Some(5000), |output| {
             collected.push(output);
         })
         .await
         .unwrap();
 
     assert_eq!(exit_code, 0);
-    assert!(
-        !collected
-            .iter()
-            .any(|o| matches!(o, StreamOutput::Stdout(_))),
-        "got {collected:?}"
-    );
+    let lines: Vec<&str> = collected
+        .iter()
+        .filter_map(|o| match o {
+            StreamOutput::Stdout(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, ["\u{FFFD}", "ok"]);
+}
+
+/// A bad line must not stop the read of a large output: the pipe stays
+/// drained, so the command ends before the time limit.
+#[cfg(unix)]
+#[tokio::test]
+async fn streaming_bash_invalid_utf8_does_not_stall_large_output() {
+    let mut count = 0usize;
+    let exit_code = StreamingBashTool::new()
+        .with_policy(Arc::new(SecurityPolicy::permissive()))
+        .execute_streaming(
+            "printf '\\377\\n'; yes | head -c 200000",
+            Some(5000),
+            |_| count += 1,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(exit_code, 0);
+    assert_eq!(count, 1 + 100_000);
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn streaming_bash_invalid_utf8_on_stderr() {
     let mut collected: Vec<StreamOutput> = Vec::new();
-    // The stderr read logs the error and goes on; stdout still arrives.
+    // The stderr line is decoded lossily; stdout still arrives.
     let exit_code = StreamingBashTool::new()
         .with_policy(Arc::new(SecurityPolicy::permissive()))
         .execute_streaming("printf '\\377\\n' >&2; echo ok", Some(5000), |output| {

@@ -334,7 +334,7 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
 
     /// Return the next line without its newline, or `None` at the end of the stream.
     ///
-    /// A line that is not UTF-8 is an `InvalidData` error.
+    /// A line that is not UTF-8 is decoded lossily: each bad byte becomes U+FFFD.
     async fn next_line(&mut self) -> std::io::Result<Option<String>> {
         loop {
             let available = self.reader.fill_buf().await?;
@@ -342,7 +342,7 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
                 if self.line.is_empty() && !self.cut {
                     return Ok(None);
                 }
-                return self.take_line().map(Some);
+                return Ok(Some(self.take_line()));
             }
             let newline = available.iter().position(|&b| b == b'\n');
             let end = newline.unwrap_or(available.len());
@@ -355,14 +355,14 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
             match newline {
                 Some(i) => {
                     self.reader.consume(i + 1);
-                    return self.take_line().map(Some);
+                    return Ok(Some(self.take_line()));
                 }
                 None => self.reader.consume(end),
             }
         }
     }
 
-    fn take_line(&mut self) -> std::io::Result<String> {
+    fn take_line(&mut self) -> String {
         let mut bytes = std::mem::take(&mut self.line);
         if std::mem::take(&mut self.cut) {
             // The cut can fall inside a character. Drop the incomplete tail.
@@ -372,8 +372,7 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
                 }
             }
         }
-        String::from_utf8(bytes)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
@@ -506,21 +505,14 @@ impl StreamingBashTool {
                     result = stdout_reader.next_line(), if !stdout_done => {
                         match result {
                             Ok(Some(line)) => on_output(StreamOutput::Stdout(line)),
-                            Ok(None) => stdout_done = true,
-                            Err(e) => {
-                                warn!("Error reading stdout: {}", e);
-                                stdout_done = true;
-                            }
+                            // A pipe read error ends the stream like EOF.
+                            Ok(None) | Err(_) => stdout_done = true,
                         }
                     }
                     result = stderr_reader.next_line(), if !stderr_done => {
                         match result {
                             Ok(Some(line)) => on_output(StreamOutput::Stderr(line)),
-                            Ok(None) => stderr_done = true,
-                            Err(e) => {
-                                warn!("Error reading stderr: {}", e);
-                                stderr_done = true;
-                            }
+                            Ok(None) | Err(_) => stderr_done = true,
                         }
                     }
                     _ = child.wait(), if !exited => exited = true,
@@ -1327,14 +1319,22 @@ mod tests {
         );
     }
 
-    /// A cut line that is not UTF-8 ends the stream. A last line with no
-    /// newline that is cut to nothing is still a line.
+    /// A cut line that is not UTF-8 is decoded lossily and the stream goes on.
+    /// A last line with no newline that is cut to nothing is still a line.
     #[cfg(unix)]
     #[tokio::test]
-    async fn streaming_cut_line_that_is_not_utf8_ends_the_stream() {
+    async fn streaming_cut_line_that_is_not_utf8_is_decoded_lossily() {
         let (exit_code, lines) = stream_with_max("printf '\\377abc\\nnext\\n'", 2).await;
         assert_eq!(exit_code, 0);
-        assert!(lines.is_empty(), "got {lines:?}");
+        assert_eq!(lines.len(), 2, "got {lines:?}");
+        assert!(
+            matches!(&lines[0], StreamOutput::Stdout(s) if s == "\u{FFFD}a"),
+            "got {lines:?}"
+        );
+        assert!(
+            matches!(&lines[1], StreamOutput::Stdout(s) if s == "ne"),
+            "got {lines:?}"
+        );
 
         let (exit_code, lines) = stream_with_max("printf abc", 0).await;
         assert_eq!(exit_code, 0);
