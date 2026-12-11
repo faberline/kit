@@ -920,6 +920,22 @@ mod tests {
     }
 
     #[test]
+    fn schema_crate_and_super_paths_to_the_same_struct_are_not_detected() {
+        // A limit in docs/limits.md: these paths pass the derive, so `schema()`
+        // overflows the stack at run time.
+        for ty in [
+            quote!(crate::Tree),
+            quote!(super::Tree),
+            quote!(Vec<crate::Tree>),
+        ] {
+            let input: DeriveInput = parse_quote! {
+                struct Tree { children: #ty }
+            };
+            assert!(out(input).contains("schema()"));
+        }
+    }
+
+    #[test]
     fn schema_field_of_another_type_is_not_self_reference() {
         let input: DeriveInput = parse_quote! {
             struct Tree { children: Vec<Leaf> }

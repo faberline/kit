@@ -49,6 +49,101 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 - `FileCheckpoint::save` refuses a state that does not load back from its JSON, for example a plain `f64` that is `NaN` or infinite. It returns `AgentError::InvalidArguments` and writes no file. A non-finite `f64` inside an `Option<f64>` is stored as `null` and loads as `None` (`crates/agent-graph/src/checkpoint.rs`).
 
+## Accepted edge limits
+
+Each section names the item, the input range, the behaviour today and the reason.
+The `Test:` line names the test that pins the behaviour. A test in `kit-core` checks that each named test exists.
+
+### KitRng poisson above 2^53
+
+- Item: `KitRng::poisson` (`crates/arraykit/src/array/random.rs`).
+- Input: `lambda` above 2^53. A `lambda` above `u64::MAX` saturates to `u64::MAX`.
+- Behaviour: the draw is approximate and stays near `lambda`.
+- Reason: an `f64` cannot hold every integer above 2^53.
+
+Test: `crates/arraykit/tests/poisson_exact.rs::poisson_above_2_pow_53_stays_near_lambda`
+
+### KitRng binomial above 2^53
+
+- Item: `KitRng::binomial` (`crates/arraykit/src/array/random.rs`).
+- Input: `n` above 2^53.
+- Behaviour: the draw takes constant time and is approximate, near `n * p`.
+- Reason: an `f64` cannot hold every `n` above 2^53.
+
+Test: `crates/arraykit/tests/binomial_large_n.rs::binomial_above_2_pow_53_is_approximate_but_near_the_mean`
+
+### arraykit advanced_index with two or more Fancy or Bool axes
+
+- Item: `NdArray::advanced_index` (#1040).
+- Input: two or more `Fancy` or `Bool` axes.
+- Behaviour: the result is the outer product, as `numpy.ix_`. NumPy zips the lists.
+- Reason: the outer product is the documented design. `docs/parity/arraykit.md` names the difference.
+
+Test: `crates/arraykit/tests/coverage_indexing.rs::advanced_index_takes_the_outer_product_and_the_parity_row_says_so`
+
+### scikit solve_ivp integrates forward only
+
+- Item: `solve_ivp` (`crates/scikit/src/integrate/ode.rs`).
+- Input: a time span `(t0, t1)` with `t1` below `t0`.
+- Behaviour: the result has `success` set to false and holds only `t0`.
+- Reason: the solvers step forward only.
+
+Test: `crates/scikit/src/integrate/ode.rs::a_backward_span_gives_failure`
+
+### AgentSchema self-reference through crate:: or super::
+
+- Item: `#[derive(AgentSchema)]` (`crates/agent-derive/src/lib.rs`).
+- Input: a field whose type is the same struct, written with `crate::` or `super::`.
+- Behaviour: the derive does not detect it. `schema()` overflows the stack at run time.
+- Reason: the derive compares paths only by the plain name and `self::`.
+
+Test: `crates/agent-derive/src/lib.rs::schema_crate_and_super_paths_to_the_same_struct_are_not_detected`
+
+### kit-http preflight checks a subset of JSON Schema
+
+- Item: `App` request preflight (`crates/kit-http/src/app/validation.rs`).
+- Input: a body that breaks `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`, `additionalProperties`, a `type` array, or `properties` in a schema with no `type` (#1077).
+- Behaviour: the body passes.
+- Reason: preflight reads only the keywords that the doc of `App::preflight_request_json_with_context` names.
+
+Test: `crates/kit-http/tests/it/coverage_app_validation.rs::app_validation_ignores_keywords_that_it_does_not_check`
+
+### plotkit histogram above 10 000 bins
+
+- Item: histogram series (`crates/plotkit/src/viz/chart.rs`) (#1217).
+- Input: `bins` above 10 000.
+- Behaviour: rendering returns `VizError::InvalidParameter`.
+- Reason: a larger count allocates and draws without bound.
+
+Test: `crates/plotkit/src/viz/chart.rs::a_histogram_with_too_many_bins_is_refused`
+
+### plotkit nice_ticks tick count above 1000
+
+- Item: `nice_ticks` (`crates/plotkit/src/viz/axis.rs`) (#1261).
+- Input: `tick_count` above 1000.
+- Behaviour: the count is lowered to 1000.
+- Reason: a larger count makes an unbounded number of ticks.
+
+Test: `crates/plotkit/src/viz/axis.rs::a_huge_tick_count_is_capped`
+
+### NdArray::sum of integers wraps on overflow
+
+- Item: `NdArray::sum` and the methods that use it, such as `mean` (#1270).
+- Input: an integer array whose sum is outside the element type.
+- Behaviour: the sum wraps in every build, as NumPy does. It does not panic.
+- Reason: this matches NumPy.
+
+Test: `crates/arraykit/tests/int_wrap.rs::sum_wraps`
+
+### Subscriber::recv reports a lag as ConfigError
+
+- Item: `Subscriber::recv` (`crates/agent/src/events.rs`) (#1171).
+- Input: a subscriber that falls behind by more events than the bus capacity.
+- Behaviour: `recv` returns `AgentError::ConfigError`. The text holds the number of skipped events.
+- Reason: `AgentError` has no variant for a lag.
+
+Test: `crates/agent/src/events.rs::subscriber_lag_surfaces_typed_error`
+
 ## Checks
 
 - Tests reach each line with all features, except the lines in [coverage.md](coverage.md).
