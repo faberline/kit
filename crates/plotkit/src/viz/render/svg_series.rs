@@ -710,12 +710,19 @@ fn kernel_density(data: &[f64], min_val: f64, max_val: f64, n_points: usize) -> 
 pub(crate) const FULL_TURN: f64 = 2.0 * std::f64::consts::PI;
 
 /// Slice sizes of a pie or donut. A negative or non-finite value is not a
-/// slice size. It becomes 0, so the chart draws no slice for it.
+/// slice size. It becomes 0, so the chart draws no slice for it. The sizes are
+/// divided by the largest size, so their sum is finite for any finite input.
 pub(crate) fn slice_values(values: &[f64]) -> Vec<f64> {
-    values
+    let sizes: Vec<f64> = values
         .iter()
         .map(|&v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
-        .collect()
+        .collect();
+    let max = sizes.iter().copied().fold(0.0, f64::max);
+    if max > 0.0 {
+        sizes.iter().map(|v| v / max).collect()
+    } else {
+        sizes
+    }
 }
 
 /// Y ticks of a bar chart. The axis spans zero and the finite values, so a negative bar fits.
@@ -817,6 +824,17 @@ mod tests {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);
         r.render(&None, &[series], &style)
+    }
+
+    #[test]
+    fn test_pie_huge_values_draw_every_slice() {
+        use crate::viz::series_data::DataSeries;
+        let svg = render_series(DataSeries::pie(
+            vec!["a".to_string(), "b".to_string()],
+            vec![f64::MAX, f64::MAX],
+        ));
+        assert_eq!(svg.matches(r#"<path d="M"#).count(), 2);
+        assert!(!svg.contains("NaN"));
     }
 
     #[test]
