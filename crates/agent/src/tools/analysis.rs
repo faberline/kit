@@ -272,7 +272,7 @@ impl WebSearchTool {
         })
     }
 
-    /// Set the maximum number of results to return.
+    /// Set the maximum number of results to return. The `max_results` argument of a call can lower the number, and it cannot raise it.
     pub fn with_max_results(mut self, max: usize) -> Self {
         self.max_results = max;
         self
@@ -315,7 +315,9 @@ impl Tool for WebSearchTool {
             },
             ToolParameter {
                 name: "max_results".to_string(),
-                description: "Maximum number of results to return".to_string(),
+                description:
+                    "Maximum number of results to return. The tool limit is an upper bound"
+                        .to_string(),
                 required: false,
                 parameter_type: "integer".to_string(),
             },
@@ -324,7 +326,9 @@ impl Tool for WebSearchTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: WebSearchArgs = serde_json::from_value(arguments)?;
-        let max_results = args.max_results.unwrap_or(self.max_results);
+        let max_results = args
+            .max_results
+            .map_or(self.max_results, |n| n.min(self.max_results));
 
         // Use DuckDuckGo HTML search (no API key required)
         let url = format!("{}?q={}", self.search_url, urlencoding::encode(&args.query));
@@ -1153,6 +1157,20 @@ mod coverage_web_tests {
 
         let result = tool
             .execute(serde_json::json!({ "query": "q", "max_results": 1 }))
+            .await
+            .unwrap();
+
+        assert_eq!(result["count"], 1);
+    }
+
+    #[tokio::test]
+    async fn web_search_builder_maximum_caps_the_argument() {
+        let (port, _count) = serve(http_ok("text/html", SEARCH_BODY));
+        let mut tool = WebSearchTool::new().unwrap().with_max_results(1);
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "query": "q", "max_results": 2 }))
             .await
             .unwrap();
 
