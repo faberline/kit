@@ -506,3 +506,24 @@ fn take_columns() {
     assert_eq!(columns.dims(), &[2, 2]);
     assert_eq!(columns.data(), &[3, 1, 6, 4]);
 }
+
+#[test]
+fn bool_index_array_needs_the_shape_of_the_array() {
+    // NumPy: a[mask] with a [3, 2] mask on a [2, 3] array raises IndexError.
+    let a = NdArray::new(vec![1, 2, 3, 4, 5, 6], vec![2, 3]).unwrap();
+    let flat_order = NdArray::new(vec![true, false, true, false, true, false], vec![3, 2]).unwrap();
+    let error = expect_err(a.bool_index_array(&flat_order));
+    assert_eq!(
+        error,
+        ArrayError::ShapeMismatch {
+            expected: vec![2, 3],
+            got: vec![3, 2]
+        }
+    );
+    // The mask is not broadcast: a [1, 3] mask is an error too.
+    let row = NdArray::new(vec![true, false, true], vec![1, 3]).unwrap();
+    assert!(a.bool_index_array(&row).is_err());
+    // The same shape selects in row-major order.
+    let same = NdArray::new(vec![true, false, true, false, true, false], vec![2, 3]).unwrap();
+    assert_eq!(a.bool_index_array(&same).unwrap().data(), &[1, 3, 5]);
+}
