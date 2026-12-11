@@ -139,6 +139,10 @@ impl<T: ArrayElement> NdArray<T> {
 
     /// Create a 2D identity matrix.
     ///
+    /// # Panics
+    ///
+    /// Panics with "eye: n * n overflows usize" if `n * n` does not fit in `usize`.
+    ///
     /// # Example
     /// ```
     /// use arraykit::NdArray;
@@ -147,7 +151,8 @@ impl<T: ArrayElement> NdArray<T> {
     /// assert_eq!(eye.data(), &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
     /// ```
     pub fn eye(n: usize) -> Self {
-        let mut data = vec![T::zero(); n * n];
+        let size = n.checked_mul(n).expect("eye: n * n overflows usize");
+        let mut data = vec![T::zero(); size];
         for i in 0..n {
             data[i * n + i] = T::one();
         }
@@ -158,6 +163,10 @@ impl<T: ArrayElement> NdArray<T> {
     }
 
     /// Create an identity matrix (alias for eye).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `n * n` does not fit in `usize`, as `eye` does.
     pub fn identity(n: usize) -> Self {
         Self::eye(n)
     }

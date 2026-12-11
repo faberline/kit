@@ -264,3 +264,23 @@ fn tile_reports_an_error_when_the_size_overflows() {
     // The size fits usize, but the memory cannot be reserved.
     assert!(a.tile(&[1usize << 62]).is_err());
 }
+
+#[test]
+#[should_panic(expected = "eye: n * n overflows usize")]
+fn eye_panics_with_a_message_when_the_size_overflows() {
+    let _ = NdArray::<f64>::eye(1 << 32);
+}
+
+#[test]
+#[should_panic(expected = "repeat: size * repeats overflows usize")]
+fn repeat_panics_with_a_message_when_the_size_overflows() {
+    let _ = arr(vec![1.0, 2.0], vec![2]).repeat(usize::MAX);
+}
+
+#[test]
+fn pad_reports_an_error_when_the_size_overflows() {
+    let a = arr(vec![1.0, 2.0], vec![2]);
+    assert!(a.pad(usize::MAX / 2 + 1).is_err());
+    // 2 * pad_width fits, but the sum with the size overflows.
+    assert!(a.pad(usize::MAX / 2).is_err());
+}

@@ -246,8 +246,17 @@ impl<T: ArrayElement> NdArray<T> {
     }
 
     /// Repeat elements of an array.
+    ///
+    /// # Panics
+    ///
+    /// Panics with "repeat: size * repeats overflows usize" if the result size does not
+    /// fit in `usize`.
     pub fn repeat(&self, repeats: usize) -> NdArray<T> {
-        let mut result = Vec::with_capacity(self.size() * repeats);
+        let new_size = self
+            .size()
+            .checked_mul(repeats)
+            .expect("repeat: size * repeats overflows usize");
+        let mut result = Vec::with_capacity(new_size);
         for &val in &self.data {
             for _ in 0..repeats {
                 result.push(val);
@@ -255,7 +264,7 @@ impl<T: ArrayElement> NdArray<T> {
         }
         NdArray {
             data: result,
-            shape: Shape::new(vec![self.size() * repeats]),
+            shape: Shape::new(vec![new_size]),
         }
     }
 
