@@ -132,7 +132,7 @@ pub fn unstack(df: &DataFrame, index: &str, variable: &str, value: &str) -> Resu
 
 /// The error for a stub name that `wide_to_long` got twice.
 fn duplicate_stub(stub: &str) -> FrameError {
-    FrameError::InvalidOperation(format!("duplicate stub name '{stub}'"))
+    FrameError::InvalidOperation(format!("duplicate stub name '{}'", stub))
 }
 
 /// Wide to long format conversion.
