@@ -19,7 +19,8 @@ The new build uses the old sources with the exact text replacements in
 UPGRADE_EDITS. Each entry is a breaking change that CHANGELOG.md and
 docs/stability.md list, with the edit that a user makes for it. The old build
 uses the old sources as they are. A replacement whose old text is not in the
-source is an error.
+source is skipped when its new text is already there (the break is older than
+OLD), and is an error when neither text is there.
 """
 
 import os
@@ -73,6 +74,12 @@ UPGRADE_EDITS = [
                 )]),
 """,
     ),
+    (
+        "charts",
+        "plotkit: SubplotGrid::to_svg returns Result<String> (#886)",
+        "let grid_svg = grid.to_svg();\n",
+        'let grid_svg = grid.to_svg().expect("grid renders");\n',
+    ),
 ]
 
 SCIKIT_FEATURES = '["stats", "fft", "interpolate", "integrate", "optimize", "linear_model"]'
@@ -116,6 +123,9 @@ def upgraded(sources):
     """Return a copy of sources with each UPGRADE_EDITS replacement made."""
     sources = dict(sources)
     for name, change, old, new in UPGRADE_EDITS:
+        if sources[name].count(old) == 0 and sources[name].count(new) == 1:
+            print(f"   skip {name}: already in the old source: {change}", flush=True)
+            continue
         if sources[name].count(old) != 1:
             sys.exit(f"upgrade edit not found once in {name}: {change}")
         print(f"   edit {name}: {change}", flush=True)
