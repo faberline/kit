@@ -80,7 +80,9 @@ impl Default for FiltfiltOptions {
 ///
 /// # Panics
 ///
-/// Panics when the extension is not shorter than `x`; see [`filtfilt_with`].
+/// Panics in the cases of [`filtfilt_with`]: when the extension is not
+/// shorter than `x`, when `a[0]` is zero or not finite (or `a` is empty), and
+/// when the filter has a pole at z = 1.
 pub fn filtfilt(b: &[f64], a: &[f64], x: &[f64]) -> Vec<f64> {
     filtfilt_with(b, a, x, &FiltfiltOptions::default())
 }
@@ -94,8 +96,13 @@ pub fn filtfilt(b: &[f64], a: &[f64], x: &[f64]) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics when the extension is used and `x.len()` is not greater than the
-/// extension length (the message names `padlen`).
+/// Panics when `x` is not empty and one of these holds:
+///
+/// - The extension is used and `x.len()` is not greater than the extension
+///   length (the message names `padlen`).
+/// - `a` is empty, or `a[0]` is zero or not finite.
+/// - The filter has a pole at z = 1, so the steady state does not exist (the
+///   message contains `singular`).
 pub fn filtfilt_with(b: &[f64], a: &[f64], x: &[f64], options: &FiltfiltOptions) -> Vec<f64> {
     if x.is_empty() {
         return vec![];
@@ -162,6 +169,36 @@ pub fn filtfilt_with(b: &[f64], a: &[f64], x: &[f64], options: &FiltfiltOptions)
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    #[should_panic(expected = "a[0] must be nonzero")]
+    fn filtfilt_rejects_a_zero_a0() {
+        filtfilt(&[1.0], &[0.0], &[0.0; 10]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a[0] must be nonzero")]
+    fn filtfilt_rejects_an_empty_a() {
+        filtfilt(&[1.0], &[], &[0.0; 10]);
+    }
+
+    #[test]
+    #[should_panic(expected = "singular")]
+    fn filtfilt_rejects_a_pole_at_one() {
+        filtfilt(&[1.0], &[1.0, -1.0], &[0.0; 10]);
+    }
+
+    #[test]
+    #[should_panic(expected = "singular")]
+    fn filtfilt_with_rejects_a_pole_at_one() {
+        let options = FiltfiltOptions::default();
+        filtfilt_with(&[1.0], &[1.0, -1.0], &[0.0; 10], &options);
+    }
+
+    #[test]
+    fn filtfilt_with_an_empty_x_does_not_check_a() {
+        assert!(filtfilt(&[1.0], &[0.0], &[]).is_empty());
+    }
 
     #[test]
     fn test_filtfilt_preserves_length() {
