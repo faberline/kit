@@ -69,9 +69,14 @@ pub fn ewma(data: &[f64], alpha: f64) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics when `span` is less than 1 or is NaN.
+/// Panics when `span` is less than 1, is NaN or is infinite. Every finite
+/// `span` of 1 or more is valid, also a very large one.
 pub fn ewma_span(data: &[f64], span: f64) -> Vec<f64> {
     assert!(span >= 1.0, "ewma_span: span must be >= 1, got {span}");
+    assert!(
+        span.is_finite(),
+        "ewma_span: span must be finite, got {span}"
+    );
     let alpha = 2.0 / (span + 1.0);
     ewma(data, alpha)
 }
@@ -82,13 +87,19 @@ pub fn ewma_span(data: &[f64], span: f64) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics when `halflife` is not greater than 0 (or is NaN).
+/// Panics when `halflife` is not greater than 0 (or is NaN), or is infinite.
+/// Every finite `halflife` above 0 is valid, also a very large one.
 pub fn ewma_halflife(data: &[f64], halflife: f64) -> Vec<f64> {
     assert!(
         halflife > 0.0,
         "ewma_halflife: halflife must be > 0, got {halflife}"
     );
-    let alpha = 1.0 - (-f64::ln(2.0) / halflife).exp();
+    assert!(
+        halflife.is_finite(),
+        "ewma_halflife: halflife must be finite, got {halflife}"
+    );
+    // `exp_m1` keeps alpha above 0 for a very large halflife.
+    let alpha = -(-f64::ln(2.0) / halflife).exp_m1();
     ewma(data, alpha)
 }
 
@@ -296,6 +307,31 @@ mod tests {
     #[should_panic(expected = "halflife must be > 0")]
     fn ewma_halflife_rejects_negative_halflife() {
         ewma_halflife(&[1.0, 2.0], -1.0);
+    }
+
+    #[test]
+    fn ewma_halflife_accepts_a_very_large_halflife() {
+        let out = ewma_halflife(&[1.0, 2.0], 1e17);
+        assert_eq!(out, vec![1.0, 1.0]);
+        let out = ewma_halflife(&[1.0, 2.0], f64::MAX);
+        assert_eq!(out, vec![1.0, 1.0]);
+    }
+
+    #[test]
+    fn ewma_span_accepts_a_very_large_span() {
+        assert_eq!(ewma_span(&[1.0, 2.0], f64::MAX), vec![1.0, 1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "span must be finite")]
+    fn ewma_span_rejects_infinite_span() {
+        ewma_span(&[1.0, 2.0], f64::INFINITY);
+    }
+
+    #[test]
+    #[should_panic(expected = "halflife must be finite")]
+    fn ewma_halflife_rejects_infinite_halflife() {
+        ewma_halflife(&[1.0, 2.0], f64::INFINITY);
     }
 
     #[test]
