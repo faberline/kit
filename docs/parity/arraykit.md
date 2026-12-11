@@ -126,7 +126,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `bool_index_array` | `ndarray[bool array]` | has | crates/arraykit/src/array/indexing.rs |
 | `bool_set` | `ndarray[bool mask] = value` | has | crates/arraykit/src/array/indexing.rs |
 | `fancy_set` | `ndarray[int array] = values` | partial; 1-D only | crates/arraykit/src/array/indexing.rs |
-| `advanced_index` | `ndarray[mixed index]` | has | crates/arraykit/src/array/indexing.rs |
+| `advanced_index` | `ndarray[mixed index]` | partial; two or more `Fancy` or `Bool` axes take the outer product like `numpy.ix_`, not the NumPy broadcast; `Single` on every axis gives shape `[1]`, not a 0-d scalar | crates/arraykit/src/array/indexing.rs |
 | `take` | `numpy.take` | has | crates/arraykit/src/array/indexing.rs |
 | `IndexMode` | index kinds of `ndarray[...]` (integer array, boolean mask, per axis) | has | crates/arraykit/src/array/indexing.rs |
 | `AxisIndex` | index element of `advanced_index` | has | crates/arraykit/src/array/indexing.rs |
