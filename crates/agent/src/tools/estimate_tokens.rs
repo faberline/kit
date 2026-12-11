@@ -93,9 +93,10 @@ impl Tool for EstimateTokensTool {
             }));
         }
 
+        let policy = Arc::clone(&self.policy);
         let ((file_count, line_count), truncated) = walk::blocking(move || {
             let mut budget = Budget::new(MAX_ENTRIES);
-            let counts = walk::count(&path, MAX_DEPTH, &mut budget);
+            let counts = walk::count(&path, &policy, MAX_DEPTH, &mut budget);
             (counts, budget.truncated)
         })
         .await?;
@@ -200,5 +201,48 @@ mod tests {
         assert!(EstimateTokensTool::new()
             .with_policy(Arc::new(policy))
             .requires_approval());
+    }
+
+    fn guarded(dir: &Path, max_file_bytes: usize) -> Arc<SecurityPolicy> {
+        Arc::new(
+            SecurityPolicy::builder()
+                .with_allowed_paths(vec![dir.to_path_buf()])
+                .with_blocked_paths(vec![dir.join("secrets")])
+                .with_max_file_bytes(max_file_bytes)
+                .build(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_blocked_directory_below_the_root_is_not_walked() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("secrets")).unwrap();
+        fs::write(dir.path().join("secrets/key.txt"), "k1\nk2\nk3\n").unwrap();
+        fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+
+        let result = EstimateTokensTool::new()
+            .with_policy(guarded(dir.path(), 1024))
+            .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
+            .await
+            .unwrap();
+        let text = result.to_string();
+        assert!(!text.contains("secrets"), "{text}");
+        assert!(!text.contains("key.txt"), "{text}");
+        assert_eq!(result["file_count"], 1, "{text}");
+        assert_eq!(result["line_count"], 1, "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_file_above_max_file_bytes_is_not_read() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("big.txt"), "1\n2\n3\n4\n").unwrap();
+
+        let result = EstimateTokensTool::new()
+            .with_policy(guarded(dir.path(), 4))
+            .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert_eq!(result["line_count"], 0, "{result}");
+        assert_eq!(result["truncated"], true, "{result}");
     }
 }

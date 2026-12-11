@@ -432,7 +432,8 @@ async fn list_folder_summary_single_file() {
             "path": p(&file),
             "is_dir": false,
             "file_count": 1,
-            "line_count": 2
+            "line_count": 2,
+            "truncated": false
         })
     );
 }
