@@ -201,13 +201,18 @@ pub fn expanding_max(data: &[f64]) -> Vec<f64> {
 // ============================================================================
 
 /// Create lagged values (shift forward, inserting Null at the start).
+///
+/// When `periods` is not less than the length, every value is Null.
 pub fn lag(series: &Series, periods: usize) -> Series {
-    series.shift(periods as isize)
+    // A shift of the length already gives all Null, and the length fits in `isize`.
+    series.shift(periods.min(series.len()) as isize)
 }
 
 /// Create lead values (shift backward, inserting Null at the end).
+///
+/// When `periods` is not less than the length, every value is Null.
 pub fn lead(series: &Series, periods: usize) -> Series {
-    series.shift(-(periods as isize))
+    series.shift(-(periods.min(series.len()) as isize))
 }
 
 // ============================================================================
@@ -404,6 +409,17 @@ mod tests {
         let led = lead(&s, 1);
         assert_eq!(led.iloc(0).unwrap(), &Value::Int(2));
         assert!(led.iloc(4).unwrap().is_null());
+    }
+
+    #[test]
+    fn test_lag_lead_huge_period_gives_all_null() {
+        let s = Series::new(vec![1, 2, 3]);
+        for periods in [3, usize::MAX, 1usize << 63] {
+            for out in [lag(&s, periods), lead(&s, periods)] {
+                assert_eq!(out.len(), 3);
+                assert!(out.values().iter().all(|v| v.is_null()));
+            }
+        }
     }
 
     #[test]
