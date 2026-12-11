@@ -1,0 +1,37 @@
+//! `histogram` of constant data keeps positive-width bins at any magnitude.
+
+use arraykit::NdArray;
+
+fn check(value: f64) {
+    let arr = NdArray::new(vec![value; 3], vec![3]).unwrap();
+    let (counts, edges) = arr.histogram(3);
+    assert_eq!(counts.iter().sum::<usize>(), 3, "value {value}");
+    assert_eq!(edges.len(), 4, "value {value}");
+    assert!(edges.iter().all(|e| e.is_finite()), "value {value}");
+    assert!(
+        edges.windows(2).all(|w| w[0] < w[1]),
+        "edges not increasing for {value}: {edges:?}"
+    );
+    assert!(edges[0] <= value && value <= edges[3], "value {value}");
+}
+
+#[test]
+fn constant_data_above_2_pow_53_has_increasing_edges() {
+    check(1e17);
+    check(-1e17);
+    check(9007199254740992.0);
+}
+
+#[test]
+fn constant_data_near_f64_max_has_finite_edges() {
+    check(f64::MAX);
+    check(f64::MIN);
+}
+
+#[test]
+fn constant_data_small_values_still_widen_by_half() {
+    let arr = NdArray::new(vec![5.0; 3], vec![3]).unwrap();
+    let (counts, edges) = arr.histogram(2);
+    assert_eq!(counts, vec![0, 3]);
+    assert_eq!(edges, vec![4.5, 5.0, 5.5]);
+}

@@ -973,6 +973,9 @@ impl NdArray<f64> {
     /// Returns (counts, bin_edges).
     ///
     /// NaN values are skipped. The bin edges span the finite values only.
+    /// Constant data uses the range `[v - s, v + s]` with `s = max(0.5, |v| * f64::EPSILON * bins)`,
+    /// so `s` is 0.5 for small `v` (as NumPy) and the bins keep a positive width for large `v`
+    /// (NumPy raises an error there).
     /// `-inf` counts in the first bin and `+inf` counts in the last bin.
     /// The result is empty when there are no finite values or `bins` is zero.
     pub fn histogram(&self, bins: usize) -> (Vec<usize>, Vec<f64>) {
@@ -993,9 +996,12 @@ impl NdArray<f64> {
         }
 
         if min == max {
-            // NumPy widens a zero-width range by 0.5 on each side.
-            min -= 0.5;
-            max += 0.5;
+            // NumPy widens a zero-width range by 0.5 on each side. Above 2^52
+            // the spacing of f64 is more than 1, so the step must be at least
+            // one spacing for each bin, or the edges repeat. The result stays finite.
+            let step = (min.abs() * f64::EPSILON * bins as f64).max(0.5);
+            min = (min - step).max(f64::MIN);
+            max = (max + step).min(f64::MAX);
         }
 
         let bin_width = (max - min) / bins as f64;
