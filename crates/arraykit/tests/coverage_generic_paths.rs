@@ -507,3 +507,12 @@ fn where_cond_f64_checks_the_sizes_and_selects() {
     let r = a.where_cond(&[true, false, true], &b).unwrap();
     assert_eq!(r.data(), &[1.0, 20.0, 3.0]);
 }
+
+#[test]
+fn linspace_returns_stop_exactly_as_last_value() {
+    let a = NdArray::<f64>::linspace(-3.66, 3.47, 50);
+    assert_eq!(a.data()[0], -3.66);
+    assert_eq!(a.data()[49], 3.47);
+    let b = NdArray::<f64>::linspace(0.91, -3.98, 22);
+    assert_eq!(b.data()[21], -3.98);
+}
