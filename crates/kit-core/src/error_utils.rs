@@ -161,12 +161,12 @@ fn auth_header_regex() -> &'static Regex {
     })
 }
 
-/// Regex for a secret or token key that is followed by `[` or `{` (a JSON array or object value)
+/// Regex for a secret, token or authorization key that is followed by `[` or `{` (a JSON array or object value)
 fn bracket_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key|authorization))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
         )
         .expect("valid regex")
     })
@@ -733,6 +733,21 @@ mod tests {
         ] {
             let out = sanitize_error(input, false);
             assert!(!out.contains(secret), "{input} -> {out}");
+        }
+    }
+
+    #[test]
+    fn test_sanitize_authorization_json_object_or_array() {
+        for error in [
+            r#"bad body {"authorization": {"scheme": "Basic", "credentials": "dXNlcjpwYXNz"}}"#,
+            r#"bad body {"authorization": ["Basic", "x", "dXNlcjpwYXNz"]}"#,
+            r#"bad body {\"authorization\": {\"scheme\": \"Basic\", \"credentials\": \"dXNlcjpwYXNz\"}}"#,
+        ] {
+            let sanitized = sanitize_error(error, false);
+            assert!(
+                !sanitized.contains("dXNlcjpwYXNz"),
+                "{error} -> {sanitized}"
+            );
         }
     }
 
