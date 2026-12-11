@@ -172,7 +172,7 @@ impl ContinuousDistribution for Exponential {
 
     fn cdf(&self, x: f64) -> f64 {
         if x >= 0.0 {
-            1.0 - (-self.lambda * x).exp()
+            -(-self.lambda * x).exp_m1()
         } else {
             0.0
         }
@@ -643,7 +643,7 @@ impl DiscreteDistribution for Geometric {
         if k == 0 {
             return 0.0;
         }
-        1.0 - (1.0 - self.p).powf(k as f64)
+        -(k as f64 * (-self.p).ln_1p()).exp_m1()
     }
 
     fn mean(&self) -> f64 {
@@ -1528,6 +1528,13 @@ mod tests {
             let sum: f64 = (0..=k).map(|i| p.pmf(i)).sum();
             assert!((p.cdf(k) - sum).abs() < 1e-12, "poisson k={k}");
         }
+    }
+
+    #[test]
+    fn exponential_and_geometric_cdf_keep_a_tiny_lower_tail() {
+        assert!((Exponential::new(1.0).cdf(1e-20) - 1e-20).abs() < 1e-34);
+        assert!((Geometric::new(1e-17).cdf(1) - 1e-17).abs() < 1e-31);
+        assert_eq!(Geometric::new(1.0).cdf(3), 1.0);
     }
 
     #[test]
