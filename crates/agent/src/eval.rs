@@ -144,9 +144,11 @@ impl Score {
         }
     }
     /// Create a score with the given reason. The value is clamped to the range 0.0 to 1.0.
+    /// A NaN value becomes 0.0.
     pub fn partial(value: f32, reason: impl Into<String>) -> Self {
         Self {
-            value: value.clamp(0.0, 1.0),
+            // `f32::max` returns the other value when one is NaN, so NaN becomes 0.0.
+            value: value.max(0.0).clamp(0.0, 1.0),
             reason: Some(reason.into()),
         }
     }
@@ -306,13 +308,17 @@ impl EvalReport {
         if self.cases.is_empty() {
             return 0.0;
         }
-        let total: f32 = self.cases.iter().map(|c| c.score.value).sum();
+        // `f32::max` maps a NaN value to 0.0.
+        let total: f32 = self.cases.iter().map(|c| c.score.value.max(0.0)).sum();
         total / self.cases.len() as f32
     }
 
     /// Iterate over the cases whose score is below 1.0.
+    /// A NaN score counts as a failure.
     pub fn failures(&self) -> impl Iterator<Item = &EvalCaseResult> {
-        self.cases.iter().filter(|c| c.score.value < 1.0)
+        self.cases
+            .iter()
+            .filter(|c| c.score.value.is_nan() || c.score.value < 1.0)
     }
 }
 
@@ -422,6 +428,26 @@ mod tests {
         async fn run(&self, input: String) -> AgentResult<String> {
             Ok(input)
         }
+    }
+
+    #[test]
+    fn partial_maps_nan_to_zero() {
+        assert_eq!(Score::partial(f32::NAN, "x").value, 0.0);
+    }
+
+    #[test]
+    fn nan_score_is_a_failure_and_pass_rate_is_finite() {
+        let mut nan = Score::pass();
+        nan.value = f32::NAN;
+        let report = EvalReport::new(
+            "d",
+            vec![
+                EvalCaseResult::new("a", Score::pass()),
+                EvalCaseResult::new("b", nan),
+            ],
+        );
+        assert_eq!(report.failures().count(), 1);
+        assert_eq!(report.pass_rate(), 0.5);
     }
 
     #[tokio::test]
