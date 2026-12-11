@@ -15,7 +15,9 @@ pub struct HttpClientConfig {
     /// Connection timeout
     pub connect_timeout: Duration,
 
-    /// Read timeout (time to first byte after connection)
+    /// Idle time allowed between two reads of the response, headers or body.
+    /// Each successful read restarts it. It does not limit the total time;
+    /// use `timeout` for that.
     pub read_timeout: Option<Duration>,
 
     /// Maximum idle connections per host
@@ -139,7 +141,10 @@ impl HttpClientConfig {
         self
     }
 
-    /// Set the read timeout
+    /// Set the idle time allowed between two reads of the response.
+    ///
+    /// Each successful read restarts it. It does not limit the total time;
+    /// use [`HttpClientConfig::timeout`] for that.
     pub fn read_timeout(mut self, timeout: Duration) -> Self {
         self.read_timeout = Some(timeout);
         self
