@@ -302,36 +302,39 @@ async fn read_manifest_pyproject_without_targets() {
 }
 
 #[tokio::test]
-async fn read_manifest_unreadable_cargo_is_io_error() {
+async fn read_manifest_skips_a_directory_named_cargo() {
     let dir = tempdir().unwrap();
     fs::create_dir(dir.path().join("Cargo.toml")).unwrap();
     let result = ReadManifestTool::new()
         .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
-        .await;
-    assert!(matches!(&result, Err(AgentError::IoError(_))));
+        .await
+        .unwrap();
+    assert!(result["manifests"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn read_manifest_unreadable_package_json_is_io_error() {
+async fn read_manifest_skips_a_directory_named_package_json() {
     let dir = tempdir().unwrap();
     fs::create_dir(dir.path().join("package.json")).unwrap();
     let result = ReadManifestTool::new()
         .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
-        .await;
-    assert!(matches!(&result, Err(AgentError::IoError(_))));
+        .await
+        .unwrap();
+    assert!(result["manifests"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn read_manifest_unreadable_pyproject_is_io_error() {
+async fn read_manifest_skips_a_directory_named_pyproject() {
     let dir = tempdir().unwrap();
     fs::create_dir(dir.path().join("pyproject.toml")).unwrap();
     let result = ReadManifestTool::new()
         .with_policy(open())
         .execute(json!({ "path": p(dir.path()) }))
-        .await;
-    assert!(matches!(&result, Err(AgentError::IoError(_))));
+        .await
+        .unwrap();
+    assert!(result["manifests"].as_array().unwrap().is_empty());
 }
 
 // ---------- list_folder_summary ----------
