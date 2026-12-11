@@ -2,7 +2,7 @@
 
 use super::svg_series::{bar_y_ticks, box_y_ticks, finite_groups, histogram_layout};
 use crate::viz::annotation::Annotation;
-use crate::viz::axis::{format_tick, TickInfo};
+use crate::viz::axis::{format_tick, is_constant_range, TickInfo};
 use crate::viz::series_data::DataSeries;
 use crate::viz::style::{series_color, ChartStyle, Color};
 
@@ -362,7 +362,7 @@ impl SvgRenderer {
 
     pub(crate) fn map_x(&self, val: f64, min: f64, max: f64) -> f64 {
         let range = max - min;
-        if range.abs() < 1e-15 {
+        if is_constant_range(min, max) {
             return self.margin.left + self.plot_width() / 2.0;
         }
         self.margin.left + (val - min) / range * self.plot_width()
@@ -370,7 +370,7 @@ impl SvgRenderer {
 
     pub(crate) fn map_y(&self, val: f64, min: f64, max: f64) -> f64 {
         let range = max - min;
-        if range.abs() < 1e-15 {
+        if is_constant_range(min, max) {
             return self.margin.top + self.plot_height() / 2.0;
         }
         self.margin.top + self.plot_height() - (val - min) / range * self.plot_height()
@@ -615,7 +615,7 @@ mod tests {
         let r = SvgRenderer::new(400.0, 300.0);
         let middle = r.margin.top + r.plot_height() / 2.0;
         assert_eq!(r.map_y(5.0, 2.0, 2.0), middle);
-        // A range under 1e-15 counts as zero.
+        // A range of one rounding step counts as zero.
         assert_eq!(r.map_y(1.0, 3.0, 3.0 + 1e-16), middle);
     }
 
