@@ -204,7 +204,14 @@ impl PlatformIntegration for GitHubIntegration {
         })
     }
 
+    /// List issues. The issue list endpoint has no text query, so a filter
+    /// with a query returns `NotSupported`.
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
+        if filter.query.is_some() {
+            return Err(AgentError::NotSupported(
+                "the issue list does not support a text query".to_string(),
+            ));
+        }
         let mut url = self.api_url("issues");
         let mut params = vec![];
 
@@ -1108,6 +1115,17 @@ mod coverage_tests {
         assert!(lines[1].contains("?state=all"), "{}", lines[1]);
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
         assert_eq!(lines[3], "GET /repos/o/r/issues HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn list_issues_with_query_is_not_supported() {
+        let (port, log) = serve(vec![]);
+        let err = gh(port)
+            .list_issues(&IssueFilter::new().with_query("crash"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::NotSupported(_)), "{err:?}");
+        assert!(request_lines(&log).is_empty());
     }
 
     #[tokio::test]
