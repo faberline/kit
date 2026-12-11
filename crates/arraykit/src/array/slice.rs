@@ -129,12 +129,14 @@ impl AxisSlice {
                     if norm_stop <= norm_start {
                         0
                     } else {
-                        ((norm_stop - norm_start + step - 1) / step) as usize
+                        // (stop - start - 1) / step + 1 cannot overflow, unlike
+                        // the ceiling division with step - 1 added first.
+                        ((norm_stop - norm_start - 1) / step) as usize + 1
                     }
                 } else if norm_start <= norm_stop {
                     0
                 } else {
-                    ((norm_start - norm_stop - step - 1) / (-step)) as usize
+                    ((norm_start - norm_stop - 1) as usize) / step.unsigned_abs() + 1
                 };
                 if output_len == 0 {
                     // An empty result must not hold a start of -1.

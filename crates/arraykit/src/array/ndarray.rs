@@ -326,21 +326,20 @@ impl<T: ArrayElement> NdArray<T> {
             current_index.pop();
         } else if norm.step > 0 {
             // Positive step
-            let mut i = norm.start as isize;
-            while i < norm.stop {
+            // Step k times from the start: k < output_len keeps the sum in range.
+            for k in 0..norm.output_len {
+                let i = norm.start as isize + k as isize * norm.step;
                 current_index.push(i as usize);
                 self.slice_recursive(slices, current_index, result)?;
                 current_index.pop();
-                i += norm.step;
             }
         } else {
             // Negative step
-            let mut i = norm.start as isize;
-            while i > norm.stop {
+            for k in 0..norm.output_len {
+                let i = norm.start as isize + k as isize * norm.step;
                 current_index.push(i as usize);
                 self.slice_recursive(slices, current_index, result)?;
                 current_index.pop();
-                i += norm.step;
             }
         }
 
