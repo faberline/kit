@@ -29,12 +29,20 @@ pub fn manhattan(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// Chebyshev (L-infinity) distance between two points.
+///
+/// The result is NaN when a component difference is NaN, as in SciPy.
 pub fn chebyshev(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     a.iter()
         .zip(b.iter())
         .map(|(x, y)| (x - y).abs())
-        .fold(0.0_f64, f64::max)
+        .fold(0.0_f64, |m, d| {
+            if d.is_nan() || m.is_nan() {
+                f64::NAN
+            } else {
+                m.max(d)
+            }
+        })
 }
 
 /// Minkowski distance of order `p` between two points.
@@ -55,10 +63,14 @@ pub fn minkowski(a: &[f64], b: &[f64], p: f64) -> f64 {
 ///
 /// The result is clipped to [0, 2]. A zero vector gives 1. A small non-zero
 /// vector is not treated as zero, and a very large vector does not overflow.
+/// The result is NaN when an element is NaN, as in SciPy.
 pub fn cosine_distance(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     // Scale each vector by its largest absolute element. The squares then
     // neither overflow nor underflow, and the angle does not change.
+    if a.iter().chain(b.iter()).any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
     let scale_a = a.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let scale_b = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     if scale_a == 0.0 || scale_b == 0.0 {
@@ -286,5 +298,18 @@ mod tests {
         // A zero vector has no direction. The function defines the distance as 1.
         assert_eq!(cosine_distance(&[0.0, 0.0], &[1.0, 2.0]), 1.0);
         assert_eq!(cosine_distance(&[1.0, 2.0], &[0.0, 0.0]), 1.0);
+    }
+
+    #[test]
+    fn test_nan_input_gives_nan() {
+        let nan = f64::NAN;
+        assert!(chebyshev(&[nan], &[0.0]).is_nan());
+        assert!(chebyshev(&[nan, 1.0], &[0.0, 0.0]).is_nan());
+        assert!(chebyshev(&[1.0, nan], &[0.0, 0.0]).is_nan());
+        assert!(minkowski(&[nan], &[0.0], f64::INFINITY).is_nan());
+        assert!(pdist(&[vec![nan], vec![0.0]], "chebyshev")[0].is_nan());
+        assert!(cosine_distance(&[nan], &[1.0]).is_nan());
+        assert!(cosine_distance(&[nan, 0.0], &[1.0, 1.0]).is_nan());
+        assert!(cosine_distance(&[1.0], &[nan]).is_nan());
     }
 }
