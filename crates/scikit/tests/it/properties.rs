@@ -212,7 +212,7 @@ mod interpolate {
             let want = slope * q + icept;
             let tol = 1e-8 * (1.0 + max_abs(&y));
             prop_assert!((interp1d(&x, &y, &[q], InterpKind::Linear)[0] - want).abs() <= tol);
-            prop_assert!((CubicSpline::new(&x, &y).eval(q) - want).abs() <= tol);
+            prop_assert!((CubicSpline::new(&x, &y).unwrap().eval(q) - want).abs() <= tol);
         }
 
         #[test]
