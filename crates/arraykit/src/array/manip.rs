@@ -260,6 +260,11 @@ impl<T: ArrayElement> NdArray<T> {
     }
 
     /// Tile the array.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrayError::InvalidOperation`] when the result size does not fit in `usize`
+    /// or the memory for it cannot be reserved.
     pub fn tile(&self, reps: &[usize]) -> Result<NdArray<T>> {
         if reps.is_empty() {
             return Ok(self.clone());
@@ -280,13 +285,16 @@ impl<T: ArrayElement> NdArray<T> {
         }
 
         // Calculate output shape
-        let out_dims: Vec<usize> = dims
-            .iter()
-            .zip(tile_reps.iter())
-            .map(|(&d, &r)| d * r)
-            .collect();
-        let out_size: usize = out_dims.iter().product();
-        let mut result = Vec::with_capacity(out_size);
+        let overflow = || ArrayError::InvalidOperation("tile: result size overflows usize".into());
+        let mut out_dims: Vec<usize> = Vec::with_capacity(ndim);
+        let mut out_size: usize = 1;
+        for (&d, &r) in dims.iter().zip(tile_reps.iter()) {
+            let out_d = d.checked_mul(r).ok_or_else(overflow)?;
+            out_size = out_size.checked_mul(out_d).ok_or_else(overflow)?;
+            out_dims.push(out_d);
+        }
+        let mut result = Vec::new();
+        result.try_reserve_exact(out_size).map_err(|_| overflow())?;
 
         let mut out_index = vec![0usize; ndim];
         for _ in 0..out_size {

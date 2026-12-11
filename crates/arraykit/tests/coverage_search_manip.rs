@@ -252,3 +252,15 @@ fn where_select_shape_mismatch() {
         other => panic!("unexpected error: {other:?}"),
     }
 }
+
+#[test]
+fn tile_reports_an_error_when_the_size_overflows() {
+    let a = arr(vec![1.0, 2.0], vec![2]);
+    // 2 * 2^63 overflows usize in one axis.
+    assert!(a.tile(&[1usize << 63]).is_err());
+    // Each axis fits, but the product of the axes overflows usize.
+    let b = arr(vec![1.0, 2.0], vec![1, 2]);
+    assert!(b.tile(&[1usize << 40, 1usize << 40]).is_err());
+    // The size fits usize, but the memory cannot be reserved.
+    assert!(a.tile(&[1usize << 62]).is_err());
+}
