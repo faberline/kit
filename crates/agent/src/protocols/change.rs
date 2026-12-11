@@ -27,8 +27,8 @@ pub enum ChangeStatus {
 /// Domain contract for a code change.
 ///
 /// Ties together issues, specs, and an implementation branch into a
-/// single unit of work consumed by `CodeAgent`.  Consumers (Conductor,
-/// etc.) map their ORM change records to/from this type.
+/// single unit of work.  Consumers map their ORM change records to/from
+/// this type.
 ///
 /// Related: fields `id`, `branch`, and `status` partially correspond
 /// to `SessionState` in `storage/mod.rs`.

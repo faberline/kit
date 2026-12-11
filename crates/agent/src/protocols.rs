@@ -1,8 +1,8 @@
 //! Protocols module — domain contracts for all 5 SDD domains.
 //!
 //! Protocol types are pure domain contracts: no ORM, no persistence logic.
-//! Agents read and write protocol types; consumers (Conductor, etc.) map
-//! their storage models to/from protocols.
+//! Agents read and write protocol types; consumers map their storage models
+//! to/from protocols.
 //!
 //! # Protocols
 //!

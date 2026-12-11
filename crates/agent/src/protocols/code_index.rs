@@ -1,14 +1,13 @@
 //! CodeIndexProtocol — domain contract for a codebase module index entry.
 //!
-//! Used by `ReferenceCodebaseContextAgent` to communicate the structure
-//! of an analysed module back to downstream agents.
+//! Holds the structure of an analysed module, so that an agent can pass it
+//! to downstream agents.
 
 use serde::{Deserialize, Serialize};
 
 /// Domain contract for a single module's code index entry.
 ///
-/// Used by `ReferenceCodebaseContextAgent`.  Consumers map their
-/// codebase-index records to/from this type.
+/// Consumers map their codebase-index records to/from this type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeIndexProtocol {
@@ -61,14 +60,14 @@ mod tests {
     #[test]
     fn test_code_index_protocol_roundtrip() {
         let entry = CodeIndexProtocol {
-            module_path: "crates/kit-agent/src/agents/code_agent/mod.rs".to_string(),
+            module_path: "crates/kit-agent/src/worker/mod.rs".to_string(),
             endpoints: vec![
-                "CodeAgent::run".to_string(),
-                "CodeAgent::run_with_handler".to_string(),
+                "Worker::run".to_string(),
+                "Worker::run_with_handler".to_string(),
             ],
             models: vec![
-                "CodeAgent".to_string(),
-                "CodeAgentConfig".to_string(),
+                "Worker".to_string(),
+                "WorkerConfig".to_string(),
                 "ImplementationTask".to_string(),
             ],
             dependencies: vec!["async_trait".to_string(), "serde".to_string()],
@@ -77,10 +76,7 @@ mod tests {
         let json = serde_json::to_string(&entry).unwrap();
         let decoded: CodeIndexProtocol = serde_json::from_str(&json).unwrap();
 
-        assert_eq!(
-            decoded.module_path,
-            "crates/kit-agent/src/agents/code_agent/mod.rs"
-        );
+        assert_eq!(decoded.module_path, "crates/kit-agent/src/worker/mod.rs");
         assert_eq!(decoded.endpoints.len(), 2);
         assert_eq!(decoded.models.len(), 3);
         assert_eq!(decoded.dependencies.len(), 2);
