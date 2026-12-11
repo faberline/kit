@@ -2,7 +2,7 @@
 //! track in `agent`.
 //!
 //! Emits `impl <Struct> { pub fn schema() -> ::agent::Schema { ... } }`
-//! describing the struct's fields. Field-type support, after #1953:
+//! describing the struct's fields. Field-type support:
 //!
 //! - **Primitives** — `String`, `bool`, `f32`/`f64`, `i8..i64`/`u8..u64`,
 //!   `isize`/`usize` — map to `Schema::{string, boolean, number, integer}`.
@@ -36,9 +36,9 @@
 //! time, so `Vec<Option<Vec<String>>>` is well-defined.
 //!
 //! Unsupported (compile-time error pointing at the offending field):
-//! tuple fields, references, slices, function pointers, trait objects.
-//! `HashMap<K,V>` / `BTreeMap<K,V>` and additional `#[schema(...)]`
-//! customization stay tracked under follow-ups (P6+).
+//! tuple fields, references, slices, function pointers, trait objects, and
+//! generic types other than `Vec<T>` and `Option<T>`, such as
+//! `HashMap<K,V>` and `BTreeMap<K,V>`.
 //!
 
 #![deny(missing_docs)]
@@ -122,7 +122,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         Data::Enum(_) => {
             return Err(syn::Error::new_spanned(
                 &input.ident,
-                "AgentSchema can only be derived for structs (enums are not supported in this slice — tracked under the P-track follow-ups)",
+                "AgentSchema can only be derived for structs with named fields (enums are not supported)",
             ));
         }
         Data::Union(_) => {
@@ -529,7 +529,7 @@ fn inner_schema_expr(ty: &Type) -> syn::Result<TokenStream2> {
             if !matches!(seg.arguments, PathArguments::None) {
                 return Err(syn::Error::new_spanned(
                     ty,
-                    "AgentSchema: generic field types other than `Vec<T>` / `Option<T>` are not supported in this slice (HashMap / BTreeMap / custom generics are tracked under P6+).",
+                    "AgentSchema: generic field types other than `Vec<T>` / `Option<T>` are not supported (this includes HashMap and BTreeMap).",
                 ));
             }
         }
@@ -1218,7 +1218,7 @@ mod tests {
         let input: DeriveInput = parse_quote! { enum E { A } };
         assert_eq!(
             err(input),
-            "AgentSchema can only be derived for structs (enums are not supported in this slice — tracked under the P-track follow-ups)"
+            "AgentSchema can only be derived for structs with named fields (enums are not supported)"
         );
     }
 
@@ -1282,7 +1282,7 @@ mod tests {
         };
         assert_eq!(
             err(input),
-            "AgentSchema: generic field types other than `Vec<T>` / `Option<T>` are not supported in this slice (HashMap / BTreeMap / custom generics are tracked under P6+)."
+            "AgentSchema: generic field types other than `Vec<T>` / `Option<T>` are not supported (this includes HashMap and BTreeMap)."
         );
     }
 
