@@ -1118,6 +1118,28 @@ mod tests {
         assert!(!target.exists());
     }
 
+    /// A dangling symlink in the root must not let a write reach outside (#991).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_file_through_dangling_symlink_is_refused() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let target = outside.path().join("new_file");
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let result = WriteFileTool::new()
+            .with_policy(allow_dir(root.path()))
+            .execute(serde_json::json!({
+                "file_path": link.to_string_lossy(),
+                "content": "x"
+            }))
+            .await;
+
+        assert!(matches!(result, Err(AgentError::PathNotAllowed(_))));
+        assert!(!target.exists());
+    }
+
     #[tokio::test]
     async fn write_file_inside_allowed_root_writes() {
         let dir = tempdir().unwrap();
