@@ -317,21 +317,26 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
     let mean_x = x.iter().sum::<f64>() / n;
     let mean_y = y.iter().sum::<f64>() / n;
 
+    // Divide the deviations by their largest absolute value, as SciPy does.
+    // The squares then neither overflow nor underflow, and r does not change.
+    let scale_x = x.iter().fold(0.0_f64, |m, v| m.max((v - mean_x).abs()));
+    let scale_y = y.iter().fold(0.0_f64, |m, v| m.max((v - mean_y).abs()));
+
+    // Handle zero variance case
+    if scale_x == 0.0 || scale_y == 0.0 {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
+
     let mut cov = 0.0;
     let mut var_x = 0.0;
     let mut var_y = 0.0;
 
     for (&xi, &yi) in x.iter().zip(y.iter()) {
-        let dx = xi - mean_x;
-        let dy = yi - mean_y;
+        let dx = (xi - mean_x) / scale_x;
+        let dy = (yi - mean_y) / scale_y;
         cov += dx * dy;
         var_x += dx * dx;
         var_y += dy * dy;
-    }
-
-    // Handle zero variance case
-    if var_x == 0.0 || var_y == 0.0 {
-        return TestResult::new(f64::NAN, f64::NAN);
     }
 
     let r = cov / (var_x * var_y).sqrt();
@@ -664,5 +669,21 @@ mod tests {
         assert_eq!(mannwhitneyu(&[0.0], &[-0.0]).statistic, 0.5);
         // SciPy ranks [-0.0, 0.0, 1.0] as 1.5, 1.5, 3.
         assert_eq!(to_ranks(&[-0.0, 0.0, 1.0]), vec![1.5, 1.5, 3.0]);
+    }
+
+    #[test]
+    fn pearsonr_does_not_overflow_or_underflow() {
+        // SciPy divides the deviations by their largest absolute value, so
+        // pearsonr([1e200, 2e200, 3e200], [1, 2, 3]) has r = 1.0.
+        let y = [1.0, 2.0, 3.0];
+        for scale in [1e200, 1e-200, 1e150, 1e-150] {
+            let x = [scale, 2.0 * scale, 3.0 * scale];
+            let r = pearsonr(&x, &y).statistic;
+            assert!((r - 1.0).abs() < 1e-12, "scale {scale}: r = {r}");
+            let r = pearsonr(&y, &x).statistic;
+            assert!((r - 1.0).abs() < 1e-12, "scale {scale}: r = {r}");
+        }
+        let r = pearsonr(&[1e200, 2e200, 4e200], &[1e-200, 3e-200, 2e-200]);
+        assert!((r.statistic - 0.327_326_835_353_988_8).abs() < 1e-12);
     }
 }
