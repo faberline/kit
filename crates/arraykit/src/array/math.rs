@@ -97,9 +97,11 @@ impl<T: FloatOps> NdArray<T> {
         let stop_f = stop.to_f64();
         let step = (stop_f - start_f) / (num - 1) as f64;
 
-        let data: Vec<T> = (0..num)
+        let mut data: Vec<T> = (0..num)
             .map(|i| T::from_f64(start_f + step * i as f64))
             .collect();
+        // Like NumPy: the last value is exactly `stop`, with no rounding drift.
+        data[num - 1] = stop;
 
         Self {
             data,
