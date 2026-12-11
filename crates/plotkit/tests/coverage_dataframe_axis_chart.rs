@@ -310,7 +310,7 @@ fn axis_nice_ticks_nan_min_has_no_ticks() {
 #[test]
 fn axis_format_tick_zero_and_tiny() {
     assert_eq!(format_tick(0.0), "0");
-    assert_eq!(format_tick(1e-11), "0");
+    assert_eq!(format_tick(1e-11), "1.0e-11");
 }
 
 #[test]
