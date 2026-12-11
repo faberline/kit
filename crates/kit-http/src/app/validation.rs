@@ -68,9 +68,8 @@ impl<'r> Validator<'r> {
     }
 
     fn value(&mut self, value: &Value, schema: &Value, path: &str) {
-        if self.validate_any_of_schema(value, schema, path) {
-            return;
-        }
+        // The keywords next to `anyOf` apply too (#1284).
+        self.validate_any_of_schema(value, schema, path);
 
         match schema_type(schema) {
             Some("object") => self.validate_object_schema(value, schema, path),
@@ -91,14 +90,14 @@ impl<'r> Validator<'r> {
         }
     }
 
-    fn validate_any_of_schema(&mut self, value: &Value, schema: &Value, path: &str) -> bool {
+    fn validate_any_of_schema(&mut self, value: &Value, schema: &Value, path: &str) {
         let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) else {
-            return false;
+            return;
         };
 
         if any_of.is_empty() {
             self.push(format!("{path}: anyOf requires at least one schema"));
-            return true;
+            return;
         }
 
         let mut branch_messages = Vec::new();
@@ -106,7 +105,7 @@ impl<'r> Validator<'r> {
             let mut sub = Validator::new(&mut *self.regexes);
             sub.value(value, branch, path);
             if sub.errors.is_empty() {
-                return true;
+                return;
             }
             branch_messages.extend(sub.finish(path));
         }
@@ -115,7 +114,6 @@ impl<'r> Validator<'r> {
             "{path}: did not match anyOf ({})",
             branch_messages.join("; ")
         ));
-        true
     }
 
     fn validate_object_schema(&mut self, value: &Value, schema: &Value, path: &str) {
