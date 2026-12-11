@@ -52,7 +52,15 @@ pub fn pacf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
 }
 
 /// Compute PACF from pre-computed ACF values using Durbin-Levinson.
+///
+/// # Errors
+///
+/// Returns [`TsError::InsufficientData`] if `acf_vals` is empty. It must hold
+/// at least the lag-0 value.
 pub fn pacf_from_acf(acf_vals: &[f64]) -> Result<Vec<f64>> {
+    if acf_vals.is_empty() {
+        return Err(TsError::InsufficientData { need: 1, got: 0 });
+    }
     let max_lag = acf_vals.len() - 1; // acf_vals[0] = 1.0
     if max_lag == 0 {
         return Ok(Vec::new());
@@ -325,6 +333,14 @@ mod tests {
     fn test_insufficient_data() {
         assert!(acf(&[1.0], 1).is_err());
         assert!(ljung_box(&[1.0, 2.0], 5).is_err());
+    }
+
+    #[test]
+    fn pacf_from_acf_of_no_values_is_an_error() {
+        assert!(matches!(
+            pacf_from_acf(&[]),
+            Err(TsError::InsufficientData { need: 1, got: 0 })
+        ));
     }
 
     #[test]
