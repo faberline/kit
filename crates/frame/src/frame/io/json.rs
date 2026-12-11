@@ -73,10 +73,9 @@ fn from_json_value(jv: &serde_json::Value) -> Value {
         serde_json::Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Value::Int(i)
-            } else if let Some(f) = n.as_f64() {
-                Value::Float(f)
             } else {
-                Value::Null
+                // Without the `arbitrary_precision` feature, `as_f64` is always `Some`.
+                Value::Float(n.as_f64().unwrap_or(f64::NAN))
             }
         }
         serde_json::Value::String(s) => Value::String(s.clone()),
@@ -214,12 +213,12 @@ pub fn write_json_str(df: &DataFrame, options: &JsonOptions) -> Result<String> {
         JsonOrient::Values => build_values(df)?,
     };
 
-    let out = if options.pretty {
-        serde_json::to_string_pretty(&jv)
+    // `Display` of a `serde_json::Value` does not fail. `{:#}` is the pretty form.
+    Ok(if options.pretty {
+        format!("{jv:#}")
     } else {
-        serde_json::to_string(&jv)
-    };
-    out.map_err(|e| FrameError::IoError(e.to_string()))
+        jv.to_string()
+    })
 }
 
 /// Save a DataFrame as JSON to a file.
