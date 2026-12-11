@@ -100,6 +100,10 @@ impl CscMatrix {
     /// Create a CSC matrix from dense row-major data: the value at row `i`
     /// and column `j` is `dense[i * ncols + j]`, as in a flattened NumPy
     /// array of shape `(nrows, ncols)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dense.len()` is not `nrows * ncols`.
     pub fn from_dense(dense: &[f64], nrows: usize, ncols: usize) -> Self {
         assert_eq!(dense.len(), nrows * ncols, "dense data size mismatch");
         let mut indptr = vec![0usize];
@@ -167,6 +171,10 @@ impl CscMatrix {
     }
 
     /// Matrix-vector multiplication: y = A * x.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `x.len()` is not the number of columns.
     pub fn dot(&self, x: &[f64]) -> Vec<f64> {
         assert_eq!(x.len(), self.ncols, "vector length mismatch");
         let mut y = vec![0.0; self.nrows];
@@ -215,6 +223,10 @@ impl CscMatrix {
     }
 
     /// Sparse matrix addition: C = A + B.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the two matrices differ in row count or in column count.
     pub fn add(&self, other: &CscMatrix) -> CscMatrix {
         assert_eq!(self.nrows, other.nrows, "row count mismatch");
         assert_eq!(self.ncols, other.ncols, "column count mismatch");
@@ -274,6 +286,34 @@ impl CscMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[should_panic(expected = "vector length mismatch")]
+    fn dot_panics_for_a_wrong_vector_length() {
+        CscMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2).dot(&[1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "row count mismatch")]
+    fn add_panics_for_a_different_row_count() {
+        let a = CscMatrix::from_dense(&[1.0, 0.0], 1, 2);
+        let b = CscMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
+        a.add(&b);
+    }
+
+    #[test]
+    #[should_panic(expected = "column count mismatch")]
+    fn add_panics_for_a_different_column_count() {
+        let a = CscMatrix::from_dense(&[1.0, 0.0], 2, 1);
+        let b = CscMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
+        a.add(&b);
+    }
+
+    #[test]
+    #[should_panic(expected = "dense data size mismatch")]
+    fn from_dense_panics_for_a_wrong_data_length() {
+        CscMatrix::from_dense(&[1.0, 2.0, 3.0], 2, 2);
+    }
+
     #[test]
     fn duplicate_entries_are_summed_by_get_to_dense_and_dot() {
         // SciPy csc_matrix gives 3.0 for the three reads.
