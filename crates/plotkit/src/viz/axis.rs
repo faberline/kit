@@ -35,10 +35,13 @@ pub(crate) fn is_constant_range(min: f64, max: f64) -> bool {
     range.is_finite() && range <= f64::EPSILON * min.abs().max(max.abs())
 }
 
+/// The most ticks that [`nice_ticks`] aims for. A larger `tick_count` is lowered to this value.
+const MAX_TICK_COUNT: usize = 1000;
+
 /// Compute "nice" tick marks for an axis range.
 ///
 /// Based on the Wilkinson algorithm: finds a "nice" step size (1, 2, 5 × 10^k)
-/// and rounds min/max to nice boundaries.
+/// and rounds min/max to nice boundaries. A `tick_count` above 1000 is lowered to 1000.
 ///
 /// # Examples
 ///
@@ -62,7 +65,7 @@ pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
     }
 
     let range = data_max - data_min;
-    let rough_step = range / tick_count.max(1) as f64;
+    let rough_step = range / tick_count.clamp(1, MAX_TICK_COUNT) as f64;
     let mag = 10.0_f64.powf(rough_step.log10().floor());
     let norm = rough_step / mag;
 
@@ -239,6 +242,13 @@ mod tests {
             ))
             .to_svg();
         assert!(!svg.unwrap().contains("NaN"));
+    }
+
+    #[test]
+    fn a_huge_tick_count_is_capped() {
+        let info = nice_ticks(0.0, 1.0, usize::MAX);
+        assert!(info.ticks.len() <= 2100, "{}", info.ticks.len());
+        assert!(info.ticks.len() >= 2);
     }
 
     #[test]
