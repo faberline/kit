@@ -256,7 +256,7 @@ pub fn trim_mean(data: &[f64], proportiontocut: f64) -> f64 {
     let n = sorted.len();
     let k = (n as f64 * proportiontocut) as usize;
 
-    if k * 2 >= n {
+    if k >= n.div_ceil(2) {
         return median(data).unwrap_or(f64::NAN);
     }
 

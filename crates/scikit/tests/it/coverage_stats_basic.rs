@@ -104,6 +104,12 @@ fn trim_mean_empty_is_nan() {
 }
 
 #[test]
+fn trim_mean_of_an_infinite_proportion_is_the_median() {
+    assert_eq!(trim_mean(&[1.0, 2.0, 3.0], f64::INFINITY), 2.0);
+    assert_eq!(trim_mean(&[1.0, 2.0, 3.0], 1e300), 2.0);
+}
+
+#[test]
 fn trim_mean_cut_all_falls_back_to_median() {
     assert_eq!(trim_mean(&[1.0, 2.0, 3.0, 4.0], 0.5), 2.5);
 }

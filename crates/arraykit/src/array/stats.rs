@@ -803,7 +803,7 @@ impl NdArray<f64> {
         let n = sorted.len();
         let k = (n as f64 * proportiontocut) as usize;
 
-        if k * 2 >= n {
+        if k >= n.div_ceil(2) {
             return self.median().unwrap_or(f64::NAN);
         }
 
