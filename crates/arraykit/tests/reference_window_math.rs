@@ -349,6 +349,7 @@ fn expand_dims_matches_numpy() {
     for axis in 0..3 {
         let dims: Vec<i64> = m
             .expand_dims(axis)
+            .unwrap()
             .dims()
             .iter()
             .map(|&d| d as i64)

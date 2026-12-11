@@ -241,15 +241,28 @@ impl<T: ArrayElement> NdArray<T> {
         }
     }
 
-    /// Add an axis at the specified position.
-    pub fn expand_dims(&self, axis: usize) -> Self {
+    /// Add an axis of length 1 at the specified position.
+    ///
+    /// `axis` is at most the number of dimensions: an `axis` equal to the number of
+    /// dimensions adds the new axis last.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ArrayError::InvalidAxis` when `axis` is above the number of
+    /// dimensions, as `np.expand_dims` raises `AxisError`.
+    pub fn expand_dims(&self, axis: usize) -> Result<Self> {
         let mut new_dims = self.dims().to_vec();
-        let axis = axis.min(new_dims.len());
+        if axis > new_dims.len() {
+            return Err(ArrayError::InvalidAxis {
+                axis,
+                ndim: new_dims.len() + 1,
+            });
+        }
         new_dims.insert(axis, 1);
-        Self {
+        Ok(Self {
             data: self.data.clone(),
             shape: Shape::new(new_dims),
-        }
+        })
     }
 
     /// Reverse the order of elements.
