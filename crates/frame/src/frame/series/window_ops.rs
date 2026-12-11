@@ -209,7 +209,17 @@ pub struct SeriesRolling<'a> {
 
 impl<'a> SeriesRolling<'a> {
     /// Set minimum periods.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `min_periods` is above the window, as pandas raises
+    /// `ValueError`. A window never holds more values than its size.
     pub fn min_periods(mut self, min_periods: usize) -> Self {
+        assert!(
+            min_periods <= self.window,
+            "min_periods {min_periods} must be <= window {}",
+            self.window
+        );
         self.min_periods = min_periods;
         self
     }

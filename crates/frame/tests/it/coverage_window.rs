@@ -322,6 +322,21 @@ fn rolling_window_zero_panics_with_a_message() {
 }
 
 #[test]
+#[should_panic(expected = "min_periods 3 must be <= window 2")]
+fn rolling_min_periods_above_window_panics_with_a_message() {
+    let _ = Series::new(vec![1.0, 2.0, 3.0]).rolling(2).min_periods(3);
+}
+
+#[test]
+fn rolling_min_periods_up_to_window_works() {
+    let s = Series::new(vec![1.0, 2.0, 3.0]);
+    let full = s.rolling(2).min_periods(2).sum();
+    let part = s.rolling(2).min_periods(0).sum();
+    assert_eq!(full.len(), 3);
+    assert_eq!(part.len(), 3);
+}
+
+#[test]
 fn rolling_empty_window_gives_null() {
     use frame::frame::Value;
     let s = Series::new(vec![Value::Null, Value::Null]);
