@@ -23,6 +23,10 @@ pub fn euclidean(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// Manhattan (L1) distance between two points.
+///
+/// # Panics
+///
+/// Panics if `a` and `b` have different lengths.
 pub fn manhattan(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()).sum()
@@ -31,6 +35,10 @@ pub fn manhattan(a: &[f64], b: &[f64]) -> f64 {
 /// Chebyshev (L-infinity) distance between two points.
 ///
 /// The result is NaN when a component difference is NaN, as in SciPy.
+///
+/// # Panics
+///
+/// Panics if `a` and `b` have different lengths.
 pub fn chebyshev(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     a.iter()
@@ -105,7 +113,7 @@ pub fn cosine_distance(a: &[f64], b: &[f64]) -> f64 {
 /// # Panics
 ///
 /// Panics on another metric name, as `scipy.spatial.distance.pdist` raises
-/// `ValueError`.
+/// `ValueError`. Panics if two points have different dimensions.
 pub fn pdist(points: &[Vec<f64>], metric: &str) -> Vec<f64> {
     let distance = metric_fn(metric);
     let n = points.len();
@@ -126,7 +134,7 @@ pub fn pdist(points: &[Vec<f64>], metric: &str) -> Vec<f64> {
 /// # Panics
 ///
 /// Panics on an unknown metric name, as `scipy.spatial.distance.cdist`
-/// raises `ValueError`.
+/// raises `ValueError`. Panics if two points have different dimensions.
 pub fn cdist(xa: &[Vec<f64>], xb: &[Vec<f64>], metric: &str) -> Vec<f64> {
     let distance = metric_fn(metric);
     let m = xa.len();
@@ -152,6 +160,11 @@ fn metric_fn(metric: &str) -> fn(&[f64], &[f64]) -> f64 {
 }
 
 /// Convert condensed distance vector to full square distance matrix (flattened).
+///
+/// # Panics
+///
+/// Panics if the length of `condensed` is not `n * (n - 1) / 2` for a whole
+/// number `n`.
 pub fn squareform(condensed: &[f64]) -> Vec<f64> {
     // n*(n-1)/2 = len => n = (1 + sqrt(1 + 8*len)) / 2
     let len = condensed.len();
@@ -216,6 +229,36 @@ mod tests {
     fn pdist_of_no_points_or_one_point_is_empty() {
         assert!(super::pdist(&[], "euclidean").is_empty());
         assert!(super::pdist(&[vec![1.0, 2.0]], "euclidean").is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "dimension mismatch")]
+    fn manhattan_panics_for_different_lengths() {
+        manhattan(&[1.0], &[1.0, 2.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "dimension mismatch")]
+    fn chebyshev_panics_for_different_lengths() {
+        chebyshev(&[1.0], &[1.0, 2.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "dimension mismatch")]
+    fn pdist_panics_for_points_of_different_dimensions() {
+        super::pdist(&[vec![0.0], vec![0.0, 1.0]], "euclidean");
+    }
+
+    #[test]
+    #[should_panic(expected = "dimension mismatch")]
+    fn cdist_panics_for_points_of_different_dimensions() {
+        super::cdist(&[vec![0.0]], &[vec![0.0, 1.0]], "euclidean");
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid condensed vector length")]
+    fn squareform_panics_for_an_invalid_length() {
+        super::squareform(&[1.0, 2.0]);
     }
 
     #[test]
