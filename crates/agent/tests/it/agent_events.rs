@@ -1,5 +1,5 @@
 //! End-to-end check that `Agent::run` publishes a typed event stream
-//! to every subscriber attached via `AgentBuilder::events` (#2058).
+//! to every subscriber attached via `AgentBuilder::events`.
 
 use std::sync::{Arc, Mutex};
 

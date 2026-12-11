@@ -1,4 +1,4 @@
-//! Structured event log (#2058).
+//! Structured event log.
 //!
 //! A typed [`AgentEvent`] enum is emitted at every state change of an
 //! [`Agent::run`](crate::Agent::run) — start, every LLM round-trip, every
@@ -13,7 +13,7 @@
 //! message, rather than silently dropping events.
 //!
 //! Events are `Serialize + Deserialize` so they round-trip through the
-//! cross-surface JSON-RPC envelope from #2029.
+//! cross-surface JSON-RPC envelope.
 
 // HANDWRITE-BEGIN reason: no rust-runtime generator for a typed event
 // bus + per-event-shape codegen yet. Once a `events` section type

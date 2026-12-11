@@ -1,8 +1,8 @@
-//! Cooperative cancellation + timeout for agentkit (#2070).
+//! Cooperative cancellation + timeout for agentkit.
 //!
-//! Every long-running surface (`Agent::run`, `Graph::run`, individual
-//! LLM calls, MCP `tools/call`) accepts a [`CancellationToken`]. The
-//! token is cheap to clone (one `Arc`), composable (child tokens fire
+//! `Agent::run` accepts a [`CancellationToken`]. Other long-running
+//! calls can be wrapped with [`run_until_cancelled`] or [`with_timeout`].
+//! The token is cheap to clone (one `Arc`), composable (child tokens fire
 //! when the parent does), and observable from both polling
 //! (`is_cancelled`) and async (`cancelled().await`) code paths.
 //!

@@ -1,4 +1,4 @@
-//! Tracing span emission for `Agent::run` (#2057).
+//! Tracing span emission for `Agent::run`.
 //!
 //! This is a standalone integration test binary on purpose, not a module of
 //! `tests/it`. The `tracing` callsite cache is global to the process. In the

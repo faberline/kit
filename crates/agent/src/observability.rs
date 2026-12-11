@@ -1,4 +1,4 @@
-//! Tracing/observability surface for agentkit (#2057).
+//! Tracing/observability surface for agentkit.
 //!
 //! Wires the `tracing` crate into the agent runtime so that every
 //! `Agent::run`, LLM call, and tool dispatch emits a structured span.
@@ -12,8 +12,8 @@
 //! This module ships two helpers:
 //!
 //! * [`init_stdout_subscriber`] — installs a `tracing-subscriber` fmt
-//!   layer for local development. Idempotent; safe to call from `main`
-//!   or test setup.
+//!   layer for local development. A second call returns
+//!   `AgentError::ConfigError`; call it once from `main` or test setup.
 //!
 //! * OTLP / production export is left to the caller: depend on
 //!   `tracing-opentelemetry` and attach the exporter layer to the

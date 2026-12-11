@@ -36,7 +36,7 @@ mod url_path;
 /// Core data types: messages, roles, tool calls and token usage.
 pub mod types;
 
-// Re-export Agent runtime (#2030, #2033, #2034)
+// Re-export Agent runtime
 pub use agent::{Agent, AgentBuilder, SystemPromptFn, ToolHandler, ToolHandlerFuture, ToolSpec};
 
 // Re-export context
@@ -45,22 +45,22 @@ pub use context::{ContextManager, ContextStats};
 // Re-export error types
 pub use error::{AgentError, AgentResult};
 
-// Re-export observability bootstrap and trace export surface (#2057)
+// Re-export observability bootstrap and trace export surface
 pub use observability::{
     agent_event_to_trace_record, agent_events_to_trace_records, init_stdout_subscriber,
     TraceContext, TraceRecord, TraceRecordKind,
 };
 
-// Re-export structured event log (#2058)
+// Re-export structured event log
 pub use events::{AgentEvent, EventBus, EventEmitter, Subscriber as EventSubscriber};
 
-// Re-export eval harness (#2060)
+// Re-export eval harness
 pub use eval::{
     Dataset, DatasetRunner, Eval, EvalCase, EvalCaseResult, EvalReport, ExactMatchScorer,
     JsonEqScorer, Score, Scorer,
 };
 
-// Re-export cancellation + timeout primitives (#2070)
+// Re-export cancellation + timeout primitives
 pub use cancellation_timeout::{
     run_until_cancelled, run_with_deadline, with_timeout, CancellationSnapshot, CancellationToken,
 };
