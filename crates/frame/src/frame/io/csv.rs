@@ -97,7 +97,12 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 /// row with more fields than the header drops the extra fields.
 pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Result<DataFrame> {
     let text = std::fs::read_to_string(path).map_err(|e| FrameError::IoError(e.to_string()))?;
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    parse_csv(&text, &options)
+}
+
+/// Parse CSV text. This is not generic, so each line has one copy in the binary.
+fn parse_csv(text: &str, options: &CsvOptions) -> Result<DataFrame> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
 
     let mut records = split_records(text, options.delimiter, options.quote);
     while records
@@ -131,11 +136,14 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     // count is not known yet, so they are null rows only if the file has one column.
     let mut leading_blank = 0usize;
     for line in records {
+        let blank = is_blank(&line, options.delimiter);
+        // A blank line before the first row does not set the column count.
+        if blank && column_names.is_empty() {
+            leading_blank += 1;
+            continue;
+        }
         // A blank line is skipped, except in a one-column file (a null row).
-        if options.skip_blank_lines && is_blank(&line, options.delimiter) && columns.len() != 1 {
-            if column_names.is_empty() {
-                leading_blank += 1;
-            }
+        if options.skip_blank_lines && blank && columns.len() != 1 {
             continue;
         }
 
@@ -145,6 +153,13 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
         if column_names.is_empty() {
             column_names = (0..fields.len()).map(|i| format!("col_{}", i)).collect();
             columns = vec![Vec::new(); fields.len()];
+            // A blank line is a row of one field, so it does not fit more columns.
+            if leading_blank > 0 && fields.len() > 1 && !options.skip_blank_lines {
+                return Err(FrameError::ShapeMismatch {
+                    expected: fields.len(),
+                    actual: 1,
+                });
+            }
             if fields.len() == 1 {
                 let null = Cell {
                     text: String::new(),
@@ -938,6 +953,16 @@ mod tests {
         let temp = temp_csv("\n\n1,2\n");
         let df = read_csv_with_options(temp.path(), options).unwrap();
         assert_eq!(df.shape(), (1, 2));
+    }
+
+    #[test]
+    fn leading_blank_line_of_a_two_column_file_is_shape_mismatch_when_not_skipped() {
+        let options = CsvOptions::new()
+            .with_has_header(false)
+            .with_skip_blank_lines(false);
+        let temp = temp_csv("\n1,2\n3,4\n");
+        let result = read_csv_with_options(temp.path(), options);
+        assert!(matches!(result, Err(FrameError::ShapeMismatch { .. })));
     }
 
     #[test]

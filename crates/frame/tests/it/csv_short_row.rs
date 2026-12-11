@@ -79,3 +79,32 @@ fn blank_line_is_shape_mismatch_when_blank_lines_are_not_skipped() {
     std::fs::remove_file(&path).unwrap();
     assert!(matches!(result, Err(FrameError::ShapeMismatch { .. })));
 }
+
+#[test]
+fn leading_blank_line_without_header_is_shape_mismatch_when_blank_lines_are_not_skipped() {
+    let path = temp_file("leading_blank_no_header");
+    std::fs::write(&path, "\n1,2\n3,4\n").unwrap();
+    let options = CsvOptions::new()
+        .with_has_header(false)
+        .with_skip_blank_lines(false);
+    let result = read_csv_with_options(&path, options);
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(result, Err(FrameError::ShapeMismatch { .. })));
+}
+
+#[test]
+fn leading_blank_line_in_a_one_column_file_without_header_is_a_null_row() {
+    let path = temp_file("leading_blank_one_column");
+    std::fs::write(&path, "\n1\n3\n").unwrap();
+    let options = CsvOptions::new()
+        .with_has_header(false)
+        .with_skip_blank_lines(false);
+    let result = read_csv_with_options(&path, options);
+    std::fs::remove_file(&path).unwrap();
+    let df = result.unwrap();
+    assert_eq!(df.shape(), (3, 1));
+    assert!(matches!(
+        df.get("col_0").unwrap().values(),
+        [Value::Null, Value::Int(1), Value::Int(3)]
+    ));
+}
