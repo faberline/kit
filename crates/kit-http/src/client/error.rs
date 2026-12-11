@@ -175,17 +175,26 @@ pub fn sanitize_error_message(msg: &str) -> String {
     });
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
-        Regex::new(r#"(?i)["']?(authorization)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+(?:\s+\S+)?)"#)
-            .expect("valid regex")
+        Regex::new(
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+(?:\s+\S+)?)"#,
+        )
+        .expect("valid regex")
     });
-    // Values of `password`, `passwd`, `pwd` and `secret` keys.
+    // Values of keys that contain `password`, `passwd`, `pwd` or `secret`
+    // (`secret_key`, `aws_secret_access_key`), also in JSON form, escaped JSON
+    // form and with escaped quotes in the value. Same pattern as kit-core.
     let secret_value_re = SECRET_VALUE_RE.get_or_init(|| {
-        Regex::new(r#"(?i)["']?(password|passwd|pwd|secret)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"#)
-            .expect("valid regex")
+        Regex::new(
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
+        )
+        .expect("valid regex")
     });
+    // Bearer tokens, `api_key` and `token` values, also with a quoted value.
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
-        Regex::new(r"(?i)(authorization:\s*bearer|bearer|api[_-]?key|token)\s*[:=]?\s*\S+")
-            .expect("valid regex")
+        Regex::new(
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
+        )
+        .expect("valid regex")
     });
 
     let sanitized = url_creds_re.replace_all(msg, "$1[REDACTED]@");
@@ -479,6 +488,23 @@ mod tests {
                 "fetch https://ghp_abc123@host.example/x failed",
                 "ghp_abc123",
             ),
+        ] {
+            let sanitized = sanitize_error_message(input);
+            assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
+            assert!(!sanitized.contains(secret), "{input}: {sanitized}");
+        }
+    }
+
+    #[test]
+    fn json_and_key_suffixed_secret_values_are_redacted() {
+        for (input, secret) in [
+            ("HTTP status 401: {\"token\": \"abc123\"}", "abc123"),
+            ("{\"api_key\": \"sk-live-1\"}", "sk-live-1"),
+            ("{\"access_token\": \"at-77\"}", "at-77"),
+            ("secret_key=xyz", "xyz"),
+            ("aws_secret_access_key=wJalrXUtn", "wJalrXUtn"),
+            (r#"{\"password\":\"hunter2\"}"#, "hunter2"),
+            (r#"password="ab\"cd""#, "cd"),
         ] {
             let sanitized = sanitize_error_message(input);
             assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
