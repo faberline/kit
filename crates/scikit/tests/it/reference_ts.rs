@@ -569,9 +569,9 @@ fn holt_winters_matches_statsmodels() {
     for (seasonal, tag) in cases {
         let params = HoltWintersParams::new(0.4, 0.1, 0.3, 12, seasonal);
         let r = holt_winters(&y, &params).unwrap();
-        check_vec(&r.fitted, &format!("{tag}_fitted"));
+        check_vec(r.fitted(), &format!("{tag}_fitted"));
         assert_close_list(
-            &[r.level, r.trend],
+            &[r.level(), r.trend()],
             &reference(&format!("{tag}_state")),
             &format!("{tag}_state"),
         );
