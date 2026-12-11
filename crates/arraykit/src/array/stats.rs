@@ -96,6 +96,13 @@ impl StatOps for i64 {
     }
 }
 
+/// True when the data are constant up to rounding error of the mean.
+///
+/// This is the test of SciPy: `m2 <= (eps * mean)^2`. `m2` is the population variance.
+fn is_constant(m2: f64, mean: f64) -> bool {
+    m2 <= (f64::EPSILON * mean).powi(2)
+}
+
 /// `true` for a NaN. Works for any `PartialOrd` type, where `x != x` only holds for NaN.
 #[allow(clippy::eq_op)]
 fn is_nan_like<T: PartialOrd + Copy>(x: T) -> bool {
@@ -653,7 +660,7 @@ impl NdArray<f64> {
         let m2: f64 = self.data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
         let m3: f64 = self.data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
 
-        if m2 == 0.0 {
+        if is_constant(m2, mean) {
             return f64::NAN;
         }
 
@@ -682,7 +689,7 @@ impl NdArray<f64> {
         let m2: f64 = self.data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
         let m4: f64 = self.data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
 
-        if m2 == 0.0 {
+        if is_constant(m2, mean) {
             return f64::NAN;
         }
 
@@ -706,9 +713,11 @@ impl NdArray<f64> {
 
         let mean = self.mean();
         let std = self.std();
+        let m2 =
+            self.data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / self.data.len() as f64;
 
         // One value has no degrees of freedom: scipy gives NaN.
-        if self.data.len() == 1 || std == 0.0 {
+        if self.data.len() == 1 || is_constant(m2, mean) {
             return NdArray {
                 data: vec![f64::NAN; self.data.len()],
                 shape: self.shape.clone(),

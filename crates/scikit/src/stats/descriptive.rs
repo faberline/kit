@@ -2,6 +2,13 @@
 //!
 //! Implements advanced statistical measures: skewness, kurtosis, z-scores, moments.
 
+/// True when the data are constant up to rounding error of the mean.
+///
+/// This is the test of SciPy: `m2 <= (eps * mean)^2`. `m2` is the population variance.
+fn is_constant(m2: f64, mean: f64) -> bool {
+    m2 <= (f64::EPSILON * mean).powi(2)
+}
+
 /// Calculate the skewness of a dataset.
 ///
 /// Skewness measures the asymmetry of the distribution.
@@ -10,7 +17,7 @@
 /// - Zero skew: symmetric distribution
 ///
 /// Uses Fisher's definition (adjusted for sample size).
-/// Returns NaN for fewer than 3 values and for data with zero variance, as scipy.stats.skew.
+/// Returns NaN for fewer than 3 values and for data with zero variance (up to rounding error), as scipy.stats.skew.
 pub fn skew(data: &[f64]) -> f64 {
     let n = data.len() as f64;
     if n < 3.0 {
@@ -21,7 +28,7 @@ pub fn skew(data: &[f64]) -> f64 {
     let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
     let m3: f64 = data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
 
-    if m2 == 0.0 {
+    if is_constant(m2, mean) {
         return f64::NAN;
     }
 
@@ -40,7 +47,7 @@ pub fn skew(data: &[f64]) -> f64 {
 /// - Excess kurtosis = 0: normal distribution (mesokurtic)
 ///
 /// Returns excess kurtosis (kurtosis - 3).
-/// Returns NaN for fewer than 4 values and for data with zero variance, as scipy.stats.kurtosis.
+/// Returns NaN for fewer than 4 values and for data with zero variance (up to rounding error), as scipy.stats.kurtosis.
 pub fn kurtosis(data: &[f64]) -> f64 {
     let n = data.len() as f64;
     if n < 4.0 {
@@ -51,7 +58,7 @@ pub fn kurtosis(data: &[f64]) -> f64 {
     let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
     let m4: f64 = data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
 
-    if m2 == 0.0 {
+    if is_constant(m2, mean) {
         return f64::NAN;
     }
 
@@ -75,9 +82,10 @@ pub fn zscore(data: &[f64]) -> Vec<f64> {
     }
 
     let mean = data.iter().sum::<f64>() / n;
-    let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let ss: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum();
+    let std = (ss / (n - 1.0)).sqrt();
 
-    if std == 0.0 {
+    if is_constant(ss / n, mean) {
         return vec![f64::NAN; data.len()];
     }
 
