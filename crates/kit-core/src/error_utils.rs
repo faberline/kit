@@ -96,7 +96,7 @@ fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+)(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -124,7 +124,9 @@ fn auth_header_regex() -> &'static Regex {
 /// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
 ///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces
 /// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers,
-///   in the same forms
+///   in the same forms. A word that only starts with a key word (`tokenizer`) stays.
+/// - The lower-case words `username` and `password`, anywhere in the text. They become
+///   `[USERNAME_REDACTED]` and `[PASSWORD_REDACTED]`.
 ///
 /// # Example
 /// ```
@@ -177,11 +179,11 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
         .replace_all(&sanitized, "$1: [REDACTED]")
         .to_string();
 
-    // Remove common sensitive patterns
+    // Replace the words `username` and `password` (#1095). Other words that contain
+    // `auth` stay.
     sanitized = sanitized
         .replace("username", "[USERNAME_REDACTED]")
-        .replace("password", "[PASSWORD_REDACTED]")
-        .replace("auth", "[AUTH_REDACTED]");
+        .replace("password", "[PASSWORD_REDACTED]");
 
     sanitized
 }
@@ -546,5 +548,35 @@ mod tests {
             assert!(!sanitized.contains("horse"), "{error} -> {sanitized}");
             assert!(!sanitized.contains("battery"), "{error} -> {sanitized}");
         }
+    }
+
+    #[test]
+    fn test_sanitize_keeps_words_that_only_start_with_a_key_word() {
+        for text in [
+            "tokenizer failed: unexpected EOF",
+            "GET https://h.example/v1/token/refresh failed",
+            "bearers are listed in the table",
+            "api_keyring is empty",
+            "author not found",
+            "oauth callback failed",
+        ] {
+            assert_eq!(sanitize_error(text, false), text);
+        }
+    }
+
+    #[test]
+    fn test_sanitize_still_removes_values_after_a_key_word() {
+        assert_eq!(sanitize_error("token=abc123", false), "token: [REDACTED]");
+        assert_eq!(
+            sanitize_error(r#"{"token":"abc123"}"#, false),
+            r#"{token: [REDACTED]}"#
+        );
+        assert_eq!(sanitize_error("bearer abc123", false), "bearer: [REDACTED]");
+        assert_eq!(
+            sanitize_error("api_key=abc123 failed", false),
+            "api_key: [REDACTED] failed"
+        );
+        let sanitized = sanitize_error("authorization=abc123", false);
+        assert!(!sanitized.contains("abc123"), "{sanitized}");
     }
 }
