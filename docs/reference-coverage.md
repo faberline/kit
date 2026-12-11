@@ -677,7 +677,12 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | scikit | scikit::ts/arima::new | constructor or conversion |
 | scikit | scikit::ts/arima::p | accessor, returns stored data or metadata |
 | scikit | scikit::ts/arima::q | accessor, returns stored data or metadata |
+| scikit | scikit::ts/smoothing::fitted | accessor, returns stored data or metadata |
+| scikit | scikit::ts/smoothing::level | accessor, returns stored data or metadata |
 | scikit | scikit::ts/smoothing::new | constructor or builder |
+| scikit | scikit::ts/smoothing::params | accessor, returns stored data or metadata |
+| scikit | scikit::ts/smoothing::seasonal_components | accessor, returns stored data or metadata |
+| scikit | scikit::ts/smoothing::trend | accessor, returns stored data or metadata |
 | scikit | scikit::ts/smoothing::with_alpha | constructor or builder |
 | scikit | scikit::ts/smoothing::with_beta | constructor or builder |
 | scikit | scikit::ts/smoothing::with_gamma | constructor or builder |
