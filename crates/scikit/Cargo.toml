@@ -19,8 +19,8 @@ bench = false
 thiserror.workspace = true
 serde = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
-arraykit = { path = "../arraykit", version = "1.0.0-rc.2", optional = true }
-frame = { package = "faberline-frame", path = "../frame", version = "1.0.0-rc.2", optional = true }
+arraykit = { path = "../arraykit", version = "1.0.0-rc.3", optional = true }
+frame = { package = "faberline-frame", path = "../frame", version = "1.0.0-rc.3", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

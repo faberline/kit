@@ -2,7 +2,7 @@
 
 ## Versioning
 
-kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.2`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
+kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.3`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
 
 ## What is public API
 
@@ -34,9 +34,9 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
-## Breaking changes after 1.0.0-rc.2
+## Breaking changes in 1.0.0-rc.3
 
-These changes are in `main` and not in the tag `v1.0.0-rc.2`. [CHANGELOG.md](../CHANGELOG.md) lists them under `Unreleased`.
+These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) lists them under `1.0.0-rc.3`.
 
 - frame: the variant `FrameError::ArrayError` is removed, and frame no longer depends on arraykit (#1030). Frame never built this variant. A `match` on `FrameError` that names it must drop that arm.
 - scikit: `ArimaModel::forecast` returns `Result<Vec<f64>>` (#1001). It returns `TsError::InsufficientData` when the data hold fewer than `d + max(p, q)` values. Before, it returned a `Vec` and panicked for such data. `ArimaModel::aic` gives infinity for such data. Before, a debug build panicked and a release build gave `-inf`.
