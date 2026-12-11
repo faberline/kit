@@ -176,8 +176,9 @@ impl RangeElement for f32 {
     }
 
     fn range_len(start: Self, stop: Self, step: Self) -> usize {
+        // An infinite quotient saturates to usize::MAX, which `arange` rejects.
         let n = ((stop as f64 - start as f64) / step as f64).ceil();
-        if n.is_finite() && n > 0.0 {
+        if n > 0.0 {
             n as usize
         } else {
             0
@@ -195,8 +196,9 @@ impl RangeElement for f64 {
     }
 
     fn range_len(start: Self, stop: Self, step: Self) -> usize {
+        // An infinite quotient saturates to usize::MAX, which `arange` rejects.
         let n = ((stop - start) / step).ceil();
-        if n.is_finite() && n > 0.0 {
+        if n > 0.0 {
             n as usize
         } else {
             0
