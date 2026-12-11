@@ -248,6 +248,14 @@ fn strictify_schema(schema: &serde_json::Value) -> Option<serde_json::Value> {
             return None;
         }
 
+        // Strict mode needs `additionalProperties: false`; an open map would change its meaning.
+        if map
+            .get("additionalProperties")
+            .is_some_and(|v| v != &serde_json::Value::Bool(false))
+        {
+            return None;
+        }
+
         let mut strict_properties = serde_json::Map::new();
         for (key, value) in properties {
             strict_properties.insert(key.clone(), strictify_schema(value)?);
@@ -843,6 +851,36 @@ mod tests {
         let body = provider.build_body(&request, "gpt-4o").unwrap();
         assert_eq!(body["response_format"]["json_schema"]["strict"], false);
         assert_eq!(body["response_format"]["json_schema"]["schema"], schema);
+    }
+
+    #[test]
+    fn build_body_schema_with_open_additional_properties_falls_back() {
+        let provider = OpenAIProvider::new("k").unwrap();
+        let flattened = serde_json::json!({
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "additionalProperties": {"type": "integer"}
+        });
+        let map = serde_json::json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {"type": "integer"}
+        });
+        for schema in [flattened, map] {
+            let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o")
+                .with_response_schema(schema.clone());
+            let body = provider.build_body(&request, "gpt-4o").unwrap();
+            assert_eq!(body["response_format"]["json_schema"]["strict"], false);
+            assert_eq!(body["response_format"]["json_schema"]["schema"], schema);
+        }
+        let nested = serde_json::json!({
+            "type": "object",
+            "properties": {"a": {"type": "object", "properties": {}, "additionalProperties": true}},
+            "required": ["a"],
+            "additionalProperties": false
+        });
+        assert!(strictify_schema(&nested).is_none());
     }
 
     #[test]
