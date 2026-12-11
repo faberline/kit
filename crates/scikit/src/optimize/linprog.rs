@@ -65,6 +65,12 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
         }
     }
 
+    // The pivot thresholds are relative to the scale of the data: the
+    // largest objective coefficient for the entering column, and the largest
+    // entry of the column for the ratio test. An absolute threshold made a
+    // problem with small coefficients look optimal or unbounded.
+    let c_scale = scale_of(c);
+
     // Build initial simplex tableau with slack variables.
     // Variables: x_0..x_{n-1} (decision), s_0..s_{m-1} (slack)
     // Tableau rows: m constraint rows + 1 objective row
@@ -103,7 +109,7 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
     for iter in 0..max_iter {
         // Find the entering variable.
         let mut pivot_col = None;
-        let mut min_val = -1e-10;
+        let mut min_val = -1e-10 * c_scale;
         for j in 0..total_vars {
             let val = tableau[idx(m, j)];
             if val < min_val {
@@ -140,9 +146,14 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
         // Minimum ratio test for leaving variable
         let mut pivot_row = None;
         let mut min_ratio = f64::INFINITY;
+        let col_scale = scale_of(
+            &(0..m)
+                .map(|i| tableau[idx(i, pivot_col)])
+                .collect::<Vec<_>>(),
+        );
         for i in 0..m {
             let elem = tableau[idx(i, pivot_col)];
-            if elem > 1e-10 {
+            if elem > 1e-10 * col_scale {
                 let ratio = tableau[idx(i, total_vars)] / elem;
                 let better = match pivot_row {
                     None => true,
@@ -214,9 +225,45 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
     })
 }
 
+/// Largest absolute value of `v`, or 1.0 when `v` has no finite positive value.
+fn scale_of(v: &[f64]) -> f64 {
+    let max = v.iter().fold(0.0_f64, |acc, x| acc.max(x.abs()));
+    if max.is_finite() && max > 0.0 {
+        max
+    } else {
+        1.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_row_coefficient_is_not_unbounded() {
+        // Minimize -x subject to 1e-11 x <= 1: the optimum is x = 1e11.
+        let r = linprog(&[-1.0], &[1e-11], &[1.0]).unwrap();
+        assert!(r.success, "{}", r.message);
+        assert!((r.x[0] - 1e11).abs() < 1.0, "{:?}", r.x);
+        assert!((r.fun + 1e11).abs() < 1.0, "{}", r.fun);
+    }
+
+    #[test]
+    fn small_objective_coefficient_is_optimised() {
+        // Minimize -1e-11 x subject to x <= 1: the optimum is x = 1.
+        let r = linprog(&[-1e-11], &[1.0], &[1.0]).unwrap();
+        assert!(r.success);
+        assert!((r.x[0] - 1.0).abs() < 1e-9, "{:?}", r.x);
+        assert!((r.fun + 1e-11).abs() < 1e-20, "{}", r.fun);
+    }
+
+    #[test]
+    fn zero_row_and_zero_objective_keep_unit_scale() {
+        // A zero constraint row and a zero objective are not scaled.
+        let r = linprog(&[0.0, 0.0], &[0.0, 0.0], &[1.0]).unwrap();
+        assert!(r.success);
+        assert_eq!(r.x, vec![0.0, 0.0]);
+    }
 
     #[test]
     fn test_linprog_basic() {
