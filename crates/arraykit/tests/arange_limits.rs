@@ -30,3 +30,8 @@ fn arange_of_i32_checks_bounds_too() {
     assert_eq!(NdArray::<i32>::arange(0, 5, 2).unwrap().data(), &[0, 2, 4]);
     assert!(NdArray::<i32>::arange(0, 5, 0).is_err());
 }
+
+#[test]
+fn arange_of_f32_works() {
+    assert_eq!(NdArray::<f32>::arange(0.0, 1.0, 0.5).unwrap().data(), &[0.0, 0.5]);
+}
