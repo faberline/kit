@@ -1,7 +1,8 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 /// The most errors that one validation call reports (#601). When it stops
 /// early, the list ends with one "stopped after" line.
@@ -217,13 +218,12 @@ impl<'r> Validator<'r> {
     }
 
     fn validate_integer_schema(&mut self, value: &Value, schema: &Value, path: &str) {
-        let Some(number) = value
-            .as_i64()
-            .map(|v| v as f64)
-            .or_else(|| value.as_u64().map(|v| v as f64))
-            // JSON Schema 2020-12: a number with a zero fraction is an integer.
-            .or_else(|| value.as_f64().filter(|v| v.is_finite() && v.fract() == 0.0))
-        else {
+        let Some(number) = value.as_number().filter(|n| {
+            n.is_i64()
+                || n.is_u64()
+                // JSON Schema 2020-12: a number with a zero fraction is an integer.
+                || n.as_f64().is_some_and(|v| v.is_finite() && v.fract() == 0.0)
+        }) else {
             self.push(format!(
                 "{path}: expected integer, got {}",
                 json_type(value)
@@ -234,49 +234,51 @@ impl<'r> Validator<'r> {
     }
 
     fn validate_number_schema(&mut self, value: &Value, schema: &Value, path: &str) {
-        let Some(number) = value.as_f64() else {
+        let Some(number) = value.as_number() else {
             self.push(format!("{path}: expected number, got {}", json_type(value)));
             return;
         };
         self.validate_numeric_schema(number, schema, path);
     }
 
-    fn validate_numeric_schema(&mut self, number: f64, schema: &Value, path: &str) {
-        if let Some(min) = schema_number(schema, "minimum") {
-            if number < min {
-                self.push(format!("{path}: expected >= {min}"));
+    fn validate_numeric_schema(&mut self, number: &Number, schema: &Value, path: &str) {
+        let min = schema_number(schema, "minimum");
+        let max = schema_number(schema, "maximum");
+        if let Some(min) = min {
+            if compare(number, min) == Some(Ordering::Less) {
+                self.push(format!("{path}: expected >= {}", show(min)));
             }
         }
-        if let Some(max) = schema_number(schema, "maximum") {
-            if number > max {
-                self.push(format!("{path}: expected <= {max}"));
+        if let Some(max) = max {
+            if compare(number, max) == Some(Ordering::Greater) {
+                self.push(format!("{path}: expected <= {}", show(max)));
             }
         }
         if let Some(min) = schema_number(schema, "exclusiveMinimum") {
-            if number <= min {
-                self.push(format!("{path}: expected > {min}"));
+            if compare(number, min) != Some(Ordering::Greater) {
+                self.push(format!("{path}: expected > {}", show(min)));
             }
         } else if schema_bool(schema, "exclusiveMinimum") {
-            if let Some(min) = schema_number(schema, "minimum") {
-                if number <= min {
-                    self.push(format!("{path}: expected > {min}"));
+            if let Some(min) = min {
+                if compare(number, min) != Some(Ordering::Greater) {
+                    self.push(format!("{path}: expected > {}", show(min)));
                 }
             }
         }
         if let Some(max) = schema_number(schema, "exclusiveMaximum") {
-            if number >= max {
-                self.push(format!("{path}: expected < {max}"));
+            if compare(number, max) != Some(Ordering::Less) {
+                self.push(format!("{path}: expected < {}", show(max)));
             }
         } else if schema_bool(schema, "exclusiveMaximum") {
-            if let Some(max) = schema_number(schema, "maximum") {
-                if number >= max {
-                    self.push(format!("{path}: expected < {max}"));
+            if let Some(max) = max {
+                if compare(number, max) != Some(Ordering::Less) {
+                    self.push(format!("{path}: expected < {}", show(max)));
                 }
             }
         }
         if let Some(multiple) = schema_number(schema, "multipleOf") {
-            if multiple <= 0.0 || !is_multiple_of(number, multiple) {
-                self.push(format!("{path}: expected multiple of {multiple}"));
+            if !is_multiple_of(number, multiple) {
+                self.push(format!("{path}: expected multiple of {}", show(multiple)));
             }
         }
     }
@@ -325,15 +327,48 @@ fn write_canonical(value: &Value, out: &mut String) {
     }
 }
 
-fn schema_number(schema: &Value, key: &str) -> Option<f64> {
-    schema.get(key).and_then(Value::as_f64)
+fn schema_number<'a>(schema: &'a Value, key: &str) -> Option<&'a Number> {
+    schema.get(key).and_then(Value::as_number)
 }
 
 fn schema_bool(schema: &Value, key: &str) -> bool {
     schema.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn is_multiple_of(number: f64, multiple: f64) -> bool {
+/// The value as an exact integer, when the JSON number is an integer.
+fn exact_int(number: &Number) -> Option<i128> {
+    number
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| number.as_u64().map(i128::from))
+}
+
+/// Compares two JSON numbers. Two integers compare exactly: an `f64` holds
+/// an integer above 2^53 only in part. Other pairs compare as `f64`.
+fn compare(number: &Number, bound: &Number) -> Option<Ordering> {
+    match (exact_int(number), exact_int(bound)) {
+        (Some(a), Some(b)) => Some(a.cmp(&b)),
+        _ => number.as_f64()?.partial_cmp(&bound.as_f64()?),
+    }
+}
+
+/// A bound as text: an integer in full, any other number as `f64`.
+fn show(bound: &Number) -> String {
+    match exact_int(bound) {
+        Some(int) => int.to_string(),
+        None => bound.as_f64().unwrap_or(f64::NAN).to_string(),
+    }
+}
+
+fn is_multiple_of(number: &Number, multiple: &Number) -> bool {
+    if let (Some(a), Some(b)) = (exact_int(number), exact_int(multiple)) {
+        return b > 0 && a % b == 0;
+    }
+    let number = number.as_f64().unwrap_or(f64::NAN);
+    let multiple = multiple.as_f64().unwrap_or(f64::NAN);
+    if multiple <= 0.0 {
+        return false;
+    }
     let quotient = number / multiple;
     (quotient - quotient.round()).abs() <= f64::EPSILON * quotient.abs().max(1.0) * 16.0
 }

@@ -42,6 +42,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The MCP client and server have a stdio transport only.
 - One MCP message may hold at most 4 MiB (`MAX_MCP_MESSAGE_BYTES`, `crates/agent-tools/src/mcp_client.rs`).
 - `HttpClient` reads at most `max_body_bytes` of a response body. The default is 16 MiB (`crates/kit-http/src/client/config.rs`).
+- The `App` preflight checks a body against a subset of JSON Schema (`crates/kit-http/src/app/validation.rs`). It reads `anyOf`, a `type` that is one string, `properties`, `required`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf`. It ignores `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`, `additionalProperties`, a `type` that is an array, and `properties` in a schema with no `type`. A body that breaks an ignored keyword passes. Preflight does not check a parameter value against its `schema_json`.
 
 ## Checks
 
