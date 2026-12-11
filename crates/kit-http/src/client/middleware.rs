@@ -209,14 +209,48 @@ pub fn url_for_log(url: &str) -> String {
     }
 }
 
-/// Remove `user:pass@` from a URL text that does not parse. The password can
-/// hold '/', '?', '#' or '@', so cut up to the last '@' of the text.
+/// Remove `user:pass@` from a URL text that does not parse.
+///
+/// The password can hold '/', '?', '#' or '@', so the text after the scheme
+/// is cut at an '@' only when that '@' ends the user info:
+///
+/// - An '@' before the first '/', '?' or '#' ends the user info. The last one wins.
+/// - After a '/', an '@' ends the user info when no '?' or '#' comes before it
+///   and it does not start a path segment (`/@user`).
+/// - After a first '?' or '#', an '@' ends the user info when the text between
+///   them holds no '/', '=' or '&'. A query pair such as `k=v@w` is not user info.
+///
+/// Text from a path, a query or a fragment never becomes the host.
 fn strip_user_info(text: &str) -> String {
     let Some((scheme, rest)) = text.split_once("://") else {
         return text.to_string();
     };
-    let rest = rest.rsplit_once('@').map_or(rest, |(_, after)| after);
-    format!("{scheme}://{rest}")
+    format!("{scheme}://{}", after_user_info(rest))
+}
+
+/// Return the text of `rest` that follows its user info.
+fn after_user_info(rest: &str) -> &str {
+    let first = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if let Some(at) = rest[..first].rfind('@') {
+        return &rest[at + 1..];
+    }
+    if first == rest.len() {
+        return rest;
+    }
+    if rest[first..].starts_with('/') {
+        let end = rest[first..]
+            .find(['?', '#'])
+            .map_or(rest.len(), |i| first + i);
+        let last = rest[first..end]
+            .match_indices('@')
+            .map(|(i, _)| first + i)
+            .rfind(|&at| !rest[..at].ends_with('/'));
+        return last.map_or(rest, |at| &rest[at + 1..]);
+    }
+    match rest[first..].rfind('@') {
+        Some(i) if !rest[first + 1..first + i].contains(['/', '=', '&']) => &rest[first + i + 1..],
+        _ => rest,
+    }
 }
 
 /// Configuration for retry middleware
