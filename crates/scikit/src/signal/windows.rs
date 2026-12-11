@@ -3,6 +3,10 @@
 use std::f64::consts::PI;
 
 /// Hann (Hanning) window.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn hann(n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -16,6 +20,10 @@ pub fn hann(n: usize) -> Vec<f64> {
 }
 
 /// Hamming window.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn hamming(n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -29,6 +37,10 @@ pub fn hamming(n: usize) -> Vec<f64> {
 }
 
 /// Blackman window.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn blackman(n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -47,6 +59,10 @@ pub fn blackman(n: usize) -> Vec<f64> {
 /// Kaiser window.
 ///
 /// `beta` controls the tradeoff between main-lobe width and side-lobe level.
+///
+/// # Panics
+///
+/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
 pub fn kaiser(n: usize, beta: f64) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -85,6 +101,30 @@ fn bessel_i0(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn hann_panics_for_a_length_that_cannot_be_allocated() {
+        hann(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn hamming_panics_for_a_length_that_cannot_be_allocated() {
+        hamming(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn blackman_panics_for_a_length_that_cannot_be_allocated() {
+        blackman(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn kaiser_panics_for_a_length_that_cannot_be_allocated() {
+        kaiser(usize::MAX, 5.0);
+    }
 
     #[test]
     fn kaiser_large_beta_matches_exact_series() {

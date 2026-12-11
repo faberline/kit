@@ -387,6 +387,10 @@ impl CsrMatrix {
     }
 
     /// Create an identity matrix of size n.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `capacity overflow` if `n` is so large that the matrix cannot be allocated.
     pub fn eye(n: usize) -> Self {
         let indptr: Vec<usize> = (0..=n).collect();
         let indices: Vec<usize> = (0..n).collect();
@@ -411,6 +415,12 @@ impl CsrMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn eye_panics_for_a_size_that_cannot_be_allocated() {
+        CsrMatrix::eye(usize::MAX);
+    }
+
     #[test]
     #[should_panic(expected = "vector length mismatch")]
     fn dot_panics_for_a_wrong_vector_length() {
