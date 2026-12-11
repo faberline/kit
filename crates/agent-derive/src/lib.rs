@@ -653,7 +653,9 @@ fn parse_tool_attr(input: &DeriveInput) -> syn::Result<(String, String)> {
 /// helper that wraps a strongly-typed handler `Fn(Deps, Self) -> Future` into
 /// an `agent::ToolSpec<Deps>` whose JSON args are deserialized into `Self`
 /// at dispatch time. The struct must also derive `AgentSchema` (for the
-/// parameter schema) and `serde::Deserialize` (for arg parsing).
+/// parameter schema) and `serde::Deserialize` (for arg parsing). The code the
+/// macro generates names `::serde_json`, so the crate that uses the macro needs
+/// `serde_json` as a direct dependency. `agent` does not re-export it.
 #[proc_macro_derive(AgentTool, attributes(tool))]
 pub fn derive_agent_tool(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -744,7 +746,9 @@ fn expand_agent_tool(input: DeriveInput) -> syn::Result<TokenStream2> {
 /// `#[derive(AgentOutput)]` — emits a `parse_response(raw)` helper that
 /// validates and deserializes the LLM's final JSON reply against the
 /// schema produced by `#[derive(AgentSchema)]`. The struct must also
-/// derive `AgentSchema` and `serde::Deserialize`.
+/// derive `AgentSchema` and `serde::Deserialize`. The code the macro generates
+/// names `::serde_json`, so the crate that uses the macro needs `serde_json` as
+/// a direct dependency. `agent` does not re-export it.
 #[proc_macro_derive(AgentOutput)]
 pub fn derive_agent_output(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
