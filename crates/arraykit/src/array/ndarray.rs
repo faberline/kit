@@ -104,7 +104,9 @@ impl<T: ArrayElement> NdArray<T> {
 
     /// Create a 1D array from a range.
     ///
-    /// Returns an error if `step` is zero. Returns an empty array if the range
+    /// Returns an error if `step` is zero, if a float `start`, `stop` or `step` is
+    /// infinite or NaN, or if the array would be larger than `isize::MAX` bytes
+    /// (NumPy raises `ValueError` for these). Returns an empty array if the range
     /// is empty (for example `start >= stop` with a positive step). The length
     /// is `ceil((stop - start) / step)` and element `i` is `start + i * step`,
     /// as in NumPy.
@@ -124,10 +126,13 @@ impl<T: ArrayElement> NdArray<T> {
                 "arange step must not be zero".into(),
             ));
         }
-        let len = T::range_len(start, stop, step);
-        let data: Vec<T> = (0..len).map(|i| T::range_nth(start, step, i)).collect();
-        Ok(Self {
-            data,
+        check_arange_len(
+            T::range_bounds_ok(start, stop, step),
+            T::range_len(start, stop, step),
+            std::mem::size_of::<T>(),
+        )
+        .map(|len| Self {
+            data: (0..len).map(|i| T::range_nth(start, step, i)).collect(),
             shape: Shape::new(vec![len]),
         })
     }
@@ -519,4 +524,23 @@ impl<T: ArrayElement + fmt::Display> NdArray<T> {
         }
         Ok(())
     }
+}
+
+/// Check the bounds and the length of an `arange` result. This is not generic, so
+/// that one copy of the error paths serves every element type.
+fn check_arange_len(bounds_ok: bool, len: usize, elem_size: usize) -> Result<usize> {
+    if !bounds_ok {
+        return Err(ArrayError::InvalidOperation(
+            "arange bounds must be finite".into(),
+        ));
+    }
+    if len
+        .checked_mul(elem_size.max(1))
+        .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return Err(ArrayError::InvalidOperation(
+            "arange length exceeds the maximum allowed size".into(),
+        ));
+    }
+    Ok(len)
 }

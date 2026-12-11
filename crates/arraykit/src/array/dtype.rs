@@ -126,6 +126,12 @@ pub trait RangeElement: ArrayElement + PartialOrd {
     /// Number of elements of `arange(start, stop, step)`. `step` is not zero.
     fn range_len(start: Self, stop: Self, step: Self) -> usize;
 
+    /// Whether `start`, `stop` and `step` are valid bounds. A float bound that is
+    /// infinite or NaN is not. `NdArray::arange` returns an error for such a bound.
+    fn range_bounds_ok(_start: Self, _stop: Self, _step: Self) -> bool {
+        true
+    }
+
     /// The i-th element: `start + i * step`.
     fn range_nth(start: Self, step: Self, i: usize) -> Self;
 }
@@ -165,6 +171,10 @@ impl RangeElement for i64 {
 }
 
 impl RangeElement for f32 {
+    fn range_bounds_ok(start: Self, stop: Self, step: Self) -> bool {
+        start.is_finite() && stop.is_finite() && step.is_finite()
+    }
+
     fn range_len(start: Self, stop: Self, step: Self) -> usize {
         let n = ((stop as f64 - start as f64) / step as f64).ceil();
         if n.is_finite() && n > 0.0 {
@@ -180,6 +190,10 @@ impl RangeElement for f32 {
 }
 
 impl RangeElement for f64 {
+    fn range_bounds_ok(start: Self, stop: Self, step: Self) -> bool {
+        start.is_finite() && stop.is_finite() && step.is_finite()
+    }
+
     fn range_len(start: Self, stop: Self, step: Self) -> usize {
         let n = ((stop - start) / step).ceil();
         if n.is_finite() && n > 0.0 {
