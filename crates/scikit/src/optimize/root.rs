@@ -119,6 +119,7 @@ where
 ///
 /// `tol` is the tolerance on `x`: the search stops when a Newton step is
 /// shorter than `tol + 4 * eps * |x|`, or when `f(x)` is exactly zero.
+/// It returns an error when the derivative is exactly zero or the step is not finite.
 pub fn newton<F, D>(f: F, df: D, x0: f64, tol: f64, max_iter: usize) -> Result<f64>
 where
     F: Fn(f64) -> f64,
@@ -130,7 +131,7 @@ where
         let fx = f(x);
         let dfx = df(x);
         // An exact root (`fx == 0.0`) is a root even where `df` is zero.
-        if fx != 0.0 && dfx.abs() < 1e-14 {
+        if fx != 0.0 && (dfx == 0.0 || !(fx / dfx).is_finite()) {
             return Err(OptimizeError::InvalidInput(format!(
                 "derivative near zero at x={x}, iteration {iter}"
             )));
@@ -269,6 +270,18 @@ mod tests {
             matches!(err, OptimizeError::InvalidInput(ref m) if m == "derivative near zero at x=0, iteration 0"),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn test_newton_accepts_a_small_but_nonzero_derivative() {
+        let root = newton(|x| 1e-15 * (x - 2.0), |_| 1e-15, 0.0, 1e-10, 50).unwrap();
+        assert_eq!(root, 2.0);
+    }
+
+    #[test]
+    fn test_newton_rejects_a_non_finite_step() {
+        let err = newton(|x| x - 1.0, |_| f64::NAN, 0.0, 1e-10, 50).unwrap_err();
+        assert!(matches!(err, OptimizeError::InvalidInput(_)), "{err:?}");
     }
 
     #[test]
