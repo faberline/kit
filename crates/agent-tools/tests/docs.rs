@@ -38,3 +38,13 @@ fn client_docs_do_not_promise_a_trait_that_grows_without_breaking() {
     assert!(!text.contains("grow without breaking"));
     assert!(text.contains("default body"));
 }
+
+#[test]
+fn stability_doc_names_tokio_as_public_dependency() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/stability.md");
+    let text = fs::read_to_string(path).expect("stability doc is readable");
+    assert!(
+        text.contains("`tokio` 1.x types are public dependencies of agent-tools"),
+        "docs/stability.md does not name tokio as a public dependency of agent-tools"
+    );
+}

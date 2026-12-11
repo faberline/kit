@@ -24,6 +24,8 @@ The script needs the nightly rustdoc only for its JSON output. The crates build 
 
 Some dependency types are public API too. The kit-http client methods `HttpClient::execute_stream`, `send_stream` and `execute_builder_stream` return a `Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, HttpError>> + Send>>`. `futures` re-exports `futures_core::Stream`. So `bytes` 1.x and `futures` 0.3 are public dependencies of kit-http. A major version bump of either one is a breaking change of kit-http. The test `crates/kit-http/tests/stream_api.rs` fails to compile when one of these signatures changes.
 
+The agent-tools functions `spawn_stdio_command` and `spawn_stdio_client` take or return `tokio::process::Command` and `tokio::process::Child`. `StdioTransport::new` and `serve_stdio` take `tokio::io::AsyncRead` and `tokio::io::AsyncWrite` types. So these `tokio` 1.x types are public dependencies of agent-tools. A major version bump of `tokio` is a breaking change of agent-tools.
+
 Cargo feature names and package names are public API too. [release.md](release.md) lists the package names.
 
 ## Rust version
