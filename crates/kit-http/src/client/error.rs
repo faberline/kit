@@ -260,7 +260,7 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\((?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*)\)?|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
         )
         .expect("valid regex")
     });
@@ -269,14 +269,14 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // form and with escaped quotes in the value. Same pattern as kit-core.
     let secret_value_re = SECRET_VALUE_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\((?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*)\)?|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
     // Bearer tokens, `api_key` and `token` values, also with a quoted value.
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\((?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*)\)?|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
@@ -687,5 +687,26 @@ mod tests {
             assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
             assert!(!sanitized.contains(secret), "{input}: {sanitized}");
         }
+    }
+}
+
+#[cfg(test)]
+mod wrapped_secret_tests {
+    use super::sanitize_error_message;
+
+    #[test]
+    fn redacts_whole_quoted_secret_inside_a_wrapper() {
+        for key in ["password", "secret", "pwd", "token", "api_key"] {
+            let input =
+                format!(r#"load failed: Config {{ {key}: Some("correct horse battery") }}"#);
+            let out = sanitize_error_message(&input);
+            for word in ["correct", "horse", "battery"] {
+                assert!(!out.contains(word), "{key}: {out}");
+            }
+            let one = sanitize_error_message(&format!(r#"{key}: Some("x")"#));
+            assert!(one.contains("[REDACTED]") && !one.contains('x'), "{one}");
+        }
+        let out = sanitize_error_message(r#"authorization: Some("Basic aaa bbb")"#);
+        assert!(!out.contains("bbb"), "{out}");
     }
 }

@@ -144,3 +144,18 @@ fn categorize_error_all_categories() {
     assert_eq!(categorize_error("invalid input"), ErrorCategory::Validation);
     assert_eq!(categorize_error("something else"), ErrorCategory::Unknown);
 }
+
+#[test]
+fn sanitize_error_redacts_whole_quoted_secret_inside_a_wrapper() {
+    for key in ["password", "secret", "pwd", "token", "api_key"] {
+        let input = format!(r#"load failed: Config {{ {key}: Some("correct horse battery") }}"#);
+        let out = sanitize_error(&input, false);
+        for word in ["correct", "horse", "battery"] {
+            assert!(!out.contains(word), "{key}: {out}");
+        }
+        let one = sanitize_error(&format!(r#"{key}: Some("x")"#), false);
+        assert!(one.contains("[REDACTED]") && !one.contains('x'), "{one}");
+    }
+    let out = sanitize_error(r#"authorization: Some("Basic aaa bbb")"#, false);
+    assert!(!out.contains("bbb"), "{out}");
+}
