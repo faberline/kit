@@ -13,6 +13,21 @@ use serde::Deserialize;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+/// Map the `state` tool argument to a filter state.
+///
+/// `all` maps to `InProgress`: `list_url` sends `state=all` for every state
+/// other than open and closed.
+fn parse_state_arg(state: &str) -> AgentResult<IssueState> {
+    match state {
+        "opened" | "open" => Ok(IssueState::Open),
+        "closed" => Ok(IssueState::Closed),
+        "all" => Ok(IssueState::InProgress),
+        other => Err(AgentError::InvalidArguments(format!(
+            "unknown state `{other}`: use opened, closed or all"
+        ))),
+    }
+}
+
 /// GitLab integration for fetching issues.
 pub struct GitLabIntegration {
     client: HttpClient,
@@ -533,11 +548,7 @@ impl Tool for ListGitLabIssuesTool {
         let mut filter = IssueFilter::new();
 
         if let Some(state) = args.state {
-            filter = filter.with_state(match state.as_str() {
-                "opened" | "open" => IssueState::Open,
-                "closed" => IssueState::Closed,
-                _ => IssueState::Open,
-            });
+            filter = filter.with_state(parse_state_arg(&state)?);
         }
 
         if let Some(labels) = args.labels {
@@ -580,6 +591,18 @@ mod tests {
             url.ends_with("?labels=a%26b,c%20d&assignee_username=x%26per_page%3D1%23"),
             "{url}"
         );
+    }
+
+    #[test]
+    fn state_argument_all_lists_every_state() {
+        let gl = GitLabIntegration::new("tok", "https://gitlab.example.com", "1").unwrap();
+        let url =
+            |arg: &str| gl.list_url(&IssueFilter::new().with_state(parse_state_arg(arg).unwrap()));
+        assert!(url("all").ends_with("?state=all"));
+        assert!(url("open").ends_with("?state=opened"));
+        assert!(url("closed").ends_with("?state=closed"));
+        let err = parse_state_arg("bogus").unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
     }
 
     #[test]

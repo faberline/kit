@@ -420,8 +420,8 @@ async fn list_issues_tool_maps_all_arguments() {
 
 #[tokio::test]
 async fn list_issues_tool_open_and_unknown_state() {
-    // "opened", "open" and any unknown word all map to the open state.
-    for state in ["opened", "open", "weird"] {
+    // "opened" and "open" map to the open state.
+    for state in ["opened", "open"] {
         let (port, log) = serve(vec![("/issues", 200, "[]".to_string())]);
 
         let tools = tools_of(port);
@@ -434,6 +434,27 @@ async fn list_issues_tool_open_and_unknown_state() {
             "state {state}: {line}"
         );
     }
+}
+
+#[tokio::test]
+async fn list_issues_tool_all_state_sends_state_all() {
+    let (port, log) = serve(vec![("/issues", 200, "[]".to_string())]);
+
+    let tools = tools_of(port);
+    tools[1].execute(json!({ "state": "all" })).await.unwrap();
+
+    let line = first_line(&log);
+    assert!(line.ends_with("?state=all HTTP/1.1"), "{line}");
+}
+
+#[tokio::test]
+async fn list_issues_tool_unknown_state_is_invalid_arguments() {
+    let tools = tools_of(1);
+    let err = tools[1]
+        .execute(json!({ "state": "weird" }))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
 }
 
 #[tokio::test]

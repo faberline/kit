@@ -15,6 +15,21 @@ use time::OffsetDateTime;
 
 const USER_AGENT: &str = "kit-agent";
 
+/// Map the `state` tool argument to a filter state.
+///
+/// `all` maps to `InProgress`: `list_issues` sends `state=all` for every state
+/// other than open and closed.
+fn parse_state_arg(state: &str) -> AgentResult<IssueState> {
+    match state {
+        "open" => Ok(IssueState::Open),
+        "closed" => Ok(IssueState::Closed),
+        "all" => Ok(IssueState::InProgress),
+        other => Err(AgentError::InvalidArguments(format!(
+            "unknown state `{other}`: use open, closed or all"
+        ))),
+    }
+}
+
 /// GitHub integration for fetching issues and pull requests.
 pub struct GitHubIntegration {
     client: HttpClient,
@@ -595,11 +610,7 @@ impl Tool for ListGitHubIssuesTool {
         let mut filter = IssueFilter::new();
 
         if let Some(state) = args.state {
-            filter = filter.with_state(match state.as_str() {
-                "open" => IssueState::Open,
-                "closed" => IssueState::Closed,
-                _ => IssueState::Open,
-            });
+            filter = filter.with_state(parse_state_arg(&state)?);
         }
 
         if let Some(labels) = args.labels {
@@ -1094,9 +1105,20 @@ mod coverage_tests {
             first.contains("?state=closed&labels=a,b&assignee=zed&per_page=7"),
             "{first}"
         );
-        assert!(lines[1].contains("?state=open"), "{}", lines[1]);
+        assert!(lines[1].contains("?state=all"), "{}", lines[1]);
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
         assert_eq!(lines[3], "GET /repos/o/r/issues HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn tool_list_issues_rejects_unknown_state() {
+        let (port, _log) = serve(vec![]);
+        let tools = Box::new(gh(port)).into_tools();
+        let err = tools[1]
+            .execute(json!({"state": "bogus"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
     }
 
     /// Parsed JSON body of logged request `i`.
