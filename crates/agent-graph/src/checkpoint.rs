@@ -129,6 +129,12 @@ where
 /// `<root>/<encoded-key>.json`. `State` must round-trip through
 /// `serde_json`. The root directory is created on first use.
 ///
+/// `save` reads the JSON back before it writes the file. It returns
+/// `AgentError::InvalidArguments` and writes no file when the state does not
+/// load back, for example a non-finite `f64` (`NaN` or infinity), which JSON
+/// stores as `null`. A non-finite `f64` inside an `Option<f64>` is stored as
+/// `null` and loads as `None`. `MemoryCheckpoint` keeps the value.
+///
 /// The encoding keeps each byte of the key in `[A-Za-z0-9_-]` and writes
 /// every other byte, `%` too, as `%XX` (two upper-case hex digits). So
 /// different keys use different files, and a key cannot leave the root: the
@@ -240,6 +246,13 @@ where
 {
     async fn save(&self, key: &str, state: &State) -> AgentResult<()> {
         let bytes = serde_json::to_vec_pretty(state).map_err(AgentError::SerializationError)?;
+        // JSON has no NaN or infinity: `serde_json` writes `null`. Refuse a
+        // state that does not load back, so a saved file is never unreadable.
+        serde_json::from_slice::<State>(&bytes).map_err(|e| {
+            AgentError::InvalidArguments(format!(
+                "state does not round-trip through JSON (a non-finite float?): {e}"
+            ))
+        })?;
         let path = self.path_for(key)?;
         // Each save has its own temporary file, so two saves of one key at
         // the same time do not write into the same file (#689).
@@ -346,6 +359,44 @@ mod tests {
         let mut keys = cp.list().await.unwrap();
         keys.sort();
         assert_eq!(keys, vec!["k0", "k2"]);
+    }
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct Score {
+        score: f64,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct MaybeScore {
+        score: Option<f64>,
+    }
+
+    #[tokio::test]
+    async fn file_save_refuses_a_state_that_does_not_load_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<Score> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let err = cp.save("k", &Score { score: f64::NAN }).await.unwrap_err();
+        assert!(
+            matches!(err, AgentError::InvalidArguments(_)),
+            "got {err:?}"
+        );
+        assert!(cp.list().await.unwrap().is_empty());
+        assert_eq!(cp.load("k").await.unwrap(), None);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn file_non_finite_float_in_option_loads_as_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<MaybeScore> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let s = MaybeScore {
+            score: Some(f64::INFINITY),
+        };
+        cp.save("k", &s).await.unwrap();
+        assert_eq!(
+            cp.load("k").await.unwrap(),
+            Some(MaybeScore { score: None })
+        );
     }
 
     #[tokio::test]
