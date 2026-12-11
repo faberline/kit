@@ -784,18 +784,13 @@ mod tests {
             .with_blocked_paths(vec![])
             .build();
 
+        let refused =
+            |p: PathBuf| matches!(policy.check_path(&p), Err(AgentError::PathNotAllowed(_)));
         for name in ["link", "chain", "rel"] {
-            assert!(
-                matches!(
-                    policy.check_path(&root.path().join(name)),
-                    Err(AgentError::PathNotAllowed(_))
-                ),
-                "{name}"
-            );
+            assert!(refused(root.path().join(name)), "{name}");
         }
-        assert!(matches!(
-            policy.check_path(&root.path().join("link").join("sub").join("new.txt")),
-            Err(AgentError::PathNotAllowed(_))
+        assert!(refused(
+            root.path().join("link").join("sub").join("new.txt")
         ));
         assert!(policy.check_path(&root.path().join("ok")).is_ok());
         assert!(!target.exists());
