@@ -654,4 +654,56 @@ mod tests {
         let back: McpToolCallResult = serde_json::from_str(&s).unwrap();
         assert_eq!(back, result);
     }
+
+    /// A transport that accepts `sends_left` sends, then fails each send.
+    struct SendsThenFails {
+        sends_left: StdMutex<usize>,
+        responses: StdMutex<VecDeque<Value>>,
+    }
+
+    #[async_trait]
+    impl McpTransport for SendsThenFails {
+        async fn send(&self, _message: Value) -> AgentResult<()> {
+            let mut left = self.sends_left.lock().unwrap();
+            if *left == 0 {
+                return Err(AgentError::ConfigError("pipe closed".into()));
+            }
+            *left -= 1;
+            Ok(())
+        }
+
+        async fn recv(&self) -> AgentResult<Value> {
+            Ok(self.responses.lock().unwrap().pop_front().unwrap())
+        }
+    }
+
+    fn sends_then_fails(sends: usize, responses: Vec<Value>) -> McpClient {
+        McpClient::new(SendsThenFails {
+            sends_left: StdMutex::new(sends),
+            responses: StdMutex::new(VecDeque::from(responses)),
+        })
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_reply_to_a_server_request_is_an_error() {
+        let client = sends_then_fails(
+            1,
+            vec![json!({ "jsonrpc": JSONRPC_VERSION, "id": "s1", "method": "ping" })],
+        );
+        let err = client.request("tools/list", json!({})).await.unwrap_err();
+        assert!(matches!(err, AgentError::ConfigError(m) if m == "pipe closed"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_initialized_notification_is_an_error() {
+        let client = sends_then_fails(
+            1,
+            vec![ok_response(
+                1,
+                json!({ "protocolVersion": MCP_PROTOCOL_VERSION }),
+            )],
+        );
+        let err = client.initialize().await.unwrap_err();
+        assert!(matches!(err, AgentError::ConfigError(m) if m == "pipe closed"));
+    }
 }
