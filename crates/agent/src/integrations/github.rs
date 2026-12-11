@@ -174,6 +174,12 @@ impl PlatformIntegration for GitHubIntegration {
     async fn get_issue(&self, id: &str) -> AgentResult<Issue> {
         let url = self.api_url(&format!("issues/{}", url_path::issue_number(id)?));
         let gh_issue: GitHubIssue = self.get(&url).await?;
+        if gh_issue.pull_request.is_some() {
+            return Err(AgentError::InvalidArguments(format!(
+                "{} is a pull request, not an issue",
+                gh_issue.number
+            )));
+        }
 
         // Fetch comments
         let comments = self.get_comments(id).await?;
@@ -205,7 +211,8 @@ impl PlatformIntegration for GitHubIntegration {
     }
 
     /// List issues. The issue list endpoint has no text query, so a filter
-    /// with a query returns `NotSupported`.
+    /// with a query returns `NotSupported`. Pull requests are left out, so a
+    /// page can hold fewer items than `limit`.
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
         if filter.query.is_some() {
             return Err(AgentError::NotSupported(
@@ -253,6 +260,7 @@ impl PlatformIntegration for GitHubIntegration {
 
         Ok(issues
             .into_iter()
+            .filter(|i| i.pull_request.is_none())
             .map(|i| IssueSummary {
                 id: i.number.to_string(),
                 title: i.title,
@@ -436,6 +444,9 @@ struct GitHubIssue {
     #[serde(with = "crate::timestamp")]
     updated_at: OffsetDateTime,
     html_url: String,
+    /// Present only when the item is a pull request.
+    #[serde(default)]
+    pull_request: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1115,6 +1126,32 @@ mod coverage_tests {
         assert!(lines[1].contains("?state=all"), "{}", lines[1]);
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
         assert_eq!(lines[3], "GET /repos/o/r/issues HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn list_issues_skips_pull_requests() {
+        let mut pr = issue_json(2, "open");
+        pr["pull_request"] = json!({});
+        let (port, _log) = serve(vec![(
+            "GET /repos/o/r/issues",
+            200,
+            json!([issue_json(1, "open"), pr]).to_string(),
+        )]);
+        let issues = gh(port).list_issues(&IssueFilter::new()).await.unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].id, "1");
+    }
+
+    #[tokio::test]
+    async fn get_issue_rejects_pull_request() {
+        let mut pr = issue_json(2, "open");
+        pr["pull_request"] = json!({});
+        let (port, _log) = serve(vec![
+            ("GET /repos/o/r/issues/2", 200, pr.to_string()),
+            ("GET /repos/o/r/issues/2/comments", 200, "[]".to_string()),
+        ]);
+        let err = gh(port).get_issue("2").await.unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
     }
 
     #[tokio::test]
