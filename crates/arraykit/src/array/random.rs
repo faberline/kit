@@ -4,7 +4,7 @@
 //! Its streams differ from NumPy's. Supports seed-based reproducibility.
 
 use super::error::{ArrayError, Result};
-use super::ndarray::NdArray;
+use super::ndarray::{try_vec_with_capacity, NdArray};
 use super::shape::Shape;
 use std::f64::consts::PI;
 
@@ -363,6 +363,11 @@ impl KitRng {
 }
 
 /// Extension trait for generating random arrays.
+///
+/// # Panics
+///
+/// Each method panics, with a message that starts with its name, if the shape
+/// is too large to allocate.
 pub trait RandomExt {
     /// Create an array of uniform random values in [0, 1).
     fn rand_uniform(rng: &mut KitRng, shape: impl Into<Shape>) -> NdArray<f64>;
@@ -380,40 +385,36 @@ pub trait RandomExt {
     fn rand_poisson(rng: &mut KitRng, lambda: f64, shape: impl Into<Shape>) -> NdArray<f64>;
 }
 
+/// Fill a new array of the given shape with values from `next`.
+///
+/// Panics with `"<name>: ..."` if the shape is too large to allocate.
+fn rand_fill(name: &str, shape: Shape, mut next: impl FnMut() -> f64) -> NdArray<f64> {
+    let size = shape.size();
+    let mut data =
+        try_vec_with_capacity::<f64>(shape.dims()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    data.extend((0..size).map(|_| next()));
+    NdArray { data, shape }
+}
+
 impl RandomExt for NdArray<f64> {
     fn rand_uniform(rng: &mut KitRng, shape: impl Into<Shape>) -> NdArray<f64> {
-        let shape = shape.into();
-        let size = shape.size();
-        let data: Vec<f64> = (0..size).map(|_| rng.next_f64()).collect();
-        NdArray { data, shape }
+        rand_fill("rand_uniform", shape.into(), || rng.next_f64())
     }
 
     fn rand_normal(rng: &mut KitRng, mean: f64, std: f64, shape: impl Into<Shape>) -> NdArray<f64> {
-        let shape = shape.into();
-        let size = shape.size();
-        let data: Vec<f64> = (0..size).map(|_| rng.normal(mean, std)).collect();
-        NdArray { data, shape }
+        rand_fill("rand_normal", shape.into(), || rng.normal(mean, std))
     }
 
     fn rand_int(rng: &mut KitRng, low: i64, high: i64, shape: impl Into<Shape>) -> NdArray<f64> {
-        let shape = shape.into();
-        let size = shape.size();
-        let data: Vec<f64> = (0..size).map(|_| rng.randint(low, high) as f64).collect();
-        NdArray { data, shape }
+        rand_fill("rand_int", shape.into(), || rng.randint(low, high) as f64)
     }
 
     fn rand_binomial(rng: &mut KitRng, n: u64, p: f64, shape: impl Into<Shape>) -> NdArray<f64> {
-        let shape = shape.into();
-        let size = shape.size();
-        let data: Vec<f64> = (0..size).map(|_| rng.binomial(n, p) as f64).collect();
-        NdArray { data, shape }
+        rand_fill("rand_binomial", shape.into(), || rng.binomial(n, p) as f64)
     }
 
     fn rand_poisson(rng: &mut KitRng, lambda: f64, shape: impl Into<Shape>) -> NdArray<f64> {
-        let shape = shape.into();
-        let size = shape.size();
-        let data: Vec<f64> = (0..size).map(|_| rng.poisson(lambda) as f64).collect();
-        NdArray { data, shape }
+        rand_fill("rand_poisson", shape.into(), || rng.poisson(lambda) as f64)
     }
 }
 
