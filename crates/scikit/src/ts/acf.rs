@@ -76,17 +76,20 @@ pub fn pacf_from_acf(acf_vals: &[f64]) -> Result<Vec<f64>> {
     }
 
     let mut pacf_result = Vec::with_capacity(max_lag);
-    let mut phi = vec![vec![0.0; max_lag + 1]; max_lag + 1];
+    // Durbin-Levinson reads only the coefficients of the last order. Two
+    // rolling rows give O(max_lag) memory.
+    let mut prev = vec![0.0; max_lag + 1];
+    let mut cur = vec![0.0; max_lag + 1];
 
     // Order 1
-    phi[1][1] = acf_vals[1];
-    pacf_result.push(phi[1][1]);
+    prev[1] = acf_vals[1];
+    pacf_result.push(prev[1]);
 
     for k in 2..=max_lag {
         // Numerator: r(k) - sum_{j=1}^{k-1} phi[k-1][j] * r(k-j)
-        let num = acf_vals[k] - (1..k).map(|j| phi[k - 1][j] * acf_vals[k - j]).sum::<f64>();
+        let num = acf_vals[k] - (1..k).map(|j| prev[j] * acf_vals[k - j]).sum::<f64>();
         // Denominator: 1 - sum_{j=1}^{k-1} phi[k-1][j] * r(j)
-        let den = 1.0 - (1..k).map(|j| phi[k - 1][j] * acf_vals[j]).sum::<f64>();
+        let den = 1.0 - (1..k).map(|j| prev[j] * acf_vals[j]).sum::<f64>();
 
         if den.abs() < 1e-15 {
             // Degenerate: the division by zero has no value. statsmodels
@@ -95,13 +98,15 @@ pub fn pacf_from_acf(acf_vals: &[f64]) -> Result<Vec<f64>> {
             return Ok(pacf_result);
         }
 
-        phi[k][k] = num / den;
-        pacf_result.push(phi[k][k]);
+        let phi_kk = num / den;
+        cur[k] = phi_kk;
+        pacf_result.push(phi_kk);
 
         // Update lower-order coefficients
         for j in 1..k {
-            phi[k][j] = phi[k - 1][j] - phi[k][k] * phi[k - 1][k - j];
+            cur[j] = prev[j] - phi_kk * prev[k - j];
         }
+        std::mem::swap(&mut prev, &mut cur);
     }
 
     Ok(pacf_result)
@@ -286,6 +291,39 @@ fn ln_gamma(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// The full-matrix Durbin-Levinson that `pacf_from_acf` used before.
+    fn pacf_full_matrix(acf_vals: &[f64]) -> Vec<f64> {
+        let max_lag = acf_vals.len() - 1;
+        let mut out = Vec::new();
+        let mut phi = vec![vec![0.0; max_lag + 1]; max_lag + 1];
+        phi[1][1] = acf_vals[1];
+        out.push(phi[1][1]);
+        for k in 2..=max_lag {
+            let num = acf_vals[k] - (1..k).map(|j| phi[k - 1][j] * acf_vals[k - j]).sum::<f64>();
+            let den = 1.0 - (1..k).map(|j| phi[k - 1][j] * acf_vals[j]).sum::<f64>();
+            phi[k][k] = num / den;
+            out.push(phi[k][k]);
+            for j in 1..k {
+                phi[k][j] = phi[k - 1][j] - phi[k][k] * phi[k - 1][k - j];
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn pacf_matches_the_full_matrix_recursion() {
+        let data: Vec<f64> = (0..500)
+            .map(|i| (i as f64 * 0.3).sin() + ((i * 7919) % 13) as f64 * 0.1)
+            .collect();
+        let acf_vals = super::acf(&data, 100).unwrap();
+        let expected = pacf_full_matrix(&acf_vals);
+        let got = super::pacf_from_acf(&acf_vals).unwrap();
+        assert_eq!(got.len(), 100);
+        for (g, e) in got.iter().zip(&expected) {
+            assert!((g - e).abs() < 1e-12, "{g} vs {e}");
+        }
+    }
+
     #[test]
     fn ljung_box_returns_an_error_for_a_huge_lags() {
         let r = super::ljung_box(&[1.0, 2.0, 3.0], usize::MAX);
