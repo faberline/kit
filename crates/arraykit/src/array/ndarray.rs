@@ -579,3 +579,19 @@ fn check_broadcast_size(size: usize, elem_size: usize) -> Result<usize> {
     }
     Ok(size)
 }
+
+/// Make a vector of zeros for a result with the given dims, or return an error.
+///
+/// The product of the dims can overflow `usize` for an empty operand with a
+/// huge dim, and the allocation can fail. The caller gets an error in both cases.
+pub(crate) fn try_zeros_vec<T: ArrayElement>(dims: &[usize]) -> Result<Vec<T>> {
+    let too_large = || ArrayError::InvalidOperation(format!("result shape {dims:?} is too large"));
+    let len = dims
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(d))
+        .ok_or_else(too_large)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len).map_err(|_| too_large())?;
+    data.resize(len, T::zero());
+    Ok(data)
+}
