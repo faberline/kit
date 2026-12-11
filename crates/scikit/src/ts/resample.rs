@@ -68,6 +68,11 @@ pub fn downsample(data: &[f64], factor: usize, method: AggMethod) -> Result<Vec<
 ///
 /// Output length = `(data.len() - 1) * factor + 1` for linear/nearest,
 /// or `data.len() * factor` for ffill/bfill.
+///
+/// # Errors
+///
+/// Returns `TsError::InvalidParameter` when `factor` is 0 or the output length
+/// overflows `usize` or cannot be reserved.
 pub fn upsample(data: &[f64], factor: usize, method: InterpMethod) -> Result<Vec<f64>> {
     if factor == 0 {
         return Err(TsError::InvalidParameter(
@@ -114,12 +119,26 @@ fn aggregate(chunk: &[f64], method: AggMethod) -> f64 {
     }
 }
 
+fn output_too_large() -> TsError {
+    TsError::InvalidParameter("resample output length is too large".into())
+}
+
+/// Reserve room for `len` values, or return an error when `len` is too large.
+fn reserve_output(len: usize) -> Result<Vec<f64>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).map_err(|_| output_too_large())?;
+    Ok(v)
+}
+
 fn upsample_linear(data: &[f64], factor: usize) -> Result<Vec<f64>> {
     if data.len() == 1 {
         return Ok(vec![data[0]]);
     }
-    let out_len = (data.len() - 1) * factor + 1;
-    let mut result = Vec::with_capacity(out_len);
+    let out_len = (data.len() - 1)
+        .checked_mul(factor)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(output_too_large)?;
+    let mut result = reserve_output(out_len)?;
     for i in 0..data.len() - 1 {
         let start = data[i];
         let end = data[i + 1];
@@ -138,7 +157,11 @@ fn upsample_linear(data: &[f64], factor: usize) -> Result<Vec<f64>> {
 }
 
 fn upsample_ffill(data: &[f64], factor: usize) -> Result<Vec<f64>> {
-    let mut result = Vec::with_capacity(data.len() * factor);
+    let out_len = data
+        .len()
+        .checked_mul(factor)
+        .ok_or_else(output_too_large)?;
+    let mut result = reserve_output(out_len)?;
     for &val in data {
         for _ in 0..factor {
             result.push(val);
@@ -148,7 +171,11 @@ fn upsample_ffill(data: &[f64], factor: usize) -> Result<Vec<f64>> {
 }
 
 fn upsample_bfill(data: &[f64], factor: usize) -> Result<Vec<f64>> {
-    let mut result = Vec::with_capacity(data.len() * factor);
+    let out_len = data
+        .len()
+        .checked_mul(factor)
+        .ok_or_else(output_too_large)?;
+    let mut result = reserve_output(out_len)?;
     for (i, &_val) in data.iter().enumerate() {
         let fill_val = if i + 1 < data.len() {
             data[i + 1]
@@ -168,8 +195,11 @@ fn upsample_nearest(data: &[f64], factor: usize) -> Result<Vec<f64>> {
     if data.len() == 1 {
         return Ok(vec![data[0]]);
     }
-    let out_len = (data.len() - 1) * factor + 1;
-    let mut result = Vec::with_capacity(out_len);
+    let out_len = (data.len() - 1)
+        .checked_mul(factor)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(output_too_large)?;
+    let mut result = reserve_output(out_len)?;
     for i in 0..data.len() - 1 {
         for j in 0..factor {
             let t = j as f64 / factor as f64;
@@ -196,13 +226,15 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
         return Ok(Vec::new());
     }
     if data.len() == 1 {
-        return Ok(vec![data[0]; target_len]);
+        let mut result = reserve_output(target_len)?;
+        result.resize(target_len, data[0]);
+        return Ok(result);
     }
     if target_len == 1 {
         return Ok(vec![data[0]]);
     }
 
-    let mut result = Vec::with_capacity(target_len);
+    let mut result = reserve_output(target_len)?;
     for i in 0..target_len {
         let t = i as f64 * (data.len() - 1) as f64 / (target_len - 1) as f64;
         let lo = t.floor() as usize;
@@ -221,6 +253,23 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_output_lengths_return_an_error() {
+        let big = 1usize << 63;
+        for m in [
+            InterpMethod::Linear,
+            InterpMethod::Nearest,
+            InterpMethod::ForwardFill,
+            InterpMethod::BackwardFill,
+        ] {
+            assert!(upsample(&[1.0, 2.0, 3.0], big, m).is_err());
+            assert!(upsample(&[1.0, 2.0], usize::MAX, m).is_err());
+        }
+        assert!(upsample(&[1.0; 4], 1usize << 62, InterpMethod::ForwardFill).is_err());
+        assert!(resample_to_len(&[1.0, 2.0], usize::MAX).is_err());
+        assert!(resample_to_len(&[1.0], usize::MAX).is_err());
+    }
 
     #[test]
     fn upsample_linear_keeps_a_sample_next_to_an_infinite_value() {
