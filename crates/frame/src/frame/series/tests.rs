@@ -328,6 +328,24 @@ fn test_series_interpolate_nearest() {
 }
 
 #[test]
+fn test_series_interpolate_nearest_keeps_edge_nulls() {
+    // pandas: [NaN, 1, 1, 3, NaN]. Leading and trailing nulls stay null.
+    let s = Series::new(vec![
+        Value::Null,
+        Value::Float(1.0),
+        Value::Null,
+        Value::Float(3.0),
+        Value::Null,
+    ]);
+    let filled = s.interpolate_method("nearest");
+    assert!(filled.iloc(0).unwrap().is_null());
+    assert_eq!(filled.iloc(1).unwrap(), &Value::Float(1.0));
+    assert_eq!(filled.iloc(2).unwrap(), &Value::Float(1.0));
+    assert_eq!(filled.iloc(3).unwrap(), &Value::Float(3.0));
+    assert!(filled.iloc(4).unwrap().is_null());
+}
+
+#[test]
 fn test_series_null_count() {
     let s = Series::new(vec![Value::Int(1), Value::Null, Value::Int(3), Value::Null]);
     assert_eq!(s.null_count(), 2);

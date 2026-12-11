@@ -209,9 +209,12 @@ impl Series {
             return Series::from_parts(self.name.clone(), result, self.index.clone());
         }
 
-        // Only interpolate Null values
+        // Only interpolate Null values between the first and the last valid point.
+        // Leading and trailing nulls stay null, as in pandas.
+        let first = valid[0].0;
+        let last = valid[valid.len() - 1].0;
         for (i, slot) in result.iter_mut().enumerate().take(n) {
-            if slot.is_null() {
+            if slot.is_null() && i > first && i < last {
                 // Find nearest valid numeric point
                 let nearest = valid
                     .iter()
