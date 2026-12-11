@@ -444,6 +444,9 @@ fn parse_schema_f64_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<f6
         }) => lit.base10_parse::<f64>()?,
         _ => return Err(meta.error("#[schema(...)] numeric constraints must be numeric literals")),
     };
+    if !magnitude.is_finite() {
+        return Err(meta.error("#[schema(...)] numeric constraints must be finite numbers"));
+    }
     Ok(if negative { -magnitude } else { magnitude })
 }
 
@@ -1009,6 +1012,14 @@ mod tests {
             struct S { #[schema(le = 5)] xs: Vec<i32> }
         };
         assert!(err(input).contains("apply only to number fields"));
+    }
+
+    #[test]
+    fn non_finite_numeric_constraint_is_an_error_not_a_panic() {
+        let input: DeriveInput = parse_quote! {
+            struct S { #[schema(le = 1e999)] x: f64 }
+        };
+        assert!(err(input).contains("must be finite"));
     }
 
     #[test]
