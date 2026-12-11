@@ -199,6 +199,8 @@ mod every_public_item {
     #[cfg(feature = "interpolate")]
     use scikit::interpolate::CubicSpline as _;
     #[cfg(feature = "interpolate")]
+    use scikit::interpolate::CubicSplineError as _;
+    #[cfg(feature = "interpolate")]
     use scikit::interpolate::Interp2dError as _;
     #[cfg(feature = "interpolate")]
     use scikit::interpolate::InterpKind as _;

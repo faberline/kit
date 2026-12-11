@@ -7,5 +7,5 @@
 mod interp;
 mod interp2d;
 
-pub use interp::{interp1d, CubicSpline, InterpKind};
+pub use interp::{interp1d, CubicSpline, CubicSplineError, InterpKind};
 pub use interp2d::{interp2d, Interp2dError};

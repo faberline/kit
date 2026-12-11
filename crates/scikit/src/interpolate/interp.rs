@@ -15,7 +15,8 @@ pub enum InterpKind {
 /// Interpolate a 1D function at new x-points.
 ///
 /// `x` and `y` are the known data points (must be sorted by x).
-/// `x_new` are the query points.
+/// `x_new` are the query points. For `InterpKind::CubicSpline`, `x` must be
+/// finite and strictly increasing.
 ///
 /// # Examples
 ///
@@ -32,6 +33,8 @@ pub enum InterpKind {
 /// # Panics
 ///
 /// Panics if `x` and `y` differ in length, or if they hold fewer than two points.
+/// With `InterpKind::CubicSpline` it also panics if `x` is not finite and strictly
+/// increasing. Use [`CubicSpline::new`] to get an error instead.
 pub fn interp1d(x: &[f64], y: &[f64], x_new: &[f64], kind: InterpKind) -> Vec<f64> {
     assert_eq!(x.len(), y.len(), "x and y must have same length");
     assert!(x.len() >= 2, "need at least 2 data points");
@@ -39,7 +42,7 @@ pub fn interp1d(x: &[f64], y: &[f64], x_new: &[f64], kind: InterpKind) -> Vec<f6
     match kind {
         InterpKind::Linear => x_new.iter().map(|&xn| linear_interp(x, y, xn)).collect(),
         InterpKind::CubicSpline => {
-            let spline = CubicSpline::new(x, y);
+            let spline = CubicSpline::new(x, y).unwrap_or_else(|e| panic!("{e}"));
             x_new.iter().map(|&xn| spline.eval(xn)).collect()
         }
         InterpKind::Nearest => x_new.iter().map(|&xn| nearest_interp(x, y, xn)).collect(),
@@ -103,12 +106,73 @@ pub struct CubicSpline {
     d: Vec<f64>,
 }
 
+/// Errors from building a [`CubicSpline`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum CubicSplineError {
+    /// Fewer than 2 data points.
+    InsufficientData {
+        /// Number of points given.
+        n: usize,
+    },
+    /// `x` and `y` differ in length.
+    LengthMismatch {
+        /// Length of `x`.
+        x: usize,
+        /// Length of `y`.
+        y: usize,
+    },
+    /// `x` is not finite and strictly increasing. SciPy raises `ValueError`.
+    NotStrictlyIncreasing,
+}
+
+impl std::fmt::Display for CubicSplineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CubicSplineError::InsufficientData { n } => {
+                write!(f, "need at least 2 data points, got {n}")
+            }
+            CubicSplineError::LengthMismatch { x, y } => {
+                write!(f, "x and y must have same length, got {x} and {y}")
+            }
+            CubicSplineError::NotStrictlyIncreasing => {
+                write!(f, "x must be finite and a strictly increasing sequence")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CubicSplineError {}
+
 impl CubicSpline {
-    /// Build a natural cubic spline from sorted (x, y) data.
-    pub fn new(x: &[f64], y: &[f64]) -> Self {
+    /// Build a natural cubic spline from (x, y) data.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CubicSplineError`] if there are fewer than two points, if `x` and
+    /// `y` differ in length, or if `x` is not finite and strictly increasing.
+    /// SciPy raises `ValueError` for the last case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use scikit::interpolate::CubicSpline;
+    ///
+    /// let spline = CubicSpline::new(&[0.0, 1.0, 2.0], &[0.0, 1.0, 0.0]).unwrap();
+    /// assert!((spline.eval(1.0) - 1.0).abs() < 1e-12);
+    /// assert!(CubicSpline::new(&[0.0, 1.0, 1.0], &[0.0, 1.0, 2.0]).is_err());
+    /// ```
+    pub fn new(x: &[f64], y: &[f64]) -> Result<Self, CubicSplineError> {
         let n = x.len();
-        assert!(n >= 2, "need at least 2 data points");
-        assert_eq!(x.len(), y.len());
+        if n < 2 {
+            return Err(CubicSplineError::InsufficientData { n });
+        }
+        if y.len() != n {
+            return Err(CubicSplineError::LengthMismatch { x: n, y: y.len() });
+        }
+        if x.iter().any(|v| !v.is_finite()) || x.windows(2).any(|w| w[1] <= w[0]) {
+            return Err(CubicSplineError::NotStrictlyIncreasing);
+        }
 
         let a = y.to_vec();
         let mut h = vec![0.0; n - 1];
@@ -144,13 +208,13 @@ impl CubicSpline {
             d[i] = (c[i + 1] - c[i]) / (3.0 * h[i]);
         }
 
-        Self {
+        Ok(Self {
             x: x.to_vec(),
             a,
             b,
             c,
             d,
-        }
+        })
     }
 
     /// Evaluate the spline at point `xn`.
@@ -206,7 +270,7 @@ mod tests {
     fn test_cubic_spline_passes_through_points() {
         let x = vec![0.0, 1.0, 2.0, 3.0, 4.0];
         let y = vec![0.0, 1.0, 0.0, 1.0, 0.0];
-        let spline = CubicSpline::new(&x, &y);
+        let spline = CubicSpline::new(&x, &y).unwrap();
         for (&xi, &yi) in x.iter().zip(&y) {
             let got = spline.eval(xi);
             assert!(
@@ -221,7 +285,7 @@ mod tests {
         // Cubic spline of a polynomial should recover it exactly
         let x: Vec<f64> = (0..5).map(|i| i as f64).collect();
         let y: Vec<f64> = x.iter().map(|&v| v * v).collect(); // y = x^2
-        let spline = CubicSpline::new(&x, &y);
+        let spline = CubicSpline::new(&x, &y).unwrap();
         // Check intermediate points
         assert!((spline.eval(0.5) - 0.25).abs() < 0.1);
         assert!((spline.eval(1.5) - 2.25).abs() < 0.1);
@@ -256,5 +320,53 @@ mod tests {
         // Should be smooth and within range
         assert!(result[0] > 0.0 && result[0] < 1.0);
         assert!(result[1] > 1.0 && result[1] < 4.0);
+    }
+
+    #[test]
+    fn test_cubic_spline_rejects_bad_x() {
+        // SciPy raises ValueError: x must be strictly increasing.
+        let y3 = [0.0, 1.0, 2.0];
+        for x in [
+            [0.0, 1.0, 1.0],
+            [2.0, 0.0, 1.0],
+            [2.0, 1.0, 0.0],
+            [0.0, f64::NAN, 2.0],
+            [0.0, 1.0, f64::INFINITY],
+        ] {
+            assert_eq!(
+                CubicSpline::new(&x, &y3).err(),
+                Some(CubicSplineError::NotStrictlyIncreasing)
+            );
+        }
+        assert_eq!(
+            CubicSpline::new(&[0.0, 1.0, 1.0, 2.0], &[0.0, 1.0, 2.0, 3.0]).err(),
+            Some(CubicSplineError::NotStrictlyIncreasing)
+        );
+    }
+
+    #[test]
+    fn test_cubic_spline_rejects_bad_sizes() {
+        let e = CubicSpline::new(&[1.0], &[1.0]).unwrap_err();
+        assert_eq!(e, CubicSplineError::InsufficientData { n: 1 });
+        assert_eq!(e.to_string(), "need at least 2 data points, got 1");
+        let e = CubicSpline::new(&[0.0, 1.0], &[0.0]).unwrap_err();
+        assert_eq!(e, CubicSplineError::LengthMismatch { x: 2, y: 1 });
+        assert_eq!(e.to_string(), "x and y must have same length, got 2 and 1");
+        let e = CubicSpline::new(&[1.0, 1.0], &[0.0, 1.0]).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "x must be finite and a strictly increasing sequence"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "strictly increasing")]
+    fn test_interp1d_cubic_panics_on_duplicate_x() {
+        interp1d(
+            &[0.0, 1.0, 1.0, 2.0],
+            &[0.0, 1.0, 2.0, 3.0],
+            &[0.5],
+            InterpKind::CubicSpline,
+        );
     }
 }

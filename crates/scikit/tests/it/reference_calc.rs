@@ -175,7 +175,7 @@ fn interp1d_matches_scipy() {
 #[test]
 fn eval_matches_scipy() {
     let (xs, ys) = interp_grid();
-    let spline = CubicSpline::new(&xs, &ys);
+    let spline = CubicSpline::new(&xs, &ys).unwrap();
     let got: Vec<f64> = interp_queries()
         .into_iter()
         .map(|x| spline.eval(x))
