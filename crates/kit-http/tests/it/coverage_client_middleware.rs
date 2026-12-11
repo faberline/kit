@@ -284,6 +284,15 @@ fn url_for_log_drops_user_info_when_the_url_does_not_parse() {
     );
     assert_eq!(url_for_log("http://a@b@bad host/x"), "http://bad host/x");
     assert_eq!(url_for_log("not a url?k=v"), "not a url");
+    for (secret_url, shown) in [
+        ("https://user:abc/def@api.test/v1", "https://api.test/v1"),
+        ("https://user:p#ss@api.test/v1", "https://api.test/v1"),
+        ("https://user:p?ss@api.test/v1", "https://api.test/v1"),
+    ] {
+        let out = url_for_log(secret_url);
+        assert_eq!(out, shown);
+        assert!(!out.contains("user"));
+    }
 }
 
 /// A middleware that adds one header, then calls the next one.
