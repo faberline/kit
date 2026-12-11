@@ -260,7 +260,7 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#,
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
         )
         .expect("valid regex")
     });
@@ -679,6 +679,9 @@ mod tests {
                 r#"Authorization: Digest username="bob", realm="x", response="6629fae4""#,
                 "6629fae4",
             ),
+            (r#"Authorization: Bearer "sk-abc123"#, "sk-abc123"),
+            (r#"Authorization: Bearer ab"cd"#, "cd"),
+            (r#"Authorization: Digest a="b", c="d"#, "d"),
         ] {
             let sanitized = sanitize_error_message(input);
             assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
