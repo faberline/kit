@@ -21,3 +21,23 @@ fn nan_text_is_null() {
     assert_eq!(count, 2);
     assert_eq!(df.dropna().unwrap().shape().0, 2);
 }
+
+#[test]
+fn unquoted_nan_in_a_text_column_is_null() {
+    let path = std::env::temp_dir().join(format!("kit_csv_nan_text_{}.tmp", std::process::id()));
+    std::fs::write(&path, "c\na\nNaN\n\"NaN\"\n-nan\n").unwrap();
+    let df = read_csv(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    let c = df.get("c").unwrap();
+    assert_eq!(
+        c.values(),
+        &[
+            Value::String("a".into()),
+            Value::Null,
+            Value::String("NaN".into()),
+            Value::Null
+        ]
+    );
+    assert_eq!(c.isna(), vec![false, true, false, true]);
+}
