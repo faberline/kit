@@ -54,6 +54,10 @@ pub struct Normal {
 
 impl Normal {
     /// Create a new normal distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `sigma` is not positive (this includes NaN).
     pub fn new(mu: f64, sigma: f64) -> Self {
         assert!(sigma > 0.0, "sigma must be positive");
         Self { mu, sigma }
@@ -100,6 +104,10 @@ pub struct Uniform {
 
 impl Uniform {
     /// Create a new uniform distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `a` is not less than `b` (this includes NaN).
     pub fn new(a: f64, b: f64) -> Self {
         assert!(a < b, "a must be less than b");
         Self { a, b }
@@ -143,6 +151,10 @@ pub struct Exponential {
 
 impl Exponential {
     /// Create a new exponential distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `lambda` is not positive (this includes NaN).
     pub fn new(lambda: f64) -> Self {
         assert!(lambda > 0.0, "lambda must be positive");
         Self { lambda }
@@ -186,6 +198,10 @@ pub struct Gamma {
 
 impl Gamma {
     /// Create a new gamma distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `shape` or `scale` is not positive (this includes NaN).
     pub fn new(shape: f64, scale: f64) -> Self {
         assert!(shape > 0.0, "shape must be positive");
         assert!(scale > 0.0, "scale must be positive");
@@ -230,6 +246,10 @@ pub struct Beta {
 
 impl Beta {
     /// Create a new beta distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alpha` or `beta` is not positive (this includes NaN).
     pub fn new(alpha: f64, beta: f64) -> Self {
         assert!(alpha > 0.0, "alpha must be positive");
         assert!(beta > 0.0, "beta must be positive");
@@ -278,6 +298,10 @@ pub struct StudentT {
 
 impl StudentT {
     /// Create a new Student's t-distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `df` is not positive (this includes NaN).
     pub fn new(df: f64) -> Self {
         assert!(df > 0.0, "df must be positive");
         Self { df }
@@ -332,6 +356,10 @@ pub struct ChiSquared {
 
 impl ChiSquared {
     /// Create a new chi-squared distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `df` is not positive (this includes NaN).
     pub fn new(df: f64) -> Self {
         assert!(df > 0.0, "df must be positive");
         Self { df }
@@ -375,6 +403,10 @@ pub struct FDistribution {
 
 impl FDistribution {
     /// Create a new F-distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `d1` or `d2` is not positive (this includes NaN).
     pub fn new(d1: f64, d2: f64) -> Self {
         assert!(d1 > 0.0, "d1 must be positive");
         assert!(d2 > 0.0, "d2 must be positive");
@@ -440,6 +472,10 @@ pub struct Binomial {
 
 impl Binomial {
     /// Create a new binomial distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `p` is not in the range 0 to 1 (this includes NaN).
     pub fn new(n: u64, p: f64) -> Self {
         assert!((0.0..=1.0).contains(&p), "p must be between 0 and 1");
         Self { n, p }
@@ -513,6 +549,10 @@ pub struct Poisson {
 
 impl Poisson {
     /// Create a new Poisson distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `lambda` is not positive (this includes NaN).
     pub fn new(lambda: f64) -> Self {
         assert!(lambda > 0.0, "lambda must be positive");
         Self { lambda }
@@ -572,6 +612,10 @@ pub struct Geometric {
 
 impl Geometric {
     /// Create a new geometric distribution.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `p` is not in the range above 0 up to 1 (this includes NaN).
     pub fn new(p: f64) -> Self {
         assert!(
             (0.0..=1.0).contains(&p) && p > 0.0,
@@ -1015,6 +1059,96 @@ pub fn binomial_coef(n: u64, k: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "sigma must be positive")]
+    fn normal_new_panics_for_zero_sigma() {
+        Normal::new(0.0, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "sigma must be positive")]
+    fn normal_new_panics_for_nan_sigma() {
+        Normal::new(0.0, f64::NAN);
+    }
+
+    #[test]
+    #[should_panic(expected = "a must be less than b")]
+    fn uniform_new_panics_for_a_equal_to_b() {
+        Uniform::new(1.0, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "lambda must be positive")]
+    fn exponential_new_panics_for_zero_lambda() {
+        Exponential::new(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "shape must be positive")]
+    fn gamma_new_panics_for_zero_shape() {
+        Gamma::new(0.0, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "scale must be positive")]
+    fn gamma_new_panics_for_zero_scale() {
+        Gamma::new(1.0, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "alpha must be positive")]
+    fn beta_new_panics_for_zero_alpha() {
+        Beta::new(0.0, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "beta must be positive")]
+    fn beta_new_panics_for_zero_beta() {
+        Beta::new(1.0, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "df must be positive")]
+    fn student_t_new_panics_for_zero_df() {
+        StudentT::new(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "df must be positive")]
+    fn chi_squared_new_panics_for_zero_df() {
+        ChiSquared::new(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "d1 must be positive")]
+    fn f_distribution_new_panics_for_zero_d1() {
+        FDistribution::new(0.0, 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "d2 must be positive")]
+    fn f_distribution_new_panics_for_zero_d2() {
+        FDistribution::new(1.0, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "p must be between 0 and 1")]
+    fn binomial_new_panics_for_p_above_one() {
+        Binomial::new(10, 1.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "lambda must be positive")]
+    fn poisson_new_panics_for_zero_lambda() {
+        Poisson::new(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "p must be between 0 and 1")]
+    fn geometric_new_panics_for_zero_p() {
+        Geometric::new(0.0);
+    }
 
     #[test]
     fn beta_pdf_nan_is_nan() {
