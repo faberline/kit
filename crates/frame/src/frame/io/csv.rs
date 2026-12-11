@@ -67,7 +67,7 @@ impl Default for CsvOptions {
 /// Read a CSV file into a DataFrame.
 ///
 /// A quoted field may contain a newline. A leading UTF-8 byte order mark is
-/// removed. Blank lines are skipped, except in a file with exactly one column,
+/// removed. Blank lines are skipped (a line of delimiters is data, not blank), except in a file with exactly one column,
 /// where a blank line inside the data is a null row. Blank lines at the end of
 /// the file are always dropped.
 ///
@@ -98,7 +98,10 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
 
     let mut records = split_records(text, options.delimiter, options.quote);
-    while records.last().is_some_and(|r| r.trim().is_empty()) {
+    while records
+        .last()
+        .is_some_and(|r| is_blank(r, options.delimiter))
+    {
         records.pop();
     }
     let mut records = records.into_iter();
@@ -120,7 +123,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     let mut leading_blank = 0usize;
     for line in records {
         // A blank line is skipped, except in a one-column file (a null row).
-        if options.skip_blank_lines && line.trim().is_empty() && columns.len() != 1 {
+        if options.skip_blank_lines && is_blank(&line, options.delimiter) && columns.len() != 1 {
             if column_names.is_empty() {
                 leading_blank += 1;
             }
@@ -248,6 +251,12 @@ fn quoted_empty_from(df: &DataFrame) -> usize {
         }
     }
     from
+}
+
+/// True if a record has only white space that is not the delimiter. A record
+/// of delimiters (for example a tab-separated all-null row) is data.
+fn is_blank(record: &str, delimiter: char) -> bool {
+    record.chars().all(|c| c.is_whitespace() && c != delimiter)
 }
 
 /// Split CSV text into records. A newline inside a quoted field stays in the
@@ -613,6 +622,33 @@ mod tests {
             df2.get("b").unwrap().values(),
             &[Value::Int(1), Value::Int(2)]
         );
+    }
+
+    #[test]
+    fn all_null_rows_survive_a_round_trip_with_a_white_space_delimiter() {
+        for delim in ['\t', ' ', ','] {
+            for last_null in [false, true] {
+                let a = vec![Value::Int(1), Value::Null, Value::Int(3), Value::Null];
+                let b = vec![Value::Int(2), Value::Null, Value::Int(4), Value::Null];
+                let (a, b) = if last_null {
+                    (a, b)
+                } else {
+                    (a[..3].to_vec(), b[..3].to_vec())
+                };
+                let n = a.len();
+                let df =
+                    DataFrame::from_columns(vec![("a", Series::new(a)), ("b", Series::new(b))])
+                        .unwrap();
+                let file = NamedTempFile::new().unwrap();
+                let options = CsvOptions::new().with_delimiter(delim);
+                write_csv_with_options(&df, file.path(), options.clone()).unwrap();
+                let back = read_csv_with_options(file.path(), options).unwrap();
+                assert_eq!(back.shape(), (n, 2), "delimiter {:?}", delim);
+                for col in ["a", "b"] {
+                    assert!(back.get(col).unwrap().iloc(1).unwrap().is_null());
+                }
+            }
+        }
     }
 
     #[test]
