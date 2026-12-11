@@ -314,7 +314,9 @@ fn histogram_empty_or_zero_bins() {
 
 #[test]
 fn histogram_constant_data() {
-    assert_eq!(v(&[2.0, 2.0, 2.0]).histogram(3), (vec![3], vec![2.0, 2.0]));
+    let (counts, edges) = v(&[2.0, 2.0, 2.0]).histogram(3);
+    assert_eq!(counts, vec![0, 3, 0]);
+    assert_eq!((edges.len(), edges[0], edges[3]), (4, 1.5, 2.5));
 }
 
 #[test]

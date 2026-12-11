@@ -993,8 +993,9 @@ impl NdArray<f64> {
         }
 
         if min == max {
-            let n = self.data.len() - self.data.iter().filter(|v| v.is_nan()).count();
-            return (vec![n], vec![min, max]);
+            // NumPy widens a zero-width range by 0.5 on each side.
+            min -= 0.5;
+            max += 0.5;
         }
 
         let bin_width = (max - min) / bins as f64;

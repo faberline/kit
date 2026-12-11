@@ -122,6 +122,10 @@ def stats_rows():
         counts, edges = numpy.histogram(x, bins=5)
         add(rows, f"stats.histogram.{case}.counts", counts, "numpy.histogram(x, bins=5)[0]")
         add(rows, f"stats.histogram.{case}.edges", edges, "numpy.histogram(x, bins=5)[1]")
+    # Constant data: NumPy widens the zero-width range by 0.5 on each side.
+    counts, edges = numpy.histogram([5.0, 5.0, 5.0], bins=3)
+    add(rows, "stats.histogram.constant.counts", counts, "numpy.histogram([5, 5, 5], bins=3)[0]")
+    add(rows, "stats.histogram.constant.edges", edges, "numpy.histogram([5, 5, 5], bins=3)[1]")
 
     # Axis reductions over the 4 x 5 grid: axis 0 gives 5 values, axis 1 gives 4.
     axis_fns = {

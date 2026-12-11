@@ -462,6 +462,16 @@ fn histogram_matches_numpy() {
     }
 }
 
+// numpy.histogram([5, 5, 5], bins=3): a zero-width range grows by 0.5 on each side.
+#[test]
+fn histogram_of_constant_data_matches_numpy() {
+    let arr = NdArray::new(vec![5.0, 5.0, 5.0], vec![3]).unwrap();
+    let (counts, edges) = arr.histogram(3);
+    let counts: Vec<f64> = counts.iter().map(|&c| c as f64).collect();
+    assert_close_list(&counts, "stats.histogram.constant.counts");
+    assert_close_list(&edges, "stats.histogram.constant.edges");
+}
+
 /// Check one axis reduction of the grid against `key.0` and `key.1`.
 fn check_axis(result: impl Fn(usize) -> NdArray<f64>, key: &str) {
     assert_close_list(result(0).data(), &format!("{key}.0"));

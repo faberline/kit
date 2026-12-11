@@ -67,9 +67,12 @@ fn histogram_without_finite_values_is_empty() {
 }
 
 #[test]
-fn histogram_of_one_finite_value_counts_all_non_nan() {
+fn histogram_of_one_finite_value_uses_the_widened_range() {
     let arr = NdArray::new(vec![2.0, 2.0, f64::NAN, f64::INFINITY], vec![4]).unwrap();
-    assert_eq!(arr.histogram(3), (vec![3], vec![2.0, 2.0]));
+    let (counts, edges) = arr.histogram(3);
+    assert_eq!(counts, vec![0, 2, 1]);
+    assert_eq!(edges.len(), 4);
+    assert_eq!((edges[0], edges[3]), (1.5, 2.5));
 }
 
 #[test]
