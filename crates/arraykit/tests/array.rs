@@ -1398,7 +1398,7 @@ fn test_squeeze() {
 #[test]
 fn test_expand_dims() {
     let arr: NdArray<i32> = NdArray::new(vec![1, 2, 3], vec![3]).unwrap();
-    let expanded = arr.expand_dims(0);
+    let expanded = arr.expand_dims(0).unwrap();
     assert_eq!(expanded.dims(), &[1, 3]);
 }
 
