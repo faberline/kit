@@ -20,6 +20,10 @@ pub struct MinimizeResult {
 ///
 /// Minimizes `f(x)` starting from `x0` without requiring derivatives.
 ///
+/// The search stops when the spread of the simplex values is below `tol` and
+/// no simplex vertex is farther than `tol` from the best vertex in any
+/// coordinate.
+///
 /// # Errors
 ///
 /// Returns [`OptimizeError::InvalidInput`] if `x0` is empty.
@@ -77,9 +81,13 @@ where
         simplex = sorted_simplex;
         values = sorted_values;
 
-        // Check convergence
+        // Check convergence: both the values and the simplex must be within `tol`.
         let range = values[n] - values[0];
-        if range < tol {
+        let diameter = simplex
+            .iter()
+            .flat_map(|p| p.iter().zip(&simplex[0]).map(|(a, b)| (a - b).abs()))
+            .fold(0.0_f64, f64::max);
+        if range < tol && diameter <= tol {
             return Ok(MinimizeResult {
                 x: simplex[0].clone(),
                 fun: values[0],
@@ -258,6 +266,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_nelder_mead_does_not_stop_when_the_start_simplex_has_equal_values() {
+        // The start simplex (0,0), (1,0), (0,1) has f = 0.5 at every vertex.
+        let f = |p: &[f64]| (p[0] - 0.5).powi(2) + (p[1] - 0.5).powi(2);
+        let r = nelder_mead(f, &[0.0, 0.0], 1000, 1e-10).unwrap();
+        assert!(r.success && r.nit > 0, "{r:?}");
+        assert!(
+            (r.x[0] - 0.5).abs() < 1e-4 && (r.x[1] - 0.5).abs() < 1e-4,
+            "{r:?}"
+        );
+        let r = nelder_mead(|p| (p[0] - 0.5).powi(2), &[0.0], 1000, 1e-10).unwrap();
+        assert!(r.success && r.nit > 0, "{r:?}");
+        assert!((r.x[0] - 0.5).abs() < 1e-4, "{r:?}");
+    }
 
     #[test]
     fn test_nelder_mead_quadratic() {
