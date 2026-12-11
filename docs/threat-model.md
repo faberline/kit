@@ -199,6 +199,25 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. Its findings, a handler error text in `McpServer` (#599) and the URL in kit-http errors and logs (#603), are fixed.
 - The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.
 
+## 7. Columnar reader (frame)
+
+### Assets
+
+- The memory of the process that reads a `CCLF` file with `read_columnar`, `load_columnar` or `DataFrame::from_columnar_bytes`.
+
+### Threats
+
+- A header claims many rows. The reader builds one 32-byte `Value` for each row, but a null column needs 1 bit of input for a row and a bool column needs 2 bits. A 125 MB file with 10^9 rows made the reader allocate about 32 GB (#1101).
+
+### Controls (code path)
+
+- `read_columnar` in `crates/frame/src/frame/io/binary.rs` refuses a row count above 2^26 (about 67 million) before it reads a column. `write_columnar` refuses the same count, so a file that the writer makes can be read.
+- `read_block` reads only the bytes that the input holds, so a long name, bitmap or string length cannot make a large allocation (#675).
+
+### Gaps
+
+- A file with 2^26 rows and many columns still builds `ncols * 2^26` values. The caller must limit the size of the input file.
+
 ## Review
 
 Reviewed on 2026-12-09, after an independent security review of `agent`, `agent-tools` and `kit-http` (phase 4 of #515). Each high finding of the review is fixed: #587 (command check and Unicode whitespace), #588 (bash output in memory) and #589 (`edit_file`, `read_file` and `grep` sizes). Each medium and low finding has an open issue, named in the gaps above.
