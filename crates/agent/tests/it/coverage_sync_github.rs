@@ -76,6 +76,7 @@ fn gh(port: u16) -> GitHubSyncAdapter {
     GitHubSyncAdapter::new("test-token", "o", "r")
         .unwrap()
         .with_api_base(format!("http://127.0.0.1:{port}"))
+        .unwrap()
 }
 
 fn issue() -> IssueProtocol {

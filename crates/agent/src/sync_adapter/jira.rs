@@ -38,9 +38,11 @@ impl JiraSyncAdapter {
     /// * `project_key` — Target project key (e.g. `"PROJ"`)
     /// * `issue_type` — Default issue type name (e.g. `"Story"`)
     ///
-    /// The default HTTP client always builds, so a failure here is a panic
-    /// (`expect`), not an `AgentError`: the default config has no failure
-    /// path a caller can act on.
+    /// # Errors
+    /// Returns [`AgentError::ConfigError`] when `base_url` is not a valid URL,
+    /// or when it is not `https` and its host is not `localhost`,
+    /// `127.0.0.1` or `::1`. Returns an error too when the HTTP client cannot
+    /// be built.
     pub fn new(
         base_url: impl Into<String>,
         email: impl AsRef<str>,
@@ -249,6 +251,13 @@ mod tests {
             "Story",
         );
         assert!(adapter.is_ok());
+    }
+
+    /// The constructor returns an error, not a panic, for a remote http base URL.
+    #[test]
+    fn jira_new_refuses_plain_http_to_a_remote_host() {
+        let result = JiraSyncAdapter::new("http://jira.example.com", "u", "t", "P", "Story");
+        assert!(matches!(result, Err(AgentError::ConfigError(_))));
     }
 
     #[test]
