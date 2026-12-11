@@ -836,4 +836,27 @@ mod tests {
             &[Value::String("x".into()), Value::Null]
         );
     }
+
+    #[test]
+    fn leading_nulls_survive_a_round_trip_without_header() {
+        let options = CsvOptions::new().with_has_header(false);
+        for values in [
+            vec![Value::Null, Value::Int(1)],
+            vec![Value::Null, Value::Null, Value::Int(1)],
+        ] {
+            let df = DataFrame::from_columns(vec![("a", Series::new(values.clone()))]).unwrap();
+            let output = NamedTempFile::new().unwrap();
+            write_csv_with_options(&df, output.path(), options.clone()).unwrap();
+            let back = read_csv_with_options(output.path(), options.clone()).unwrap();
+            assert_eq!(back.get("col_0").unwrap().values(), values);
+        }
+    }
+
+    #[test]
+    fn leading_blank_lines_of_a_two_column_file_without_header_are_skipped() {
+        let options = CsvOptions::new().with_has_header(false);
+        let temp = temp_csv("\n\n1,2\n");
+        let df = read_csv_with_options(temp.path(), options).unwrap();
+        assert_eq!(df.shape(), (1, 2));
+    }
 }
