@@ -4,7 +4,7 @@
 
 use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
-use super::ndarray::NdArray;
+use super::ndarray::{try_vec_with_capacity, NdArray};
 use super::shape::Shape;
 
 /// Indexing mode for advanced selection.
@@ -85,8 +85,8 @@ impl<T: ArrayElement> NdArray<T> {
 
         // For N-D arrays, select entire sub-arrays along axis 0
         let sub_shape = &self.dims()[1..];
-        let sub_size: usize = sub_shape.iter().product();
-        let mut data = Vec::with_capacity(indices.len() * sub_size);
+        let sub_size = Shape::new(sub_shape.to_vec()).size();
+        let mut data = try_vec_with_capacity::<T>(&[indices.len(), sub_size])?;
 
         for &idx in indices {
             let start = idx * sub_size;
@@ -289,10 +289,10 @@ impl<T: ArrayElement> NdArray<T> {
 
         // Build output shape (skip None = reduced dims)
         let out_shape: Vec<usize> = output_dims.iter().filter_map(|&d| d).collect();
-        let out_size: usize = if out_shape.is_empty() {
+        let out_size = if out_shape.is_empty() {
             1
         } else {
-            out_shape.iter().product()
+            Shape::new(out_shape.clone()).size()
         };
         let mut result = Vec::with_capacity(out_size);
 
@@ -356,7 +356,7 @@ impl<T: ArrayElement> NdArray<T> {
         let mut new_dims = self.dims().to_vec();
         new_dims[axis] = indices.len();
 
-        let out_size: usize = new_dims.iter().product();
+        let out_size = Shape::new(new_dims.clone()).size();
         let mut result = Vec::with_capacity(out_size);
 
         let mut out_index = vec![0usize; self.ndim()];
