@@ -20,9 +20,11 @@ impl Complex {
     pub fn zero() -> Self {
         Self { re: 0.0, im: 0.0 }
     }
-    /// Returns the magnitude `sqrt(re^2 + im^2)`.
+    /// Returns the magnitude `sqrt(re^2 + im^2)`, as `numpy.abs`.
+    ///
+    /// The squares do not overflow or underflow, so `1e200 + 0i` has norm `1e200`.
     pub fn norm(&self) -> f64 {
-        (self.re * self.re + self.im * self.im).sqrt()
+        self.re.hypot(self.im)
     }
     /// Returns the complex conjugate (the imaginary part changes sign).
     pub fn conj(&self) -> Self {
@@ -249,6 +251,13 @@ fn fft_radix2(data: &mut [Complex], inverse: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn norm_does_not_overflow_or_underflow() {
+        assert_eq!(Complex::new(1e200, 0.0).norm(), 1e200);
+        assert_eq!(Complex::new(0.0, 1e-200).norm(), 1e-200);
+        assert_eq!(Complex::new(3.0, 4.0).norm(), 5.0);
+    }
 
     #[test]
     fn test_fft_ifft_roundtrip() {
