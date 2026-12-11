@@ -350,7 +350,9 @@ where
             match self.timeout {
                 Some(d) => match tokio::time::timeout(d, fut).await {
                     Ok(r) => r,
-                    Err(_) => Err(AgentError::Timeout(d.as_secs().max(1))),
+                    Err(_) => Err(AgentError::Timeout(
+                        crate::cancellation_timeout::timeout_secs(d),
+                    )),
                 },
                 None => fut.await,
             }
