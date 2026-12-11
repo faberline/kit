@@ -38,9 +38,19 @@ impl<'a, T: ArrayElement> Rolling<'a, T> {
     }
 
     /// Set minimum number of observations required.
-    pub fn min_periods(mut self, min_periods: usize) -> Self {
+    ///
+    /// Returns `ArrayError::InvalidOperation` when `min_periods` is above the
+    /// window, as pandas raises `ValueError`. A window never holds more values than
+    /// its length, so no window could be valid.
+    pub fn min_periods(mut self, min_periods: usize) -> Result<Self> {
+        if min_periods > self.window {
+            return Err(ArrayError::InvalidOperation(format!(
+                "min_periods {min_periods} must be <= window {}",
+                self.window
+            )));
+        }
         self.min_periods = min_periods;
-        self
+        Ok(self)
     }
 }
 

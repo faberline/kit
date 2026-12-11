@@ -195,7 +195,7 @@ fn rolling_sum_matches_numpy() {
 
     // min_periods 2 with window 4: entries from index 1 on are valid.
     let small = arr(signal(10));
-    let y = small.rolling(4).unwrap().min_periods(2).sum();
+    let y = small.rolling(4).unwrap().min_periods(2).unwrap().sum();
     let d = y.data();
     check_prefix(&d[..1], false);
     assert_close_list(&d[1..], "window.sum.w4mp2", TOL);
@@ -206,7 +206,7 @@ fn rolling_mean_matches_numpy() {
     check_rolling_op("mean", false, |x, w| x.rolling(w).unwrap().mean());
 
     let small = arr(signal(10));
-    let y = small.rolling(4).unwrap().min_periods(2).mean();
+    let y = small.rolling(4).unwrap().min_periods(2).unwrap().mean();
     let d = y.data();
     check_prefix(&d[..1], false);
     assert_close_list(&d[1..], "window.mean.w4mp2", TOL);

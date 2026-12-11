@@ -1506,7 +1506,7 @@ fn test_gradient_rejects_single_element() {
 fn test_rolling_min_periods() {
     let arr: NdArray<f64> = NdArray::new(vec![1.0, 2.0, 3.0, 4.0, 5.0], vec![5]).unwrap();
     // With min_periods=1, we get values even for partial windows
-    let result = arr.rolling(3).unwrap().min_periods(1).sum();
+    let result = arr.rolling(3).unwrap().min_periods(1).unwrap().sum();
     assert_eq!(result.data()[0], 1.0); // just first element
     assert_eq!(result.data()[1], 3.0); // 1+2
     assert_eq!(result.data()[2], 6.0); // 1+2+3
