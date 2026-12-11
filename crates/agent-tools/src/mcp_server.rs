@@ -250,8 +250,7 @@ impl McpServer {
                 }
                 other => other,
             })?;
-        serde_json::to_value(&result)
-            .map_err(|e| AgentError::ConfigError(format!("failed to serialize tool result: {e}")))
+        Ok(json!({ "content": result.content, "isError": result.is_error }))
     }
 }
 

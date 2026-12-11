@@ -120,14 +120,19 @@ impl Index {
             }
         }
 
-        Ok(match self {
+        Ok(self.take(positions))
+    }
+
+    /// Slice the index by positions that are below the length.
+    pub(crate) fn take(&self, positions: &[usize]) -> Self {
+        match self {
             Index::Range(_) => {
                 // Convert to explicit int index
                 Index::Int(positions.iter().map(|&i| i as i64).collect())
             }
             Index::Int(v) => Index::Int(positions.iter().map(|&i| v[i]).collect()),
             Index::String(v) => Index::String(positions.iter().map(|&i| v[i].clone()).collect()),
-        })
+        }
     }
 
     /// Reset to a range index.

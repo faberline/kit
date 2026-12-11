@@ -343,9 +343,12 @@ impl NdArray<f64> {
         };
 
         let mut converged = false;
+        let settled = |a: &[f64]| {
+            let off = off_sq(a);
+            off == 0.0 || off < 1e-30 * total
+        };
         for _sweep in 0..100 {
-            let off = off_sq(&a);
-            if off == 0.0 || off < 1e-30 * total {
+            if settled(&a) {
                 converged = true;
                 break;
             }
@@ -382,11 +385,8 @@ impl NdArray<f64> {
                 }
             }
         }
-        if !converged {
-            let off = off_sq(&a);
-            if !(off == 0.0 || off < 1e-30 * total) {
-                return Err(ArrayError::InvalidOperation("eigh did not converge".into()));
-            }
+        if !(converged || settled(&a)) {
+            return Err(ArrayError::InvalidOperation("eigh did not converge".into()));
         }
 
         let raw: Vec<f64> = (0..n).map(|i| a[i * n + i]).collect();

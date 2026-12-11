@@ -1060,3 +1060,14 @@ fn astype_float_parses_a_numeric_string() {
         &[Value::Float(1.5), Value::Float(2.0), Value::Null][..]
     );
 }
+
+#[test]
+fn pick_drops_a_position_that_is_not_below_the_length() {
+    let s = Series::new(vec![10, 20, 30]);
+    let picked = s.pick(&[2, 5, 0]);
+    assert_eq!(picked.values(), &[Value::Int(30), Value::Int(10)]);
+    assert_eq!(
+        picked.index().to_values(),
+        vec![Value::Int(2), Value::Int(0)]
+    );
+}
