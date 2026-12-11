@@ -399,6 +399,10 @@ impl NdArray<f64> {
                 let y0 = fp[i];
                 let y1 = fp[i + 1];
 
+                // At the right knot the value is exact, also for an infinite y0.
+                if xi == x1 {
+                    return y1;
+                }
                 y0 + (y1 - y0) * (xi - x0) / (x1 - x0)
             })
             .collect()
