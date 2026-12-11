@@ -580,18 +580,32 @@ fn check_broadcast_size(size: usize, elem_size: usize) -> Result<usize> {
     Ok(size)
 }
 
-/// Make a vector of zeros for a result with the given dims, or return an error.
+/// Error for a result whose size does not fit in memory.
+fn result_too_large(dims: &[usize]) -> ArrayError {
+    ArrayError::InvalidOperation(format!("result shape {dims:?} is too large"))
+}
+
+/// Make an empty vector with room for the elements of a result with the given
+/// dims, or return an error.
 ///
 /// The product of the dims can overflow `usize` for an empty operand with a
 /// huge dim, and the allocation can fail. The caller gets an error in both cases.
-pub(crate) fn try_zeros_vec<T: ArrayElement>(dims: &[usize]) -> Result<Vec<T>> {
-    let too_large = || ArrayError::InvalidOperation(format!("result shape {dims:?} is too large"));
+pub(crate) fn try_vec_with_capacity<T>(dims: &[usize]) -> Result<Vec<T>> {
     let len = dims
         .iter()
         .try_fold(1usize, |n, &d| n.checked_mul(d))
-        .ok_or_else(too_large)?;
+        .ok_or_else(|| result_too_large(dims))?;
     let mut data = Vec::new();
-    data.try_reserve_exact(len).map_err(|_| too_large())?;
+    if data.try_reserve_exact(len).is_err() {
+        return Err(result_too_large(dims));
+    }
+    Ok(data)
+}
+
+/// Make a vector of zeros for a result with the given dims, or return an error.
+pub(crate) fn try_zeros_vec<T: ArrayElement>(dims: &[usize]) -> Result<Vec<T>> {
+    let mut data = try_vec_with_capacity::<T>(dims)?;
+    let len = dims.iter().product();
     data.resize(len, T::zero());
     Ok(data)
 }
