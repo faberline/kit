@@ -8,8 +8,9 @@
 //! `tokio::sync::broadcast` so an arbitrary number of subscribers (UI,
 //! file log, OTel exporter, eval harness) can attach. The bus is
 //! lock-free on the hot path and lossy under back-pressure — late
-//! subscribers may observe `Err(Lagged(n))`, which surfaces a typed
-//! gap count rather than silently dropping events.
+//! subscribers may observe a lag. [`Subscriber::recv`] reports a lag as
+//! `AgentError::ConfigError`, with the number of skipped events in the
+//! message, rather than silently dropping events.
 //!
 //! Events are `Serialize + Deserialize` so they round-trip through the
 //! cross-surface JSON-RPC envelope from #2029.
@@ -27,10 +28,9 @@ use tokio::sync::broadcast;
 
 use crate::error::{AgentError, AgentResult};
 
-/// Channel capacity for [`EventBus`]. Picked large enough to absorb a
-/// few thousand events between subscriber polls; subscribers that fall
-/// further behind will receive `Err(Lagged(n))` rather than blocking
-/// the publisher.
+/// Channel capacity for [`EventBus`]. Picked large enough to absorb
+/// 1024 events between subscriber polls; subscribers that fall
+/// further behind will see a lag, and the publisher does not block.
 pub const EVENT_BUS_CAPACITY: usize = 1024;
 
 /// Typed event emitted from `Agent::run`. Each variant carries the
@@ -225,12 +225,15 @@ where
     }
 
     /// Drain whatever is currently in the receiver buffer without
-    /// awaiting. Useful for batch test assertions.
+    /// awaiting. Useful for batch test assertions. After a lag, the
+    /// method skips the lost events and returns the events that are
+    /// still buffered.
     pub fn try_drain(&mut self) -> Vec<E> {
         let mut out = Vec::new();
         loop {
             match self.inner.try_recv() {
                 Ok(e) => out.push(e),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
                 Err(_) => return out,
             }
         }
@@ -308,6 +311,26 @@ mod tests {
             matches!(&err, AgentError::ConfigError(m) if m.contains("lagged")),
             "got: {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn try_drain_after_lag_returns_the_buffered_events() {
+        let bus: EventBus<AgentEvent> = EventBus::with_capacity(2);
+        let mut sub = bus.subscribe();
+        for i in 0..5 {
+            bus.emit(AgentEvent::LlmCallStarted {
+                turn: i,
+                message_count: 0,
+            })
+            .unwrap();
+        }
+        let expected: Vec<AgentEvent> = (3..5)
+            .map(|turn| AgentEvent::LlmCallStarted {
+                turn,
+                message_count: 0,
+            })
+            .collect();
+        assert_eq!(sub.try_drain(), expected);
     }
 
     #[tokio::test]
