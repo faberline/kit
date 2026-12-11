@@ -195,6 +195,21 @@ impl McpClient {
                     "MCP message from server exceeds {MAX_MCP_MESSAGE_BYTES} bytes"
                 )));
             }
+            if let (Some(method), Some(server_id)) =
+                (msg.get("method").and_then(Value::as_str), msg.get("id"))
+            {
+                // A server request. Answer it, so the server does not wait.
+                let reply = if method == "ping" {
+                    json!({ "jsonrpc": JSONRPC_VERSION, "id": server_id, "result": {} })
+                } else {
+                    json!({
+                        "jsonrpc": JSONRPC_VERSION,
+                        "id": server_id,
+                        "error": { "code": -32601, "message": "Method not found" },
+                    })
+                };
+                self.transport.send(reply).await?;
+            }
             let unrelated =
                 msg.get("method").is_some() || msg.get("id").and_then(Value::as_u64) != Some(id);
             if !unrelated {
@@ -437,6 +452,37 @@ mod tests {
 
     fn ok_response(id: u64, result: Value) -> Value {
         json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": result })
+    }
+
+    /// A server request in flight gets a reply (a ping gets an empty result,
+    /// any other method gets -32601), and the client then keeps waiting for
+    /// its own response.
+    #[tokio::test(flavor = "current_thread")]
+    async fn server_requests_get_a_reply_while_a_request_is_in_flight() {
+        let transport = ScriptedTransport::new(vec![
+            json!({ "jsonrpc": JSONRPC_VERSION, "id": "s1", "method": "ping" }),
+            json!({ "jsonrpc": JSONRPC_VERSION, "id": "s2", "method": "roots/list" }),
+            json!({ "jsonrpc": JSONRPC_VERSION, "method": "notifications/message" }),
+            ok_response(1, json!({ "ok": true })),
+        ]);
+        let sent = transport.sent_handle();
+        let client = McpClient::new(transport);
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.request("tools/call", json!({})),
+        )
+        .await
+        .expect("the request hangs")
+        .unwrap();
+        assert_eq!(result, json!({ "ok": true }));
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(
+            sent[1],
+            json!({ "jsonrpc": JSONRPC_VERSION, "id": "s1", "result": {} })
+        );
+        assert_eq!(sent[2]["id"], json!("s2"));
+        assert_eq!(sent[2]["error"]["code"], json!(-32601));
     }
 
     #[tokio::test(flavor = "current_thread")]
