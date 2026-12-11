@@ -114,6 +114,11 @@ impl KdTree {
     /// Query k nearest neighbors to the given point.
     ///
     /// Returns neighbors sorted by distance (closest first).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `point` does not have the dimension of the tree, if a
+    /// coordinate of `point` is NaN, or if `k` is 0.
     pub fn query(&self, point: &[f64], k: usize) -> Vec<Neighbor> {
         assert_eq!(point.len(), self.dim, "query point dimension mismatch");
         assert!(
@@ -191,6 +196,11 @@ impl KdTree {
     }
 
     /// Find all points within `radius` of the query point.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `point` does not have the dimension of the tree, if a
+    /// coordinate of `point` is NaN, or if `radius` is negative or NaN.
     pub fn query_ball(&self, point: &[f64], radius: f64) -> Vec<Neighbor> {
         assert_eq!(point.len(), self.dim, "query point dimension mismatch");
         assert!(
@@ -268,6 +278,52 @@ fn squared_dist(a: &[f64], b: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tree_2d() -> KdTree {
+        KdTree::new(&[vec![0.0, 0.0], vec![1.0, 1.0]])
+    }
+
+    #[test]
+    #[should_panic(expected = "k must be > 0")]
+    fn query_panics_for_k_zero() {
+        tree_2d().query(&[0.0, 0.0], 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "query point dimension mismatch")]
+    fn query_panics_for_a_wrong_dimension() {
+        tree_2d().query(&[0.0], 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "query point must not be NaN")]
+    fn query_panics_for_a_nan_coordinate() {
+        tree_2d().query(&[f64::NAN, 0.0], 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "radius must be >= 0")]
+    fn query_ball_panics_for_a_negative_radius() {
+        tree_2d().query_ball(&[0.0, 0.0], -1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "radius must be >= 0")]
+    fn query_ball_panics_for_a_nan_radius() {
+        tree_2d().query_ball(&[0.0, 0.0], f64::NAN);
+    }
+
+    #[test]
+    #[should_panic(expected = "query point dimension mismatch")]
+    fn query_ball_panics_for_a_wrong_dimension() {
+        tree_2d().query_ball(&[0.0], 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "query point must not be NaN")]
+    fn query_ball_panics_for_a_nan_coordinate() {
+        tree_2d().query_ball(&[0.0, f64::NAN], 1.0);
+    }
 
     #[test]
     fn query_with_an_infinite_coordinate_returns_k_neighbors() {
