@@ -27,7 +27,9 @@ pub(crate) async fn read_regular_file(
         }
         let file = tokio::fs::File::open(path).await?;
         let mut bytes = Vec::new();
-        file.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
+        file.take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .await?;
         let size = metadata.len().max(bytes.len() as u64);
         if size > limit as u64 {
             return Err(AgentError::InvalidArguments(format!(
@@ -1361,6 +1363,33 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "abc");
+    }
+
+    #[tokio::test]
+    async fn read_and_edit_file_accept_the_largest_limit() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("a.txt");
+        std::fs::write(&file_path, "hello").unwrap();
+        let policy = limited(dir.path(), usize::MAX);
+
+        let read = ReadFileTool::new()
+            .with_max_file_size(usize::MAX)
+            .with_policy(policy.clone())
+            .execute(serde_json::json!({ "file_path": file_path.to_string_lossy() }))
+            .await
+            .unwrap();
+        assert!(read.to_string().contains("hello"), "{read:?}");
+
+        EditFileTool::new()
+            .with_policy(policy)
+            .execute(serde_json::json!({
+                "file_path": file_path.to_string_lossy(),
+                "old_string": "hello",
+                "new_string": "bye"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&file_path).unwrap(), "bye");
     }
 
     #[tokio::test]
