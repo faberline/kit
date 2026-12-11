@@ -148,6 +148,8 @@ impl SubplotGrid {
                         )));
                     }
 
+                    chart.check_series()?;
+
                     // Render sub-chart at cell size
                     let sub_chart = Chart {
                         title: chart.title.clone(),
@@ -317,6 +319,17 @@ mod tests {
         assert!(matches!(tall.to_svg(), Err(VizError::InvalidParameter(_))));
         // An empty cell draws nothing, so a small cell is no error.
         assert!(SubplotGrid::new(1, 60).to_svg().is_ok());
+    }
+
+    #[test]
+    fn a_histogram_with_too_many_bins_in_a_cell_is_refused() {
+        let mut grid = SubplotGrid::new(1, 1);
+        grid.set(
+            0,
+            0,
+            Chart::new().add_series(DataSeries::histogram(vec![1.0, 2.0], usize::MAX)),
+        );
+        assert!(matches!(grid.to_svg(), Err(VizError::InvalidParameter(_))));
     }
 
     #[test]
