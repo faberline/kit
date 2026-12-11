@@ -45,6 +45,9 @@ impl Series {
     }
 
     /// Cumulative maximum.
+    ///
+    /// A `Float(NaN)` is skipped, as in pandas: the output is NaN at its own
+    /// position and later outputs ignore it.
     pub fn cummax(&self) -> Series {
         let mut max_val: Option<f64> = None;
         let data: Vec<Value> = self
@@ -52,6 +55,9 @@ impl Series {
             .iter()
             .map(|v| {
                 if let Some(val) = v.as_float() {
+                    if val.is_nan() {
+                        return Value::Float(f64::NAN);
+                    }
                     max_val = Some(match max_val {
                         None => val,
                         Some(m) => {
@@ -73,6 +79,9 @@ impl Series {
     }
 
     /// Cumulative minimum.
+    ///
+    /// A `Float(NaN)` is skipped, as in pandas: the output is NaN at its own
+    /// position and later outputs ignore it.
     pub fn cummin(&self) -> Series {
         let mut min_val: Option<f64> = None;
         let data: Vec<Value> = self
@@ -80,6 +89,9 @@ impl Series {
             .iter()
             .map(|v| {
                 if let Some(val) = v.as_float() {
+                    if val.is_nan() {
+                        return Value::Float(f64::NAN);
+                    }
                     min_val = Some(match min_val {
                         None => val,
                         Some(m) => {
