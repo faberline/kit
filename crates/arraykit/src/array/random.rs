@@ -18,6 +18,41 @@ pub struct KitRng {
     inc: u128,
 }
 
+/// Natural log of the gamma function for `x >= 1`: a Stirling series, with
+/// a shift up for `x < 7` (the method of NumPy `loggam`).
+fn ln_gamma(x: f64) -> f64 {
+    const A: [f64; 10] = [
+        8.333333333333333e-02,
+        -2.777777777777778e-03,
+        7.936507936507937e-04,
+        -5.952380952380952e-04,
+        8.417508417508418e-04,
+        -1.917526917526918e-03,
+        6.410_256_410_256_41e-3,
+        -2.955065359477124e-02,
+        1.796443723688307e-01,
+        -1.39243221690590e+00,
+    ];
+    if x == 1.0 || x == 2.0 {
+        return 0.0;
+    }
+    let n = if x < 7.0 { (7.0 - x).floor() } else { 0.0 };
+    let mut x0 = x + n;
+    let x2 = 1.0 / (x0 * x0);
+    let mut series = A[9];
+    for &c in A[..9].iter().rev() {
+        series = series * x2 + c;
+    }
+    let mut gl = series / x0 + 0.5 * (2.0 * PI).ln() + (x0 - 0.5) * x0.ln() - x0;
+    let mut i = 0.0;
+    while i < n {
+        gl -= (x0 - 1.0).ln();
+        x0 -= 1.0;
+        i += 1.0;
+    }
+    gl
+}
+
 impl KitRng {
     /// Default multiplier for PCG.
     const MULTIPLIER: u128 = 6364136223846793005;
@@ -160,8 +195,11 @@ impl KitRng {
     }
 
     /// Generate a Poisson random variable with given mean (lambda).
+    ///
+    /// A `lambda` that is NaN or at most 0 gives 0. An infinite `lambda` gives `u64::MAX`.
+    /// The draw is exact for every `lambda`.
     pub fn poisson(&mut self, lambda: f64) -> u64 {
-        if lambda <= 0.0 {
+        if lambda.is_nan() || lambda <= 0.0 {
             return 0;
         }
 
@@ -179,9 +217,35 @@ impl KitRng {
             }
         }
 
-        // For larger lambda, use normal approximation
-        let val = self.normal(lambda, lambda.sqrt()).round().max(0.0);
-        val as u64
+        if lambda.is_infinite() {
+            return u64::MAX;
+        }
+
+        // For larger lambda, use the PTRS algorithm (Hormann 1993), which is
+        // exact and is the algorithm of NumPy.
+        let slam = lambda.sqrt();
+        let loglam = lambda.ln();
+        let b = 0.931 + 2.53 * slam;
+        let a = -0.059 + 0.02483 * b;
+        let inv_alpha = 1.1239 + 1.1328 / (b - 3.4);
+        let vr = 0.9277 - 3.6224 / (b - 2.0);
+        loop {
+            let u = self.next_f64() - 0.5;
+            let v = self.next_f64();
+            let us = 0.5 - u.abs();
+            let k = ((2.0 * a / us + b) * u + lambda + 0.43).floor();
+            if us >= 0.07 && v <= vr {
+                return k as u64;
+            }
+            if k < 0.0 || (us < 0.013 && v > us) {
+                continue;
+            }
+            if v.ln() + inv_alpha.ln() - (a / (us * us) + b).ln()
+                <= -lambda + k * loglam - ln_gamma(k + 1.0)
+            {
+                return k as u64;
+            }
+        }
     }
 
     /// Choose a random element index from 0..n.
@@ -425,5 +489,15 @@ mod tests {
         // p above 0.5 counts the failures and returns n minus them
         let value = rng.binomial(1000, 0.99);
         assert!((950..=1000).contains(&value), "{value}");
+    }
+
+    #[test]
+    fn ln_gamma_matches_known_values() {
+        // ln Gamma(n) = ln((n-1)!)
+        assert_eq!(ln_gamma(1.0), 0.0);
+        assert_eq!(ln_gamma(2.0), 0.0);
+        assert!((ln_gamma(5.0) - 24.0_f64.ln()).abs() < 1e-12);
+        assert!((ln_gamma(10.0) - 362880.0_f64.ln()).abs() < 1e-12);
+        assert!((ln_gamma(31.0) - 2.6525285981219107e32_f64.ln()).abs() < 1e-12);
     }
 }
