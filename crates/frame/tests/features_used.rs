@@ -40,3 +40,20 @@ fn every_declared_feature_is_used_by_a_cfg() {
         );
     }
 }
+
+#[test]
+fn frame_does_not_depend_on_arraykit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let dependencies = manifest
+        .split("[dependencies]")
+        .nth(1)
+        .unwrap()
+        .split("\n[")
+        .next()
+        .unwrap();
+    assert!(!dependencies.contains("arraykit"));
+    let mut sources = String::new();
+    read_sources(&root.join("src"), &mut sources);
+    assert!(!sources.contains("arraykit"));
+}

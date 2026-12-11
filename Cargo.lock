@@ -770,7 +770,6 @@ dependencies = [
 name = "faberline-frame"
 version = "1.0.0-rc.2"
 dependencies = [
- "arraykit",
  "criterion",
  "proptest",
  "serde_json",

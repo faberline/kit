@@ -18,7 +18,6 @@ bench = false
 [dependencies]
 thiserror.workspace = true
 serde_json = { workspace = true, optional = true }
-arraykit = { path = "../arraykit", version = "1.0.0-rc.2" }
 
 [dev-dependencies]
 tempfile.workspace = true
