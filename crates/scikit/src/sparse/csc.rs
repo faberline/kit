@@ -85,15 +85,27 @@ impl CscMatrix {
     }
 
     /// Get value at (row, col). Returns 0.0 if not stored.
+    ///
+    /// The values of a duplicate position are added, as in SciPy.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `row` or `col` is out of range, where SciPy raises `IndexError`.
     pub fn get(&self, row: usize, col: usize) -> f64 {
-        let start = self.indptr[col];
-        let end = self.indptr[col + 1];
-        for k in start..end {
-            if self.indices[k] == row {
-                return self.data[k];
-            }
-        }
-        0.0
+        assert!(
+            row < self.nrows,
+            "row {row} out of bounds for {} rows",
+            self.nrows
+        );
+        assert!(
+            col < self.ncols,
+            "column {col} out of bounds for {} columns",
+            self.ncols
+        );
+        (self.indptr[col]..self.indptr[col + 1])
+            .filter(|&k| self.indices[k] == row)
+            .map(|k| self.data[k])
+            .sum()
     }
 
     /// Convert to dense row-major format.
@@ -101,7 +113,7 @@ impl CscMatrix {
         let mut dense = vec![0.0; self.nrows * self.ncols];
         for j in 0..self.ncols {
             for k in self.indptr[j]..self.indptr[j + 1] {
-                dense[self.indices[k] * self.ncols + j] = self.data[k];
+                dense[self.indices[k] * self.ncols + j] += self.data[k];
             }
         }
         dense
@@ -215,6 +227,27 @@ impl CscMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn duplicate_entries_are_summed_by_get_to_dense_and_dot() {
+        // SciPy csc_matrix gives 3.0 for the three reads.
+        let m = super::CscMatrix::new(2, 1, vec![0, 2], vec![0, 0], vec![1.0, 2.0]).unwrap();
+        assert_eq!(m.get(0, 0), 3.0);
+        assert_eq!(m.to_dense(), vec![3.0, 0.0]);
+        assert_eq!(m.dot(&[1.0]), vec![3.0, 0.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "column 5 out of bounds")]
+    fn get_panics_for_a_column_out_of_range() {
+        super::CscMatrix::from_dense(&[1.0, 0.0, 0.0, 1.0], 2, 2).get(0, 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "row 5 out of bounds")]
+    fn get_panics_for_a_row_out_of_range() {
+        super::CscMatrix::from_dense(&[1.0, 0.0, 0.0, 1.0], 2, 2).get(5, 0);
+    }
+
     #[test]
     fn from_dense_reads_row_major_input() {
         // [[1, 2, 0],
