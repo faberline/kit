@@ -104,7 +104,7 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
 fn parse_csv(text: &str, options: &CsvOptions) -> Result<DataFrame> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
 
-    let mut records = split_records(text, options.delimiter, options.quote);
+    let mut records = split_records(text, options.delimiter, options.quote)?;
     while records
         .last()
         .is_some_and(|r| is_blank(r, options.delimiter))
@@ -284,8 +284,9 @@ fn is_blank(record: &str, delimiter: char) -> bool {
 }
 
 /// Split CSV text into records. A newline inside a quoted field stays in the
-/// record. A `\r` before the record's line end is removed.
-fn split_records(text: &str, delimiter: char, quote: char) -> Vec<String> {
+/// record. A `\r` before the record's line end is removed. A quoted field
+/// that is still open at the end of the text is an error, as in pandas.
+fn split_records(text: &str, delimiter: char, quote: char) -> Result<Vec<String>> {
     let mut records = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -322,10 +323,15 @@ fn split_records(text: &str, delimiter: char, quote: char) -> Vec<String> {
         }
     }
 
+    if in_quotes {
+        return Err(FrameError::IoError(
+            "unterminated quoted field: end of file inside a quoted field".to_string(),
+        ));
+    }
     if !current.is_empty() {
         records.push(current);
     }
-    records
+    Ok(records)
 }
 
 /// One field of a data row: its text and whether it was quoted.
@@ -770,7 +776,27 @@ mod tests {
 
     #[test]
     fn split_records_keeps_a_last_record_without_line_end() {
-        assert_eq!(split_records("a\nb", ',', '"'), vec!["a", "b"]);
+        assert_eq!(split_records("a\nb", ',', '"').unwrap(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn read_csv_rejects_an_unterminated_quote() {
+        let temp = temp_csv("a,b\n1,\"x\n2,y\n");
+        assert!(matches!(
+            read_csv(temp.path()),
+            Err(FrameError::IoError(m)) if m.contains("unterminated")
+        ));
+    }
+
+    #[test]
+    fn read_csv_keeps_a_closed_quote_with_a_newline() {
+        let temp = temp_csv("a,b\n1,\"x\ny\"\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(df.shape(), (1, 2));
+        assert_eq!(
+            df.get("b").unwrap().values()[0],
+            Value::String("x\ny".into())
+        );
     }
 
     #[test]
