@@ -378,16 +378,29 @@ fn svg_series_render_violin_all_empty_draws_nothing() {
 }
 
 #[test]
-fn svg_series_render_violin_all_equal_values_draws_no_path() {
-    // Current behaviour: the range widens to [4, 6], every density value is
-    // below 1e-15, so the group is skipped and its label is not drawn.
+fn svg_series_render_violin_all_equal_values_draws_a_line_and_label() {
+    // A group without spread draws one line at its value, and keeps its label.
     let svg = svg_of(DataSeries::violin(
         vec![vec![5.0, 5.0], vec![5.0, 5.0]],
         vec!["a".into(), "b".into()],
     ));
     assert_eq!(count(&svg, "opacity=\"0.6\""), 0);
     assert!(!svg.contains("NaN"));
-    assert!(!group_label_drawn(&svg, "a") && !group_label_drawn(&svg, "b"));
+    assert!(group_label_drawn(&svg, "a") && group_label_drawn(&svg, "b"));
+    assert!(svg.contains("stroke-width=\"2\""));
+}
+
+#[test]
+fn svg_series_render_violin_nonfinite_values_are_dropped() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let svg = svg_of(DataSeries::violin(
+            vec![vec![1.0, bad, 3.0], vec![1.0, 2.0, 3.0]],
+            vec!["a".into(), "b".into()],
+        ));
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{bad}");
+        assert_eq!(count(&svg, "opacity=\"0.6\""), 2, "{bad}");
+        assert!(group_label_drawn(&svg, "a") && group_label_drawn(&svg, "b"));
+    }
 }
 
 #[test]
