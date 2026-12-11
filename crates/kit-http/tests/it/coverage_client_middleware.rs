@@ -267,64 +267,72 @@ fn url_for_log_drops_the_query_and_the_user() {
         url_for_log("https://u:p@api.test/v1?key=s#f"),
         "https://api.test/v1"
     );
-    assert_eq!(url_for_log("/v1/items?token=s#f"), "/v1/items");
-    assert_eq!(url_for_log("/v1/items"), "/v1/items");
+    assert_eq!(
+        url_for_log("http://host/@user/repo?a=b@c#f@g"),
+        "http://host/@user/repo"
+    );
 }
 
 #[test]
-fn url_for_log_drops_user_info_when_the_url_does_not_parse() {
+fn url_for_log_shows_no_text_of_a_url_that_does_not_parse() {
     use kit_http::client::middleware::url_for_log;
-    assert_eq!(
-        url_for_log("http://user:secret@host:99999/x?k=v"),
-        "http://host:99999/x"
-    );
-    assert_eq!(
-        url_for_log("http://user:secret@host:99999"),
-        "http://host:99999"
-    );
-    assert_eq!(url_for_log("http://a@b@bad host/x"), "http://bad host/x");
-    assert_eq!(url_for_log("not a url?k=v"), "not a url");
-    for (secret_url, shown) in [
-        ("https://user:abc/def@api.test/v1", "https://api.test/v1"),
-        ("https://user:p#ss@api.test/v1", "https://api.test/v1"),
-        ("https://user:p?ss@api.test/v1", "https://api.test/v1"),
-    ] {
-        let out = url_for_log(secret_url);
-        assert_eq!(out, shown);
-        assert!(!out.contains("user"));
-    }
-}
-
-#[test]
-fn url_for_log_never_takes_the_host_from_the_path_query_or_fragment() {
-    use kit_http::client::middleware::url_for_log;
-    // The URL does not parse (space in the host).
-    for (input, shown) in [
+    // Each input does not parse. Each secret must stay out of the output.
+    for (input, shown, secrets) in [
+        (
+            "http://u:pa/ss?w@bad host/x",
+            "http://[REDACTED]",
+            &["u:", "pa/ss", "bad", "host", "w@"][..],
+        ),
+        (
+            "http://u:p?a=b@bad host/x",
+            "http://[REDACTED]",
+            &["u:", ":p", "a=b", "bad"],
+        ),
+        (
+            "http://u:abc/@bad host/x",
+            "http://[REDACTED]",
+            &["u:", "abc", "bad"],
+        ),
+        (
+            "http://user:secret@host:99999/x?k=v",
+            "http://[REDACTED]",
+            &["user", "secret", "host", "99999", "k=v"],
+        ),
+        (
+            "http://a@b@bad host/x",
+            "http://[REDACTED]",
+            &["a@", "bad", "/x"],
+        ),
         (
             "http://bad host/cb?password=hunter@2xSECRET",
-            "http://bad host/cb",
+            "http://[REDACTED]",
+            &["hunter", "2xSECRET", "bad", "cb"],
         ),
         (
-            "http://bad host/x?email=alice@corp.example/p",
-            "http://bad host/x",
+            "http://bad host/@user/repo",
+            "http://[REDACTED]",
+            &["user", "repo"],
         ),
-        ("http://bad host/cb#frag@2xSECRET", "http://bad host/cb"),
-        ("http://bad host?token=a@b", "http://bad host"),
-        ("http://bad host", "http://bad host"),
-        ("http://bad host/@user/repo", "http://bad host/@user/repo"),
-        ("http://bad host/a/@user?k=v@w", "http://bad host/a/@user"),
-        ("http://u:p@bad host/cb?x=y@z", "http://bad host/cb"),
+        (
+            "http://bad host#frag@2xSECRET",
+            "http://[REDACTED]",
+            &["frag", "2xSECRET"],
+        ),
+        ("not a url?k=v", "[REDACTED]", &["not", "k=v"]),
+        ("/v1/items?token=s#f", "[REDACTED]", &["items", "token"]),
+        (
+            "1http://u:p@bad host/",
+            "[REDACTED]",
+            &["u:p", "bad", "1http"],
+        ),
+        ("ht tp://u:p@bad host/", "[REDACTED]", &["u:p", "bad", "ht"]),
+        ("", "[REDACTED]", &[]),
     ] {
-        assert_eq!(url_for_log(input), shown, "{input}");
-    }
-    // The URL parses.
-    for (input, shown) in [
-        ("http://host/cb?password=hunter@2xSECRET", "http://host/cb"),
-        ("http://host/cb#frag@2xSECRET", "http://host/cb"),
-        ("http://host/@user/repo", "http://host/@user/repo"),
-        ("http://u:p@host/@user/repo?a=b@c", "http://host/@user/repo"),
-    ] {
-        assert_eq!(url_for_log(input), shown, "{input}");
+        let out = url_for_log(input);
+        assert_eq!(out, shown, "{input}");
+        for secret in secrets {
+            assert!(!out.contains(secret), "{input} -> {out}");
+        }
     }
 }
 
