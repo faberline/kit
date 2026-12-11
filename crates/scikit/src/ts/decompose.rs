@@ -209,7 +209,8 @@ impl DecomposeResult {
     /// (additive), or `1 - Var(residual) / Var(trend * residual)` (multiplicative).
     ///
     /// This is the published definition (Wang, Smith and Hyndman 2006).
-    /// NaN values are skipped. The result is at least 0. It is 0 when the variance is near zero.
+    /// NaN values are skipped. The result is at least 0. It is 0 when the variance is zero
+    /// relative to the size of the values, so the result does not depend on the scale of the data.
     pub fn trend_strength(&self) -> f64 {
         let trend_plus_residual: Vec<f64> = self
             .trend
@@ -232,7 +233,7 @@ impl DecomposeResult {
         let var_r = variance(&residual_clean);
         let var_d = variance(&trend_plus_residual);
 
-        if var_d < 1e-15 {
+        if is_flat(&trend_plus_residual, var_d) {
             0.0
         } else {
             (1.0 - var_r / var_d).max(0.0)
@@ -242,7 +243,8 @@ impl DecomposeResult {
     /// Computes the strength of the seasonality: `1 - Var(residual) / Var(residual + seasonal)`
     /// (additive), or the same with `residual * seasonal` (multiplicative).
     ///
-    /// NaN residuals are skipped. The result is at least 0. It is 0 when the variance is near zero.
+    /// NaN residuals are skipped. The result is at least 0. It is 0 when the variance is zero
+    /// relative to the size of the values, so the result does not depend on the scale of the data.
     pub fn seasonal_strength(&self) -> f64 {
         let resid_plus_seasonal: Vec<f64> = self
             .residual
@@ -265,12 +267,22 @@ impl DecomposeResult {
         let var_r = variance(&residual_clean);
         let var_rs = variance(&resid_plus_seasonal);
 
-        if var_rs < 1e-15 {
+        if is_flat(&resid_plus_seasonal, var_rs) {
             0.0
         } else {
             (1.0 - var_r / var_rs).max(0.0)
         }
     }
+}
+
+/// True when `var` (the variance of `data`) is zero up to rounding, relative to
+/// the mean square of `data`. The test does not depend on the scale of `data`.
+fn is_flat(data: &[f64], var: f64) -> bool {
+    if data.is_empty() {
+        return true;
+    }
+    let mean_sq = data.iter().map(|x| x * x).sum::<f64>() / data.len() as f64;
+    var <= 1e-24 * mean_sq
 }
 
 fn variance(data: &[f64]) -> f64 {
@@ -373,6 +385,19 @@ mod tests {
         assert!(result.trend[3].is_nan());
         assert_eq!(result.seasonal, vec![0.0; 4]);
         assert!(result.residual.iter().all(|r| r.is_nan()));
+    }
+
+    #[test]
+    fn strengths_do_not_depend_on_the_scale_of_the_data() {
+        let season = [0.5, -0.3, 0.1, -0.3];
+        let data: Vec<f64> = (0..24).map(|i| i as f64 + season[i % 4]).collect();
+        let small: Vec<f64> = data.iter().map(|x| x * 1e-9).collect();
+        let a = seasonal_decompose(&data, 4, DecomposeModel::Additive).unwrap();
+        let b = seasonal_decompose(&small, 4, DecomposeModel::Additive).unwrap();
+        assert!(a.trend_strength() > 0.9);
+        assert!((a.trend_strength() - b.trend_strength()).abs() < 1e-6);
+        assert!(a.seasonal_strength() > 0.0);
+        assert!((a.seasonal_strength() - b.seasonal_strength()).abs() < 1e-6);
     }
 
     #[test]
