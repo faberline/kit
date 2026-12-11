@@ -4,6 +4,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `qr`, `svd` and `lstsq` return an error when the result matrix is too large. Before, an empty matrix with a huge dim, such as `[2^33, 0]`, overflowed the size of Q, U or V^T, or tried to build a basis of that length. (#1438)
+- arraykit, scikit: `trim_mean` returns the median for a huge or infinite proportion. Before, `k * 2` overflowed and panicked in a debug build. (#1436)
+- arraykit: `take`, `advanced_index` and `fancy_index` do not overflow on an empty array with huge dims. Before, the unchecked dim product panicked in a debug build. They now return an empty array. (#1434)
+- arraykit: `sum_axis`, `mean_axis`, `var_axis`, `std_axis`, `min_axis` and `max_axis` return an error when the output is too large. Before, an empty array with huge dims overflowed the output size or aborted on `Vec::with_capacity`. (#1432)
+- arraykit: `matmul`, `dot` and `outer` return an error when the result size overflows or the memory cannot be reserved. Before, an empty input with a huge outer dim, such as `[2^33, 0] @ [0, 2^33]`, panicked or aborted. (#1430)
+- kit-core: `sanitize_error` removes the user info of a URL whose scheme touches a letter, `_` or CJK text (`连接postgres://u:pw@h/x`). Before, the user name and password stayed. (#1428)
+- frame: `Series::interpolate_method("nearest")` keeps leading and trailing nulls. It fills only nulls between the first and the last valid value, as pandas does. Before, it filled them with the nearest valid value. (#1423)
+- plotkit: A histogram whose data range overflows `f64` (for example `[-1e308, 1e308]`) now draws no bars. Before, the SVG held `NaN` in the `x` and `width` of the bar rects. (#1422)
+- kit-core: `sanitize_error` removes a bare IPv6 address that follows a word with a hex-letter ending (`remote:fe80::1`) or that touches CJK text (`连接fe80::1失败`). Before, both kept the address. (#1421)
+- arraykit: `AxisSlice::normalize` and `SliceInfo::normalize_all` return `ArrayError::InvalidOperation` for an axis longer than `isize::MAX`. `NdArray::slice` and `ArrayView::slice` use them. Before, the cast `len as isize` wrapped, and `clamp` panicked for `usize::MAX`. (#1420)
+
 - arraykit: `concatenate` returns `ArrayError::InvalidOperation` when the summed axis length overflows `usize`, and `stack` and `split` do not overflow when they count the size of an empty output with huge dims. Before, debug builds panicked and release builds wrapped the dims. (#1417)
 - scikit: incomplete_beta, Beta::cdf and FDistribution::cdf converge for large shape parameters. The continued fraction step cap grows with sqrt(max(a, b)). Before, Beta::new(1e6, 1e6).cdf(0.5) returned about 0.44, not 0.5. (#1415)
 - scikit: bisect and brentq compare the signs of f(a) and f(b), not their product. Before, a product that underflowed to zero gave a wrong root, or accepted a bracket with no sign change. (#1413)
