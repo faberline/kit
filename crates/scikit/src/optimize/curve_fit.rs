@@ -58,7 +58,6 @@ where
     let n = xdata.len(); // number of data points
     let p = p0.len(); // number of parameters
     let mut params = p0.to_vec();
-    let eps = 1e-8; // finite difference step
     let mut lambda = 1e-3; // relative damping
 
     for iter in 0..max_iter {
@@ -71,8 +70,10 @@ where
         // residual = ydata - model, so J[i][j] = -d(model)/d(params_j)
         let mut jacobian_cols: Vec<Vec<f64>> = Vec::with_capacity(p);
         for j in 0..p {
+            // Relative step, made exact in floating point.
             let mut params_h = params.clone();
-            params_h[j] += eps;
+            params_h[j] = params[j] + f64::EPSILON.sqrt() * params[j].abs().max(1.0);
+            let eps = params_h[j] - params[j];
             let col: Vec<f64> = (0..n)
                 .map(|i| -(model(xdata[i], &params_h) - model(xdata[i], &params)) / eps)
                 .collect();
@@ -220,6 +221,14 @@ mod tests {
         assert!(fit.success);
         assert!(fit.nit < 20, "nit {}", fit.nit);
         assert!((fit.params[0] - 1e4).abs() < 1e-2, "{:?}", fit.params);
+    }
+
+    #[test]
+    fn large_parameter_uses_relative_step() {
+        let x = [1.0, 2.0, 3.0];
+        let y = [2e9, 4e9, 6e9];
+        let r = curve_fit(|x, p| p[0] * x, &x, &y, &[1e9], 100, 1e-10).unwrap();
+        assert!((r.params[0] - 2e9).abs() / 2e9 < 1e-6, "{:?}", r.params);
     }
 
     #[test]
