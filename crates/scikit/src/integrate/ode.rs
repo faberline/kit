@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn rk45_with_an_empty_state_succeeds() {
-        let r = solve_ivp(|_, _| vec![], (0.0, 1.0), &[], OdeSolver::RK45, 0.1, 1e-6);
+        let r = solve_ivp(decay, (0.0, 1.0), &[], OdeSolver::RK45, 0.1, 1e-6);
         assert!(r.success);
         assert!((r.t.last().unwrap() - 1.0).abs() < 1e-12);
         assert!(r.y.last().unwrap().is_empty());
@@ -387,7 +387,7 @@ mod tests {
     /// dy/dt = -y. The RK45 tests use this one named function, so they
     /// share one instantiation of `rk45_solve`.
     fn decay(_t: f64, y: &[f64]) -> Vec<f64> {
-        vec![-y[0]]
+        y.iter().map(|v| -v).collect()
     }
 
     #[test]
