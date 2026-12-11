@@ -155,6 +155,59 @@ impl HttpError {
     }
 }
 
+/// Regex for a secret key that is followed by `[` or `{` (a JSON array or object value).
+fn bracket_value_regex() -> &'static regex::Regex {
+    static REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    REGEX.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
+        )
+        .expect("valid regex")
+    })
+}
+
+/// Redact a JSON array or object that is the value of a secret key. The whole
+/// balanced bracket group goes. An unbalanced group goes to the end of the text.
+fn redact_bracket_values(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = 0;
+    while let Some(caps) = bracket_value_regex().captures(&text[rest..]) {
+        let whole = caps.get(0).expect("group 0");
+        let open = rest + whole.end() - 1;
+        let mut depth = 0usize;
+        let mut end = text.len();
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        for (i, c) in text[open..].char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match (quote, c) {
+                (_, '\\') => escaped = true,
+                (Some(q), _) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(c),
+                (None, '[' | '{') => depth += 1,
+                (None, ']' | '}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&text[rest..rest + whole.start()]);
+        out.push_str(&caps[1]);
+        out.push_str("=[REDACTED]");
+        rest = end;
+    }
+    out.push_str(&text[rest..]);
+    out
+}
+
 /// Sanitize error messages by removing sensitive information
 pub fn sanitize_error_message(msg: &str) -> String {
     use regex::Regex;
@@ -170,8 +223,13 @@ pub fn sanitize_error_message(msg: &str) -> String {
     let url_creds_re = URL_CREDS_RE
         .get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@").expect("valid regex"));
     let internal_ip_re = INTERNAL_IP_RE.get_or_init(|| {
-        Regex::new(r"\b(?:10\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d+\.\d+\b")
-            .expect("valid regex")
+        Regex::new(concat!(
+            // IPv4: private, loopback and link-local ranges.
+            r"(?i)\b(?:10\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168|127\.\d+|169\.254)\.\d+\.\d+\b",
+            // IPv6: link-local (fe80::/10), unique local (fc00::/7) and loopback.
+            r"|\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2})(?::[0-9a-f]{0,4}){2,7}\b|\B::1\b"
+        ))
+        .expect("valid regex")
     });
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
@@ -198,6 +256,7 @@ pub fn sanitize_error_message(msg: &str) -> String {
     });
 
     let sanitized = url_creds_re.replace_all(msg, "$1[REDACTED]@");
+    let sanitized = redact_bracket_values(&sanitized);
     let sanitized = internal_ip_re.replace_all(&sanitized, "[INTERNAL_IP]");
     let sanitized = authorization_re.replace_all(&sanitized, "$1: [REDACTED]");
     let sanitized = secret_value_re.replace_all(&sanitized, "$1=[REDACTED]");
@@ -438,6 +497,51 @@ mod tests {
                 "{ip}"
             );
         }
+    }
+
+    #[test]
+    fn loopback_link_local_and_private_ipv6_addresses_are_redacted() {
+        for ip in [
+            "127.0.0.1",
+            "127.1.2.3",
+            "169.254.169.254",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "FC00::1234:5",
+        ] {
+            assert_eq!(
+                sanitize_error_message(&format!("connect to {ip} failed")),
+                "connect to [INTERNAL_IP] failed",
+                "{ip}"
+            );
+        }
+        assert_eq!(
+            sanitize_error_message("connect to 127.0.0.1:8080 failed"),
+            "connect to [INTERNAL_IP]:8080 failed"
+        );
+    }
+
+    #[test]
+    fn a_secret_value_that_is_a_json_object_or_array_is_redacted_whole() {
+        for (input, secret) in [
+            (r#"{"client_secret": {"value": "s3 cr3t"}}"#, "cr3t"),
+            (r#"password=["a b"]"#, "b\"]"),
+            (
+                r#"token: {"a": ["x y", {"k": "z w"}], "q": 'p ]'} end"#,
+                "z w",
+            ),
+            (r#"api_key = [ "one two" "#, "one two"),
+            (r#"{\"secret\": [\"a b\"]}"#, "a b"),
+        ] {
+            let sanitized = sanitize_error_message(input);
+            assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
+            assert!(!sanitized.contains(secret), "{input}: {sanitized}");
+        }
+        assert_eq!(
+            sanitize_error_message(r#"x password=["a b"] and token={"k": "v"} y"#),
+            "x password=[REDACTED] and token: [REDACTED] y"
+        );
     }
 
     #[test]
