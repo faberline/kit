@@ -133,7 +133,8 @@ pub fn unstack(df: &DataFrame, index: &str, variable: &str, value: &str) -> Resu
 /// Wide to long format conversion.
 ///
 /// Converts columns with a common prefix (e.g., "score_1", "score_2")
-/// into long format with a suffix column and value column.
+/// into long format with a suffix column and value column. A repeated name in
+/// `stub_names` is an error: `FrameError::InvalidOperation`.
 pub fn wide_to_long(
     df: &DataFrame,
     stub_names: &[&str],
@@ -141,6 +142,14 @@ pub fn wide_to_long(
     j: &str,
     sep: &str,
 ) -> Result<DataFrame> {
+    // A stub name is an output column name, so it must be unique.
+    for (n, stub) in stub_names.iter().enumerate() {
+        if stub_names[..n].contains(stub) {
+            return Err(FrameError::InvalidOperation(format!(
+                "duplicate stub name '{stub}'"
+            )));
+        }
+    }
     // Identify columns matching each stub
     let mut stub_cols: HashMap<&str, Vec<String>> = HashMap::new();
     for stub in stub_names {
@@ -411,6 +420,17 @@ mod tests {
         assert!(long.get("id").is_ok());
         assert!(long.get("suffix").is_ok());
         assert!(long.get("score").is_ok());
+    }
+
+    #[test]
+    fn wide_to_long_rejects_a_duplicate_stub_name() {
+        let df = DataFrame::from_columns(vec![
+            ("id", Series::new(vec![Value::Int(1)])),
+            ("a_1", Series::new(vec![Value::Int(10)])),
+        ])
+        .unwrap();
+        let result = df.wide_to_long(&["a", "a"], "id", "j", "_");
+        assert!(matches!(result, Err(FrameError::InvalidOperation(m)) if m.contains("duplicate")));
     }
 
     #[test]
