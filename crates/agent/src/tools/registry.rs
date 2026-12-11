@@ -203,6 +203,8 @@ mod tests {
                 assert!(matches!(r, Err(AgentError::ValidationFailed(_))));
             }
             let stored = registry.get("dup").unwrap();
+            assert_eq!(stored.description(), "Tool with an id");
+            assert!(stored.parameters().is_empty());
             let out = stored.execute(serde_json::json!({})).await.unwrap();
             assert_eq!(out["id"], serde_json::json!(winners[0]));
         }
