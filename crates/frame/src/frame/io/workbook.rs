@@ -583,4 +583,13 @@ mod tests {
         assert_eq!(df.ncols(), 1);
         assert_eq!(df.nrows(), 1);
     }
+
+    #[test]
+    fn an_unquoted_false_reads_back_as_a_bool() {
+        use crate::frame::value::Value;
+
+        let wb = Workbook::from_string("---SHEET:s---\nb\nfalse\n").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.get("b").unwrap().values(), &[Value::Bool(false)]);
+    }
 }
