@@ -637,7 +637,27 @@ impl DataFrame {
             })
             .collect();
 
-        DataFrame::from_columns(columns)
+        let mut result = DataFrame::from_columns(columns)?;
+        result.set_index(Self::concat_index(dfs))?;
+        Ok(result)
+    }
+
+    /// The row index of `concat`: the labels of the inputs in order. All
+    /// string indexes give a string index. Int and range indexes give an int
+    /// index, or a range index when every input has a range index. A mix of
+    /// string and int labels has no common type and gives a new range index.
+    fn concat_index(dfs: &[&DataFrame]) -> Index {
+        let all = |f: fn(&Index) -> bool| dfs.iter().all(|df| f(&df.index));
+        let labels = || dfs.iter().flat_map(|df| df.index.to_values());
+        if all(|i| matches!(i, Index::Range(_))) {
+            Index::Range(dfs.iter().map(|df| df.nrows()).sum())
+        } else if all(|i| !matches!(i, Index::String(_))) {
+            Index::Int(labels().filter_map(|v| v.as_int()).collect())
+        } else if all(|i| matches!(i, Index::String(_))) {
+            Index::String(labels().map(|v| v.to_string()).collect())
+        } else {
+            Index::Range(dfs.iter().map(|df| df.nrows()).sum())
+        }
     }
 
     // === Advanced operations ===

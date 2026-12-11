@@ -76,7 +76,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::dropna_subset | DataFrame.dropna(subset=) | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::apply | DataFrame.apply | partial | crates/frame/src/frame/dataframe.rs; returns a map of results, not a DataFrame; no axis argument |
 | DataFrame::applymap | DataFrame.map | has | crates/frame/src/frame/dataframe.rs |
-| DataFrame::concat | pd.concat(axis=0) | partial | crates/frame/src/frame/dataframe.rs; vertical only; columns must match in order; no ignore_index |
+| DataFrame::concat | pd.concat(axis=0) | partial | crates/frame/src/frame/dataframe.rs; vertical only; columns must match in order; the row labels are kept (string with string, int and range as int; a mix of string and int labels, or only range indexes, gives a new range); no ignore_index |
 | DataFrame::from_records | DataFrame.from_records | partial | crates/frame/src/frame/dataframe.rs; column names sorted; a missing value is Null; no index argument |
 | DataFrame::to_records | DataFrame.to_dict(orient='records') | partial | crates/frame/src/frame/dataframe.rs; returns maps, not ordered records |
 | DataFrame::to_dict | DataFrame.to_dict(orient='list') | has | crates/frame/src/frame/dataframe.rs |
