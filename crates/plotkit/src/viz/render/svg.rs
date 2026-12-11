@@ -546,7 +546,7 @@ fn own_axes_ticks(series: &[DataSeries]) -> (Option<TickInfo>, Option<TickInfo>)
         .find_map(|s| match s {
             DataSeries::Bar { values, .. } => Some((None, Some(bar_y_ticks(values)))),
             DataSeries::Histogram { data, bins, .. } => {
-                histogram_layout(data, *bins).map(|(_, x, y)| (Some(x), Some(y)))
+                histogram_layout(data, *bins).map(|(_, x, y, _, _)| (Some(x), Some(y)))
             }
             DataSeries::BoxPlot { data, .. } => {
                 box_y_ticks(&finite_groups(data)).map(|y| (None, Some(y)))
