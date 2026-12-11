@@ -5,10 +5,11 @@
 use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
+use super::ops::NumericOps;
 use std::ops::{Add, Mul};
 
 /// Trait for types that support linear algebra operations.
-pub trait LinalgOps: ArrayElement + Add<Output = Self> + Mul<Output = Self> {}
+pub trait LinalgOps: ArrayElement + NumericOps + Add<Output = Self> + Mul<Output = Self> {}
 
 impl LinalgOps for f32 {}
 impl LinalgOps for f64 {}
@@ -52,7 +53,7 @@ impl<T: LinalgOps> NdArray<T> {
             for j in 0..n {
                 let mut sum = T::zero();
                 for l in 0..k {
-                    sum = sum + self.data[i * k + l] * other.data[l * n + j];
+                    sum = sum.elem_add(self.data[i * k + l].elem_mul(other.data[l * n + j]));
                 }
                 result[i * n + j] = sum;
             }
@@ -76,7 +77,7 @@ impl<T: LinalgOps> NdArray<T> {
                     .data
                     .iter()
                     .zip(other.data.iter())
-                    .fold(T::zero(), |acc, (&a, &b)| acc + a * b);
+                    .fold(T::zero(), |acc, (&a, &b)| acc.elem_add(a.elem_mul(b)));
                 NdArray::new(vec![sum], vec![1])
             }
             (2, 2) => self.matmul(other),
@@ -93,7 +94,7 @@ impl<T: LinalgOps> NdArray<T> {
                 for (i, out) in result.iter_mut().enumerate() {
                     let mut sum = T::zero();
                     for j in 0..k {
-                        sum = sum + self.data[i * k + j] * other.data[j];
+                        sum = sum.elem_add(self.data[i * k + j].elem_mul(other.data[j]));
                     }
                     *out = sum;
                 }
@@ -123,7 +124,7 @@ impl<T: LinalgOps> NdArray<T> {
 
         for i in 0..m {
             for j in 0..n {
-                result[i * n + j] = self.data[i] * other.data[j];
+                result[i * n + j] = self.data[i].elem_mul(other.data[j]);
             }
         }
 
@@ -158,7 +159,7 @@ impl<T: LinalgOps> NdArray<T> {
         let min_dim = m.min(n);
         let mut sum = T::zero();
         for i in 0..min_dim {
-            sum = sum + self.data[i * n + i];
+            sum = sum.elem_add(self.data[i * n + i]);
         }
         Ok(sum)
     }

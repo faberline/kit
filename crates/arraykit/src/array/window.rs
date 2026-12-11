@@ -49,7 +49,7 @@ impl<'a, T: StatOps> Rolling<'a, T> {
                 let start = i.saturating_sub(self.window - 1);
                 let sum = self.array.data[start..=i]
                     .iter()
-                    .fold(T::zero(), |acc, &x| acc + x);
+                    .fold(T::zero(), |acc, &x| acc.elem_add(x));
                 result.push(sum);
             }
         }
@@ -87,7 +87,7 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
             } else {
                 let start = i.saturating_sub(self.window - 1);
                 let slice = &self.array.data[start..=i];
-                let sum = slice.iter().fold(T::zero(), |acc, &x| acc + x);
+                let sum = slice.iter().fold(T::zero(), |acc, &x| acc.elem_add(x));
                 let count = slice.len();
                 result.push(sum / T::from_usize(count));
             }

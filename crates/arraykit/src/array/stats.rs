@@ -5,11 +5,12 @@
 use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
+use super::ops::NumericOps;
 use super::shape::Shape;
 use std::ops::{Add, Div};
 
 /// Trait for types that support statistical operations.
-pub trait StatOps: ArrayElement + Add<Output = Self> + PartialOrd {
+pub trait StatOps: ArrayElement + NumericOps + Add<Output = Self> + PartialOrd {
     /// Convert from usize (for mean calculation).
     fn from_usize(n: usize) -> Self;
 
@@ -155,7 +156,7 @@ impl<T: StatOps> NdArray<T> {
     /// assert_eq!(arr.sum(), 10);
     /// ```
     pub fn sum(&self) -> T {
-        self.data.iter().fold(T::zero(), |acc, &x| acc + x)
+        self.data.iter().fold(T::zero(), |acc, &x| acc.elem_add(x))
     }
 
     /// Sum of all elements, with an error on integer overflow.
@@ -194,7 +195,7 @@ impl<T: StatOps> NdArray<T> {
     /// ```
     pub fn sum_axis(&self, axis: usize) -> Result<NdArray<T>> {
         self.reduce_axis(axis, |slice| {
-            slice.iter().fold(T::zero(), |acc, &x| acc + x)
+            slice.iter().fold(T::zero(), |acc, &x| acc.elem_add(x))
         })
     }
 
@@ -543,7 +544,7 @@ impl<T: StatOps> NdArray<T> {
         let mut result = Vec::with_capacity(self.size());
         let mut acc = T::zero();
         for &x in &self.data {
-            acc = acc + x;
+            acc = acc.elem_add(x);
             result.push(acc);
         }
         NdArray {
@@ -559,7 +560,7 @@ impl<T: StatOps + std::ops::Mul<Output = T>> NdArray<T> {
         let mut result = Vec::with_capacity(self.size());
         let mut acc = T::one();
         for &x in &self.data {
-            acc = acc * x;
+            acc = acc.elem_mul(x);
             result.push(acc);
         }
         NdArray {
