@@ -184,13 +184,20 @@ impl Middleware for LoggingMiddleware {
 /// Returns `url` without its query, fragment, user name and password, for a
 /// log line. The query can hold a key or a token (#603).
 ///
+/// When `url` does not parse, the function does not guess. It returns only
+/// the scheme followed by `://[REDACTED]`, when the text starts with a valid
+/// scheme and `://`. Otherwise it returns only `[REDACTED]`. No user name,
+/// password, host, path, query or fragment text of the input is in the
+/// output.
+///
 /// # Examples
 ///
 /// ```
 /// use kit_http::client::middleware::url_for_log;
 ///
 /// assert_eq!(url_for_log("https://u:p@api.test/v1?key=s#f"), "https://api.test/v1");
-/// assert_eq!(url_for_log("/v1/items?token=s"), "/v1/items");
+/// assert_eq!(url_for_log("http://u:p/x@bad host/"), "http://[REDACTED]");
+/// assert_eq!(url_for_log("/v1/items?token=s"), "[REDACTED]");
 /// ```
 pub fn url_for_log(url: &str) -> String {
     match url::Url::parse(url) {
@@ -201,55 +208,22 @@ pub fn url_for_log(url: &str) -> String {
             let _ = parsed.set_username("");
             parsed.to_string()
         }
-        Err(_) => strip_user_info(url)
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .to_string(),
+        Err(_) => redacted(url),
     }
 }
 
-/// Remove `user:pass@` from a URL text that does not parse.
-///
-/// The password can hold '/', '?', '#' or '@', so the text after the scheme
-/// is cut at an '@' only when that '@' ends the user info:
-///
-/// - An '@' before the first '/', '?' or '#' ends the user info. The last one wins.
-/// - After a '/', an '@' ends the user info when no '?' or '#' comes before it
-///   and it does not start a path segment (`/@user`).
-/// - After a first '?' or '#', an '@' ends the user info when the text between
-///   them holds no '/', '=' or '&'. A query pair such as `k=v@w` is not user info.
-///
-/// Text from a path, a query or a fragment never becomes the host.
-fn strip_user_info(text: &str) -> String {
-    let Some((scheme, rest)) = text.split_once("://") else {
-        return text.to_string();
-    };
-    format!("{scheme}://{}", after_user_info(rest))
-}
-
-/// Return the text of `rest` that follows its user info.
-fn after_user_info(rest: &str) -> &str {
-    let first = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    if let Some(at) = rest[..first].rfind('@') {
-        return &rest[at + 1..];
-    }
-    if first == rest.len() {
-        return rest;
-    }
-    if rest[first..].starts_with('/') {
-        let end = rest[first..]
-            .find(['?', '#'])
-            .map_or(rest.len(), |i| first + i);
-        let last = rest[first..end]
-            .match_indices('@')
-            .map(|(i, _)| first + i)
-            .rfind(|&at| !rest[..at].ends_with('/'));
-        return last.map_or(rest, |at| &rest[at + 1..]);
-    }
-    match rest[first..].rfind('@') {
-        Some(i) if !rest[first + 1..first + i].contains(['/', '=', '&']) => &rest[first + i + 1..],
-        _ => rest,
+/// Return the scheme of `text` followed by `://[REDACTED]`, or `[REDACTED]`.
+fn redacted(text: &str) -> String {
+    match text.split_once("://") {
+        Some((scheme, _))
+            if scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) =>
+        {
+            format!("{scheme}://[REDACTED]")
+        }
+        _ => "[REDACTED]".to_string(),
     }
 }
 
