@@ -259,8 +259,8 @@ fn fit_ar_matches_statsmodels() {
     for (p, d, q) in AR_ORDERS {
         let key = format!("arima_fit_ar_{p}{d}{q}");
         let m = ArimaModel::fit(&b, ArimaOrder::new(p, d, q)).unwrap();
-        let mut actual = m.ar_coeffs.clone();
-        actual.push(m.intercept);
+        let mut actual = m.ar_coeffs().to_vec();
+        actual.push(m.intercept());
         assert_close_list(&actual, &reference(&key), &key);
     }
 }
@@ -273,9 +273,9 @@ fn fit_ma_matches_css_optimum() {
     for (p, d, q) in [(0, 0, 1), (0, 1, 1), (1, 0, 1)] {
         let key = format!("arima_fit_ma_{p}{d}{q}");
         let m = ArimaModel::fit(&b, ArimaOrder::new(p, d, q)).unwrap();
-        assert_eq!(m.ma_coeffs.len(), q, "MA order of `{key}`");
+        assert_eq!(m.ma_coeffs().len(), q, "MA order of `{key}`");
         let want = scalar(&key);
-        let got = m.ma_coeffs[0];
+        let got = m.ma_coeffs()[0];
         assert!(
             (got - want).abs() <= MA_TOL,
             "`{key}` = {got}, expected {want} (tol {MA_TOL})"

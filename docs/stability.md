@@ -36,6 +36,10 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
+## Breaking changes after 1.0.0-rc.4
+
+- scikit: the fields of `ArimaModel` are private (#1283). Read them with `p`, `d`, `q`, `ar_coeffs`, `ma_coeffs` and `intercept`. `ar_coeffs` and `ma_coeffs` return `&[f64]`. Before, the fields were public and writable, so a caller could set `p` above the length of `ar_coeffs`, and `forecast`, `fitted_values` and `aic` then panicked with an index out of bounds.
+
 ## Breaking changes in 1.0.0-rc.4
 
 These changes are in the tag `v1.0.0-rc.4`. [CHANGELOG.md](../CHANGELOG.md) lists them under `1.0.0-rc.4`.

@@ -7,20 +7,27 @@
 use super::error::{Result, TsError};
 
 /// An ARIMA(p, d, q) model.
+///
+/// The fields are private, so a caller cannot make a model whose orders and
+/// coefficient vectors differ in length. Read them with [`ArimaModel::p`],
+/// [`ArimaModel::d`], [`ArimaModel::q`], [`ArimaModel::ar_coeffs`],
+/// [`ArimaModel::ma_coeffs`] and [`ArimaModel::intercept`].
+///
+/// ```compile_fail
+/// use scikit::ts::{ArimaModel, ArimaOrder};
+///
+/// let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
+/// let mut model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 0)).unwrap();
+/// model.p = 3;
+/// ```
 #[derive(Debug, Clone)]
 pub struct ArimaModel {
-    /// Order of the autoregressive part.
-    pub p: usize,
-    /// Number of times the series is differenced.
-    pub d: usize,
-    /// Order of the moving-average part.
-    pub q: usize,
-    /// AR coefficients, `p` values.
-    pub ar_coeffs: Vec<f64>,
-    /// MA coefficients, `q` values.
-    pub ma_coeffs: Vec<f64>,
-    /// Mean of the differenced series.
-    pub intercept: f64,
+    p: usize,
+    d: usize,
+    q: usize,
+    ar_coeffs: Vec<f64>,
+    ma_coeffs: Vec<f64>,
+    intercept: f64,
     diff_mean: f64,
 }
 
@@ -43,6 +50,36 @@ impl ArimaOrder {
 }
 
 impl ArimaModel {
+    /// Returns the order of the autoregressive part.
+    pub fn p(&self) -> usize {
+        self.p
+    }
+
+    /// Returns the number of times the series is differenced.
+    pub fn d(&self) -> usize {
+        self.d
+    }
+
+    /// Returns the order of the moving-average part.
+    pub fn q(&self) -> usize {
+        self.q
+    }
+
+    /// Returns the AR coefficients, `p` values.
+    pub fn ar_coeffs(&self) -> &[f64] {
+        &self.ar_coeffs
+    }
+
+    /// Returns the MA coefficients, `q` values.
+    pub fn ma_coeffs(&self) -> &[f64] {
+        &self.ma_coeffs
+    }
+
+    /// Returns the mean of the differenced series.
+    pub fn intercept(&self) -> f64 {
+        self.intercept
+    }
+
     /// Fit an ARIMA(p,d,q) model to the data.
     ///
     /// # Errors
@@ -57,7 +94,7 @@ impl ArimaModel {
     ///
     /// let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
     /// let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 0)).unwrap();
-    /// assert_eq!(model.ar_coeffs.len(), 1);
+    /// assert_eq!(model.ar_coeffs().len(), 1);
     /// assert_eq!(model.forecast(&data, 3).unwrap().len(), 3);
     /// ```
     pub fn fit(data: &[f64], order: ArimaOrder) -> Result<Self> {
@@ -455,6 +492,18 @@ mod tests {
         assert_eq!(d.len(), 3);
         // First diff: [2, 3, 4, 5], second diff: [1, 1, 1]
         assert!((d[0] - 1.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn accessors_return_the_fitted_state() {
+        let data: Vec<f64> = (0..60)
+            .map(|i| (i as f64 * 0.7).sin() + i as f64 * 0.1)
+            .collect();
+        let model = ArimaModel::fit(&data, ArimaOrder::new(2, 1, 1)).unwrap();
+        assert_eq!((model.p(), model.d(), model.q()), (2, 1, 1));
+        assert_eq!(model.ar_coeffs().len(), 2);
+        assert_eq!(model.ma_coeffs().len(), 1);
+        assert!(model.intercept().is_finite());
     }
 
     #[test]
