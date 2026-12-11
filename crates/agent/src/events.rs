@@ -324,15 +324,13 @@ mod tests {
             })
             .unwrap();
         }
-        let turns: Vec<u32> = sub
-            .try_drain()
-            .into_iter()
-            .map(|e| match e {
-                AgentEvent::LlmCallStarted { turn, .. } => turn,
-                other => panic!("unexpected event: {other:?}"),
+        let expected: Vec<AgentEvent> = (3..5)
+            .map(|turn| AgentEvent::LlmCallStarted {
+                turn,
+                message_count: 0,
             })
             .collect();
-        assert_eq!(turns, vec![3, 4]);
+        assert_eq!(sub.try_drain(), expected);
     }
 
     #[tokio::test]
