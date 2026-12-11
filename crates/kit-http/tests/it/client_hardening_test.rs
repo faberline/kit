@@ -110,6 +110,57 @@ async fn read_timeout_ends_a_silent_response() {
     assert!(started.elapsed() < Duration::from_secs(5), "{error}");
 }
 
+/// Starts a server that sends the headers of a 4-byte body at once, then the
+/// body in pieces. Each piece comes after `gap`.
+async fn slow_body_server(pieces: &'static [&'static str], gap: Duration) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = stream.read(&mut [0u8; 4096]).await;
+                let len: usize = pieces.iter().map(|p| p.len()).sum();
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
+                let _ = stream.write_all(head.as_bytes()).await;
+                for piece in pieces {
+                    tokio::time::sleep(gap).await;
+                    let _ = stream.write_all(piece.as_bytes()).await;
+                }
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// `read_timeout` is the idle time between two reads, headers or body. A body
+/// that starts later than the timeout after the headers fails.
+#[tokio::test]
+async fn read_timeout_limits_the_wait_for_the_body() {
+    let base = slow_body_server(&["body"], Duration::from_millis(600)).await;
+    let config = HttpClientConfig::new().read_timeout(Duration::from_millis(200));
+    let client = HttpClient::new(config).unwrap();
+
+    let result = client.send(Request::get(format!("{base}/x"))).await;
+
+    assert!(result.is_err(), "{result:?}");
+}
+
+/// Each successful read restarts `read_timeout`. A body in pieces that each
+/// arrive inside the timeout succeeds, although the total time is longer.
+#[tokio::test]
+async fn read_timeout_restarts_after_each_read() {
+    let base = slow_body_server(&["a", "b", "c", "d"], Duration::from_millis(150)).await;
+    let config = HttpClientConfig::new().read_timeout(Duration::from_millis(400));
+    let client = HttpClient::new(config).unwrap();
+
+    let response = client
+        .send(Request::get(format!("{base}/x")))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status_code, 200);
+}
+
 /// A cookie value with `;` would add a second cookie. The client refuses it
 /// before it connects.
 #[tokio::test]
