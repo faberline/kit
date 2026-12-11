@@ -499,14 +499,13 @@ impl DataFrame {
 
     /// Fill null values in all columns with the given value.
     pub fn fillna(&self, value: Value) -> DataFrame {
-        let columns: Vec<_> = self
-            .column_names
+        let mut result = self.clone();
+        result.columns = self
+            .columns
             .iter()
-            .zip(self.columns.iter())
-            .map(|(name, col)| (name.as_str(), col.fillna(value.clone())))
+            .map(|col| col.fillna(value.clone()))
             .collect();
-
-        DataFrame::from_columns(columns).unwrap_or_else(|_| self.clone())
+        result
     }
 
     /// Fill null values in specific column with the given value.
@@ -600,14 +599,9 @@ impl DataFrame {
     where
         F: Fn(&Value) -> Value,
     {
-        let columns: Vec<_> = self
-            .column_names
-            .iter()
-            .zip(self.columns.iter())
-            .map(|(name, col)| (name.as_str(), col.apply(&f)))
-            .collect();
-
-        DataFrame::from_columns(columns).unwrap_or_else(|_| self.clone())
+        let mut result = self.clone();
+        result.columns = self.columns.iter().map(|col| col.apply(&f)).collect();
+        result
     }
 
     /// Concatenate DataFrames vertically (axis=0).

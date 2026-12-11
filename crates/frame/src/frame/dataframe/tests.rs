@@ -706,3 +706,18 @@ fn test_dataframe_drop() {
     assert_eq!(df.ncols(), 1);
     assert!(df.get("b").is_err());
 }
+
+#[test]
+fn fillna_and_applymap_keep_the_row_index() {
+    let mut df =
+        DataFrame::from_columns(vec![("x", Series::new(vec![Value::Int(1), Value::Null]))])
+            .unwrap();
+    df.set_index(Index::String(vec!["a".into(), "b".into()]))
+        .unwrap();
+    let filled = df.fillna(Value::Int(0));
+    assert!(matches!(filled.index(), Index::String(l) if l == &["a", "b"]));
+    assert_eq!(filled.loc_row(&"b".into()).unwrap()["x"], Value::Int(0));
+    let mapped = df.applymap(|v| v.clone());
+    assert!(matches!(mapped.index(), Index::String(l) if l == &["a", "b"]));
+    assert_eq!(mapped.loc_row(&"a".into()).unwrap()["x"], Value::Int(1));
+}

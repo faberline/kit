@@ -78,7 +78,6 @@ line of its file with that text.
 | `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation(` | Numeric guard | The SVD basis completion found fewer vectors than needed. The unit vectors always give enough. |
 | `arraykit/src/array/linalg_decomp.rs` | `"svd basis is incomplete".into(),` | Numeric guard | Same as the row above. |
 | `arraykit/src/array/linalg_decomp.rs` | `));` | Numeric guard | Same as the row above. |
-| `frame/src/frame/dataframe.rs` | `DataFrame::from_columns(columns).unwrap_or_else(\|_\| self.clone())` | Unreachable guard | Two lines. `fillna` and `apply` keep each column length, so `from_columns` does not fail. |
 | `frame/src/frame/io/json.rs` | `Value::Null` | Unreachable guard | Without the `arbitrary_precision` feature of `serde_json`, `as_f64` of a number is always `Some`. |
 | `frame/src/frame/io/json.rs` | `out.map_err(\|e\| FrameError::IoError(e.to_string()))` | Unreachable guard | Serialization of a `serde_json::Value` to a string does not fail. |
 | `frame/src/frame/series.rs` | `.unwrap_or_else(\|_\| self.clone())` | Unreachable guard | Two lines. The positions are below the length, so `iloc_many` does not fail. |
@@ -92,7 +91,7 @@ line of its file with that text.
 | `scikit/src/ts/arima.rs` | `coeffs[..k - 1].copy_from_slice(&phi[k - 1][1..k]);` | Unreachable guard | Same as the row above. |
 | `scikit/src/ts/arima.rs` | `return Ok(coeffs);` | Unreachable guard | Same as the row above. |
 
-Count: 36 lines. Unreachable guard 18, numeric guard 11, OS failure 4, test helper 3.
+Count: 34 lines. Unreachable guard 16, numeric guard 11, OS failure 4, test helper 3.
 
 ### Lines that only Linux covers
 
