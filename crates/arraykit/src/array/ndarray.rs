@@ -464,15 +464,7 @@ impl<T: ArrayElement> NdArray<T> {
     /// Broadcast this array to a target shape.
     pub fn broadcast_to(&self, target: &Shape) -> Result<Self> {
         let broadcast_strides = self.shape.broadcast_strides(target)?;
-        let size = target.size();
-        if size
-            .checked_mul(std::mem::size_of::<T>().max(1))
-            .is_none_or(|bytes| bytes > isize::MAX as usize)
-        {
-            return Err(ArrayError::InvalidOperation(
-                "broadcast_to: the target shape is too large".into(),
-            ));
-        }
+        let size = check_broadcast_size(target.size(), std::mem::size_of::<T>())?;
         let mut result = Vec::with_capacity(size);
 
         let mut index = vec![0usize; target.ndim()];
@@ -572,4 +564,18 @@ fn check_arange_len(bounds_ok: bool, len: usize, elem_size: usize) -> Result<usi
         ));
     }
     Ok(len)
+}
+
+/// Check the element count of a `broadcast_to` result. This is not generic, so
+/// that one copy of the error path serves every element type.
+fn check_broadcast_size(size: usize, elem_size: usize) -> Result<usize> {
+    if size
+        .checked_mul(elem_size.max(1))
+        .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return Err(ArrayError::InvalidOperation(
+            "broadcast_to: the target shape is too large".into(),
+        ));
+    }
+    Ok(size)
 }
