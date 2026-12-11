@@ -16,7 +16,15 @@ pub struct Rolling<'a, T: ArrayElement> {
 
 impl<'a, T: ArrayElement> Rolling<'a, T> {
     /// Create a new rolling window.
+    ///
+    /// Returns `ArrayError::InvalidOperation` when `window` is 0 or when the
+    /// array is not 1-dimensional.
     pub fn new(array: &'a NdArray<T>, window: usize) -> Result<Self> {
+        if array.ndim() != 1 {
+            return Err(ArrayError::InvalidOperation(
+                "rolling needs a 1-dimensional array".into(),
+            ));
+        }
         if window == 0 {
             return Err(ArrayError::InvalidOperation(
                 "rolling window must be at least 1".into(),

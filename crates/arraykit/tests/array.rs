@@ -847,6 +847,15 @@ fn test_rolling_zero_window_is_error() {
 }
 
 #[test]
+fn test_rolling_2d_is_error() {
+    let arr: NdArray<f64> = NdArray::new(vec![1.0, 2.0, 3.0, 4.0], vec![2, 2]).unwrap();
+    assert!(matches!(
+        arr.rolling(2).err(),
+        Some(ArrayError::InvalidOperation(_))
+    ));
+}
+
+#[test]
 fn test_rolling_window_one_ok() {
     let arr: NdArray<f64> = NdArray::new(vec![1.0, 2.0, 3.0], vec![3]).unwrap();
     assert!(arr.rolling(1).is_ok());
