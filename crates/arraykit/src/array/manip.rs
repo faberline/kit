@@ -45,10 +45,11 @@ impl<T: ArrayElement> NdArray<T> {
 
         // Calculate new shape
         let mut new_dims = first.dims().to_vec();
-        new_dims[axis] = arrays.iter().map(|a| a.dims()[axis]).sum();
+        let lens: Vec<usize> = arrays.iter().map(|a| a.dims()[axis]).collect();
+        new_dims[axis] = checked_axis_sum(&lens)?;
 
         // Build result
-        let total_size: usize = new_dims.iter().product();
+        let total_size = Shape::new(new_dims.clone()).size();
         let mut result = Vec::with_capacity(total_size);
 
         // For simple 1D case
@@ -124,7 +125,7 @@ impl<T: ArrayElement> NdArray<T> {
         let mut new_dims = first.dims().to_vec();
         new_dims.insert(axis, arrays.len());
 
-        let total_size: usize = new_dims.iter().product();
+        let total_size = Shape::new(new_dims.clone()).size();
         let mut result = Vec::with_capacity(total_size);
 
         // Iterate through result indices
@@ -219,7 +220,7 @@ impl<T: ArrayElement> NdArray<T> {
             let mut new_dims = self.dims().to_vec();
             new_dims[axis] = end - start;
 
-            let sub_size: usize = new_dims.iter().product();
+            let sub_size = Shape::new(new_dims.clone()).size();
             let mut sub_data = Vec::with_capacity(sub_size);
 
             let mut out_index = vec![0usize; self.ndim()];
@@ -433,4 +434,12 @@ impl<T: ArrayElement + PartialOrd> NdArray<T> {
             (a_f - b_f).abs() <= atol + rtol * b_f.abs()
         })
     }
+}
+
+/// Sum the axis lengths of the inputs of `concatenate`. This is not generic, so
+/// that one copy of the error path serves every element type.
+fn checked_axis_sum(lens: &[usize]) -> Result<usize> {
+    lens.iter()
+        .try_fold(0usize, |n, &len| n.checked_add(len))
+        .ok_or_else(|| ArrayError::InvalidOperation("concatenate: axis length overflows".into()))
 }
