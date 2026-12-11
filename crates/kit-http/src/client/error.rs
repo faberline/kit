@@ -208,33 +208,59 @@ fn redact_bracket_values(text: &str) -> String {
     out
 }
 
+/// Replace each internal IPv4 match with `[INTERNAL_IP]`. An ASCII digit before or after a match
+/// means it is part of a longer number, so it stays. A letter, `_` or a CJK character does not
+/// block a match.
+fn redact_internal_ipv4(text: &str, regex: &regex::Regex) -> String {
+    regex
+        .replace_all(text, |caps: &regex::Captures| {
+            let m = caps.get(0).expect("group 0");
+            let before = text[..m.start()].chars().next_back();
+            let after = text[m.end()..].chars().next();
+            if before.is_some_and(|c| c.is_ascii_digit())
+                || after.is_some_and(|c| c.is_ascii_digit())
+            {
+                m.as_str().to_string()
+            } else {
+                "[INTERNAL_IP]".to_string()
+            }
+        })
+        .to_string()
+}
+
 /// Sanitize error messages by removing sensitive information
 pub fn sanitize_error_message(msg: &str) -> String {
     use regex::Regex;
     use std::sync::OnceLock;
 
     static URL_CREDS_RE: OnceLock<Regex> = OnceLock::new();
-    static INTERNAL_IP_RE: OnceLock<Regex> = OnceLock::new();
+    static INTERNAL_IPV4_RE: OnceLock<Regex> = OnceLock::new();
+    static INTERNAL_IPV6_RE: OnceLock<Regex> = OnceLock::new();
     static AUTHORIZATION_RE: OnceLock<Regex> = OnceLock::new();
     static SECRET_VALUE_RE: OnceLock<Regex> = OnceLock::new();
     static AUTH_HEADER_RE: OnceLock<Regex> = OnceLock::new();
 
     // User info of a URL with or without a colon (`user:pass@`, `token@`).
     let url_creds_re = URL_CREDS_RE
-        .get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s]+@").expect("valid regex"));
-    let internal_ip_re = INTERNAL_IP_RE.get_or_init(|| {
-        Regex::new(concat!(
-            // IPv4: private, loopback and link-local ranges.
-            r"(?i)\b(?:10\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168|127\.\d+|169\.254)\.\d+\.\d+\b",
-            // IPv6: link-local (fe80::/10), unique local (fc00::/7) and loopback.
-            r"|\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2})(?::[0-9a-f]{0,4}){2,7}\b|\B::1\b"
-        ))
+        .get_or_init(|| Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s]+@").expect("valid regex"));
+    // IPv4: private, loopback and link-local ranges. There is no `\b`: a Unicode `\b`
+    // fails next to a CJK character or `_`. An ASCII digit next to a match is checked in
+    // `redact_internal_ipv4` (same as kit-core, #1410).
+    let internal_ipv4_re = INTERNAL_IPV4_RE.get_or_init(|| {
+        Regex::new(
+            r"10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+",
+        )
         .expect("valid regex")
+    });
+    // IPv6: link-local (fe80::/10), unique local (fc00::/7) and loopback.
+    let internal_ipv6_re = INTERNAL_IPV6_RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2})(?::[0-9a-f]{0,4}){2,7}\b|\B::1\b")
+            .expect("valid regex")
     });
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+(?:\s+\S+)?)"#,
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#,
         )
         .expect("valid regex")
     });
@@ -243,21 +269,22 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // form and with escaped quotes in the value. Same pattern as kit-core.
     let secret_value_re = SECRET_VALUE_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
     // Bearer tokens, `api_key` and `token` values, also with a quoted value.
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
 
     let sanitized = url_creds_re.replace_all(msg, "$1[REDACTED]@");
     let sanitized = redact_bracket_values(&sanitized);
-    let sanitized = internal_ip_re.replace_all(&sanitized, "[INTERNAL_IP]");
+    let sanitized = redact_internal_ipv4(&sanitized, internal_ipv4_re);
+    let sanitized = internal_ipv6_re.replace_all(&sanitized, "[INTERNAL_IP]");
     let sanitized = authorization_re.replace_all(&sanitized, "$1: [REDACTED]");
     let sanitized = secret_value_re.replace_all(&sanitized, "$1=[REDACTED]");
     let sanitized = auth_header_re.replace_all(&sanitized, "$1: [REDACTED]");
@@ -612,6 +639,46 @@ mod tests {
             ("aws_secret_access_key=wJalrXUtn", "wJalrXUtn"),
             (r#"{\"password\":\"hunter2\"}"#, "hunter2"),
             (r#"password="ab\"cd""#, "cd"),
+        ] {
+            let sanitized = sanitize_error_message(input);
+            assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
+            assert!(!sanitized.contains(secret), "{input}: {sanitized}");
+        }
+    }
+
+    #[test]
+    fn credentials_and_private_addresses_next_to_cjk_text_or_a_word_character_are_redacted() {
+        for (input, secret) in [
+            ("连接失败https://user:hunter2@api.example.test/x", "hunter2"),
+            ("host_https://u:hunter2@h.test/", "hunter2"),
+            ("连接10.0.0.5失败", "10.0.0.5"),
+            ("host_10.0.0.5", "10.0.0.5"),
+            ("a10.0.0.5b", "10.0.0.5"),
+        ] {
+            let sanitized = sanitize_error_message(input);
+            assert!(sanitized.contains("[REDACTED]") || sanitized.contains("[INTERNAL_IP]"));
+            assert!(!sanitized.contains(secret), "{input}: {sanitized}");
+        }
+        assert_eq!(
+            sanitize_error_message("连接失败https://u:p@api.example.test/x"),
+            "连接失败https://[REDACTED]@api.example.test/x"
+        );
+        // An ASCII digit next to the address makes a longer number: it stays.
+        assert_eq!(sanitize_error_message("110.0.0.55"), "110.0.0.55");
+    }
+
+    #[test]
+    fn an_unclosed_quoted_secret_and_authorization_params_are_redacted_to_the_end() {
+        for (input, secret) in [
+            (r#"password: "correct horse battery"#, "horse"),
+            (r#"token="a b c"#, "b c"),
+            (r#"password='one two"#, "two"),
+            (r#"Authorization: "Bearer abc def"#, "def"),
+            (r#"api_key=\"k1 k2"#, "k2"),
+            (
+                r#"Authorization: Digest username="bob", realm="x", response="6629fae4""#,
+                "6629fae4",
+            ),
         ] {
             let sanitized = sanitize_error_message(input);
             assert!(sanitized.contains("[REDACTED]"), "{input}: {sanitized}");
