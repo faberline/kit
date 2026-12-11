@@ -104,7 +104,9 @@ impl<T: ArrayElement> NdArray<T> {
 
     /// Create a 1D array from a range.
     ///
-    /// Returns an error if `step` is zero. Returns an empty array if the range
+    /// Returns an error if `step` is zero, if a float `start`, `stop` or `step` is
+    /// infinite or NaN, or if the array would be larger than `isize::MAX` bytes
+    /// (NumPy raises `ValueError` for these). Returns an empty array if the range
     /// is empty (for example `start >= stop` with a positive step). The length
     /// is `ceil((stop - start) / step)` and element `i` is `start + i * step`,
     /// as in NumPy.
@@ -124,7 +126,20 @@ impl<T: ArrayElement> NdArray<T> {
                 "arange step must not be zero".into(),
             ));
         }
+        if !T::range_bounds_ok(start, stop, step) {
+            return Err(ArrayError::InvalidOperation(
+                "arange bounds must be finite".into(),
+            ));
+        }
         let len = T::range_len(start, stop, step);
+        if len
+            .checked_mul(std::mem::size_of::<T>().max(1))
+            .is_none_or(|bytes| bytes > isize::MAX as usize)
+        {
+            return Err(ArrayError::InvalidOperation(
+                "arange length exceeds the maximum allowed size".into(),
+            ));
+        }
         let data: Vec<T> = (0..len).map(|i| T::range_nth(start, step, i)).collect();
         Ok(Self {
             data,
