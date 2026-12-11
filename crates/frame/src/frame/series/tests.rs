@@ -1042,3 +1042,10 @@ fn where_cond_and_mask_refuse_a_condition_of_the_wrong_length() {
         );
     }
 }
+
+#[test]
+fn nlargest_and_nsmallest_drop_nulls() {
+    let s = Series::new(vec![Value::Int(1), Value::Null, Value::Int(3)]);
+    assert_eq!(s.nlargest(3).values(), &[Value::Int(3), Value::Int(1)][..]);
+    assert_eq!(s.nsmallest(3).values(), &[Value::Int(1), Value::Int(3)][..]);
+}

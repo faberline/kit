@@ -290,7 +290,7 @@ impl Series {
 
     /// Get the n largest values.
     pub fn nlargest(&self, n: usize) -> Series {
-        let sorted = self.sort(false);
+        let sorted = self.dropna().sort(false);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
         sorted
             .iloc_many(&positions)
@@ -299,7 +299,7 @@ impl Series {
 
     /// Get the n smallest values.
     pub fn nsmallest(&self, n: usize) -> Series {
-        let sorted = self.sort(true);
+        let sorted = self.dropna().sort(true);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
         sorted
             .iloc_many(&positions)
