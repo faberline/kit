@@ -288,24 +288,44 @@ impl Series {
 
     // === Selection ===
 
-    /// The result of a selection that cannot fail, because the positions or
-    /// the mask come from this series. The series itself is the fallback.
-    pub(crate) fn or_self(&self, selected: Result<Series>) -> Series {
-        selected.unwrap_or_else(|_| self.clone())
+    /// The rows at `positions`. A position that is not below the length
+    /// selects no row, so the call cannot fail.
+    pub(crate) fn pick(&self, positions: &[usize]) -> Series {
+        let valid: Vec<usize> = positions
+            .iter()
+            .copied()
+            .filter(|&p| p < self.len())
+            .collect();
+        let values = self.values();
+        Series::from_parts(
+            self.name.clone(),
+            valid.iter().map(|&p| values[p].clone()).collect(),
+            self.index.take(&valid),
+        )
+    }
+
+    /// The rows where `mask` is true. The mask has the length of this series.
+    pub(crate) fn pick_mask(&self, mask: &[bool]) -> Series {
+        let positions: Vec<usize> = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &b)| b.then_some(i))
+            .collect();
+        self.pick(&positions)
     }
 
     /// Get the n largest values.
     pub fn nlargest(&self, n: usize) -> Series {
         let sorted = self.dropna().sort(false);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
-        self.or_self(sorted.iloc_many(&positions))
+        sorted.pick(&positions)
     }
 
     /// Get the n smallest values.
     pub fn nsmallest(&self, n: usize) -> Series {
         let sorted = self.dropna().sort(true);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
-        self.or_self(sorted.iloc_many(&positions))
+        sorted.pick(&positions)
     }
 
     /// Clip values to a range.
@@ -453,7 +473,7 @@ impl Series {
     /// Drop duplicate values.
     pub fn drop_duplicates(&self, keep: &str) -> Series {
         let mask: Vec<bool> = self.duplicated(keep).iter().map(|&d| !d).collect();
-        self.or_self(self.filter(&mask))
+        self.pick_mask(&mask)
     }
 
     /// Check if values are in a set.

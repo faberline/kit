@@ -96,8 +96,7 @@ impl Series {
     /// ```
     pub fn dropna(&self) -> Series {
         let mask = self.notna();
-        // filter will not fail because mask is same length as data
-        self.or_self(self.filter(&mask))
+        self.pick_mask(&mask)
     }
 
     /// Interpolate missing values using linear interpolation.
