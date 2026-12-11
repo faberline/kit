@@ -26,7 +26,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | SeriesRolling | Rolling | partial | crates/frame/src/frame/series.rs; no center or closed argument |
 | Expanding | Expanding | partial | crates/frame/src/frame/ops/window.rs; result loses the name and the index |
 | Ewm | ExponentialMovingWindow | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null |
-| CsvOptions | read_csv arguments | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only |
+| CsvOptions | read_csv arguments | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header, quote and skip_blank_lines only; with skip_blank_lines false, a blank line in a file with more than one column gives ShapeMismatch |
 | JsonOrient | to_json(orient=) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values |
 | JsonOptions | read_json and to_json arguments | partial, feature io-extra | crates/frame/src/frame/io/json.rs; see the JSON rows |
 | Workbook | pandas.ExcelWriter | partial | crates/frame/src/frame/io/workbook.rs; kit text format, not xlsx |
@@ -299,9 +299,9 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
 | read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads NaN text as Null; no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
-| read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only |
+| read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header, quote and skip_blank_lines only; with skip_blank_lines false, a blank line in a file with more than one column gives ShapeMismatch |
 | write_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
-| write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; no index |
+| write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; skip_blank_lines is a read option and write ignores it; no index |
 | DataFrame::read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; no dtype, index_col or na_values argument |
 | DataFrame::to_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
 
