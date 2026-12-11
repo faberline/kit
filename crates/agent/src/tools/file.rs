@@ -1555,10 +1555,7 @@ mod tests {
         let locked = std::fs::File::open(&path).is_err();
         let result = read_regular_file(&path, 10, Duration::from_secs(5), "too large").await;
         chmod(&path, 0o600);
-        assert_eq!(result.is_err(), locked);
-        if locked {
-            assert!(matches!(result, Err(AgentError::IoError(_))));
-        }
+        assert_eq!(matches!(result, Err(AgentError::IoError(_))), locked);
     }
 
     #[cfg(unix)]
@@ -1602,12 +1599,8 @@ mod tests {
             }))
             .await;
         chmod(&path, 0o600);
-        assert_eq!(write.is_err(), locked);
-        assert_eq!(edit.is_err(), locked);
-        if locked {
-            assert!(matches!(write, Err(AgentError::IoError(_))));
-            assert!(matches!(edit, Err(AgentError::IoError(_))));
-        }
+        assert_eq!(matches!(write, Err(AgentError::IoError(_))), locked);
+        assert_eq!(matches!(edit, Err(AgentError::IoError(_))), locked);
     }
 }
 
