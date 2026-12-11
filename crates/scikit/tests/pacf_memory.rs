@@ -1,6 +1,8 @@
 //! `pacf` must use O(max_lag) memory. This binary holds one test, so the
 //! counting allocator sees no other thread.
 
+#![cfg(feature = "ts")]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
