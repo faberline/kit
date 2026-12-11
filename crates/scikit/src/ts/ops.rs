@@ -234,15 +234,35 @@ fn series_to_f64(s: &Series) -> Vec<f64> {
         .collect()
 }
 
-fn f64_to_series(data: Vec<f64>) -> Series {
-    Series::new(data.into_iter().map(Value::Float).collect::<Vec<_>>())
+/// Build a result Series that keeps the name and the index of `src`.
+fn f64_to_series(src: &Series, data: Vec<f64>) -> Series {
+    let values: Vec<Value> = data.into_iter().map(Value::Float).collect();
+    let mut out = Series::with_index(values, src.index().clone())
+        .expect("result length equals source length");
+    if let Some(name) = src.name() {
+        out.set_name(name);
+    }
+    out
 }
 
 /// Extension trait for time-series operations on `Series`.
 pub trait SeriesTimeSeriesExt {
     /// Exponentially weighted moving average.
+    ///
+    /// The result keeps the name and the index of the source.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `alpha` is not in (0, 1], as [`ewma`] does.
     fn ewm(&self, alpha: f64) -> Series;
     /// Exponentially weighted moving average by span.
+    ///
+    /// The result keeps the name and the index of the source.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `span` is less than 1, is NaN or is infinite, as
+    /// [`ewma_span`] does.
     fn ewm_span(&self, span: f64) -> Series;
     /// Expanding mean.
     fn expanding_mean(&self) -> Series;
@@ -258,37 +278,85 @@ pub trait SeriesTimeSeriesExt {
 
 impl SeriesTimeSeriesExt for Series {
     fn ewm(&self, alpha: f64) -> Series {
-        f64_to_series(ewma(&series_to_f64(self), alpha))
+        f64_to_series(self, ewma(&series_to_f64(self), alpha))
     }
 
     fn ewm_span(&self, span: f64) -> Series {
-        f64_to_series(ewma_span(&series_to_f64(self), span))
+        f64_to_series(self, ewma_span(&series_to_f64(self), span))
     }
 
     fn expanding_mean(&self) -> Series {
-        f64_to_series(expanding_mean(&series_to_f64(self)))
+        f64_to_series(self, expanding_mean(&series_to_f64(self)))
     }
 
     fn expanding_sum(&self) -> Series {
-        f64_to_series(expanding_sum(&series_to_f64(self)))
+        f64_to_series(self, expanding_sum(&series_to_f64(self)))
     }
 
     fn expanding_std(&self) -> Series {
-        f64_to_series(expanding_std(&series_to_f64(self)))
+        f64_to_series(self, expanding_std(&series_to_f64(self)))
     }
 
     fn expanding_min(&self) -> Series {
-        f64_to_series(expanding_min(&series_to_f64(self)))
+        f64_to_series(self, expanding_min(&series_to_f64(self)))
     }
 
     fn expanding_max(&self) -> Series {
-        f64_to_series(expanding_max(&series_to_f64(self)))
+        f64_to_series(self, expanding_max(&series_to_f64(self)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use frame::frame::Index;
+
+    fn labelled() -> Series {
+        let idx = Index::String(vec!["a".into(), "b".into(), "c".into()]);
+        let mut s = Series::with_index(vec![1.0, 2.0, 4.0], idx).unwrap();
+        s.set_name("price");
+        s
+    }
+
+    #[test]
+    fn trait_methods_keep_name_and_index() {
+        let s = labelled();
+        let outs = [
+            s.ewm(0.5),
+            SeriesTimeSeriesExt::ewm_span(&s, 2.0),
+            s.expanding_mean(),
+            s.expanding_sum(),
+            s.expanding_std(),
+            s.expanding_min(),
+            s.expanding_max(),
+        ];
+        for out in outs {
+            assert_eq!(out.name(), Some("price"));
+            assert_eq!(format!("{:?}", out.index()), format!("{:?}", s.index()));
+        }
+    }
+
+    #[test]
+    fn trait_methods_keep_unnamed_default_index() {
+        let out = Series::new(vec![1.0, 2.0]).expanding_sum();
+        assert_eq!(out.name(), None);
+        assert_eq!(
+            format!("{:?}", out.index()),
+            format!("{:?}", Index::Range(2))
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "alpha must be in (0, 1]")]
+    fn ewm_trait_method_panics_on_bad_alpha() {
+        Series::new(vec![1.0]).ewm(1.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "span must be >= 1")]
+    fn ewm_span_trait_method_panics_on_bad_span() {
+        SeriesTimeSeriesExt::ewm_span(&Series::new(vec![1.0]), 0.5);
+    }
 
     #[test]
     #[should_panic(expected = "alpha must be in (0, 1]")]
