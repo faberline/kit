@@ -81,7 +81,7 @@ fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|[^\s{\[]\S*)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -89,13 +89,14 @@ fn secret_value_regex() -> &'static Regex {
 
 /// Regex for matching auth headers and tokens
 ///
-/// An unquoted value does not start with `{` or `[`. A JSON object or array after the key word is
-/// not a value, and the keys inside it are matched on their own (#1028).
+/// An unquoted value does not start with a bracket that opens JSON (`{` or `[` followed by a quote,
+/// a bracket or white space). A JSON object or array after the key word is not a value, and the
+/// keys inside it are matched on their own (#1028). A value like `[Xk9q2` or `{s3cr3t}` is a value.
 fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|[^\s{\[]\S*)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -489,6 +490,21 @@ mod tests {
             (r#"bad api_key {"api_key": "k 1 2"}"#, "k 1"),
             (r#"bad password: {"password": "a b"}"#, "a b"),
             (r#"bad token: ["x", {"token": "p q"}]"#, "p q"),
+        ] {
+            let out = sanitize_error(input, false);
+            assert!(!out.contains(secret), "{input} -> {out}");
+        }
+    }
+
+    /// A secret value may start with `{` or `[`. It is not JSON, and it must not stay.
+    #[test]
+    fn sanitize_secret_value_that_starts_with_a_bracket() {
+        for (input, secret) in [
+            ("login failed: password=[Xk9q2", "Xk9q2"),
+            ("oauth: client_secret={s3cr3t}", "s3cr3t"),
+            ("api_key: {k3y-123}", "k3y-123"),
+            ("token: [abc]", "abc"),
+            ("bearer [abc]", "abc"),
         ] {
             let out = sanitize_error(input, false);
             assert!(!out.contains(secret), "{input} -> {out}");
