@@ -49,6 +49,12 @@ impl<T: ArrayElement> NdArray<T> {
 
     /// Create an array filled with zeros.
     ///
+    /// # Panics
+    ///
+    /// Panics if the shape has more elements than a `Vec` can hold, for
+    /// example a shape whose size does not fit in `usize`. The same holds for
+    /// `ones` and `full`.
+    ///
     /// # Examples
     ///
     /// ```

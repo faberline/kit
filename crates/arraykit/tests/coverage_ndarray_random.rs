@@ -305,3 +305,22 @@ fn binomial_with_nan_probability_returns_zero() {
     assert_eq!(KitRng::new(1).binomial(1000, f64::NAN), 0);
     assert_eq!(KitRng::new(1).binomial(5, f64::NAN), 0);
 }
+
+#[test]
+fn shape_size_that_overflows_usize_is_an_error_not_a_wrap() {
+    let big = 1usize << 32;
+    assert_eq!(Shape::new(vec![big, big]).size(), usize::MAX);
+    assert_eq!(Shape::new(vec![big, big, 0]).size(), 0);
+    assert!(Shape::new(vec![big, big, big]).strides().len() == 3);
+    let err = NdArray::<f64>::new(vec![], vec![big, big]).unwrap_err();
+    assert!(matches!(err, ArrayError::DataLengthMismatch { .. }));
+    let a = NdArray::<f64>::new(vec![1.0, 2.0], vec![2]).unwrap();
+    assert!(a.reshape(vec![big, big]).is_err());
+}
+
+#[test]
+#[should_panic]
+fn zeros_with_an_overflowing_shape_panics_in_every_build() {
+    let big = 1usize << 32;
+    let _ = NdArray::<f64>::zeros(vec![big, big]);
+}
