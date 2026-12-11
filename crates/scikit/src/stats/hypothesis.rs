@@ -2,7 +2,7 @@
 //!
 //! Implements t-tests, ANOVA, chi-square tests, and correlation tests.
 
-use super::distributions::{ChiSquared, ContinuousDistribution, FDistribution, Normal, StudentT};
+use super::distributions::{chi2_sf, f_sf, student_t_two_sided_p, ContinuousDistribution, Normal};
 use std::cmp::Ordering;
 
 /// Result of a statistical test.
@@ -61,8 +61,7 @@ pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
     let t = (mean - popmean) / se;
     let df = n - 1.0;
 
-    let dist = StudentT::new(df);
-    let pvalue = 2.0 * (1.0 - dist.cdf(t.abs()));
+    let pvalue = student_t_two_sided_p(df, t);
 
     TestResult::new(t, pvalue)
 }
@@ -122,8 +121,7 @@ pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
         (t, df)
     };
 
-    let dist = StudentT::new(df);
-    let pvalue = 2.0 * (1.0 - dist.cdf(t.abs()));
+    let pvalue = student_t_two_sided_p(df, t);
 
     TestResult::new(t, pvalue)
 }
@@ -208,8 +206,7 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
 
     let f = ms_between / ms_within;
 
-    let dist = FDistribution::new(df_between, df_within);
-    let pvalue = 1.0 - dist.cdf(f);
+    let pvalue = f_sf(df_between, df_within, f);
 
     TestResult::new(f, pvalue)
 }
@@ -258,8 +255,7 @@ pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResul
     }
 
     let df = ((rows - 1) * (cols - 1)) as f64;
-    let dist = ChiSquared::new(df);
-    let pvalue = 1.0 - dist.cdf(chi2);
+    let pvalue = chi2_sf(df, chi2);
 
     TestResult::new(chi2, pvalue)
 }
@@ -288,8 +284,7 @@ pub fn chisquare(observed: &[f64], expected: &[f64]) -> TestResult {
         .sum();
 
     let df = (observed.len() - 1) as f64;
-    let dist = ChiSquared::new(df);
-    let pvalue = 1.0 - dist.cdf(chi2);
+    let pvalue = chi2_sf(df, chi2);
 
     TestResult::new(chi2, pvalue)
 }
@@ -350,8 +345,7 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
     let t = r * ((n - 2.0) / (1.0 - r * r)).sqrt();
     let df = n - 2.0;
 
-    let dist = StudentT::new(df);
-    let pvalue = 2.0 * (1.0 - dist.cdf(t.abs()));
+    let pvalue = student_t_two_sided_p(df, t);
 
     TestResult::new(r, pvalue)
 }
@@ -685,5 +679,30 @@ mod tests {
         }
         let r = pearsonr(&[1e200, 2e200, 4e200], &[1e-200, 3e-200, 2e-200]);
         assert!((r.statistic - 0.327_326_835_353_988_8).abs() < 1e-12);
+    }
+
+    fn close_rel(actual: f64, expected: f64) {
+        assert!(
+            ((actual - expected) / expected).abs() < 1e-9,
+            "actual {actual}, expected {expected}"
+        );
+    }
+
+    #[test]
+    fn p_values_do_not_round_to_zero_in_the_far_tail() {
+        // chi2 = 100, df = 1: p = erfc(10 / sqrt(2)) = 1.523970604832105e-23
+        // (SciPy: chisquare([100, 0], [50, 50])).
+        let r = chisquare(&[100.0, 0.0], &[50.0, 50.0]);
+        assert_eq!(r.statistic, 100.0);
+        close_rel(r.pvalue, 1.523_970_604_832_105e-23);
+        // chi2_contingency uses the same tail. For df = 1, chi2 = 100 here.
+        let r = chi2_contingency(&[100.0, 0.0, 0.0, 100.0], 2, 2);
+        assert!(r.pvalue > 0.0 && r.pvalue < 1e-20, "p = {}", r.pvalue);
+        // A t statistic of 1e20 with df = 1 has two-sided p = (2 / pi) * 1e-20.
+        let r = ttest_1samp(&[-1.0, 1.0], 1e20);
+        assert!(r.pvalue > 0.0 && r.pvalue < 1e-18, "p = {}", r.pvalue);
+        // One-way ANOVA with a huge F ratio keeps a positive p-value.
+        let r = f_oneway(&[&[1.0, 1.01, 0.99, 1.0], &[100.0, 100.01, 99.99, 100.0]]);
+        assert!(r.pvalue > 0.0 && r.pvalue < 1e-12, "p = {}", r.pvalue);
     }
 }
