@@ -36,3 +36,11 @@ fn advanced_index_of_an_empty_array_with_a_huge_dim_is_fast() {
     assert_eq!(r.dims(), &[1usize << 40, 0]);
     assert!(r.data().is_empty());
 }
+
+#[test]
+fn rot90_of_an_empty_array_with_a_huge_dim_is_fast() {
+    let a = NdArray::<f64>::zeros(vec![0, 1usize << 40]);
+    let r = a.rot90(1).unwrap();
+    assert_eq!(r.dims(), &[1usize << 40, 0]);
+    assert!(r.data().is_empty());
+}
