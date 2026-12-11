@@ -2,10 +2,8 @@
 //!
 //! Provides a high-level structural view of a directory up to a given depth,
 //! accumulating file counts and line counts per subtree without reading full
-//! file contents. Used by [`RestructureCodebaseAgent`] to analyse component size
-//! before committing to a grouping.
-//!
-//! [`RestructureCodebaseAgent`]: crate::agents::restructure_codebase::RestructureCodebaseAgent
+//! file contents. An agent can use it to check the size of a component
+//! before it commits to a grouping.
 
 use crate::error::AgentResult;
 use crate::security::SecurityPolicy;

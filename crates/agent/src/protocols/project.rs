@@ -31,8 +31,7 @@ impl std::fmt::Display for Platform {
 
 /// Domain contract for a project/repository.
 ///
-/// Used by `RestructureCodebaseAgent` and other agents that operate
-/// at the project level.  Consumers (Conductor, etc.) map their ORM
+/// Used by agents that operate at the project level.  Consumers (Conductor, etc.) map their ORM
 /// models to/from this type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]

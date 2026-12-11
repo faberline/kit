@@ -1,7 +1,7 @@
 //! SetGroupingTool — finalizes the structural groups artifact.
 //!
 //! When called by the LLM, this tool stores the completed groups in shared state
-//! and signals to the outer `RestructureCodebaseAgent` loop that grouping is
+//! and signals to the outer agent loop that grouping is
 //! complete. It is intended as the mandatory terminal tool call — the agent MUST
 //! invoke it after all components are mapped.
 //!
@@ -17,7 +17,7 @@ use tokio::sync::Mutex;
 // Shared output type
 // ============================================================
 
-/// A single spec group produced by `RestructureCodebaseAgent`.
+/// A single spec group that the grouping tool stores.
 ///
 /// Each group contains a set of paths whose combined token estimate fits
 /// within the configured budget.
