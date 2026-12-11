@@ -54,6 +54,9 @@ mod optimize {
         // f(a) = 0 and f(b) = NaN: no swap, so the root is `a`.
         assert_eq!(brentq(cubic, 1.0, 20.0, 1e-12, 100).unwrap(), 1.0);
 
+        // f(b) = 0: the root is `b`.
+        assert_eq!(brentq(cubic, 0.0, 1.0, 1e-12, 100).unwrap(), 1.0);
+
         // |b - a| = 0.004 < tol, but |f(b)| ~ 0.6 >= tol: the bracket is
         // small enough, so the result is `b`, the end with the smaller |f|.
         let r = brentq(cubic, 0.998, 1.002, 0.01, 100).unwrap();
