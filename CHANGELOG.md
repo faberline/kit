@@ -4,6 +4,20 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `binomial_coef` stops at once when the result is infinite. Before, `binomial_coef(u64::MAX, u64::MAX / 2)` looped about 9.2e18 times. (#1400)
+- scikit: `factorial` returns infinity at once for `n` above 170. Before, `factorial(u64::MAX)` looped about 1.8e19 times. (#1397)
+- scikit: `bisect` finds the root when the bracket is reversed (`a > b`). Before, it returned the midpoint at once, and that point was not a root. (#1394)
+- agent: `Score::partial` maps NaN to 0.0, `EvalReport::failures` counts a NaN score as a failure, and `EvalReport::pass_rate` counts a NaN score as 0.0. Before, NaN stayed in the score, `failures` left the case out and `pass_rate` returned NaN. (#1392)
+- kit-http: `url_for_log` never takes the host from the path, query or fragment of a URL that does not parse. Before, `http://bad host/cb?password=hunter@2xSECRET` logged `http://2xSECRET`, and `http://bad host/@user/repo` logged `http://user/repo`. (#1389)
+- scikit: `Poisson::cdf` returns NaN for a `lambda` that is not positive and finite. Before, a `Poisson` built with the public `lambda` field set to NaN, a negative value or infinity made `cdf` loop forever. (#1388)
+- agent: `GitHubIntegration::list_issues` leaves out pull requests, and `get_issue` returns `AgentError::InvalidArguments` for a pull request number. Before, both returned a pull request as an issue. A list page can now hold fewer items than `limit`. (#1385)
+- kit-core: `sanitize_error` removes a JSON object or array that is the value of an `authorization` key. Before, only the first part of the group was removed and a Basic credential in the rest stayed in the text. (#1382)
+- kit-http: `request_response::Cookie::new` returns `Err` for an empty name. Before, it returned `Ok`, although the docs said the name is validated. The docs of `Request::new` now say that it checks nothing. (#1380)
+- arraykit: `sort_axis` and `argsort_axis` return an empty array at once. Before, `zeros([1 << 40, 0])` ran 2^40 steps, and `zeros([0, 1 << 40, 1 << 40])` overflowed the stride product. (#1379)
+- arraykit: `rot90` of an empty array does no loop work. Before, `zeros([0, 1 << 40]).rot90(1)` ran 2^40 empty steps and never finished. (#1378)
+- arraykit: `advanced_index` of an empty array no longer builds the full index range of its axes. Before, `zeros([1 << 40, 0]).advanced_index(&[AxisIndex::Full])` allocated 2^40 indices and aborted. (#1377)
+- plotkit: `SubplotGrid::new` panics with a clear message when `rows * cols` overflows or is more than 10 000 cells, and the panic is documented (#1376). Before, the product overflowed or the allocation was unbounded, and a release build gave a grid whose `chart` and `set` panicked inside the declared size.
+
 - scikit: `manhattan`, `chebyshev`, `pdist`, `cdist` and `squareform` document their panics in `# Panics` sections. Before, only `minkowski` and `cosine_distance` did. Each panic has a `should_panic` test. (#1373)
 - agent: `EstimateTokenizer::count` saturates at `u32::MAX` for a text of 4 GiB or more. Before, the length wrapped as `u32`, so a text of 2^32 + 4 bytes counted as 1 token and `truncate` kept the whole text. (#1371)
 - scikit: `ArimaModel::forecast` returns `TsError::InvalidParameter` when the horizon does not fit in memory. Before, `forecast(&data, usize::MAX)` aborted on allocation. `SesResult::forecast`, `HoltResult::forecast` and `HoltWintersResult::forecast` now document the panic for a huge horizon in a `# Panics` section. (#1369)
