@@ -226,3 +226,63 @@ fn polar_chart_draws_a_non_finite_value_at_the_centre() {
         assert!(off_centre >= 1, "{bad}");
     }
 }
+
+/// The cell `<rect>` elements, without the background, as raw text.
+fn cell_rects(svg: &str) -> Vec<&str> {
+    svg.split("<rect ").skip(2).collect()
+}
+
+fn attr(rect: &str, name: &str) -> f64 {
+    let key = format!(" {name}=\"");
+    let padded = format!(" {rect}");
+    let tail = padded.split(&key).nth(1).unwrap();
+    tail.split('"').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn heatmap_colour_scale_ignores_a_non_finite_value() {
+    let svg = svg_of(DataSeries::heatmap(vec![vec![1.0, 2.0, f64::INFINITY]]));
+    assert!(!svg.contains("NaN") && !svg.contains("inf"));
+    let fills: Vec<&str> = cell_rects(&svg)
+        .into_iter()
+        .map(|r| {
+            r.split("fill=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    // Two finite cells, two ends of the scale, and no cell for the infinite value.
+    assert_eq!(fills.len(), 2);
+    assert_ne!(fills[0], fills[1]);
+}
+
+#[test]
+fn heatmap_with_only_empty_rows_draws_nothing() {
+    let svg = svg_of(DataSeries::heatmap(vec![vec![], vec![]]));
+    assert!(!svg.contains("NaN") && !svg.contains("inf"));
+    assert!(cell_rects(&svg).is_empty());
+}
+
+#[test]
+fn heatmap_with_an_empty_row_writes_no_nan() {
+    let svg = svg_of(DataSeries::heatmap(vec![vec![], vec![1.0]]));
+    assert!(!svg.contains("NaN") && !svg.contains("inf"));
+    assert_eq!(cell_rects(&svg).len(), 1);
+}
+
+#[test]
+fn heatmap_with_ragged_rows_stays_inside_the_plot_area() {
+    let ragged = svg_of(DataSeries::heatmap(vec![vec![1.0], vec![1.0, 2.0, 3.0]]));
+    let square = svg_of(DataSeries::heatmap(vec![vec![1.0; 3], vec![1.0; 3]]));
+    let limit = |svg: &str| {
+        cell_rects(svg)
+            .into_iter()
+            .map(|r| attr(r, "x") + attr(r, "width"))
+            .fold(0.0_f64, f64::max)
+    };
+    assert_eq!(cell_rects(&ragged).len(), 4);
+    assert!((limit(&ragged) - limit(&square)).abs() < 0.5);
+}
