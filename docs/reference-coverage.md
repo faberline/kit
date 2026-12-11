@@ -670,7 +670,13 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | scikit | scikit::stats/distributions::new | constructor or conversion |
 | scikit | scikit::stats/hypothesis::new | constructor or conversion |
 | scikit | scikit::ts/acf::new | constructor or builder |
+| scikit | scikit::ts/arima::ar_coeffs | accessor, returns stored data or metadata |
+| scikit | scikit::ts/arima::d | accessor, returns stored data or metadata |
+| scikit | scikit::ts/arima::intercept | accessor, returns stored data or metadata |
+| scikit | scikit::ts/arima::ma_coeffs | accessor, returns stored data or metadata |
 | scikit | scikit::ts/arima::new | constructor or conversion |
+| scikit | scikit::ts/arima::p | accessor, returns stored data or metadata |
+| scikit | scikit::ts/arima::q | accessor, returns stored data or metadata |
 | scikit | scikit::ts/smoothing::new | constructor or builder |
 | scikit | scikit::ts/smoothing::with_alpha | constructor or builder |
 | scikit | scikit::ts/smoothing::with_beta | constructor or builder |
