@@ -365,8 +365,15 @@ fn io_err(e: std::io::Error) -> FrameError {
 /// Write DataFrame to a columnar file.
 pub fn save_columnar<P: AsRef<Path>>(df: &DataFrame, path: P) -> Result<()> {
     let file = std::fs::File::create(path).map_err(io_err)?;
-    let mut writer = std::io::BufWriter::new(file);
-    write_columnar(df, &mut writer)
+    write_columnar_buffered(df, file)
+}
+
+/// Write through a `BufWriter` over `inner`. A write error of the final
+/// buffered bytes comes back as an error.
+fn write_columnar_buffered<W: Write>(df: &DataFrame, inner: W) -> Result<()> {
+    let mut writer = std::io::BufWriter::new(inner);
+    write_columnar(df, &mut writer)?;
+    writer.flush().map_err(io_err)
 }
 
 /// Read DataFrame from a columnar file.
@@ -405,6 +412,33 @@ impl DataFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A writer that fails on write, or fails on flush.
+    struct FailingSink {
+        fail_write: bool,
+    }
+
+    impl Write for FailingSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.fail_write {
+                Err(std::io::Error::other("disk full"))
+            } else {
+                Ok(buf.len())
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("flush failed"))
+        }
+    }
+
+    #[test]
+    fn buffered_write_reports_the_error_of_the_final_write() {
+        let df = DataFrame::from_columns(vec![("a", Series::new(vec![1i64, 2, 3]))]).unwrap();
+        let result = write_columnar_buffered(&df, FailingSink { fail_write: true });
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+        let result = write_columnar_buffered(&df, FailingSink { fail_write: false });
+        assert!(matches!(result, Err(FrameError::IoError(_))), "{result:?}");
+    }
 
     #[test]
     fn test_roundtrip_ints() {
