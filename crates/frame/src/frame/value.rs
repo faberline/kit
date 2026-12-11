@@ -79,6 +79,42 @@ fn key_bits(f: f64) -> u64 {
     zero_unsigned(f).to_bits()
 }
 
+/// The `i64` that equals `f` exactly, when there is one: `f` is whole and in
+/// the `i64` range. `-0.0` gives 0.
+fn float_as_int(f: f64) -> Option<i64> {
+    // 2^63 is exact in f64, so the range test is exact.
+    if f.fract() == 0.0 && (-9223372036854775808.0..9223372036854775808.0).contains(&f) {
+        Some(f as i64)
+    } else {
+        None
+    }
+}
+
+/// Exact order of `a` against `b`. `Float` uses `total_cmp` order at the ends:
+/// a negative NaN is below every number and a positive NaN is above.
+fn cmp_int_float(a: i64, b: f64) -> Ordering {
+    let b = zero_unsigned(b);
+    if b.is_nan() {
+        return if b.is_sign_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    }
+    if b >= 9223372036854775808.0 {
+        return Ordering::Less;
+    }
+    if b < -9223372036854775808.0 {
+        return Ordering::Greater;
+    }
+    // `b` is in the i64 range, so `trunc` fits in an i64.
+    match a.cmp(&(b.trunc() as i64)) {
+        // `fract` is `-0.0` for a whole negative `b`, so do not use `total_cmp`.
+        Ordering::Equal => 0.0f64.partial_cmp(&b.fract()).unwrap_or(Ordering::Equal),
+        order => order,
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -88,7 +124,7 @@ impl PartialEq for Value {
             (Value::Float(a), Value::Float(b)) => key_bits(*a) == key_bits(*b),
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
-                key_bits(*a as f64) == key_bits(*b)
+                float_as_int(*b) == Some(*a)
             }
             _ => false,
         }
@@ -99,9 +135,9 @@ impl Eq for Value {}
 
 impl Hash for Value {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        // Must agree with `PartialEq`: `Int(a) == Float(b)` when
-        // `(a as f64).to_bits() == b.to_bits()`, so Int and Float share a tag
-        // and hash the same f64 bits.
+        // Must agree with `PartialEq`: `Int(a) == Float(b)` when `b` is whole,
+        // in the `i64` range and `b as i64 == a`. Such a float hashes as the
+        // `Int`; every other float hashes its bits.
         match self {
             Value::Null => 0u8.hash(state),
             Value::Bool(v) => {
@@ -110,12 +146,18 @@ impl Hash for Value {
             }
             Value::Int(v) => {
                 2u8.hash(state);
-                key_bits(*v as f64).hash(state);
+                v.hash(state);
             }
-            Value::Float(v) => {
-                2u8.hash(state);
-                key_bits(*v).hash(state);
-            }
+            Value::Float(v) => match float_as_int(*v) {
+                Some(i) => {
+                    2u8.hash(state);
+                    i.hash(state);
+                }
+                None => {
+                    4u8.hash(state);
+                    key_bits(*v).hash(state);
+                }
+            },
             Value::String(v) => {
                 3u8.hash(state);
                 v.hash(state);
@@ -140,8 +182,8 @@ impl Ord for Value {
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
             (Value::Float(a), Value::Float(b)) => zero_unsigned(*a).total_cmp(&zero_unsigned(*b)),
             (Value::String(a), Value::String(b)) => a.cmp(b),
-            (Value::Int(a), Value::Float(b)) => (*a as f64).total_cmp(&zero_unsigned(*b)),
-            (Value::Float(a), Value::Int(b)) => zero_unsigned(*a).total_cmp(&(*b as f64)),
+            (Value::Int(a), Value::Float(b)) => cmp_int_float(*a, *b),
+            (Value::Float(a), Value::Int(b)) => cmp_int_float(*b, *a).reverse(),
             // Type ordering: Null < Bool < Int < Float < String
             (Value::Bool(_), _) => Ordering::Less,
             (_, Value::Bool(_)) => Ordering::Greater,
