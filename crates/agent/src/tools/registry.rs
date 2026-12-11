@@ -1,5 +1,6 @@
 use crate::error::{AgentError, AgentResult};
 use crate::tools::tool::Tool;
+use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
 use std::sync::Arc;
 
@@ -24,15 +25,16 @@ impl ToolRegistry {
     pub fn register(&self, tool: Arc<dyn Tool>) -> AgentResult<()> {
         let name = tool.name().to_string();
 
-        if self.tools.contains_key(&name) {
-            return Err(AgentError::ValidationFailed(format!(
+        match self.tools.entry(name) {
+            Entry::Occupied(entry) => Err(AgentError::ValidationFailed(format!(
                 "Tool '{}' is already registered",
-                name
-            )));
+                entry.key()
+            ))),
+            Entry::Vacant(entry) => {
+                entry.insert(tool);
+                Ok(())
+            }
         }
-
-        self.tools.insert(name, tool);
-        Ok(())
     }
 
     /// Remove the tool with the given name.
@@ -143,6 +145,66 @@ mod tests {
             _arguments: serde_json::Value,
         ) -> crate::error::AgentResult<serde_json::Value> {
             Ok(serde_json::json!({}))
+        }
+    }
+
+    struct IdTool {
+        id: usize,
+    }
+
+    #[async_trait]
+    impl Tool for IdTool {
+        fn name(&self) -> &str {
+            "dup"
+        }
+
+        fn description(&self) -> &str {
+            "Tool with an id"
+        }
+
+        fn parameters(&self) -> Vec<ToolParameter> {
+            vec![]
+        }
+
+        async fn execute(
+            &self,
+            _arguments: serde_json::Value,
+        ) -> crate::error::AgentResult<serde_json::Value> {
+            Ok(serde_json::json!({ "id": self.id }))
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_register_of_one_name_lets_one_call_win() {
+        const THREADS: usize = 8;
+        for _ in 0..1000 {
+            let registry = ToolRegistry::new();
+            let barrier = std::sync::Barrier::new(THREADS);
+            let results: Vec<(usize, AgentResult<()>)> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..THREADS)
+                    .map(|id| {
+                        let registry = &registry;
+                        let barrier = &barrier;
+                        scope.spawn(move || {
+                            barrier.wait();
+                            (id, registry.register(Arc::new(IdTool { id })))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let winners: Vec<usize> = results
+                .iter()
+                .filter(|(_, r)| r.is_ok())
+                .map(|(id, _)| *id)
+                .collect();
+            assert_eq!(winners.len(), 1);
+            for (_, r) in results.iter().filter(|(_, r)| r.is_err()) {
+                assert!(matches!(r, Err(AgentError::ValidationFailed(_))));
+            }
+            let stored = registry.get("dup").unwrap();
+            let out = stored.execute(serde_json::json!({})).await.unwrap();
+            assert_eq!(out["id"], serde_json::json!(winners[0]));
         }
     }
 
