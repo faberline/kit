@@ -115,9 +115,15 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     }
 
     // Read data rows
+    // Blank lines before the first row of a file with no header: the column
+    // count is not known yet, so they are null rows only if the file has one column.
+    let mut leading_blank = 0usize;
     for line in records {
         // A blank line is skipped, except in a one-column file (a null row).
         if options.skip_blank_lines && line.trim().is_empty() && columns.len() != 1 {
+            if column_names.is_empty() {
+                leading_blank += 1;
+            }
             continue;
         }
 
@@ -127,6 +133,13 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
         if column_names.is_empty() {
             column_names = (0..fields.len()).map(|i| format!("col_{}", i)).collect();
             columns = vec![Vec::new(); fields.len()];
+            if fields.len() == 1 {
+                let null = Cell {
+                    text: String::new(),
+                    quoted: false,
+                };
+                columns[0] = vec![null; leading_blank];
+            }
         }
 
         // Add values to columns
@@ -822,5 +835,28 @@ mod tests {
             df.get("a").unwrap().values(),
             &[Value::String("x".into()), Value::Null]
         );
+    }
+
+    #[test]
+    fn leading_nulls_survive_a_round_trip_without_header() {
+        let options = CsvOptions::new().with_has_header(false);
+        for values in [
+            vec![Value::Null, Value::Int(1)],
+            vec![Value::Null, Value::Null, Value::Int(1)],
+        ] {
+            let df = DataFrame::from_columns(vec![("a", Series::new(values.clone()))]).unwrap();
+            let output = NamedTempFile::new().unwrap();
+            write_csv_with_options(&df, output.path(), options.clone()).unwrap();
+            let back = read_csv_with_options(output.path(), options.clone()).unwrap();
+            assert_eq!(back.get("col_0").unwrap().values(), values);
+        }
+    }
+
+    #[test]
+    fn leading_blank_lines_of_a_two_column_file_without_header_are_skipped() {
+        let options = CsvOptions::new().with_has_header(false);
+        let temp = temp_csv("\n\n1,2\n");
+        let df = read_csv_with_options(temp.path(), options).unwrap();
+        assert_eq!(df.shape(), (1, 2));
     }
 }
