@@ -575,4 +575,12 @@ mod tests {
         assert_eq!(blank.ncols(), 1);
         assert_eq!(blank.get("").unwrap().values(), &[Value::Int(1)]);
     }
+
+    #[test]
+    fn a_row_longer_than_the_header_drops_the_extra_fields() {
+        let wb = Workbook::from_string("---SHEET:s---\na\n1,2\n").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.ncols(), 1);
+        assert_eq!(df.nrows(), 1);
+    }
 }
