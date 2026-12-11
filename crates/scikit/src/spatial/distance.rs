@@ -52,15 +52,18 @@ pub fn minkowski(a: &[f64], b: &[f64], p: f64) -> f64 {
 }
 
 /// Cosine distance: 1 - cosine_similarity.
+///
+/// The result is clipped to [0, 2]. A zero vector gives 1. A small non-zero
+/// vector is not treated as zero.
 pub fn cosine_distance(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len(), "dimension mismatch");
     let dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let norm_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let norm_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if norm_a < 1e-15 || norm_b < 1e-15 {
+    if norm_a == 0.0 || norm_b == 0.0 {
         return 1.0;
     }
-    1.0 - dot / (norm_a * norm_b)
+    (1.0 - dot / (norm_a * norm_b)).clamp(0.0, 2.0)
 }
 
 /// Compute pairwise distance matrix (condensed form) for a set of points.
@@ -141,6 +144,14 @@ pub fn squareform(condensed: &[f64]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn cosine_distance_of_identical_small_vectors_is_zero() {
+        assert_eq!(cosine_distance(&[1e-16, 0.0], &[1e-16, 0.0]), 0.0);
+        assert_eq!(cosine_distance(&[1e-16, 0.0], &[-1e-16, 0.0]), 2.0);
+    }
+
     #[test]
     fn pdist_of_no_points_or_one_point_is_empty() {
         assert!(super::pdist(&[], "euclidean").is_empty());
@@ -171,8 +182,6 @@ mod tests {
         assert_eq!(super::pdist(&p, "cityblock"), vec![3.0]);
         assert_eq!(super::cdist(&p[..1], &p[1..], "manhattan"), vec![3.0]);
     }
-
-    use super::*;
 
     #[test]
     fn test_euclidean() {
