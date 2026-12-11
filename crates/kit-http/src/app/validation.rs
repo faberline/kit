@@ -282,9 +282,9 @@ impl<'r> Validator<'r> {
     }
 }
 
-/// A text form of `value` that is equal for two values exactly when
-/// `Value::eq` says they are equal: object keys are sorted, and `-0.0` is
-/// written as `0.0`.
+/// A text form of `value` that is equal for two values exactly when they are
+/// equal by JSON Schema 2020-12: object keys are sorted, and a number with a
+/// zero fraction is written as an integer (`1.0` as `1`, `-0.0` as `0`).
 fn canonical(value: &Value) -> String {
     let mut out = String::new();
     write_canonical(value, &mut out);
@@ -295,7 +295,21 @@ fn write_canonical(value: &Value, out: &mut String) {
     match value {
         Value::Null | Value::Bool(_) | Value::String(_) => out.push_str(&value.to_string()),
         Value::Number(number) => match number.as_f64() {
-            Some(float) if number.is_f64() && float == 0.0 => out.push_str("0.0"),
+            // JSON Schema 2020-12 compares numbers by value: a float with a
+            // zero fraction is written like the integer that equals it (#1285).
+            Some(float)
+                if number.is_f64() && float.fract() == 0.0 && float.abs() < 2f64.powi(63) =>
+            {
+                out.push_str(&(float as i64).to_string());
+            }
+            Some(float)
+                if number.is_f64()
+                    && float.fract() == 0.0
+                    && float > 0.0
+                    && float < 2f64.powi(64) =>
+            {
+                out.push_str(&(float as u64).to_string());
+            }
             _ => out.push_str(&number.to_string()),
         },
         Value::Array(items) => {

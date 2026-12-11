@@ -417,10 +417,27 @@ fn app_validation_unique_items_equal_objects_in_another_key_order() {
 
 #[test]
 fn app_validation_unique_items_follows_json_value_equality() {
-    // `Value::eq` keeps the integer 1 and the float 1.0 apart.
+    // JSON Schema 2020-12 compares numbers by value: 1 and 1.0 are equal (#1285).
     ok(
         r#"{"type":"array","uniqueItems":true}"#,
-        json!([1, 1.0, -1, "1"]),
+        json!([1, 1.5, -1, "1"]),
+    );
+    for body in [
+        json!([1, 1.0]),
+        json!([0, -0.0]),
+        json!([{"a": 1}, {"a": 1.0}]),
+        json!([[1e19], [10000000000000000000_u64]]),
+        json!([-3, -3.0]),
+    ] {
+        err1(
+            r#"{"type":"array","uniqueItems":true}"#,
+            body,
+            "$: expected unique items",
+        );
+    }
+    ok(
+        r#"{"type":"array","uniqueItems":true}"#,
+        json!([1e30, 1e31, 0.5]),
     );
     // It treats -0.0 and 0.0 as equal.
     err1(
