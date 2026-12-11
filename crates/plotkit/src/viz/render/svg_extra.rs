@@ -232,10 +232,14 @@ impl SvgRenderer {
         let mut z_min = f64::INFINITY;
         let mut z_max = f64::NEG_INFINITY;
         for row in z.iter().take(n_rows) {
-            for &v in row.iter().take(n_cols) {
+            for &v in row.iter().take(n_cols).filter(|v| v.is_finite()) {
                 z_min = z_min.min(v);
                 z_max = z_max.max(v);
             }
+        }
+        if z_min > z_max {
+            // No finite z value: there is nothing to draw.
+            return;
         }
         let z_range = (z_max - z_min).max(1e-15);
 
@@ -274,6 +278,11 @@ impl SvgRenderer {
                     .and_then(|r| r.get(col + 1))
                     .copied()
                     .unwrap_or(0.0);
+
+                // A quad with a non-finite corner is not drawn.
+                if ![z00, z01, z10, z11].iter().all(|v| v.is_finite()) {
+                    continue;
+                }
 
                 let (x0, y0) = project(col, row, z00);
                 let (x1, y1) = project(col + 1, row, z01);
@@ -367,6 +376,37 @@ mod tests {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);
         r.render_donut(&["A".into()], &[0.0], 0.5, &style);
+        assert!(r.elements.is_empty());
+    }
+
+    #[test]
+    fn test_render_surface_3d_non_finite_z() {
+        let style = ChartStyle::default();
+        let x = [0.0, 1.0, 2.0];
+        let y = [0.0, 1.0];
+        let cases = [
+            vec![vec![1.0, f64::NAN, 3.0], vec![3.0, 4.0, 5.0]],
+            vec![vec![1.0, f64::INFINITY, 3.0], vec![3.0, 4.0, 5.0]],
+            vec![vec![1.0, f64::NEG_INFINITY, 3.0], vec![3.0, 4.0, 5.0]],
+        ];
+        for z in cases {
+            let mut r = SvgRenderer::new(400.0, 300.0);
+            r.render_surface_3d(&x, &y, &z, &style);
+            let svg = r.build_svg();
+            // The quad that holds the bad cell is skipped. The other one is drawn.
+            assert_eq!(svg.matches("opacity=\"0.85\"").count(), 0, "{z:?}");
+            assert!(!svg.contains("NaN") && !svg.contains("inf"), "{z:?}");
+        }
+        let z = vec![vec![1.0, 2.0, f64::NAN], vec![3.0, 4.0, 5.0]];
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        r.render_surface_3d(&x, &y, &z, &style);
+        let svg = r.build_svg();
+        assert_eq!(svg.matches("opacity=\"0.85\"").count(), 1);
+        assert!(!svg.contains("NaN") && !svg.contains("inf"));
+
+        let all_bad = vec![vec![f64::NAN; 3], vec![f64::INFINITY; 3]];
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        r.render_surface_3d(&x, &y, &all_bad, &style);
         assert!(r.elements.is_empty());
     }
 
