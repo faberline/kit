@@ -826,7 +826,7 @@ mod tests {
     fn render_series(series: crate::viz::series_data::DataSeries) -> String {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);
-        r.render(&None, &[series], &style)
+        r.render(&None, &[series], &style).unwrap()
     }
 
     #[test]

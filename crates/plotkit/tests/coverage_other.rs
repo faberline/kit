@@ -69,10 +69,12 @@ fn svg_render_full_without_annotations_or_labels_returns_plain_render() {
     let series = [DataSeries::line(vec![0.0, 1.0], vec![0.0, 1.0])];
 
     let mut plain_renderer = SvgRenderer::new(400.0, 300.0);
-    let plain = plain_renderer.render(&None, &series, &style);
+    let plain = plain_renderer.render(&None, &series, &style).unwrap();
 
     let mut full_renderer = SvgRenderer::new(400.0, 300.0);
-    let full = full_renderer.render_full(&None, &None, &None, &series, &style, &[]);
+    let full = full_renderer
+        .render_full(&None, &None, &None, &series, &style, &[])
+        .unwrap();
 
     assert_eq!(full, plain);
     assert!(full.ends_with("</svg>"));

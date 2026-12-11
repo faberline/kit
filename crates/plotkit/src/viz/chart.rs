@@ -168,38 +168,12 @@ impl Chart {
         if self.series.is_empty() {
             return Err(VizError::EmptyData("no data series added".into()));
         }
-        if !(self.width.is_finite()
-            && self.height.is_finite()
-            && self.width > 0.0
-            && self.height > 0.0)
-        {
-            return Err(VizError::InvalidParameter(format!(
-                "chart size {} x {} must be finite and positive",
-                self.width, self.height
-            )));
-        }
-        self.check_series()?;
-        Ok(self.render_svg())
-    }
-
-    /// Refuse a series that the renderer cannot draw: a histogram with more
-    /// than `MAX_HISTOGRAM_BINS` bins.
-    pub(crate) fn check_series(&self) -> Result<()> {
-        for series in &self.series {
-            if let DataSeries::Histogram { bins, .. } = series {
-                if *bins > MAX_HISTOGRAM_BINS {
-                    return Err(VizError::InvalidParameter(format!(
-                        "histogram bin count {bins} is above the limit of {MAX_HISTOGRAM_BINS}"
-                    )));
-                }
-            }
-        }
-        Ok(())
+        self.render_svg()
     }
 
     /// Render the chart at its size: title, series, style, axis labels and
     /// annotations. `SubplotGrid` uses it for each cell (#579).
-    pub(crate) fn render_svg(&self) -> String {
+    pub(crate) fn render_svg(&self) -> Result<String> {
         let mut renderer = SvgRenderer::new(self.width, self.height);
         if self.annotations.is_empty() && self.x_label.is_none() && self.y_label.is_none() {
             renderer.render(&self.title, &self.series, &self.style)
