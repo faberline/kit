@@ -197,9 +197,11 @@ pub fn fftfreq(n: usize, d: f64) -> Vec<f64> {
 }
 
 /// Return the positive DFT sample frequencies (for rfft).
+///
+/// `n = 0` gives an empty vector, as `rfft(&[])` does.
 pub fn rfftfreq(n: usize, d: f64) -> Vec<f64> {
     let val = 1.0 / (n as f64 * d);
-    (0..n / 2 + 1).map(|i| i as f64 * val).collect()
+    (0..n.min(n / 2 + 1)).map(|i| i as f64 * val).collect()
 }
 
 /// In-place radix-2 FFT (Cooley-Tukey). Length must be a power of 2.
@@ -340,5 +342,12 @@ mod tests {
     #[test]
     fn rfft_of_an_empty_slice_is_empty() {
         assert!(rfft(&[]).is_empty());
+    }
+
+    #[test]
+    fn test_rfftfreq_zero_length_is_empty() {
+        assert!(rfftfreq(0, 1.0).is_empty());
+        assert_eq!(rfftfreq(0, 1.0).len(), rfft(&[]).len());
+        assert_eq!(rfftfreq(1, 1.0), vec![0.0]);
     }
 }
