@@ -298,7 +298,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads NaN text as Null; no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
+| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
 | read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header, quote and skip_blank_lines only; with skip_blank_lines false, a blank line in a file with more than one column gives ShapeMismatch |
 | write_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
 | write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; skip_blank_lines is a read option and write ignores it; no index |

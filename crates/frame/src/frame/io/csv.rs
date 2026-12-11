@@ -384,7 +384,8 @@ fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
 
 /// Give one column its values. The column has one type: it is numeric or
 /// boolean only if every non-null cell parses as such. Otherwise each cell
-/// keeps its text. A quoted cell is always text. An empty unquoted cell is null.
+/// keeps its text. A quoted cell is always text. An empty unquoted cell and an
+/// unquoted `NaN` cell are null.
 fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
     let parsed: Vec<Value> = cells
         .iter()
@@ -405,7 +406,7 @@ fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
     cells
         .into_iter()
         .map(|c| {
-            if !c.quoted && c.text.is_empty() {
+            if !c.quoted && parse_value(&c.text).is_null() {
                 Value::Null
             } else {
                 Value::String(c.text)
