@@ -137,7 +137,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `where_select` | `numpy.where` (three arguments) | partial; `f64` only | crates/arraykit/src/array/search.rs |
 | `nonzero` | `numpy.nonzero` | partial; `bool` input only | crates/arraykit/src/array/search.rs |
 | `UniqueResult` | result of `numpy.unique` | has | crates/arraykit/src/array/search.rs |
-| `Rolling::new` | `pandas.DataFrame.rolling` | has | crates/arraykit/src/array/window.rs |
+| `Rolling::new` | `pandas.DataFrame.rolling` | partial; 1-D arrays only, a 2-D array gives `InvalidOperation` | crates/arraykit/src/array/window.rs |
 | `Rolling::min_periods` | `pandas.DataFrame.rolling` (`min_periods`) | has | crates/arraykit/src/array/window.rs |
 | `Rolling::sum` | `pandas.DataFrame.rolling().sum` | partial; `0` before `min_periods` (pandas gives NaN) | crates/arraykit/src/array/window.rs |
 | `Rolling::count` | `pandas.DataFrame.rolling().count` | partial; returns `Vec<usize>`; ignores `min_periods`; counts NaN as a value | crates/arraykit/src/array/window.rs |
