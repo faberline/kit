@@ -19,8 +19,7 @@ use crate::node::{FnNode, Node, NodeRef};
 
 /// Closure that decides which node to visit next given the running state.
 /// Return `Some(name)` to jump to that node, `None` to terminate the walk.
-/// Used by [`Graph::add_conditional_edge`] (#2039 — conditional edges +
-/// cycles).
+/// Used by [`Graph::add_conditional_edge`].
 pub type EdgePicker<State> = Arc<dyn Fn(&State) -> Option<String> + Send + Sync + 'static>;
 
 /// Unconditional directed edge in a `Graph`, added with
@@ -195,7 +194,7 @@ where
         }
     }
 
-    /// Attach a typed event bus (#2058). Every state change during a
+    /// Attach a typed event bus. Every state change during a
     /// `Graph::run` walk is published to the bus; subscribers receive
     /// [`GraphEvent`]s through their own queues. No-op when no bus is
     /// attached.
@@ -212,7 +211,7 @@ where
 
     /// Cap on the number of node invocations during a single `run` walk.
     /// Default 1024 — protects against unintended infinite cycles in
-    /// conditional-edge graphs (#2039). Set higher for legitimate long
+    /// conditional-edge graphs. Set higher for legitimate long
     /// walks.
     pub fn max_steps(&mut self, max_steps: u32) -> &mut Self {
         self.max_steps = max_steps;
@@ -278,7 +277,7 @@ where
         Ok(())
     }
 
-    /// Attach a state-dependent picker to `from` (#2039). On each visit of
+    /// Attach a state-dependent picker to `from`. On each visit of
     /// `from`, `picker(&state)` is called — return `Some(name)` to jump to
     /// that node, `None` to terminate the walk. `from` must already exist;
     /// it must not already have an outgoing edge.
