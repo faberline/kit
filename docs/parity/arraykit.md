@@ -68,8 +68,8 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `std_pop` | `numpy.std` (ddof=0) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `var_axis` | `numpy.var` (axis, ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `std_axis` | `numpy.std` (axis, ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
-| `argmin` | `numpy.argmin` | partial; a NaN is not returned (NumPy returns the index of the first NaN) | crates/arraykit/src/array/stats.rs |
-| `argmax` | `numpy.argmax` | partial; a tie gives the last index (NumPy gives the first); a NaN is not returned (NumPy returns the index of the first NaN) | crates/arraykit/src/array/stats.rs |
+| `argmin` | `numpy.argmin` | has | crates/arraykit/src/array/stats.rs |
+| `argmax` | `numpy.argmax` | has | crates/arraykit/src/array/stats.rs |
 | `cumsum` | `numpy.cumsum` | partial; no axis; keeps the input shape (NumPy returns 1-D) | crates/arraykit/src/array/stats.rs |
 | `cumprod` | `numpy.cumprod` | partial; no axis; keeps the input shape (NumPy returns 1-D) | crates/arraykit/src/array/stats.rs |
 | `median` | `numpy.median` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
@@ -110,14 +110,14 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `LstsqResult` | result of `numpy.linalg.lstsq` | has | crates/arraykit/src/array/linalg_decomp.rs |
 | `concatenate` | `numpy.concatenate` | has | crates/arraykit/src/array/manip.rs |
 | `stack` | `numpy.stack` | has | crates/arraykit/src/array/manip.rs |
-| `vstack` | `numpy.vstack` | partial; 1-D inputs are joined into one 1-D array (NumPy stacks them as rows) | crates/arraykit/src/array/manip.rs |
+| `vstack` | `numpy.vstack` | has | crates/arraykit/src/array/manip.rs |
 | `hstack` | `numpy.hstack` | has | crates/arraykit/src/array/manip.rs |
-| `split` | `numpy.split` | partial; empty pieces and indices past the end are dropped (NumPy returns empty arrays) | crates/arraykit/src/array/manip.rs |
+| `split` | `numpy.split` | has | crates/arraykit/src/array/manip.rs |
 | `repeat` | `numpy.repeat` | has | crates/arraykit/src/array/manip.rs |
 | `tile` | `numpy.tile` | has | crates/arraykit/src/array/manip.rs |
-| `unique` | `numpy.unique` | partial; integer and bool only (no `f32`, `f64`); keeps first-seen order, not sorted | crates/arraykit/src/array/manip.rs |
+| `unique` | `numpy.unique` | partial; integer and bool only (no `f32`, `f64`) | crates/arraykit/src/array/manip.rs |
 | `sort` | `numpy.sort` | partial; integer and bool only (no `f32`, `f64`; use `sort_axis` for `f64`) | crates/arraykit/src/array/manip.rs |
-| `argsort` | `numpy.argsort` | partial; NaN is not sorted last | crates/arraykit/src/array/manip.rs |
+| `argsort` | `numpy.argsort` | has | crates/arraykit/src/array/manip.rs |
 | `all` | `numpy.all` | partial; `bool` only | crates/arraykit/src/array/manip.rs |
 | `any` | `numpy.any` | partial; `bool` only | crates/arraykit/src/array/manip.rs |
 | `allclose` | `numpy.allclose` | partial; no `Int64` or `Bool`; shapes must be equal (no broadcasting) | crates/arraykit/src/array/manip.rs |
