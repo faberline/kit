@@ -749,6 +749,26 @@ fn app_preflight_missing_required_query_is_422() {
 }
 
 #[test]
+fn app_preflight_does_not_check_a_parameter_value_against_its_schema() {
+    let mut app = App::new(HashMap::new());
+    app.add_endpoint(Endpoint::new("GET", "/p").with_parameter(
+        RouteParameter::query("n").schema_json(r#"{"type":"integer","minimum":1}"#),
+    ));
+    let got = report(
+        &app,
+        "GET",
+        "/p",
+        json!(null),
+        HashMap::new(),
+        map(&[("n", "abc")]),
+        HashMap::new(),
+    );
+    assert_eq!(got["status_code"], 200);
+    assert_eq!(got["errors"], json!([]));
+    assert_eq!(got["parameters"]["n"], "abc");
+}
+
+#[test]
 fn app_preflight_without_context_matches_empty_context() {
     let mut app = App::new(HashMap::new());
     app.add_endpoint(Endpoint::new("GET", "/x").with_handler_name("h"));

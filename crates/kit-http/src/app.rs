@@ -235,6 +235,7 @@ pub struct RouteParameter {
     /// Default value as JSON text. A default makes the parameter optional.
     pub default_json: Option<String>,
     /// JSON Schema text for the value. The OpenAPI output uses `{"type": "string"}` when it is absent.
+    /// Preflight does not check a request value against this schema.
     pub schema_json: Option<String>,
 }
 
@@ -541,8 +542,10 @@ impl App {
     /// With a match, the function checks the body against the request schema,
     /// reads each declared query and header parameter, and looks up each
     /// dependency key. Header names match without regard to case. The status code
-    /// is 422 when the body or a parameter is invalid, 500 when a dependency is
-    /// missing, and the endpoint status code otherwise.
+    /// is 422 when the body is invalid or a required parameter is missing, 500
+    /// when a dependency is missing, and the endpoint status code otherwise.
+    /// The function does not check the value of a parameter against its
+    /// `schema_json`. That schema is only metadata for the OpenAPI document.
     ///
     /// The result is a JSON object with the keys `matched`, `status_code`,
     /// `method`, `path`, `body`, `errors` and, for a match, `request_model`,
