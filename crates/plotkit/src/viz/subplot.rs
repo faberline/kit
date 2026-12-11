@@ -6,6 +6,9 @@
 use super::chart::Chart;
 use super::error::{Result, VizError};
 
+/// The largest number of cells that `SubplotGrid::new` accepts (10 000).
+const MAX_CELLS: usize = 10_000;
+
 /// A grid of subplots, each cell holding an optional `Chart`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -24,11 +27,21 @@ pub struct SubplotGrid {
 
 impl SubplotGrid {
     /// Create a new subplot grid with the given dimensions.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `rows * cols` overflows or is more than 10 000 cells.
     pub fn new(rows: usize, cols: usize) -> Self {
+        let cells = rows
+            .checked_mul(cols)
+            .filter(|n| *n <= MAX_CELLS)
+            .unwrap_or_else(|| {
+                panic!("subplot grid of {rows} x {cols} cells is more than {MAX_CELLS} cells")
+            });
         Self {
             rows,
             cols,
-            charts: vec![None; rows * cols],
+            charts: vec![None; cells],
             width: 1000.0,
             height: 800.0,
         }
@@ -203,6 +216,25 @@ mod tests {
         assert_eq!(grid.cols, 3);
         assert_eq!(grid.charts.len(), 6);
         assert!(grid.charts.iter().all(|c| c.is_none()));
+    }
+
+    #[test]
+    fn new_accepts_the_largest_grid() {
+        let grid = SubplotGrid::new(100, 100);
+        assert_eq!(grid.charts.len(), MAX_CELLS);
+        assert!(SubplotGrid::new(2, 3).chart(1, 2).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "more than")]
+    fn new_panics_when_the_product_overflows() {
+        let _ = SubplotGrid::new(usize::MAX, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "more than")]
+    fn new_panics_for_a_huge_grid() {
+        let _ = SubplotGrid::new(1 << 20, 1 << 20);
     }
 
     #[test]
