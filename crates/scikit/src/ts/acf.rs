@@ -6,6 +6,14 @@ use super::error::{Result, TsError};
 // ACF
 // ============================================================================
 
+/// Tell if a variance is only rounding noise of a constant series.
+///
+/// `scale` is the largest absolute value of the series and `n` its length.
+/// The limit depends on the scale, so a series of tiny values is not constant.
+pub(super) fn is_constant(var: f64, scale: f64, n: usize) -> bool {
+    var <= (f64::EPSILON * scale * n as f64).powi(2)
+}
+
 /// Compute the autocorrelation function for lags 0..=max_lag.
 ///
 /// Returns a vector of length `max_lag + 1` where `result[k]` is the
@@ -20,7 +28,8 @@ pub fn acf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
     let mean = data.iter().sum::<f64>() / n as f64;
     let var: f64 = data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64;
 
-    if var.abs() < 1e-15 {
+    let scale = data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if is_constant(var, scale, n) {
         // Constant series
         let mut result = vec![0.0; max_lag + 1];
         result[0] = 1.0;
@@ -333,6 +342,22 @@ mod tests {
     fn test_insufficient_data() {
         assert!(acf(&[1.0], 1).is_err());
         assert!(ljung_box(&[1.0, 2.0], 5).is_err());
+    }
+
+    #[test]
+    fn acf_of_small_scale_data_matches_unscaled_data() {
+        // statsmodels.tsa.stattools.acf([1, 2, 3, 4], nlags=1) = [1.0, 0.25]
+        let got = acf(&[1e-9, 2e-9, 3e-9, 4e-9], 1).unwrap();
+        assert!((got[0] - 1.0).abs() < 1e-12);
+        assert!((got[1] - 0.25).abs() < 1e-12, "got {got:?}");
+        let q = ljung_box(&[1e-9, 2e-9, 3e-9, 4e-9, 5e-9, 6e-9], 2).unwrap();
+        assert!(q.statistic > 0.0);
+    }
+
+    #[test]
+    fn acf_of_constant_series_with_rounding_noise_is_zero_after_lag_0() {
+        let got = acf(&[0.1; 7], 2).unwrap();
+        assert_eq!(got, vec![1.0, 0.0, 0.0]);
     }
 
     #[test]
