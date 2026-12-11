@@ -60,7 +60,7 @@ impl FromStr for HttpMethod {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_uppercase().as_str() {
+        match s.to_ascii_uppercase().as_str() {
             "GET" => Ok(Self::Get),
             "POST" => Ok(Self::Post),
             "PUT" => Ok(Self::Put),
@@ -240,6 +240,13 @@ pub trait HttpRequestLike {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn method_parse_folds_ascii_case_only() {
+        assert!("po\u{17f}t".parse::<HttpMethod>().is_err());
+        assert!("opt\u{131}ons".parse::<HttpMethod>().is_err());
+        assert_eq!("pOsT".parse::<HttpMethod>().unwrap(), HttpMethod::Post);
+    }
 
     #[test]
     fn test_http_method_as_str() {
