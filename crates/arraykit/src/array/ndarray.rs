@@ -126,14 +126,13 @@ impl<T: ArrayElement> NdArray<T> {
                 "arange step must not be zero".into(),
             ));
         }
-        let len = check_arange_len(
+        check_arange_len(
             T::range_bounds_ok(start, stop, step),
             T::range_len(start, stop, step),
             std::mem::size_of::<T>(),
-        )?;
-        let data: Vec<T> = (0..len).map(|i| T::range_nth(start, step, i)).collect();
-        Ok(Self {
-            data,
+        )
+        .map(|len| Self {
+            data: (0..len).map(|i| T::range_nth(start, step, i)).collect(),
             shape: Shape::new(vec![len]),
         })
     }
