@@ -263,24 +263,14 @@ impl SvgRenderer {
         // Draw filled quads from back to front
         for row in 0..n_rows.saturating_sub(1) {
             for col in 0..n_cols.saturating_sub(1) {
-                let z00 = z.get(row).and_then(|r| r.get(col)).copied().unwrap_or(0.0);
-                let z10 = z
-                    .get(row + 1)
-                    .and_then(|r| r.get(col))
-                    .copied()
-                    .unwrap_or(0.0);
-                let z01 = z
-                    .get(row)
-                    .and_then(|r| r.get(col + 1))
-                    .copied()
-                    .unwrap_or(0.0);
-                let z11 = z
-                    .get(row + 1)
-                    .and_then(|r| r.get(col + 1))
-                    .copied()
-                    .unwrap_or(0.0);
+                // A missing cell of a short row is NaN, so its quad is skipped.
+                let cell = |r: usize, c: usize| {
+                    z.get(r).and_then(|v| v.get(c)).copied().unwrap_or(f64::NAN)
+                };
+                let (z00, z10) = (cell(row, col), cell(row + 1, col));
+                let (z01, z11) = (cell(row, col + 1), cell(row + 1, col + 1));
 
-                // A quad with a non-finite corner is not drawn.
+                // A quad with a non-finite or missing corner is not drawn.
                 if ![z00, z01, z10, z11].iter().all(|v| v.is_finite()) {
                     continue;
                 }
@@ -424,6 +414,21 @@ mod tests {
         let mut r = SvgRenderer::new(400.0, 300.0);
         r.render_surface_3d(&x, &y, &all_bad, &style);
         assert!(r.elements.is_empty());
+    }
+
+    #[test]
+    fn surface_3d_skips_a_quad_with_a_missing_cell() {
+        let style = ChartStyle::default();
+        let x = [0.0, 1.0, 2.0];
+        let ragged = vec![vec![10.0, 11.0, 12.0], vec![10.0]];
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        r.render_surface_3d(&x, &[0.0, 1.0], &ragged, &style);
+        assert_eq!(r.build_svg().matches("opacity=\"0.85\"").count(), 0);
+
+        let ragged = vec![vec![10.0, 11.0, 12.0], vec![10.0, 11.0, 12.0], vec![10.0]];
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        r.render_surface_3d(&x, &[0.0, 1.0, 2.0], &ragged, &style);
+        assert_eq!(r.build_svg().matches("opacity=\"0.85\"").count(), 2);
     }
 
     #[test]
