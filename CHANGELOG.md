@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `rand_uniform`, `rand_normal`, `rand_int`, `rand_binomial` and `rand_poisson` panic with a message that names the function for a shape that is too large, and document the panic. Before, they panicked with 'capacity overflow' or aborted. (#1468)
+- arraykit: `NdArray::linspace` panics with a message that starts with `linspace:` for a `num` that is too large, and documents the panic. Before, it panicked with 'capacity overflow' or aborted. (#1466)
+- scikit: Ridge::fit returns InvalidInput when the n_features x n_features normal matrix cannot be allocated. Before, fit aborted or overflowed for a very wide x. (#1464)
+- kit-http: sanitize_error_message redacts a URL user info or an internal IPv4 address that touches a CJK character, a letter or '_', redacts a quoted secret that has no closing quote to the end of the text, and redacts the auth-params after an Authorization scheme. Before, these values stayed in the text and reached logs. (#1462)
+- arraykit: `NdArray::diag` of a 1-D array, `cov` and `corrcoef` return `ArrayError::InvalidOperation` when the n*n result is too large. Before, they aborted or panicked. (#1460)
+- scikit: hann, hamming, blackman, kaiser, fftfreq, rfftfreq, irfft and CsrMatrix::eye document the panic for a length that cannot be allocated, and tests cover it. Before, they had no # Panics section. (#1458)
+
 - agent: a deep `CancellationToken` child chain does not overflow the stack. `is_cancelled`, `cancelled` and the drop of the chain use loops. Before, a chain of 1,000,000 children aborted the process. (#1455)
 - agent: `EventBus::with_capacity` clamps the capacity to at most 1,048,576. Before, `usize::MAX` panicked and a capacity such as `1 << 40` aborted the process. (#1453)
 - frame: `read_csv_with_options` returns `FrameError::ShapeMismatch` for a file with no header, `skip_blank_lines` off, a blank first line and a first data row of more than one field. Before, the blank line set the column count to 1, and the reader dropped every other column without an error. Breaking: this input gave `Ok` before (#1451)
