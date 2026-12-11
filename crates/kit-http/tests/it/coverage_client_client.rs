@@ -521,6 +521,27 @@ async fn execute_stream_broken_body_yields_network_error() {
 }
 
 #[tokio::test]
+async fn client_response_media_type_mirrors_the_content_type_header() {
+    let base = raw_server(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+    )
+    .await;
+    let client = HttpClient::new(HttpClientConfig::new().base_url(base)).unwrap();
+    let response = client.get("/j").await.unwrap();
+    assert_eq!(response.media_type, "application/json");
+    assert_eq!(response.headers["content-type"], "application/json");
+}
+
+#[tokio::test]
+async fn client_response_media_type_is_empty_without_a_content_type_header() {
+    let base =
+        raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+    let client = HttpClient::new(HttpClientConfig::new().base_url(base)).unwrap();
+    let response = client.get("/j").await.unwrap();
+    assert_eq!(response.media_type, "");
+}
+
+#[tokio::test]
 async fn send_to_closed_port_is_error() {
     let closed = crate::closed_port::closed_port();
     let client = HttpClient::new(HttpClientConfig::new()).unwrap();
