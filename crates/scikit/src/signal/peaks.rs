@@ -98,7 +98,7 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
 
     // Filter by distance (keep highest peaks first)
     if let Some(min_dist) = options.distance {
-        peaks.sort_by(|a, b| crate::cmp_nan_last(b.height, a.height));
+        peaks.sort_by(|a, b| crate::cmp_nan_last(b.height, a.height).then(b.index.cmp(&a.index)));
         let mut keep = vec![true; peaks.len()];
         for i in 0..peaks.len() {
             if !keep[i] {
@@ -160,6 +160,15 @@ fn compute_prominence(data: &[f64], peak_idx: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distance_filter_keeps_rightmost_of_equal_peaks() {
+        let opts = PeakOptions::new().with_distance(3);
+        let p = find_peaks(&[0.0, 1.0, 0.0, 1.0, 0.0], &opts);
+        assert_eq!(p.iter().map(|p| p.index).collect::<Vec<_>>(), vec![3]);
+        let p = find_peaks(&[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0], &opts);
+        assert_eq!(p.iter().map(|p| p.index).collect::<Vec<_>>(), vec![1, 5]);
+    }
 
     #[test]
     fn test_find_peaks_simple() {
