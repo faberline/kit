@@ -148,10 +148,9 @@ pub fn wide_to_long(
     sep: &str,
 ) -> Result<DataFrame> {
     // A stub name is an output column name, so it must be unique.
-    for (n, stub) in stub_names.iter().enumerate() {
-        if stub_names[..n].contains(stub) {
-            return Err(duplicate_stub(stub));
-        }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(stub) = stub_names.iter().find(|s| !seen.insert(**s)) {
+        return Err(duplicate_stub(stub));
     }
     // Identify columns matching each stub
     let mut stub_cols: HashMap<&str, Vec<String>> = HashMap::new();
