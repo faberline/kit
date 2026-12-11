@@ -159,3 +159,35 @@ fn sanitize_error_redacts_whole_quoted_secret_inside_a_wrapper() {
     let out = sanitize_error(r#"authorization: Some("Basic aaa bbb")"#, false);
     assert!(!out.contains("bbb"), "{out}");
 }
+
+#[test]
+fn sanitize_error_redacts_every_wrapper_form() {
+    let cases: &[(&str, bool)] = &[
+        (r#"Some("hunter2")"#, true),
+        (r#"Some("hun ter2")"#, true),
+        (r#"Some( "hunter2" )"#, false),
+        (r#"Ok("hun ter2")"#, true),
+        (r#"("a", "hunter2")"#, false),
+        (r#"("hunter2", "b")"#, true),
+        (r#"Box::new("hun ter2")"#, true),
+        (r#"Some(Some("hun ter2"))"#, true),
+        (r#"f("a","hunter2")"#, false),
+        (r#"f("a", "hunter2")"#, false),
+        (r#"Key("id","hunter2")"#, false),
+        (r#"hash("salt")hunter2"#, false),
+        (r#"f("hunter2")"#, true),
+    ];
+    for key in ["password", "secret", "token", "api_key", "authorization"] {
+        for (wrapped, keeps_tail) in cases {
+            let input = format!("{key}={wrapped} tail");
+            let out = sanitize_error(&input, false);
+            assert!(
+                !out.contains("hunter2") && !out.contains("hun") && !out.contains("ter2"),
+                "{input} -> {out}"
+            );
+            if *keeps_tail {
+                assert!(out.ends_with(" tail"), "{input} -> {out}");
+            }
+        }
+    }
+}

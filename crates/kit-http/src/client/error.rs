@@ -260,7 +260,7 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\((?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*)\)?|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
         )
         .expect("valid regex")
     });
@@ -269,14 +269,14 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // form and with escaped quotes in the value. Same pattern as kit-core.
     let secret_value_re = SECRET_VALUE_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\((?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*)\)?|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
     // Bearer tokens, `api_key` and `token` values, also with a quoted value.
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\((?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*)\)?|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
@@ -708,5 +708,37 @@ mod wrapped_secret_tests {
         }
         let out = sanitize_error_message(r#"authorization: Some("Basic aaa bbb")"#);
         assert!(!out.contains("bbb"), "{out}");
+    }
+
+    #[test]
+    fn redacts_every_wrapper_form() {
+        let cases: &[(&str, bool)] = &[
+            (r#"Some("hunter2")"#, true),
+            (r#"Some("hun ter2")"#, true),
+            (r#"Some( "hunter2" )"#, false),
+            (r#"Ok("hun ter2")"#, true),
+            (r#"("a", "hunter2")"#, false),
+            (r#"("hunter2", "b")"#, true),
+            (r#"Box::new("hun ter2")"#, true),
+            (r#"Some(Some("hun ter2"))"#, true),
+            (r#"f("a","hunter2")"#, false),
+            (r#"f("a", "hunter2")"#, false),
+            (r#"Key("id","hunter2")"#, false),
+            (r#"hash("salt")hunter2"#, false),
+            (r#"f("hunter2")"#, true),
+        ];
+        for key in ["password", "secret", "token", "api_key", "authorization"] {
+            for (wrapped, keeps_tail) in cases {
+                let input = format!("{key}={wrapped} tail");
+                let out = sanitize_error_message(&input);
+                assert!(
+                    !out.contains("hunter2") && !out.contains("hun") && !out.contains("ter2"),
+                    "{input} -> {out}"
+                );
+                if *keeps_tail {
+                    assert!(out.ends_with(" tail"), "{input} -> {out}");
+                }
+            }
+        }
     }
 }
