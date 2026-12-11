@@ -221,6 +221,15 @@ fn gamma_series(a: f64, x: f64) -> f64 {
     sum * (-x + a * x.ln() - ln_gamma_a).exp()
 }
 
+/// Lentz method: replace a value that is nearer to zero than `1e-30` with `1e-30`.
+fn floor_tiny(x: f64) -> f64 {
+    if x.abs() < 1e-30 {
+        1e-30
+    } else {
+        x
+    }
+}
+
 /// Continued fraction representation for Q(a, x) = 1 - P(a, x).
 fn gamma_cf(a: f64, x: f64) -> f64 {
     let ln_gamma_a = ln_gamma(a);
@@ -235,13 +244,9 @@ fn gamma_cf(a: f64, x: f64) -> f64 {
         let an = -(i as f64) * (i as f64 - a);
         let bn = x + (2 * i + 1) as f64 - a;
         d = bn + an * d;
-        if d.abs() < 1e-30 {
-            d = 1e-30;
-        }
+        d = floor_tiny(d);
         c = bn + an / c;
-        if c.abs() < 1e-30 {
-            c = 1e-30;
-        }
+        c = floor_tiny(c);
         d = 1.0 / d;
         let delta = c * d;
         f *= delta;
@@ -275,6 +280,13 @@ fn ln_gamma(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn floor_tiny_replaces_values_near_zero() {
+        assert_eq!(super::floor_tiny(0.0), 1e-30);
+        assert_eq!(super::floor_tiny(-1e-31), 1e-30);
+        assert_eq!(super::floor_tiny(-2.0), -2.0);
+    }
+
     use super::*;
 
     #[test]
