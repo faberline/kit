@@ -317,12 +317,11 @@ impl<T: ArrayElement> NdArray<T> {
         }
 
         let n = self.size();
+        let overflow = || ArrayError::InvalidOperation("pad: size overflows usize".into());
         let new_size = pad_width
             .checked_mul(2)
             .and_then(|p| p.checked_add(n))
-            .ok_or_else(|| {
-                ArrayError::InvalidOperation("pad: padded size overflows usize".into())
-            })?;
+            .ok_or_else(overflow)?;
         let mut data = vec![T::zero(); new_size];
         for (i, &v) in self.data.iter().enumerate() {
             data[pad_width + i] = v;
