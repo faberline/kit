@@ -45,9 +45,9 @@ impl Shape {
         if dims.is_empty() {
             return vec![];
         }
-        let mut strides = vec![1; dims.len()];
+        let mut strides = vec![1usize; dims.len()];
         for i in (0..dims.len() - 1).rev() {
-            strides[i] = strides[i + 1] * dims[i + 1];
+            strides[i] = strides[i + 1].saturating_mul(dims[i + 1]);
         }
         strides
     }
@@ -68,8 +68,12 @@ impl Shape {
     }
 
     /// Total number of elements.
+    ///
+    /// If the product of the dimensions does not fit in `usize`, the result
+    /// is `usize::MAX`. No array can hold that many elements, so
+    /// `NdArray::new` and `NdArray::reshape` return an error for such a shape.
     pub fn size(&self) -> usize {
-        self.dims.iter().product()
+        self.dims.iter().fold(1usize, |n, &d| n.saturating_mul(d))
     }
 
     /// Check if a multi-dimensional index is valid.
