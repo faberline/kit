@@ -129,7 +129,7 @@ fn internal_ip_regex() -> &'static Regex {
 fn authorization_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#)
+        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#)
             .expect("valid regex")
     })
 }
@@ -140,7 +140,7 @@ fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -155,7 +155,7 @@ fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+)(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+)(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -243,7 +243,8 @@ fn redact_bracket_values(text: &str) -> String {
 /// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). A bare IPv6
 ///   address has no port, as `fe80::1:80` is one address.
 /// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
-///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces
+///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces.
+///   A quoted value without a closing quote goes to the end of the text.
 /// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers,
 ///   in the same forms. A word that only starts with a key word (`tokenizer`) stays.
 /// - The lower-case words `username` and `password`, anywhere in the text. They become
@@ -373,6 +374,23 @@ pub fn categorize_error(error_msg: &str) -> ErrorCategory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_redacts_to_the_end_when_a_quoted_value_has_no_closing_quote() {
+        for input in [
+            r#"bad body {"password":"correct horse battery"#,
+            r#"token="correct horse battery"#,
+            r#"secret: 'correct horse battery"#,
+            r#"Authorization: "Bearer abc def"#,
+            r#"{\"password\":\"correct horse battery"#,
+            r#"api_key: "correct horse battery"#,
+        ] {
+            let out = sanitize_error(input, false);
+            for word in ["correct", "horse", "battery", "def"] {
+                assert!(!out.contains(word), "{input}: {out}");
+            }
+        }
+    }
 
     #[test]
     fn sanitize_removes_value_in_escaped_json() {
