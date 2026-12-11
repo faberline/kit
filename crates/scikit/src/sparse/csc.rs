@@ -286,8 +286,6 @@ impl CscMatrix {
 
 #[cfg(test)]
 mod tests {
-    use super::CscMatrix;
-
     #[test]
     #[should_panic(expected = "vector length mismatch")]
     fn dot_panics_for_a_wrong_vector_length() {
