@@ -128,10 +128,11 @@ impl<T: ArrayElement> NdArray<T> {
 
     /// Boolean indexing using a boolean NdArray mask.
     ///
-    /// The mask must be broadcastable to the array's shape, or have the
-    /// same total size.
+    /// The mask must have the same shape as the array, as in NumPy. The
+    /// function does not broadcast the mask. It returns the selected
+    /// elements in row-major order.
     pub fn bool_index_array(&self, mask: &NdArray<bool>) -> Result<NdArray<T>> {
-        if mask.size() != self.size() {
+        if mask.dims() != self.dims() {
             return Err(ArrayError::ShapeMismatch {
                 expected: self.dims().to_vec(),
                 got: mask.dims().to_vec(),

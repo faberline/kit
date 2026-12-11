@@ -44,6 +44,7 @@ These changes are in `main` and not in the tag `v1.0.0-rc.2`. [CHANGELOG.md](../
 - frame: `Series::where_cond` and `Series::mask` return `Result<Series>` (#976). They return `FrameError::ShapeMismatch` when `cond` has another length than the series. Before, they returned a `Series`. A `cond` of the wrong length gave a series with fewer values than index labels, and `loc` panicked on it.
 - arraykit: the trait `NumericOps` has four new required methods, `elem_add`, `elem_sub`, `elem_mul` and `elem_div`. A type outside arraykit that implements `NumericOps` must add them. Integer `add`, `sub`, `mul`, `div`, `add_scalar` and `mul_scalar` now wrap on overflow in every build, and an integer division by zero gives 0 (#983).
 - arraykit: the traits `StatOps` and `LinalgOps` now require `NumericOps`. A type outside arraykit that implements one of them must also implement `NumericOps`. Integer `sum`, `sum_axis`, `mean`, `cumsum`, `cumprod`, `matmul`, `dot`, `outer`, `trace` and the rolling `sum` and `mean` wrap on overflow in every build (#1037).
+- arraykit: `NdArray::bool_index_array` returns `ArrayError::ShapeMismatch` unless the mask has the same shape as the array, as NumPy does (#1039). Before, a mask of another shape with the same number of elements was accepted and applied in row-major order.
 
 ## Breaking changes in 1.0.0-rc.2
 
