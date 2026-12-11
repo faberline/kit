@@ -20,8 +20,8 @@ pub struct ContextManager {
     reserved_tokens: u32,
     metadata: HashMap<String, serde_json::Value>,
     tokenizer: Box<dyn Tokenizer>,
-    /// Model name that the manager counts tokens for.
-    pub model: String,
+    /// Model name that the manager counts tokens for. It is set only by `for_model`.
+    model: String,
     /// Provider for LLM-based summarization during compaction
     compact_provider: Option<Arc<dyn LLMProvider>>,
     /// Model to use for summarization (default: haiku)
@@ -58,6 +58,13 @@ impl ContextManager {
             model: model.to_string(),
             ..Self::new(max_tokens)
         }
+    }
+
+    /// The model name that the manager counts tokens for.
+    ///
+    /// It is empty for a manager that `new` made. `for_model` sets it.
+    pub fn model(&self) -> &str {
+        &self.model
     }
 
     /// Create with default token limit (128k)
@@ -438,7 +445,7 @@ mod tests {
     #[test]
     fn test_for_model_openai() {
         let ctx = ContextManager::for_model("gpt-4o", 128_000);
-        assert_eq!(ctx.model, "gpt-4o");
+        assert_eq!(ctx.model(), "gpt-4o");
     }
 
     #[test]

@@ -62,10 +62,10 @@ fn context_constructors_and_metadata() {
     assert_eq!(ContextManager::default_128k().stats().max_tokens, 128_000);
     assert_eq!(ContextManager::default_32k().stats().max_tokens, 32_000);
     assert_eq!(
-        ContextManager::for_model("claude-3", 1000).model,
+        ContextManager::for_model("claude-3", 1000).model(),
         "claude-3"
     );
-    assert_eq!(ContextManager::for_model("gpt-4o", 1000).model, "gpt-4o");
+    assert_eq!(ContextManager::for_model("gpt-4o", 1000).model(), "gpt-4o");
 
     let mut ctx = ContextManager::new(10000);
     ctx.set_metadata("k", json!(1));
