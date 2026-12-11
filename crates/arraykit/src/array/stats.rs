@@ -146,14 +146,18 @@ fn check_axis_not_empty(dims: &[usize], axis: usize, name: &str) -> Result<()> {
 impl<T: StatOps> NdArray<T> {
     /// Sum of all elements.
     ///
-    /// Integer sums can overflow (panic in debug builds, wrap in release builds).
-    /// Use `checked_sum` to get an error.
+    /// Integer sums wrap on overflow in every build. Use `checked_sum` to get an
+    /// error.
     ///
     /// # Example
     /// ```
     /// use arraykit::NdArray;
     /// let arr = NdArray::new(vec![1, 2, 3, 4], vec![2, 2]).unwrap();
     /// assert_eq!(arr.sum(), 10);
+    ///
+    /// // The sum wraps, also in a debug build.
+    /// let big = NdArray::new(vec![i32::MAX, 1], vec![2]).unwrap();
+    /// assert_eq!(big.sum(), i32::MIN);
     /// ```
     pub fn sum(&self) -> T {
         self.data.iter().fold(T::zero(), |acc, &x| acc.elem_add(x))
