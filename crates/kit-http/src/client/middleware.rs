@@ -201,8 +201,19 @@ pub fn url_for_log(url: &str) -> String {
             let _ = parsed.set_username("");
             parsed.to_string()
         }
-        Err(_) => url.split(['?', '#']).next().unwrap_or_default().to_string(),
+        Err(_) => strip_user_info(url.split(['?', '#']).next().unwrap_or_default()),
     }
+}
+
+/// Remove `user:pass@` from the authority of a URL text that does not parse.
+fn strip_user_info(text: &str) -> String {
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return text.to_string();
+    };
+    let end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    format!("{scheme}://{host}{path}")
 }
 
 /// Configuration for retry middleware
