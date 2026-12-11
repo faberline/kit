@@ -1,6 +1,7 @@
 use crate::error::{AgentError, AgentResult};
 use crate::security::SecurityPolicy;
 use crate::tools::tool::{Tool, ToolParameter};
+use crate::tools::walk::{self, Budget, MAX_ENTRIES};
 use async_trait::async_trait;
 use regex::Regex;
 use serde::Deserialize;
@@ -8,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use walkdir::WalkDir;
 
 /// Read a regular file as text. Refuse a FIFO, a device or a directory. Read at
 /// most `limit` bytes. End the whole operation after `timeout`.
@@ -461,8 +461,12 @@ fn shown_path(base: &str, root: &Path, entry: &Path) -> PathBuf {
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
+/// The walk goes at most 32 levels down, visits at most 50000 entries and runs
+/// on a blocking thread. When a limit stops the walk, the result has
+/// `truncated: true`.
 pub struct GlobTool {
     max_results: usize,
+    max_entries: u64,
     policy: Arc<SecurityPolicy>,
 }
 
@@ -471,6 +475,7 @@ impl GlobTool {
     pub fn new() -> Self {
         Self {
             max_results: 1000,
+            max_entries: MAX_ENTRIES,
             policy: Arc::new(SecurityPolicy::default()),
         }
     }
@@ -496,31 +501,35 @@ impl GlobTool {
 
         let root = self.policy.checked_path(Path::new(base_path))?;
 
-        let mut matches = Vec::new();
-        let mut truncated = false;
-        let walker = WalkDir::new(&root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| self.policy.check_path(e.path()).is_ok());
-
-        for entry in walker.filter_map(|e| e.ok()) {
-            let path = shown_path(base_path, &root, entry.path());
-            if let Some(path_str) = path.to_str() {
-                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
-                if glob_pattern.matches(file_name)
-                    || glob_pattern.matches(path_str)
-                    || glob_pattern.matches_path(relative)
-                {
-                    // One more match than the limit: the result is cut.
-                    if matches.len() >= self.max_results {
-                        truncated = true;
-                        break;
+        let policy = Arc::clone(&self.policy);
+        let max_results = self.max_results;
+        let max_entries = self.max_entries;
+        let base_path = base_path.to_string();
+        let (mut matches, truncated) = walk::blocking(move || {
+            let mut matches = Vec::new();
+            let mut truncated = false;
+            let mut budget = Budget::new(max_entries);
+            for entry in walk::bounded(&root, &policy, &mut budget) {
+                let path = shown_path(&base_path, &root, entry.path());
+                if let Some(path_str) = path.to_str() {
+                    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+                    if glob_pattern.matches(file_name)
+                        || glob_pattern.matches(path_str)
+                        || glob_pattern.matches_path(relative)
+                    {
+                        // One more match than the limit: the result is cut.
+                        if matches.len() >= max_results {
+                            truncated = true;
+                            break;
+                        }
+                        matches.push(path_str.to_string());
                     }
-                    matches.push(path_str.to_string());
                 }
             }
-        }
+            (matches, truncated || budget.truncated)
+        })
+        .await?;
 
         matches.sort();
 
@@ -594,6 +603,9 @@ const MAX_GREP_CONTEXT: usize = 20;
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
+/// The walk goes at most 32 levels down, visits at most 50000 entries and runs
+/// on a blocking thread. When a limit stops the walk, the result has
+/// `truncated: true`.
 ///
 /// The tool skips each file larger than `SecurityPolicy::max_file_bytes`.
 /// The `context` argument is clamped to 20 lines. The text of the matches and
@@ -601,6 +613,7 @@ const MAX_GREP_CONTEXT: usize = 20;
 /// stops at this limit, the result has `truncated: true`.
 pub struct GrepTool {
     max_matches: usize,
+    max_entries: u64,
     default_context: usize,
     policy: Arc<SecurityPolicy>,
 }
@@ -610,6 +623,7 @@ impl GrepTool {
     pub fn new() -> Self {
         Self {
             max_matches: 500,
+            max_entries: MAX_ENTRIES,
             default_context: 2,
             policy: Arc::new(SecurityPolicy::default()),
         }
@@ -639,77 +653,80 @@ impl GrepTool {
             .unwrap_or(self.default_context)
             .min(MAX_GREP_CONTEXT);
         let max_bytes = self.policy.max_file_bytes;
-        let mut matches = Vec::new();
-        let mut output_bytes = 0usize;
-        let mut truncated = false;
+        let policy = Arc::clone(&self.policy);
+        let max_matches = self.max_matches;
+        let max_entries = self.max_entries;
+        let base_path = base_path.to_string();
+        let type_filter = args.file_type;
+        let (matches, truncated) = walk::blocking(move || {
+            let mut matches = Vec::new();
+            let mut output_bytes = 0usize;
+            let mut truncated = false;
+            let mut budget = Budget::new(max_entries);
+            let walker =
+                walk::bounded(&root, &policy, &mut budget).filter(|e| e.file_type().is_file());
 
-        let walker = WalkDir::new(&root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| self.policy.check_path(e.path()).is_ok())
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file());
+            'files: for entry in walker {
+                let path = entry.path();
 
-        let type_filter = args.file_type.as_ref();
+                if let Some(filter) = &type_filter {
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    if !matches_file_type(ext, filter) {
+                        continue;
+                    }
+                }
 
-        'files: for entry in walker {
-            let path = entry.path();
-
-            if let Some(filter) = type_filter {
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                if !self.matches_file_type(ext, filter) {
+                if !entry.metadata().is_ok_and(|m| m.len() <= max_bytes as u64) {
                     continue;
                 }
-            }
 
-            if !entry.metadata().is_ok_and(|m| m.len() <= max_bytes as u64) {
-                continue;
-            }
+                if let Ok(content) = std::fs::read_to_string(path) {
+                    let lines: Vec<&str> = content.lines().collect();
 
-            if let Ok(content) = tokio::fs::read_to_string(path).await {
-                let lines: Vec<&str> = content.lines().collect();
+                    for (i, line) in lines.iter().enumerate() {
+                        if regex.is_match(line) {
+                            // One more match than the limit: the result is cut.
+                            if matches.len() >= max_matches {
+                                truncated = true;
+                                break 'files;
+                            }
+                            let start = i.saturating_sub(context);
+                            let end = i.saturating_add(context).saturating_add(1).min(lines.len());
+                            let bytes = lines[start..end].iter().map(|l| l.len()).sum::<usize>()
+                                + line.len();
+                            if output_bytes.saturating_add(bytes) > max_bytes {
+                                truncated = true;
+                                break 'files;
+                            }
+                            output_bytes += bytes;
 
-                for (i, line) in lines.iter().enumerate() {
-                    if regex.is_match(line) {
-                        // One more match than the limit: the result is cut.
-                        if matches.len() >= self.max_matches {
-                            truncated = true;
-                            break 'files;
-                        }
-                        let start = i.saturating_sub(context);
-                        let end = i.saturating_add(context).saturating_add(1).min(lines.len());
-                        let bytes =
-                            lines[start..end].iter().map(|l| l.len()).sum::<usize>() + line.len();
-                        if output_bytes.saturating_add(bytes) > max_bytes {
-                            truncated = true;
-                            break 'files;
-                        }
-                        output_bytes += bytes;
-
-                        let context_lines: Vec<_> = lines[start..end]
-                            .iter()
-                            .enumerate()
-                            .map(|(j, l)| {
-                                let line_num = start + j + 1;
-                                let is_match = start + j == i;
-                                serde_json::json!({
-                                    "line_number": line_num,
-                                    "content": l,
-                                    "is_match": is_match
+                            let context_lines: Vec<_> = lines[start..end]
+                                .iter()
+                                .enumerate()
+                                .map(|(j, l)| {
+                                    let line_num = start + j + 1;
+                                    let is_match = start + j == i;
+                                    serde_json::json!({
+                                        "line_number": line_num,
+                                        "content": l,
+                                        "is_match": is_match
+                                    })
                                 })
-                            })
-                            .collect();
+                                .collect();
 
-                        matches.push(serde_json::json!({
-                            "file": shown_path(base_path, &root, path).to_string_lossy(),
-                            "line_number": i + 1,
-                            "content": line,
-                            "context": context_lines
-                        }));
+                            matches.push(serde_json::json!({
+                                "file": shown_path(&base_path, &root, path).to_string_lossy(),
+                                "line_number": i + 1,
+                                "content": line,
+                                "context": context_lines
+                            }));
+                        }
                     }
                 }
             }
-        }
+            (matches, truncated || budget.truncated)
+        })
+        .await?;
 
         Ok(serde_json::json!({
             "matches": matches,
@@ -717,18 +734,19 @@ impl GrepTool {
             "truncated": truncated
         }))
     }
+}
 
-    fn matches_file_type(&self, ext: &str, filter: &str) -> bool {
-        match filter {
-            "rs" | "rust" => ext == "rs",
-            "ts" | "typescript" => ext == "ts" || ext == "tsx",
-            "js" | "javascript" => ext == "js" || ext == "jsx",
-            "py" | "python" => ext == "py",
-            "go" => ext == "go",
-            "java" => ext == "java",
-            "c" | "cpp" => ext == "c" || ext == "cpp" || ext == "h" || ext == "hpp",
-            _ => ext == filter,
-        }
+/// Whether the extension `ext` belongs to the file type `filter`.
+fn matches_file_type(ext: &str, filter: &str) -> bool {
+    match filter {
+        "rs" | "rust" => ext == "rs",
+        "ts" | "typescript" => ext == "ts" || ext == "tsx",
+        "js" | "javascript" => ext == "js" || ext == "jsx",
+        "py" | "python" => ext == "py",
+        "go" => ext == "go",
+        "java" => ext == "java",
+        "c" | "cpp" => ext == "c" || ext == "cpp" || ext == "h" || ext == "hpp",
+        _ => ext == filter,
     }
 }
 
@@ -919,6 +937,75 @@ mod tests {
             .unwrap();
         assert_eq!(out["count"], 3);
         assert_eq!(out["truncated"], true);
+    }
+
+    /// A directory tree deeper than the walk limit: the walk stops at the
+    /// limit and says so, as the other walking tools do.
+    #[tokio::test]
+    async fn glob_and_grep_stop_at_the_depth_limit() {
+        let dir = tempdir().unwrap();
+        let mut deep = dir.path().to_path_buf();
+        for _ in 0..(crate::tools::walk::MAX_DEPTH + 2) {
+            deep.push("d");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("hit.deep"), "needle\n").unwrap();
+        std::fs::write(dir.path().join("top.deep"), "needle\n").unwrap();
+        let path = dir.path().to_string_lossy().to_string();
+
+        let out = GlobTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({"pattern": "*.deep", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 1);
+        assert_eq!(out["truncated"], true);
+
+        let out = GrepTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({"pattern": "needle", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 1);
+        assert_eq!(out["truncated"], true);
+    }
+
+    /// A tree above the entry limit: the walk ends and the result is truncated.
+    #[tokio::test]
+    async fn glob_and_grep_stop_at_the_entry_limit() {
+        let dir = tempdir().unwrap();
+        for i in 0..10 {
+            std::fs::write(dir.path().join(format!("{i}.txt")), "needle\n").unwrap();
+        }
+        let path = dir.path().to_string_lossy().to_string();
+
+        let mut glob = GlobTool::new().with_policy(allow_dir(dir.path()));
+        glob.max_entries = 4;
+        let out = glob
+            .execute(serde_json::json!({"pattern": "*.nomatch", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 0);
+        assert_eq!(out["truncated"], true);
+
+        let mut grep = GrepTool::new().with_policy(allow_dir(dir.path()));
+        grep.max_entries = 4;
+        let out = grep
+            .execute(serde_json::json!({"pattern": "needle", "path": path}))
+            .await
+            .unwrap();
+        assert!(out["count"].as_u64().unwrap() < 4);
+        assert_eq!(out["truncated"], true);
+
+        // A limit that covers the tree does not truncate.
+        let mut glob = GlobTool::new().with_policy(allow_dir(dir.path()));
+        glob.max_entries = 11;
+        let out = glob
+            .execute(serde_json::json!({"pattern": "*.txt", "path": path}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 10);
+        assert_eq!(out["truncated"], false);
     }
 
     #[tokio::test]

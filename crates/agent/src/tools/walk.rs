@@ -132,6 +132,30 @@ pub(crate) fn count_lines(path: &Path, max_bytes: usize, budget: &mut Budget) ->
     std::io::BufReader::new(limited).lines().count() as u64
 }
 
+/// The entries below `root`, in walk order, that `policy.check_path` accepts.
+/// The walk does not follow a symbolic link and does not go deeper than
+/// [`MAX_DEPTH`] levels. It does not visit more entries than `budget` allows.
+/// A refused entry, and the directory below it, are left out. When a limit
+/// stops the walk, `budget.truncated` is set.
+pub(crate) fn bounded<'a>(
+    root: &Path,
+    policy: &'a SecurityPolicy,
+    budget: &'a mut Budget,
+) -> impl Iterator<Item = walkdir::DirEntry> + 'a {
+    walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .max_depth(MAX_DEPTH as usize)
+        .into_iter()
+        .filter_entry(|e| policy.check_path(e.path()).is_ok())
+        .filter_map(|e| e.ok())
+        .take_while(|e| {
+            if e.depth() >= MAX_DEPTH as usize && e.file_type().is_dir() {
+                budget.truncated = true;
+            }
+            budget.take()
+        })
+}
+
 /// Run a blocking walk off the async worker threads.
 pub(crate) async fn blocking<T, F>(walk: F) -> AgentResult<T>
 where
