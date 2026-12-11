@@ -255,7 +255,9 @@ impl<'a> GroupBy<'a> {
             .map(|(name, values)| (name, Series::new(values)))
             .collect();
 
-        DataFrame::from_columns(columns)
+        let mut result = DataFrame::from_columns(columns)?;
+        result.set_index(self.df.index().clone())?;
+        Ok(result)
     }
 
     /// Filter: keep only groups that satisfy the predicate.
@@ -831,5 +833,33 @@ mod tests {
         let out = df.groupby(&["k"]).unwrap().agg(&[("v", "sum")]).unwrap();
         let sum = out.get("v").unwrap().values()[0].as_float().unwrap();
         assert!(sum == 0.0 && sum.is_sign_positive(), "{sum:?}");
+    }
+
+    #[test]
+    fn transform_keeps_the_index_of_the_source_frame() {
+        use crate::frame::index::Index;
+        let mut df = DataFrame::from_columns(vec![
+            ("k", Series::new(vec!["a", "a", "b"])),
+            ("v", Series::new(vec![1.0, 2.0, 3.0])),
+        ])
+        .unwrap();
+        df.set_index(Index::string(vec!["x".into(), "y".into(), "z".into()]))
+            .unwrap();
+        let t = df
+            .groupby(&["k"])
+            .unwrap()
+            .transform(|s, ix| ix.iter().map(|&i| s.iloc(i).ok().cloned()).collect())
+            .unwrap();
+        assert_eq!(t.index().to_values(), df.index().to_values());
+        for name in t.columns() {
+            assert_eq!(
+                t.get(name).unwrap().index().to_values(),
+                df.index().to_values()
+            );
+        }
+        assert_eq!(
+            t.get("v").unwrap().loc(&Value::from("z")).unwrap(),
+            &Value::Float(3.0)
+        );
     }
 }
