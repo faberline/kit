@@ -85,14 +85,26 @@ impl Shape {
     }
 
     /// Convert multi-dimensional index to linear offset.
+    ///
+    /// Returns `ArrayError::IndexOutOfBounds` when the index is outside the
+    /// shape, or when the offset does not fit in `usize`. The second case
+    /// happens only for a shape whose size is above `usize::MAX`, which no
+    /// array can hold.
     pub fn offset(&self, index: &[usize]) -> Result<usize> {
+        let out_of_bounds = || ArrayError::IndexOutOfBounds {
+            index: index.to_vec(),
+            shape: self.dims.clone(),
+        };
         if !self.contains(index) {
-            return Err(ArrayError::IndexOutOfBounds {
-                index: index.to_vec(),
-                shape: self.dims.clone(),
-            });
+            return Err(out_of_bounds());
         }
-        Ok(index.iter().zip(&self.strides).map(|(i, s)| i * s).sum())
+        index
+            .iter()
+            .zip(&self.strides)
+            .try_fold(0usize, |acc, (&i, &s)| {
+                i.checked_mul(s).and_then(|x| acc.checked_add(x))
+            })
+            .ok_or_else(out_of_bounds)
     }
 
     /// Compute the broadcast shape of two shapes following NumPy rules.
@@ -179,6 +191,21 @@ impl From<&[usize]> for Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offset_overflow_is_an_error() {
+        let shape = Shape::new(vec![3, (usize::MAX / 2) + 1]);
+        assert!(shape.contains(&[2, 0]));
+        assert!(matches!(
+            shape.offset(&[2, 0]),
+            Err(ArrayError::IndexOutOfBounds { .. })
+        ));
+        // The sum can overflow when no single product does.
+        let shape = Shape::with_strides(vec![2, 2], vec![usize::MAX, usize::MAX]).unwrap();
+        assert!(shape.offset(&[1, 1]).is_err());
+        assert_eq!(shape.offset(&[1, 0]).unwrap(), usize::MAX);
+        assert_eq!(shape.offset(&[0, 0]).unwrap(), 0);
+    }
 
     #[test]
     fn with_strides_length_mismatch_is_error() {
