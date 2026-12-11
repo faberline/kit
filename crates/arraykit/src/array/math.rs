@@ -254,20 +254,20 @@ impl<T: FloatOps> NdArray<T> {
 
 // Integer absolute value
 impl NdArray<i32> {
-    /// Element-wise absolute value for i32.
+    /// Element-wise absolute value for i32. The minimum value wraps to itself, as in NumPy.
     pub fn abs_int(&self) -> Self {
         Self {
-            data: self.data.iter().map(|&x| x.abs()).collect(),
+            data: self.data.iter().map(|&x| x.wrapping_abs()).collect(),
             shape: self.shape.clone(),
         }
     }
 }
 
 impl NdArray<i64> {
-    /// Element-wise absolute value for i64.
+    /// Element-wise absolute value for i64. The minimum value wraps to itself, as in NumPy.
     pub fn abs_int(&self) -> Self {
         Self {
-            data: self.data.iter().map(|&x| x.abs()).collect(),
+            data: self.data.iter().map(|&x| x.wrapping_abs()).collect(),
             shape: self.shape.clone(),
         }
     }
