@@ -55,6 +55,46 @@ fn ip_address_regex() -> &'static Regex {
     })
 }
 
+/// Regex for an IPv6 address in brackets, with an optional port (`[fd00::1]:5432`)
+fn bracketed_ipv6_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\[([0-9A-Fa-f:.]+)\](?::\d+)?").expect("valid regex"))
+}
+
+/// Regex for a run of characters that can make an IPv6 address without brackets
+fn bare_ipv6_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*").expect("valid regex"))
+}
+
+/// Replaces IPv6 addresses with `[IP_REDACTED]`. An address in brackets goes with its port.
+/// A bare address must parse as IPv6 and must not touch a word, so `std::io::Error` stays.
+fn redact_ipv6(text: &str) -> String {
+    let bracketed = bracketed_ipv6_regex().replace_all(text, |caps: &regex::Captures| {
+        if caps[1].parse::<std::net::Ipv6Addr>().is_ok() {
+            "[IP_REDACTED]".to_string()
+        } else {
+            caps[0].to_string()
+        }
+    });
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    bare_ipv6_regex()
+        .replace_all(&bracketed, |caps: &regex::Captures| {
+            let m = caps.get(0).expect("group 0");
+            let before = bracketed[..m.start()].chars().next_back();
+            let after = bracketed[m.end()..].chars().next();
+            if !is_word(before)
+                && !is_word(after)
+                && m.as_str().parse::<std::net::Ipv6Addr>().is_ok()
+            {
+                "[IP_REDACTED]".to_string()
+            } else {
+                m.as_str().to_string()
+            }
+        })
+        .to_string()
+}
+
 /// Regex for matching internal IP addresses
 fn internal_ip_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
@@ -184,7 +224,8 @@ fn redact_bracket_values(text: &str) -> String {
 /// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
 /// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The scheme
 ///   stays. The rest of a URL without user info stays.
-/// - IPv4 addresses and their ports. IPv6 addresses stay.
+/// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). A bare IPv6
+///   address has no port, as `fe80::1:80` is one address.
 /// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
 ///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces
 /// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers,
@@ -217,6 +258,9 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
     sanitized = url_user_info_regex()
         .replace_all(&sanitized, "$1[REDACTED]@")
         .to_string();
+
+    // Remove IPv6 addresses
+    sanitized = redact_ipv6(&sanitized);
 
     // Remove internal IP addresses
     sanitized = internal_ip_regex()
@@ -527,6 +571,33 @@ mod tests {
         assert!(out.ends_with("ok"), "{out}");
         let out = sanitize_error(r#"token: ["a]", "b"] ok"#, false);
         assert!(out.ends_with(" ok"), "{out}");
+    }
+
+    #[test]
+    fn sanitize_removes_ipv6_addresses() {
+        for (input, expected) in [
+            (
+                "connect to [fd00::1]:5432 failed",
+                "connect to [IP_REDACTED] failed",
+            ),
+            ("at [2001:db8::1]", "at [IP_REDACTED]"),
+            ("at 2001:db8:0:0:0:0:0:1 now", "at [IP_REDACTED] now"),
+            ("peer fe80::1 gone", "peer [IP_REDACTED] gone"),
+            ("peer ::1", "peer [IP_REDACTED]"),
+            ("peer ::ffff:10.0.0.1", "peer [IP_REDACTED]"),
+        ] {
+            assert_eq!(sanitize_error(input, false), expected, "{input}");
+        }
+        // Text that is not an IPv6 address stays.
+        for input in [
+            "at 12:34:56 on [list]",
+            "std::io::Error",
+            "de::Error",
+            "see [a:b:c]",
+            "a:b",
+        ] {
+            assert_eq!(sanitize_error(input, false), input, "{input}");
+        }
     }
 
     #[test]
