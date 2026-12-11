@@ -76,8 +76,9 @@ impl Default for CsvOptions {
 /// row with more fields than the header drops the extra fields.
 ///
 /// Each column has one type. A column is integer, float or boolean only if
-/// every non-null cell parses as such. Otherwise each cell stays text, as
-/// written: `007` stays `007`. A quoted field is always text and keeps its
+/// every non-null cell parses as such. Only `true` and `false` (any case) are
+/// boolean; `yes` and `no` stay text, as in pandas. Otherwise each cell stays
+/// text, as written: `007` stays `007`. A quoted field is always text and keeps its
 /// spaces. An empty unquoted field is null.
 pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
     read_csv_with_options(path, CsvOptions::default())
@@ -438,8 +439,8 @@ fn parse_value(s: &str) -> Value {
 
     // Try to parse as boolean
     match s.to_lowercase().as_str() {
-        "true" | "yes" | "1" => return Value::Bool(true),
-        "false" | "no" | "0" => return Value::Bool(false),
+        "true" => return Value::Bool(true),
+        "false" => return Value::Bool(false),
         _ => {}
     }
 
@@ -871,6 +872,29 @@ mod tests {
     fn unquoted_spaces_around_a_quoted_field_are_not_part_of_it() {
         let fields = parse_csv_line("  \"a b\"  ,c", ',', '"');
         assert_eq!(fields, vec!["a b", "c"]);
+    }
+
+    #[test]
+    fn yes_no_column_stays_text() {
+        // pandas read_csv reads `yes`, `no`, `Yes` as object (text). Only
+        // True/False in any case are bool.
+        let temp = temp_csv("answer\nyes\nno\nYes\n");
+        let df = read_csv(temp.path()).unwrap();
+        assert_eq!(
+            df.get("answer").unwrap().values(),
+            vec![
+                Value::String("yes".into()),
+                Value::String("no".into()),
+                Value::String("Yes".into())
+            ]
+        );
+        let out = NamedTempFile::new().unwrap();
+        write_csv(&df, out.path()).unwrap();
+        let back = read_csv(out.path()).unwrap();
+        assert_eq!(
+            back.get("answer").unwrap().values(),
+            df.get("answer").unwrap().values()
+        );
     }
 
     #[test]
