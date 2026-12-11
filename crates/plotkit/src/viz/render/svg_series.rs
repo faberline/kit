@@ -160,7 +160,10 @@ impl SvgRenderer {
             let bx = self.margin.left + i as f64 * bar_w;
             let bar_h = count as f64 / (y_ticks.max - y_ticks.min) * self.plot_height();
             let by = self.margin.top + self.plot_height() - bar_h;
-            self.rect(bx, by, bar_w - 1.0, bar_h, &color.to_hex(), opacity);
+            // The gap between two bars is 1 pixel, and at most a tenth of a
+            // bar, so that a narrow bar keeps a positive width.
+            let gap = (bar_w * 0.1).min(1.0);
+            self.rect(bx, by, bar_w - gap, bar_h, &color.to_hex(), opacity);
         }
     }
 
@@ -856,6 +859,13 @@ mod tests {
             3,
         ));
         assert!(svg.matches("<rect").count() > 3, "{svg}");
+    }
+
+    #[test]
+    fn a_histogram_with_more_bins_than_pixels_draws_bars_of_positive_width() {
+        let data: Vec<f64> = (0..5000).map(f64::from).collect();
+        let svg = render_series(crate::viz::series_data::DataSeries::histogram(data, 1000));
+        assert!(!svg.contains("width=\"-"), "{svg}");
     }
 
     #[test]
