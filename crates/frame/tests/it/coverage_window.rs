@@ -334,3 +334,23 @@ fn rolling_empty_window_gives_null() {
         assert_eq!(out.values(), &[Value::Null, Value::Null]);
     }
 }
+
+#[test]
+fn cummax_and_cummin_skip_a_nan_at_any_position() {
+    use frame::frame::Value;
+    let nan = f64::NAN;
+    let lead = Series::new(vec![
+        Value::Float(nan),
+        Value::Float(1.0),
+        Value::Float(2.0),
+    ]);
+    let mid = Series::new(vec![
+        Value::Float(1.0),
+        Value::Float(nan),
+        Value::Float(2.0),
+    ]);
+    assert_series(&floats(&lead.cummax()), &[Some(nan), Some(1.0), Some(2.0)]);
+    assert_series(&floats(&mid.cummax()), &[Some(1.0), Some(nan), Some(2.0)]);
+    assert_series(&floats(&lead.cummin()), &[Some(nan), Some(1.0), Some(1.0)]);
+    assert_series(&floats(&mid.cummin()), &[Some(1.0), Some(nan), Some(1.0)]);
+}
