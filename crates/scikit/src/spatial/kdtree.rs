@@ -181,7 +181,9 @@ impl KdTree {
                 .fold(f64::NEG_INFINITY, f64::max)
         };
 
-        if diff.abs() < worst_dist {
+        // While fewer than k neighbors are found, every subtree can still hold one.
+        // An infinite `diff` must not skip the subtree then (`inf < inf` is false).
+        if best.len() < k || diff.abs() < worst_dist {
             if let Some(child) = second {
                 self.query_recursive(child, point, k, best);
             }
@@ -266,6 +268,14 @@ fn squared_dist(a: &[f64], b: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_with_an_infinite_coordinate_returns_k_neighbors() {
+        let tree = KdTree::new(&[vec![0.0], vec![1.0], vec![2.0]]);
+        let found = tree.query(&[f64::INFINITY], 3);
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|n| n.distance == f64::INFINITY));
+    }
 
     #[test]
     fn test_kdtree_query_1nn() {
