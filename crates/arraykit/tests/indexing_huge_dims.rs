@@ -30,3 +30,14 @@ fn fancy_index_of_an_empty_array_with_huge_dims_gives_an_empty_array() {
     assert_eq!(r.dims(), &[3, 1 << 33, 1 << 33, 0]);
     assert!(r.data().is_empty());
 }
+
+#[test]
+fn advanced_index_returns_an_error_for_an_outer_product_that_is_too_large() {
+    let a = NdArray::<f64>::new(vec![1.0], vec![1, 1, 1, 1]).unwrap();
+    let f = AxisIndex::Fancy(vec![0; 1 << 16]);
+    let r = a.advanced_index(&[f.clone(), f.clone(), f.clone(), f]);
+    assert!(matches!(
+        r,
+        Err(arraykit::array::ArrayError::InvalidOperation(_))
+    ));
+}
