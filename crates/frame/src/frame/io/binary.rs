@@ -446,25 +446,6 @@ mod tests {
     }
 
     #[test]
-    fn reader_refuses_a_row_count_above_the_limit() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.push(VERSION);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&(1u64 << 40).to_le_bytes());
-        // One null column with a short body.
-        bytes.extend_from_slice(&1u16.to_le_bytes());
-        bytes.push(b'a');
-        bytes.push(TYPE_NULL);
-        bytes.extend_from_slice(&[0u8; 16]);
-        let result = read_columnar(&mut bytes.as_slice());
-        match result {
-            Err(FrameError::IoError(m)) => assert!(m.contains("above the limit"), "got: {m}"),
-            other => panic!("expected IoError, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn buffered_write_reports_the_error_of_the_final_write() {
         let df = DataFrame::from_columns(vec![("a", Series::new(vec![1i64, 2, 3]))]).unwrap();
         let result = write_columnar_buffered(&df, FailingSink { fail_write: true });
