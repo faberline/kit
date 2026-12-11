@@ -253,6 +253,12 @@ fn parse_records(records: &[Vec<Field>]) -> Result<DataFrame> {
         return Ok(DataFrame::new());
     }
 
+    // A header of one unquoted empty field is the line of a sheet with no columns.
+    // A column named "" is written quoted, so the two differ.
+    if records[0].len() == 1 && !records[0][0].quoted && records[0][0].text.is_empty() {
+        return Ok(DataFrame::new());
+    }
+
     // First record is the header
     let header: Vec<String> = records[0].iter().map(|f| f.text.clone()).collect();
     let mut columns: Vec<Vec<Value>> = vec![Vec::new(); header.len()];
@@ -549,5 +555,49 @@ mod tests {
         let wb = Workbook::from_string("---SHEET:s---\na\n\"x\"").unwrap();
         let df = wb.get_sheet("s").unwrap();
         assert_eq!(df.get("a").unwrap().values(), &[Value::String("x".into())]);
+    }
+
+    #[test]
+    fn a_sheet_with_no_columns_round_trips_and_differs_from_a_column_named_empty() {
+        use crate::frame::value::Value;
+
+        let mut wb = Workbook::new();
+        wb.add_sheet("none", DataFrame::new());
+        wb.add_sheet(
+            "blank",
+            DataFrame::from_columns(vec![("", Series::new(vec![Value::Int(1)]))]).unwrap(),
+        );
+        let back = Workbook::from_string(&wb.to_string().unwrap()).unwrap();
+        let none = back.get_sheet("none").unwrap();
+        assert_eq!(none.ncols(), 0);
+        assert_eq!(none.nrows(), 0);
+        let blank = back.get_sheet("blank").unwrap();
+        assert_eq!(blank.ncols(), 1);
+        assert_eq!(blank.get("").unwrap().values(), &[Value::Int(1)]);
+    }
+
+    #[test]
+    fn a_row_longer_than_the_header_drops_the_extra_fields() {
+        let wb = Workbook::from_string("---SHEET:s---\na\n1,2\n").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.ncols(), 1);
+        assert_eq!(df.nrows(), 1);
+    }
+
+    #[test]
+    fn an_unquoted_false_reads_back_as_a_bool() {
+        use crate::frame::value::Value;
+
+        let wb = Workbook::from_string("---SHEET:s---\nb\nfalse\n").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.get("b").unwrap().values(), &[Value::Bool(false)]);
+    }
+
+    #[test]
+    fn a_sheet_marker_with_no_lines_after_it_is_a_sheet_with_no_columns() {
+        let wb = Workbook::from_string("---SHEET:s---\n").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.ncols(), 0);
+        assert_eq!(df.nrows(), 0);
     }
 }
