@@ -69,3 +69,13 @@ fn long_row_drops_the_extra_field() {
     assert!(matches!(df.get("a").unwrap().values(), [Value::Int(1)]));
     assert!(matches!(df.get("b").unwrap().values(), [Value::Int(2)]));
 }
+
+#[test]
+fn blank_line_is_shape_mismatch_when_blank_lines_are_not_skipped() {
+    let path = temp_file("blank_line_is_shape_mismatch");
+    std::fs::write(&path, "a,b\n1,2\n\n3,4\n").unwrap();
+    let options = CsvOptions::new().with_skip_blank_lines(false);
+    let result = read_csv_with_options(&path, options);
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(result, Err(FrameError::ShapeMismatch { .. })));
+}
