@@ -566,6 +566,9 @@ impl DiscreteDistribution for Poisson {
 
     fn cdf(&self, k: u64) -> f64 {
         let lambda = self.lambda;
+        if !(lambda > 0.0 && lambda.is_finite()) {
+            return f64::NAN;
+        }
         let start = poisson_pmf_exact(k, lambda);
         let mut term = start;
         if k as f64 <= lambda {
@@ -1059,6 +1062,13 @@ pub fn binomial_coef(n: u64, k: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisson_cdf_is_nan_for_an_invalid_lambda_field() {
+        for lambda in [f64::NAN, -1.0, 0.0, f64::INFINITY] {
+            assert!(Poisson { lambda }.cdf(0).is_nan(), "lambda = {lambda}");
+        }
+    }
 
     #[test]
     #[should_panic(expected = "sigma must be positive")]
