@@ -99,7 +99,12 @@ impl ArimaModel {
     /// ```
     pub fn fit(data: &[f64], order: ArimaOrder) -> Result<Self> {
         let n = data.len();
-        let min_needed = order.p + order.d + order.q + 2;
+        // A huge order saturates, so the check still fails.
+        let min_needed = order
+            .p
+            .saturating_add(order.d)
+            .saturating_add(order.q)
+            .saturating_add(2);
         if n < min_needed {
             return Err(TsError::InsufficientData {
                 need: min_needed,
@@ -466,6 +471,18 @@ fn compute_css(data: &[f64], ar: &[f64], ma: &[f64], start: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fit_returns_an_error_for_a_huge_order() {
+        let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
+        for order in [
+            super::ArimaOrder::new(usize::MAX, 0, 0),
+            super::ArimaOrder::new(0, usize::MAX, 0),
+            super::ArimaOrder::new(0, 0, usize::MAX),
+        ] {
+            assert!(super::ArimaModel::fit(&data, order).is_err());
+        }
+    }
+
     #[test]
     fn durbin_levinson_stops_at_a_singular_step() {
         // Fully correlated series: the denominator at order 2 is 0.

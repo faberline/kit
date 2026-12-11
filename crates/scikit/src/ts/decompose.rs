@@ -45,11 +45,10 @@ pub fn seasonal_decompose(
     if period < 2 {
         return Err(TsError::InvalidParameter("period must be >= 2".into()));
     }
-    if n < 2 * period {
-        return Err(TsError::InsufficientData {
-            need: 2 * period,
-            got: n,
-        });
+    // A huge `period` saturates, so the check still fails.
+    let need = period.saturating_mul(2);
+    if n < need {
+        return Err(TsError::InsufficientData { need, got: n });
     }
 
     // Step 1: Extract trend via centered moving average
@@ -299,6 +298,13 @@ fn variance(data: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seasonal_decompose_returns_an_error_for_a_huge_period() {
+        let data = vec![1.0; 10];
+        let r = seasonal_decompose(&data, 1usize << 63, DecomposeModel::Additive);
+        assert!(r.is_err());
+    }
 
     fn make_seasonal_data(n: usize, period: usize) -> Vec<f64> {
         (0..n)

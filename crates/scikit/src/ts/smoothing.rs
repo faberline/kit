@@ -242,9 +242,11 @@ pub fn holt_winters(data: &[f64], params: &HoltWintersParams) -> Result<HoltWint
     if period < 2 {
         return Err(TsError::InvalidParameter("period must be >= 2".into()));
     }
-    if data.len() < 2 * period {
+    // A huge `period` saturates, so the check still fails.
+    let need = period.saturating_mul(2);
+    if data.len() < need {
         return Err(TsError::InsufficientData {
-            need: 2 * period,
+            need,
             got: data.len(),
         });
     }
@@ -392,6 +394,15 @@ fn validate_alpha(val: f64, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holt_winters_returns_an_error_for_a_huge_period() {
+        let data = vec![1.0; 10];
+        for seasonal in [HwSeasonal::Additive, HwSeasonal::Multiplicative] {
+            let params = HoltWintersParams::new(0.5, 0.5, 0.5, 1usize << 63, seasonal);
+            assert!(holt_winters(&data, &params).is_err());
+        }
+    }
 
     #[test]
     fn test_ses_basic() {
