@@ -26,3 +26,27 @@ fn huge_negative_step_gives_one_element() {
         assert_eq!(ten().slice(&info).unwrap().data(), &[8]);
     }
 }
+
+#[test]
+fn ordinary_steps_still_match_numpy() {
+    // NumPy reference, a = arange(10)
+    let cases: [(isize, isize, isize, &[i32]); 4] = [
+        (0, 10, 3, &[0, 3, 6, 9]), // a[0:10:3]
+        (8, 0, -3, &[8, 5, 2]),    // a[8:0:-3]
+        (4, 4, 1, &[]),            // a[4:4]
+        (2, 5, -1, &[]),           // a[2:5:-1]
+    ];
+    for (start, stop, step, want) in cases {
+        let info = SliceInfo::new(vec![AxisSlice::range_step(start, stop, step)]);
+        assert_eq!(ten().slice(&info).unwrap().data(), want);
+        if step > 0 {
+            let view = ten().view().slice(&info).unwrap().to_owned();
+            assert_eq!(view.data(), want);
+        } else {
+            assert!(ten().view().slice(&info).is_err());
+        }
+    }
+    let info = SliceInfo::new(vec![AxisSlice::Index(2)]);
+    assert_eq!(ten().slice(&info).unwrap().data(), &[2]);
+    assert_eq!(ten().view().slice(&info).unwrap().to_owned().data(), &[2]);
+}
