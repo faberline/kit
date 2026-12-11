@@ -21,6 +21,7 @@ const GDOCS_API_BASE: &str = "https://docs.googleapis.com/v1";
 pub struct GDocsSyncAdapter {
     client: HttpClient,
     token: String,
+    /// Not used yet: the adapter does not move a created doc into this folder.
     folder_id: Option<String>,
     base_url: String,
 }
@@ -30,7 +31,8 @@ impl GDocsSyncAdapter {
     ///
     /// # Arguments
     /// * `token` — OAuth 2.0 bearer token with Google Docs / Drive write scope
-    /// * `folder_id` — Optional Google Drive folder ID to place created docs in
+    /// * `folder_id` — A Google Drive folder ID. It is not used yet: the adapter
+    ///   does not move the created doc, so the doc is made in the Drive root.
     pub fn new(token: impl Into<String>, folder_id: Option<String>) -> AgentResult<Self> {
         let client = crate::llm::base_url::token_client(None)?;
 
@@ -98,8 +100,8 @@ impl SyncAdapter for GDocsSyncAdapter {
             .post(&create_url, serde_json::json!({ "title": title }))
             .await?;
 
-        // Step 2: record folder preference (Drive move would require a PATCH
-        // to the Drive files endpoint — deferred to caller if needed).
+        // Step 2: `folder_id` is not used yet. A Drive move would need a PATCH
+        // to the Drive files endpoint, which this adapter does not send.
         let _ = &self.folder_id;
 
         // Step 3: insert the spec content via batchUpdate.
@@ -296,6 +298,15 @@ mod tests {
         assert!(requests[1].contains(r#""insertText""#));
         assert!(requests[1].contains(r#""index":1"#));
         assert!(requests[1].contains(r#""text":"hello""#));
+    }
+
+    /// `folder_id` has no effect, so the limits list must say it (#1022).
+    #[test]
+    fn folder_id_limit_is_documented() {
+        let limits = include_str!("../../../../docs/limits.md");
+        assert!(limits.contains("`GDocsSyncAdapter`"));
+        assert!(limits.contains("`folder_id`"));
+        assert!(limits.contains("not used yet"));
     }
 
     #[tokio::test]
