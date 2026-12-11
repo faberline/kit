@@ -427,3 +427,21 @@ async fn client_reply_without_result_is_malformed() {
         "{result:?}"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn client_answers_server_requests_while_it_waits() {
+    let (transport, sent) = fake(
+        vec![
+            Ok(json!({"jsonrpc": "2.0", "id": "s1", "method": "ping"})),
+            Ok(json!({"jsonrpc": "2.0", "id": "s2", "method": "roots/list"})),
+            Ok(ok(1, json!({"protocolVersion": "x"}))),
+        ],
+        false,
+    );
+    let client = McpClient::new(transport);
+    assert_eq!(client.initialize().await.unwrap(), "x");
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent[1], json!({"jsonrpc": "2.0", "id": "s1", "result": {}}));
+    assert_eq!(sent[2]["id"], json!("s2"));
+    assert_eq!(sent[2]["error"]["code"], json!(-32601));
+}
