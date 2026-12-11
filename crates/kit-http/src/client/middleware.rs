@@ -201,19 +201,22 @@ pub fn url_for_log(url: &str) -> String {
             let _ = parsed.set_username("");
             parsed.to_string()
         }
-        Err(_) => strip_user_info(url.split(['?', '#']).next().unwrap_or_default()),
+        Err(_) => strip_user_info(url)
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_string(),
     }
 }
 
-/// Remove `user:pass@` from the authority of a URL text that does not parse.
+/// Remove `user:pass@` from a URL text that does not parse. The password can
+/// hold '/', '?', '#' or '@', so cut up to the last '@' of the text.
 fn strip_user_info(text: &str) -> String {
     let Some((scheme, rest)) = text.split_once("://") else {
         return text.to_string();
     };
-    let end = rest.find('/').unwrap_or(rest.len());
-    let (authority, path) = rest.split_at(end);
-    let host = authority.rsplit('@').next().unwrap_or_default();
-    format!("{scheme}://{host}{path}")
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, after)| after);
+    format!("{scheme}://{rest}")
 }
 
 /// Configuration for retry middleware
