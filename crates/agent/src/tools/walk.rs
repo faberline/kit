@@ -4,10 +4,11 @@
 //! [`MAX_DEPTH`] levels and does not visit more than [`MAX_ENTRIES`] entries.
 //! A walk that stops at a limit sets [`Budget::truncated`].
 
-use std::io::BufRead as _;
+use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
 
 use crate::error::{AgentError, AgentResult};
+use crate::security::SecurityPolicy;
 
 /// Deepest directory level that a walk enters below its root.
 pub(crate) const MAX_DEPTH: u32 = 32;
@@ -60,14 +61,18 @@ pub(crate) fn kind(path: &Path) -> Kind {
 }
 
 /// The entries of `dir` whose names do not start with `.`, sorted by path.
-/// Each entry takes one unit of `budget`.
-pub(crate) fn entries(dir: &Path, budget: &mut Budget) -> Vec<PathBuf> {
+/// An entry that `policy.check_path` refuses (for example in `blocked_paths`)
+/// is left out. Each other entry takes one unit of `budget`.
+pub(crate) fn entries(dir: &Path, policy: &SecurityPolicy, budget: &mut Budget) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(read) = std::fs::read_dir(dir) else {
         return out;
     };
     for entry in read.flatten() {
         if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if policy.check_path(&entry.path()).is_err() {
             continue;
         }
         if !budget.take() {
@@ -80,9 +85,16 @@ pub(crate) fn entries(dir: &Path, budget: &mut Budget) -> Vec<PathBuf> {
 }
 
 /// Count the files and their lines under `path`, at most `depth_left` levels down.
-pub(crate) fn count(path: &Path, depth_left: u32, budget: &mut Budget) -> (u64, u64) {
+/// A file above `policy.max_file_bytes` counts as a file with no lines and sets
+/// `budget.truncated`.
+pub(crate) fn count(
+    path: &Path,
+    policy: &SecurityPolicy,
+    depth_left: u32,
+    budget: &mut Budget,
+) -> (u64, u64) {
     match kind(path) {
-        Kind::File => (1, count_lines(path)),
+        Kind::File => (1, count_lines(path, policy.max_file_bytes, budget)),
         Kind::Dir if depth_left == 0 => {
             budget.truncated = true;
             (0, 0)
@@ -90,8 +102,8 @@ pub(crate) fn count(path: &Path, depth_left: u32, budget: &mut Budget) -> (u64, 
         Kind::Dir => {
             let mut files = 0;
             let mut lines = 0;
-            for child in entries(path, budget) {
-                let (f, l) = count(&child, depth_left - 1, budget);
+            for child in entries(path, policy, budget) {
+                let (f, l) = count(&child, policy, depth_left - 1, budget);
                 files += f;
                 lines += l;
             }
@@ -102,11 +114,22 @@ pub(crate) fn count(path: &Path, depth_left: u32, budget: &mut Budget) -> (u64, 
 }
 
 /// Count the lines of a file. Returns 0 for a file that cannot be opened.
-pub(crate) fn count_lines(path: &Path) -> u64 {
+/// Returns 0 and sets `budget.truncated` for a file larger than `max_bytes`.
+/// The read never goes past `max_bytes`, also when the file grows.
+pub(crate) fn count_lines(path: &Path, max_bytes: usize, budget: &mut Budget) -> u64 {
     let Ok(file) = std::fs::File::open(path) else {
         return 0;
     };
-    std::io::BufReader::new(file).lines().count() as u64
+    let too_large = file
+        .metadata()
+        .map(|meta| meta.len() > max_bytes as u64)
+        .unwrap_or(false);
+    if too_large {
+        budget.truncated = true;
+        return 0;
+    }
+    let limited = file.take(max_bytes as u64);
+    std::io::BufReader::new(limited).lines().count() as u64
 }
 
 /// Run a blocking walk off the async worker threads.
@@ -124,6 +147,46 @@ where
 mod tests {
     use super::*;
 
+    fn permissive() -> SecurityPolicy {
+        SecurityPolicy::permissive()
+    }
+
+    #[test]
+    fn entries_skip_a_blocked_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("secrets")).unwrap();
+        std::fs::write(dir.path().join("secrets/key.txt"), "k\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![dir.path().to_path_buf()])
+            .with_blocked_paths(vec![dir.path().join("secrets")])
+            .build();
+
+        let mut budget = Budget::new(10);
+        assert_eq!(
+            entries(dir.path(), &policy, &mut budget),
+            vec![dir.path().join("a.txt")]
+        );
+        let mut budget = Budget::new(10);
+        assert_eq!(count(dir.path(), &policy, MAX_DEPTH, &mut budget), (1, 1));
+    }
+
+    #[test]
+    fn count_skips_a_file_above_the_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("big.txt"), "1\n2\n3\n4\n").unwrap();
+        std::fs::write(dir.path().join("small.txt"), "1\n").unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_allowed_paths(vec![dir.path().to_path_buf()])
+            .with_blocked_paths(vec![])
+            .with_max_file_bytes(4)
+            .build();
+
+        let mut budget = Budget::new(10);
+        assert_eq!(count(dir.path(), &policy, MAX_DEPTH, &mut budget), (2, 1));
+        assert!(budget.truncated);
+    }
+
     #[test]
     fn budget_stops_and_marks_truncated() {
         let mut budget = Budget::new(1);
@@ -140,11 +203,11 @@ mod tests {
             std::fs::write(dir.path().join(name), "x\n").unwrap();
         }
         let mut budget = Budget::new(2);
-        assert_eq!(entries(dir.path(), &mut budget).len(), 2);
+        assert_eq!(entries(dir.path(), &permissive(), &mut budget).len(), 2);
         assert!(budget.truncated);
 
         let mut budget = Budget::new(10);
-        let all = entries(dir.path(), &mut budget);
+        let all = entries(dir.path(), &permissive(), &mut budget);
         assert_eq!(
             all,
             vec![
@@ -158,13 +221,23 @@ mod tests {
 
     #[test]
     fn count_lines_of_a_missing_file_is_zero() {
-        assert_eq!(count_lines(Path::new("/nonexistent-kit-walk/f.txt")), 0);
+        let mut budget = Budget::new(10);
+        assert_eq!(
+            count_lines(Path::new("/nonexistent-kit-walk/f.txt"), 100, &mut budget),
+            0
+        );
+        assert!(!budget.truncated);
     }
 
     #[test]
     fn entries_of_a_missing_dir_are_empty() {
         let mut budget = Budget::new(10);
-        assert!(entries(Path::new("/nonexistent-kit-walk"), &mut budget).is_empty());
+        assert!(entries(
+            Path::new("/nonexistent-kit-walk"),
+            &permissive(),
+            &mut budget
+        )
+        .is_empty());
     }
 
     #[test]
@@ -175,11 +248,11 @@ mod tests {
         std::fs::write(dir.path().join("a/b/two.txt"), "1\n2\n").unwrap();
 
         let mut budget = Budget::new(100);
-        assert_eq!(count(dir.path(), 3, &mut budget), (2, 3));
+        assert_eq!(count(dir.path(), &permissive(), 3, &mut budget), (2, 3));
         assert!(!budget.truncated);
 
         let mut budget = Budget::new(100);
-        assert_eq!(count(dir.path(), 2, &mut budget), (1, 1));
+        assert_eq!(count(dir.path(), &permissive(), 2, &mut budget), (1, 1));
         assert!(budget.truncated);
     }
 
@@ -191,7 +264,10 @@ mod tests {
         std::os::unix::fs::symlink(".", dir.path().join("loop")).unwrap();
 
         let mut budget = Budget::new(100);
-        assert_eq!(count(dir.path(), MAX_DEPTH, &mut budget), (1, 1));
+        assert_eq!(
+            count(dir.path(), &permissive(), MAX_DEPTH, &mut budget),
+            (1, 1)
+        );
         assert!(!budget.truncated);
         assert_eq!(kind(&dir.path().join("loop")), Kind::Other);
     }

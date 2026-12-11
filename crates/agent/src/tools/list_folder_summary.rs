@@ -113,18 +113,21 @@ impl Tool for ListFolderSummaryTool {
         }
 
         if !base.is_dir() {
-            let line_count = walk::count_lines(&base);
+            let mut budget = Budget::new(MAX_ENTRIES);
+            let line_count = walk::count_lines(&base, self.policy.max_file_bytes, &mut budget);
             return Ok(serde_json::json!({
                 "path": args.path,
                 "is_dir": false,
                 "file_count": 1,
-                "line_count": line_count
+                "line_count": line_count,
+                "truncated": budget.truncated
             }));
         }
 
+        let policy = Arc::clone(&self.policy);
         let (node, truncated) = walk::blocking(move || {
             let mut budget = Budget::new(MAX_ENTRIES);
-            let node = build_tree(&base, 0, depth, &mut budget);
+            let node = build_tree(&base, &policy, 0, depth, &mut budget);
             (node, budget.truncated)
         })
         .await?;
@@ -148,7 +151,13 @@ impl Tool for ListFolderSummaryTool {
 ///
 /// At `max_depth`, directories are still counted (file_count / line_count)
 /// but children are not expanded. Symbolic links are not followed.
-fn build_tree(path: &Path, current_depth: u32, max_depth: u32, budget: &mut Budget) -> TreeNode {
+fn build_tree(
+    path: &Path,
+    policy: &SecurityPolicy,
+    current_depth: u32,
+    max_depth: u32,
+    budget: &mut Budget,
+) -> TreeNode {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -157,7 +166,7 @@ fn build_tree(path: &Path, current_depth: u32, max_depth: u32, budget: &mut Budg
 
     let kind = walk::kind(path);
     if kind != Kind::Dir {
-        let (file_count, line_count) = walk::count(path, 0, budget);
+        let (file_count, line_count) = walk::count(path, policy, 0, budget);
         return TreeNode {
             name,
             path: path_str,
@@ -172,15 +181,15 @@ fn build_tree(path: &Path, current_depth: u32, max_depth: u32, budget: &mut Budg
     let mut total_files: u64 = 0;
     let mut total_lines: u64 = 0;
 
-    for entry_path in walk::entries(path, budget) {
+    for entry_path in walk::entries(path, policy, budget) {
         if current_depth < max_depth {
-            let child = build_tree(&entry_path, current_depth + 1, max_depth, budget);
+            let child = build_tree(&entry_path, policy, current_depth + 1, max_depth, budget);
             total_files += child.file_count;
             total_lines += child.line_count;
             children.push(child);
         } else {
             // At max depth: count, but do not expand.
-            let (fc, lc) = walk::count(&entry_path, MAX_DEPTH - current_depth, budget);
+            let (fc, lc) = walk::count(&entry_path, policy, MAX_DEPTH - current_depth, budget);
             total_files += fc;
             total_lines += lc;
         }
@@ -212,7 +221,13 @@ mod tests {
     }
 
     fn tree(path: &Path, max_depth: u32) -> TreeNode {
-        build_tree(path, 0, max_depth, &mut Budget::new(MAX_ENTRIES))
+        build_tree(
+            path,
+            &SecurityPolicy::permissive(),
+            0,
+            max_depth,
+            &mut Budget::new(MAX_ENTRIES),
+        )
     }
 
     fn make_temp_tree() -> TempDir {
@@ -384,5 +399,63 @@ mod tests {
         let link = node.children.iter().find(|c| c.name == "loop").unwrap();
         assert!(!link.is_dir);
         assert_eq!(link.file_count, 0);
+    }
+
+    fn guarded(dir: &Path, max_file_bytes: usize) -> Arc<SecurityPolicy> {
+        Arc::new(
+            SecurityPolicy::builder()
+                .with_allowed_paths(vec![dir.to_path_buf()])
+                .with_blocked_paths(vec![dir.join("secrets")])
+                .with_max_file_bytes(max_file_bytes)
+                .build(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_blocked_directory_below_the_root_is_not_walked() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("secrets")).unwrap();
+        fs::write(dir.path().join("secrets/key.txt"), "k1\nk2\nk3\n").unwrap();
+        fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+
+        let result = ListFolderSummaryTool::new()
+            .with_policy(guarded(dir.path(), 1024))
+            .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
+            .await
+            .unwrap();
+        let text = result.to_string();
+        assert!(!text.contains("secrets"), "{text}");
+        assert!(!text.contains("key.txt"), "{text}");
+        assert_eq!(result["total_file_count"], 1, "{text}");
+        assert_eq!(result["total_line_count"], 1, "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_file_above_max_file_bytes_is_not_read() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("big.txt"), "1\n2\n3\n4\n").unwrap();
+
+        let result = ListFolderSummaryTool::new()
+            .with_policy(guarded(dir.path(), 4))
+            .execute(serde_json::json!({ "path": dir.path().to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert_eq!(result["total_line_count"], 0, "{result}");
+        assert_eq!(result["truncated"], true, "{result}");
+    }
+
+    #[tokio::test]
+    async fn a_single_file_above_max_file_bytes_is_not_read() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("big.txt");
+        fs::write(&file, "1\n2\n3\n4\n").unwrap();
+
+        let result = ListFolderSummaryTool::new()
+            .with_policy(guarded(dir.path(), 4))
+            .execute(serde_json::json!({ "path": file.to_str().unwrap() }))
+            .await
+            .unwrap();
+        assert_eq!(result["line_count"], 0, "{result}");
+        assert_eq!(result["truncated"], true, "{result}");
     }
 }
