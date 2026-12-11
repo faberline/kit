@@ -36,6 +36,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes in 1.0.0-rc.2
 
+- frame: the variant `FrameError::ArrayError` is removed, and frame no longer depends on arraykit (#1030). Frame never built this variant. A `match` on `FrameError` that names it must drop that arm.
 - scikit: `ArimaModel::forecast` returns `Result<Vec<f64>>` (#1001). It returns `TsError::InsufficientData` when the data hold fewer than `d + max(p, q)` values. Before, it returned a `Vec` and panicked for such data. `ArimaModel::aic` gives infinity for such data. Before, a debug build panicked and a release build gave `-inf`.
 - agent-derive: `#[derive(AgentSchema)]` gives a compile error for `min_length` or `max_length` on a field that is not a `String` (or `Option<String>`), and for `ge`, `le`, `minimum` or `maximum` on a field that is not a number (#984). Before, such a field compiled and the schema did not check the constraint.
 - frame: `Series::where_cond` and `Series::mask` return `Result<Series>` (#976). They return `FrameError::ShapeMismatch` when `cond` has another length than the series. Before, they returned a `Series`. A `cond` of the wrong length gave a series with fewer values than index labels, and `loc` panicked on it.

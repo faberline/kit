@@ -3,7 +3,6 @@
 ## Dependency graph
 
 ```text
-frame -> arraykit
 scikit -> arraykit   (optional dependency)
 scikit -> frame      (optional dependency)
 agent -> kit-http
@@ -14,7 +13,7 @@ agent-tools -> agent
 agent-derive -> agent (dev only, for tests)
 ```
 
-`plotkit`, `arraykit` and `kit-core` have no kit dependency.
+`plotkit`, `frame`, `arraykit` and `kit-core` have no kit dependency.
 
 ## Crates
 

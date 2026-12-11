@@ -43,10 +43,6 @@ pub enum FrameError {
     /// IO error.
     #[error("IO error: {0}")]
     IoError(String),
-
-    /// Array error from array module.
-    #[error("array error: {0}")]
-    ArrayError(#[from] arraykit::array::ArrayError),
 }
 
 /// Result type alias for Frame operations.
