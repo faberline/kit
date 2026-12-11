@@ -610,3 +610,31 @@ fn app_validation_ignores_keywords_that_it_does_not_check() {
     ok(r#"{"properties":{"a":{"type":"string"}}}"#, json!({"a": 2}));
     ok(r##"{"$ref":"#/components/schemas/X"}"##, json!(2));
 }
+
+// #1284: the keywords next to anyOf are checked too.
+
+#[test]
+fn app_validation_any_of_siblings_are_checked() {
+    let schema = r#"{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"],"anyOf":[{"type":"object","required":["a"]},{"type":"object","required":["b"]}]}"#;
+    err1(schema, json!({"a": 1}), "$.x: missing required field");
+    err1(
+        schema,
+        json!({"x": 1}),
+        "$: did not match anyOf ($.a: missing required field; $.b: missing required field)",
+    );
+    ok(schema, json!({"x": 1, "a": 1}));
+    err1(
+        r#"{"type":"string","minLength":5,"anyOf":[{"type":"string"}]}"#,
+        json!("a"),
+        "$: expected at least 5 characters",
+    );
+    // An empty anyOf and a sibling error are both reported.
+    let errors = errors_for(r#"{"type":"string","anyOf":[]}"#, json!(1));
+    assert_eq!(
+        errors,
+        [
+            "$: anyOf requires at least one schema".to_string(),
+            "$: expected string, got integer".to_string()
+        ]
+    );
+}
