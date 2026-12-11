@@ -151,6 +151,9 @@ impl<T: FloatOps> NdArray<T> {
     }
 
     /// Clip values to a range [min, max].
+    ///
+    /// The lower bound applies first and the upper bound second, as in
+    /// `numpy.clip`. When `min > max`, every value becomes `max`.
     pub fn clip(&self, min: T, max: T) -> Self
     where
         T: PartialOrd,
@@ -159,12 +162,11 @@ impl<T: FloatOps> NdArray<T> {
             .data
             .iter()
             .map(|&x| {
-                if x < min {
-                    min
-                } else if x > max {
+                let lower = if x < min { min } else { x };
+                if lower > max {
                     max
                 } else {
-                    x
+                    lower
                 }
             })
             .collect();
