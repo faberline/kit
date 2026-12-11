@@ -4,7 +4,7 @@
 
 use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
-use super::ndarray::{try_vec_with_capacity, NdArray};
+use super::ndarray::{try_vec_with_capacity, try_zeros_vec, NdArray};
 use super::ops::NumericOps;
 use super::shape::Shape;
 use std::ops::{Add, Div};
@@ -896,7 +896,7 @@ impl NdArray<f64> {
             .collect();
 
         // Compute covariance matrix
-        let mut cov = vec![0.0; n_vars * n_vars];
+        let mut cov = try_zeros_vec::<f64>(&[n_vars, n_vars])?;
         for i in 0..n_vars {
             for j in i..n_vars {
                 let mut sum = 0.0;
@@ -910,7 +910,7 @@ impl NdArray<f64> {
         }
 
         // Compute correlation from covariance
-        let mut corr = vec![0.0; n_vars * n_vars];
+        let mut corr = try_zeros_vec::<f64>(&[n_vars, n_vars])?;
         for i in 0..n_vars {
             for j in 0..n_vars {
                 let std_i = cov[i * n_vars + i].sqrt();
@@ -951,7 +951,7 @@ impl NdArray<f64> {
             .collect();
 
         // Compute covariance matrix
-        let mut cov = vec![0.0; n_vars * n_vars];
+        let mut cov = try_zeros_vec::<f64>(&[n_vars, n_vars])?;
         for i in 0..n_vars {
             for j in i..n_vars {
                 let mut sum = 0.0;

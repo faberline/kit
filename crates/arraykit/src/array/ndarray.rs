@@ -177,7 +177,7 @@ impl<T: ArrayElement> NdArray<T> {
             1 => {
                 // Create diagonal matrix from 1D array
                 let n = arr.size();
-                let mut data = vec![T::zero(); n * n];
+                let mut data = try_zeros_vec::<T>(&[n, n])?;
                 for i in 0..n {
                     data[i * n + i] = arr.data[i];
                 }
