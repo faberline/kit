@@ -100,6 +100,7 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 
 - frame: `Workbook::to_string` and `Workbook::save` return `FrameError::InvalidOperation` for a sheet name with a comma, `\n` or `\r` (#768). Before, the file did not read back. They write a null cell as `null`. Before, they wrote an empty cell, and a null row of a one-column sheet was lost on load.
 
+- frame: `DataFrame::select` and `DataFrame::get_columns` keep the row index of the source frame (#1503). Before, the new frame had a new range index.
 - frame: `DataFrame::from_columns` returns `FrameError::InvalidOperation` when two columns have the same name (#740). Before, it kept both columns, and `join` panicked on them. `read_csv` and the other readers refuse a duplicate header in the same way.
 
 - all crates: the public config structs, the public error enums, most other public enums and the result structs that the library builds are `#[non_exhaustive]` (#667). A later minor version can add a field or a variant without a break. Code outside the crate can no longer build such a struct with a literal, not even with `..Default::default()`, and a `match` on such an enum needs a `_` arm. Each config struct has `new()` (and `Default` where a default makes sense) and a setter for each public field. `Display` and `source()` of the error enums do not change.

@@ -816,3 +816,92 @@ fn test_column_series_carry_the_frame_index() {
         df.index().to_values()
     );
 }
+
+fn assert_columns_carry_index(df: &DataFrame, what: &str) {
+    for name in df.columns() {
+        assert_eq!(
+            df.get(name).unwrap().index().to_values(),
+            df.index().to_values(),
+            "{what}: column {name} has another index than the frame"
+        );
+    }
+}
+
+fn indexed_frame() -> DataFrame {
+    let mut df = DataFrame::from_columns(vec![
+        ("x", Series::new(vec![3i64, 1, 2, 1])),
+        ("y", Series::new(vec![1.0f64, 2.0, 3.0, 4.0])),
+    ])
+    .unwrap();
+    df.set_index(Index::int(vec![100, 200, 300, 400])).unwrap();
+    df
+}
+
+#[test]
+fn from_columns_gives_every_column_the_frame_index() {
+    let s = Series::with_index(vec![1, 2], Index::string(vec!["x".into(), "y".into()])).unwrap();
+    let df = DataFrame::from_columns(vec![("a", s)]).unwrap();
+    assert_columns_carry_index(&df, "from_columns");
+    assert_eq!(
+        df.get("a").unwrap().loc(&Value::Int(0)).unwrap(),
+        &Value::Int(1)
+    );
+    assert!(df.get("a").unwrap().loc(&Value::from("x")).is_err());
+}
+
+#[test]
+fn select_keeps_the_source_index_on_frame_and_columns() {
+    let df = indexed_frame();
+    let sub = df.select(&["x"]).unwrap();
+    assert_eq!(sub.index().to_values(), df.index().to_values());
+    assert_columns_carry_index(&sub, "select");
+    assert!(df.select(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn row_selection_works_on_a_frame_without_columns() {
+    let mut df = DataFrame::from_columns(vec![("x", Series::new(vec![1i64, 2, 3]))]).unwrap();
+    df.drop("x").unwrap();
+    assert_eq!(df.head(2).unwrap().shape(), (2, 0));
+    assert_eq!(df.tail(1).unwrap().shape(), (1, 0));
+    assert_eq!(
+        df.iloc(&[2]).unwrap().index().to_values(),
+        vec![Value::Int(2)]
+    );
+    assert_eq!(DataFrame::concat(&[&df, &df]).unwrap().shape(), (6, 0));
+}
+
+#[test]
+fn every_frame_method_keeps_the_column_index_invariant() {
+    let df = indexed_frame();
+    assert_columns_carry_index(&df, "source");
+    assert_columns_carry_index(&df.iloc(&[3, 0]).unwrap(), "iloc");
+    assert_columns_carry_index(&df.head(2).unwrap(), "head");
+    assert_columns_carry_index(&df.tail(2).unwrap(), "tail");
+    assert_columns_carry_index(&df.loc(&[Value::Int(300)]).unwrap(), "loc");
+    assert_columns_carry_index(&df.filter(&[true, false, true, false]).unwrap(), "filter");
+    assert_columns_carry_index(&df.sort_values("x", true).unwrap(), "sort_values");
+    assert_columns_carry_index(
+        &df.sort_values_by(&["x", "y"], &[true, false]).unwrap(),
+        "sort_values_by",
+    );
+    assert_columns_carry_index(&df.sample_seeded(3, 7).unwrap(), "sample_seeded");
+    assert_columns_carry_index(&df.sample(2).unwrap(), "sample");
+    assert_columns_carry_index(&df.dropna().unwrap(), "dropna");
+    assert_columns_carry_index(&df.fillna(Value::Int(0)), "fillna");
+    assert_columns_carry_index(
+        &df.drop_duplicates(Some(&["x"]), "first").unwrap(),
+        "drop_duplicates",
+    );
+    assert_columns_carry_index(&DataFrame::concat(&[&df, &df]).unwrap(), "concat");
+    let mut renamed = df.clone();
+    renamed.rename(HashMap::from([("x", "z")])).unwrap();
+    assert_columns_carry_index(&renamed, "rename");
+    let mut dropped = df.clone();
+    dropped.drop("y").unwrap();
+    assert_columns_carry_index(&dropped, "drop");
+    let mut reset = df.clone();
+    reset.reset_index();
+    assert_columns_carry_index(&reset, "reset_index");
+    assert_columns_carry_index(&df.merge(&df, &["x"]).unwrap(), "merge");
+}

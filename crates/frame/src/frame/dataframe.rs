@@ -93,11 +93,13 @@ impl DataFrame {
             col.set_name(name.clone());
         }
 
-        Ok(Self {
+        let mut frame = Self {
             columns: cols,
             column_names,
             index: Index::Range(first_len),
-        })
+        };
+        frame.sync_column_indexes();
+        Ok(frame)
     }
 
     /// Create a DataFrame from a HashMap of column name -> values.
@@ -152,6 +154,15 @@ impl DataFrame {
         Ok(())
     }
 
+    /// Set the row index without a length check and sync the columns.
+    ///
+    /// The caller must give an index with the row count of the frame, or
+    /// of the new frame when the frame has no columns.
+    fn assign_index(&mut self, index: Index) {
+        self.index = index;
+        self.sync_column_indexes();
+    }
+
     /// Give every column Series the row index of the frame.
     fn sync_column_indexes(&mut self) {
         for col in &mut self.columns {
@@ -180,7 +191,11 @@ impl DataFrame {
             .iter()
             .map(|&name| Ok((name, self.get(name)?.clone())))
             .collect();
-        DataFrame::from_columns(columns?)
+        let mut result = DataFrame::from_columns(columns?)?;
+        if !names.is_empty() {
+            result.assign_index(self.index.clone());
+        }
+        Ok(result)
     }
 
     /// Select columns (alias for get_columns, pandas-style).
@@ -288,7 +303,7 @@ impl DataFrame {
             .map(|(name, col)| Ok((name.as_str(), col.iloc_many(positions)?)))
             .collect();
         let mut result = DataFrame::from_columns(columns?)?;
-        result.set_index(self.index.slice(positions)?)?;
+        result.assign_index(self.index.slice(positions)?);
         Ok(result)
     }
 
@@ -650,7 +665,7 @@ impl DataFrame {
             .collect();
 
         let mut result = DataFrame::from_columns(columns)?;
-        result.set_index(Self::concat_index(dfs))?;
+        result.assign_index(Self::concat_index(dfs));
         Ok(result)
     }
 
