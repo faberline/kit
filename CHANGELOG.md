@@ -4,6 +4,19 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `manhattan`, `chebyshev`, `pdist`, `cdist` and `squareform` document their panics in `# Panics` sections. Before, only `minkowski` and `cosine_distance` did. Each panic has a `should_panic` test. (#1373)
+- agent: `EstimateTokenizer::count` saturates at `u32::MAX` for a text of 4 GiB or more. Before, the length wrapped as `u32`, so a text of 2^32 + 4 bytes counted as 1 token and `truncate` kept the whole text. (#1371)
+- scikit: `ArimaModel::forecast` returns `TsError::InvalidParameter` when the horizon does not fit in memory. Before, `forecast(&data, usize::MAX)` aborted on allocation. `SesResult::forecast`, `HoltResult::forecast` and `HoltWintersResult::forecast` now document the panic for a huge horizon in a `# Panics` section. (#1369)
+- agent: `GitHubIntegration::list_issues` returns `AgentError::NotSupported` when the filter has a text query. Before, it dropped the query and returned issues that do not match. (#1367)
+- kit-http: `sanitize_error_message` and `HttpError::sanitized_message` redact a whole JSON object or array that is the value of a secret key. They also replace loopback (127/8), link-local (169.254/16, fe80::/10), `::1` and unique local (fc00::/7) addresses with `[INTERNAL_IP]`. Before, a value like `{"value": "s3 cr3t"}` kept its second word, and `127.0.0.1` stayed in the text. (#1365)
+- scikit: `ljung_box`, `holt_winters`, `seasonal_decompose` and `ArimaModel::fit` return `InsufficientData` for a huge `lags`, `period` or order. Before, a debug build panicked on the overflow, and a release build wrapped and then panicked on an index. (#1363)
+- agent: `github_list_issues` and `gitlab_list_issues` send `state=all` for the state `all` and return `InvalidArguments` for an unknown state. Before, both were sent as open, so closed issues were missing. (#1361)
+- arraykit: `Display` and `slice` of an empty array no longer walk its dims. `Display` prints `[]` and `slice` returns an empty array at once. Before, an array with shape `[1 << 40, 0]` hung on `Display`, and `slice` of `[1 << 33, 1 << 33, 0]` overflowed the output size. (#1359)
+- kit-core: `sanitize_error` redacts a quoted secret value that has no closing quote. The redaction runs from the opening quote to the end of the text, for the double, single and escaped quote forms, in the `Authorization`, secret and token patterns. Before, only the first word was redacted and the other words stayed. (#1357)
+- kit-http: `url_for_log` removes the whole user info of a URL that does not parse. It cuts up to the last `@` before it cuts at `?` and `#`. Before, a password with `/`, `?` or `#` stayed in the log line, in whole or in part. (#1354)
+- scikit: `lag` and `lead` clamp the period to the series length, so a period that is not less than the length gives all `Null`. Before, a period above `isize::MAX` changed sign and shifted the wrong way, and `lead(1 << 63)` overflowed. (#1352)
+- frame: DataFrame::insert and DataFrame::assign name the stored series after the column, as pandas does. Before, the series kept its old name or None. (#1351)
+
 - arraykit: `NdArray::histogram` documents its panics. For `bins = usize::MAX` it panics with "histogram: bins + 1 overflows usize". Before, the message was "capacity overflow" and the doc had no `# Panics` section. (#1348)
 - arraykit: `pad` returns `ArrayError::InvalidOperation` when the memory for the result cannot be reserved. Before, it panicked with "capacity overflow" when the padded size fitted `usize` but not the allocation limit. (#1346)
 - agent: ReadFileTool and EditFileTool read the whole file when the size limit is usize::MAX. Before, the limit plus one overflowed: a debug build panicked and a release build read 0 bytes, so edit_file said old_string was not found. (#1344)
