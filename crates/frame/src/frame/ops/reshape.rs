@@ -431,8 +431,11 @@ mod tests {
             ("a_1", Series::new(vec![Value::Int(10)])),
         ])
         .unwrap();
-        let result = df.wide_to_long(&["a", "a"], "id", "j", "_");
-        assert!(matches!(result, Err(FrameError::InvalidOperation(m)) if m.contains("duplicate")));
+        let error = df.wide_to_long(&["a", "a"], "id", "j", "_").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid operation: duplicate stub name 'a'"
+        );
     }
 
     #[test]
