@@ -6,7 +6,7 @@
 //!   - Magic bytes: "CCLF" (4 bytes)
 //!   - Version: u8 (1 byte)
 //!   - Number of columns: u32 LE (4 bytes)
-//!   - Number of rows: u64 LE (8 bytes)
+//!   - Number of rows: u64 LE (8 bytes), at most 2^26
 //!   - For each column:
 //!     - Column name length: u16 LE
 //!     - Column name: UTF-8 bytes
@@ -27,6 +27,13 @@ use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"CCLF";
 const VERSION: u8 = 1;
+
+/// The most rows that the format holds in one file: 2^26 (about 67 million).
+///
+/// The reader builds one 32-byte `Value` for each row, and a null or bool
+/// column needs only one or two bits of input for a row. Without a limit, a
+/// header of 125 MB could make the reader allocate tens of GB.
+const MAX_ROWS: usize = 1 << 26;
 
 // Type tags
 const TYPE_NULL: u8 = 0;
@@ -67,7 +74,7 @@ fn detect_type(values: &[Value]) -> u8 {
 
 /// Write a DataFrame in columnar format.
 pub fn write_columnar<W: Write>(df: &DataFrame, writer: &mut W) -> Result<()> {
-    let nrows = df.nrows();
+    let nrows = fit(df.nrows(), MAX_ROWS, "row count")?;
     let ncols = df.ncols();
 
     // Header
@@ -201,6 +208,13 @@ pub fn read_columnar<R: Read>(reader: &mut R) -> Result<DataFrame> {
     reader.read_exact(&mut buf8).map_err(io_err)?;
     // A count that does not fit in usize can never be satisfied by the input.
     let nrows = usize::try_from(u64::from_le_bytes(buf8)).unwrap_or(usize::MAX);
+    // Each row becomes a 32-byte `Value`, so the input size does not bound the
+    // memory of a null or bool column. Refuse a count above the limit.
+    if nrows > MAX_ROWS {
+        return Err(FrameError::IoError(format!(
+            "row count {nrows} is above the limit {MAX_ROWS} of the columnar format"
+        )));
+    }
 
     // Columns. The header counts come from the input, so do not reserve
     // space for them: each block below reads only bytes that exist.
@@ -638,7 +652,12 @@ mod tests {
         bytes.extend_from_slice(&0u16.to_le_bytes());
         bytes.push(TYPE_INT);
         assert_eq!(bytes.len(), 20);
-        assert_short_input(&bytes);
+        // The row count is above the limit, so the reader stops at the header.
+        let result = DataFrame::from_columnar_bytes(&bytes);
+        assert!(
+            matches!(&result, Err(FrameError::IoError(m)) if m.starts_with("row count")),
+            "{result:?}"
+        );
     }
 
     #[test]

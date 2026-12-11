@@ -105,6 +105,19 @@ fn read_columnar_truncated_file_is_io_error() {
     ));
 }
 
+#[test]
+fn read_columnar_row_count_above_the_limit_is_io_error() {
+    // Header: magic, version, one column, 2^40 rows. The body is short.
+    let mut bytes = b"CCLF\x01".to_vec();
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&(1u64 << 40).to_le_bytes());
+    bytes.extend_from_slice(&[0u8; 16]);
+    match binary::read_columnar(&mut bytes.as_slice()) {
+        Err(FrameError::IoError(m)) => assert!(m.contains("above the limit"), "got: {m}"),
+        other => panic!("expected IoError, got {other:?}"),
+    }
+}
+
 // ---- CSV ----------------------------------------------------------------
 
 #[test]
