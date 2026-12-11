@@ -1049,3 +1049,16 @@ fn nlargest_and_nsmallest_drop_nulls() {
     assert_eq!(s.nlargest(3).values(), &[Value::Int(3), Value::Int(1)][..]);
     assert_eq!(s.nsmallest(3).values(), &[Value::Int(1), Value::Int(3)][..]);
 }
+
+#[test]
+fn astype_float_parses_a_numeric_string() {
+    let s = Series::new(vec![
+        Value::String("1.5".into()),
+        Value::String(" 2 ".into()),
+        Value::String("x".into()),
+    ]);
+    assert_eq!(
+        s.astype("float").values(),
+        &[Value::Float(1.5), Value::Float(2.0), Value::Null][..]
+    );
+}

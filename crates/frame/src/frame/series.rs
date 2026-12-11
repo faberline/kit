@@ -621,7 +621,14 @@ impl Series {
             "float" | "f64" => self
                 .values()
                 .iter()
-                .map(|v| v.as_float().map(Value::Float).unwrap_or(Value::Null))
+                .map(|v| match v {
+                    Value::String(s) => s
+                        .trim()
+                        .parse::<f64>()
+                        .map(Value::Float)
+                        .unwrap_or(Value::Null),
+                    _ => v.as_float().map(Value::Float).unwrap_or(Value::Null),
+                })
                 .collect(),
             "str" | "string" => self
                 .values()
