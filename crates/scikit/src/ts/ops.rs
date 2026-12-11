@@ -22,6 +22,10 @@ use frame::frame::Value;
 /// of the old value still decays at each NaN step. The output is NaN until the
 /// first non-NaN input.
 ///
+/// # Panics
+///
+/// Panics when `alpha` is not in (0, 1], as pandas raises `ValueError`.
+///
 /// # Examples
 ///
 /// ```
@@ -34,6 +38,10 @@ use frame::frame::Value;
 /// assert!((out[2] - 22.5).abs() < 1e-12);
 /// ```
 pub fn ewma(data: &[f64], alpha: f64) -> Vec<f64> {
+    assert!(
+        alpha > 0.0 && alpha <= 1.0,
+        "ewma: alpha must be in (0, 1], got {alpha}"
+    );
     let mut result = Vec::with_capacity(data.len());
     let decay = 1.0 - alpha;
     let mut weighted = f64::NAN;
@@ -58,7 +66,12 @@ pub fn ewma(data: &[f64], alpha: f64) -> Vec<f64> {
 /// Compute EWMA from a span parameter.
 ///
 /// `span` corresponds to pandas `ewm(span=N)`: `alpha = 2 / (span + 1)`.
+///
+/// # Panics
+///
+/// Panics when `span` is less than 1 or is NaN.
 pub fn ewma_span(data: &[f64], span: f64) -> Vec<f64> {
+    assert!(span >= 1.0, "ewma_span: span must be >= 1, got {span}");
     let alpha = 2.0 / (span + 1.0);
     ewma(data, alpha)
 }
@@ -66,7 +79,15 @@ pub fn ewma_span(data: &[f64], span: f64) -> Vec<f64> {
 /// Compute EWMA from a half-life parameter.
 ///
 /// `halflife`: `alpha = 1 - exp(-ln(2) / halflife)`.
+///
+/// # Panics
+///
+/// Panics when `halflife` is not greater than 0 (or is NaN).
 pub fn ewma_halflife(data: &[f64], halflife: f64) -> Vec<f64> {
+    assert!(
+        halflife > 0.0,
+        "ewma_halflife: halflife must be > 0, got {halflife}"
+    );
     let alpha = 1.0 - (-f64::ln(2.0) / halflife).exp();
     ewma(data, alpha)
 }
@@ -252,6 +273,35 @@ impl SeriesTimeSeriesExt for Series {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "alpha must be in (0, 1]")]
+    fn ewma_rejects_alpha_above_one() {
+        ewma(&[1.0, 2.0], 1.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "alpha must be in (0, 1]")]
+    fn ewma_rejects_zero_alpha() {
+        ewma(&[1.0, 2.0], 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "span must be >= 1")]
+    fn ewma_span_rejects_small_span() {
+        ewma_span(&[1.0, 2.0], 0.5);
+    }
+
+    #[test]
+    #[should_panic(expected = "halflife must be > 0")]
+    fn ewma_halflife_rejects_negative_halflife() {
+        ewma_halflife(&[1.0, 2.0], -1.0);
+    }
+
+    #[test]
+    fn ewma_accepts_alpha_one() {
+        assert_eq!(ewma(&[1.0, 2.0], 1.0), vec![1.0, 2.0]);
+    }
 
     #[test]
     fn test_ewma_basic() {
