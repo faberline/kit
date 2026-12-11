@@ -203,7 +203,9 @@ impl SvgRenderer {
         let group_w = self.plot_width() / groups.len() as f64;
         let box_w = group_w * 0.5;
 
-        for (i, (s, label)) in stats.iter().zip(labels.iter()).enumerate() {
+        for (i, s) in stats.iter().enumerate() {
+            // A group with no label gets an empty label.
+            let label = labels.get(i).map_or("", String::as_str);
             let cx = self.margin.left + (i as f64 + 0.5) * group_w;
             if groups[i].is_empty() {
                 self.text(
@@ -827,6 +829,23 @@ mod tests {
         let svg = render_series(series);
         assert!(svg.contains(r#"text-anchor="middle" font-family="sans-serif">b</text>"#));
         assert!(!svg.contains("NaN"));
+    }
+
+    #[test]
+    fn test_box_plot_missing_labels_still_draw_every_box() {
+        use crate::viz::series_data::DataSeries;
+        let groups = vec![vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0]];
+        let outlines = r#"fill="none" stroke="#;
+        let none = render_series(DataSeries::box_plot(groups.clone(), vec![]));
+        let with_labels = render_series(DataSeries::box_plot(
+            groups.clone(),
+            vec!["a".to_string(), "b".to_string()],
+        ));
+        let one = render_series(DataSeries::box_plot(groups, vec!["a".to_string()]));
+        let boxes = with_labels.matches(outlines).count();
+        assert!(boxes >= 2);
+        assert_eq!(none.matches(outlines).count(), boxes);
+        assert_eq!(one.matches(outlines).count(), boxes);
     }
 
     #[test]
