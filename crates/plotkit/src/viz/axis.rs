@@ -27,6 +27,14 @@ impl TickInfo {
     }
 }
 
+/// True when `min` and `max` are the same value for the chart, so the data
+/// is constant. The test is relative to the size of the values, not to an
+/// absolute limit, so data near 1e-16 still has a range.
+pub(crate) fn is_constant_range(min: f64, max: f64) -> bool {
+    let range = (max - min).abs();
+    range.is_finite() && range <= f64::EPSILON * min.abs().max(max.abs())
+}
+
 /// Compute "nice" tick marks for an axis range.
 ///
 /// Based on the Wilkinson algorithm: finds a "nice" step size (1, 2, 5 × 10^k)
@@ -42,7 +50,7 @@ impl TickInfo {
 /// assert_eq!(info.ticks, vec![0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
 /// ```
 pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
-    if (data_max - data_min).abs() < 1e-15 {
+    if is_constant_range(data_min, data_max) {
         // Constant data
         let v = data_min;
         return TickInfo {
@@ -195,6 +203,19 @@ mod tests {
         distinct.sort();
         distinct.dedup();
         assert_eq!(distinct.len(), labels.len(), "{labels:?}");
+    }
+
+    #[test]
+    fn a_tiny_range_is_not_constant_data() {
+        let info = nice_ticks(1e-16, 9e-16, 5);
+        assert!(info.ticks.len() >= 3);
+        assert!(info.max < 1e-14, "{info:?}");
+        assert!(info.ticks.windows(2).all(|w| w[0] < w[1]));
+        // Equal values and values that differ by one rounding step are constant.
+        assert_eq!(nice_ticks(2.0, 2.0, 5).ticks, vec![1.0, 2.0, 3.0]);
+        assert_eq!(nice_ticks(1.0, 1.0 + f64::EPSILON, 5).step, 1.0);
+        assert!(!is_constant_range(f64::NAN, 1.0));
+        assert!(!is_constant_range(0.0, f64::INFINITY));
     }
 
     #[test]

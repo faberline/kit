@@ -1,6 +1,6 @@
 //! Series rendering methods for SvgRenderer.
 
-use crate::viz::axis::{format_tick, nice_ticks, TickInfo};
+use crate::viz::axis::{format_tick, is_constant_range, nice_ticks, TickInfo};
 use crate::viz::style::{ChartStyle, Color};
 
 use super::svg::{box_stats, viridis, SharedAxes, SvgRenderer};
@@ -302,7 +302,7 @@ impl SvgRenderer {
                 if !val.is_finite() {
                     continue;
                 }
-                let t = if (vmax - vmin).abs() < 1e-15 {
+                let t = if is_constant_range(vmin, vmax) {
                     0.5
                 } else {
                     (val - vmin) / (vmax - vmin)
@@ -564,7 +564,7 @@ impl SvgRenderer {
                 all_max = all_max.max(v);
             }
         }
-        if (all_max - all_min).abs() < 1e-15 {
+        if is_constant_range(all_min, all_max) {
             all_min -= 1.0;
             all_max += 1.0;
         }
@@ -745,10 +745,10 @@ pub(crate) fn histogram_layout(
     }
     let min_val = data.iter().copied().fold(f64::INFINITY, f64::min);
     let max_val = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let bin_width = (max_val - min_val) / bins as f64;
-    if bin_width < 1e-15 {
+    if is_constant_range(min_val, max_val) {
         return None;
     }
+    let bin_width = (max_val - min_val) / bins as f64;
     let mut counts = vec![0usize; bins];
     for &val in &data {
         let idx = ((val - min_val) / bin_width).floor() as usize;
@@ -824,6 +824,38 @@ mod tests {
         let style = ChartStyle::default();
         let mut r = SvgRenderer::new(400.0, 300.0);
         r.render(&None, &[series], &style)
+    }
+
+    #[test]
+    fn a_line_with_a_tiny_range_is_not_flat() {
+        let svg = render_series(crate::viz::series_data::DataSeries::line(
+            vec![1.0, 2.0, 3.0],
+            vec![1e-16, 5e-16, 9e-16],
+        ));
+        let d = svg
+            .split("<path d=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap();
+        let mut ys: Vec<&str> = d
+            .split(['M', 'L', ' '])
+            .filter_map(|p| p.split(',').nth(1))
+            .collect();
+        assert_eq!(ys.len(), 3, "{d}");
+        ys.sort();
+        ys.dedup();
+        assert_eq!(ys.len(), 3, "{d}");
+    }
+
+    #[test]
+    fn a_histogram_with_a_tiny_range_draws_bars() {
+        assert!(histogram_layout(&[1e-17, 2e-17, 3e-17], 3).is_some());
+        assert!(histogram_layout(&[2e-17, 2e-17], 3).is_none());
+        let svg = render_series(crate::viz::series_data::DataSeries::histogram(
+            vec![1e-17, 2e-17, 3e-17],
+            3,
+        ));
+        assert!(svg.matches("<rect").count() > 3, "{svg}");
     }
 
     #[test]
