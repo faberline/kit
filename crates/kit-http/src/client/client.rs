@@ -239,6 +239,10 @@ impl HttpClient {
     /// For a non-2xx status, the error body is read up to
     /// `HttpClientConfig::max_body_bytes`. A longer body gives the message
     /// `response body exceeds limit of N bytes` in `HttpError::Status`.
+    ///
+    /// A read timeout during the body gives `HttpError::Timeout` as an item of
+    /// the stream, so `is_timeout()` is true. Another error during the body
+    /// gives `HttpError::Network`.
     pub async fn execute_stream(
         &self,
         request: ExtractedRequest,
@@ -268,7 +272,14 @@ impl HttpClient {
         Ok(Box::pin(futures::StreamExt::map(
             stream,
             |result: Result<Bytes, reqwest::Error>| {
-                result.map_err(|e: reqwest::Error| HttpError::Network(e.without_url().to_string()))
+                result.map_err(|e: reqwest::Error| {
+                    let e = e.without_url();
+                    if e.is_timeout() {
+                        HttpError::Timeout(e.to_string())
+                    } else {
+                        HttpError::Network(e.to_string())
+                    }
+                })
             },
         )))
     }
