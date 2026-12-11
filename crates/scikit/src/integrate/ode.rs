@@ -32,11 +32,16 @@ pub enum OdeSolver {
 /// # Arguments
 ///
 /// * `f` - Right-hand side function f(t, y) -> dy/dt
-/// * `t_span` - (t0, t_final)
+/// * `t_span` - (t0, t_final); the solvers integrate forward only
 /// * `y0` - Initial condition
 /// * `solver` - Which solver to use
-/// * `max_step` - Maximum step size (for adaptive solvers, this is the initial step)
+/// * `max_step` - Maximum step size (for adaptive solvers, this is the initial step); must be finite and positive
 /// * `rtol` - Relative tolerance (for adaptive solvers)
+///
+/// `success` is `false` (with the initial point as the only result) when
+/// `max_step` is not finite and positive, when `t_final < t0`, or when a time
+/// is not finite. Euler and RK4 also give `success = false` when the step is
+/// below the spacing of `t`.
 ///
 /// # Example
 ///
@@ -67,6 +72,19 @@ pub fn solve_ivp<F>(
 where
     F: Fn(f64, &[f64]) -> Vec<f64>,
 {
+    // The solvers integrate forward only. Input that cannot give a result
+    // returns the initial point with `success = false`.
+    let (t0, tf) = t_span;
+    let valid =
+        t0.is_finite() && tf.is_finite() && tf >= t0 && max_step.is_finite() && max_step > 0.0;
+    if !valid {
+        return OdeResult {
+            t: vec![t0],
+            y: vec![y0.to_vec()],
+            success: false,
+            nfev: 0,
+        };
+    }
     match solver {
         OdeSolver::Euler => euler_solve(&f, t_span, y0, max_step),
         OdeSolver::RK4 => rk4_solve(&f, t_span, y0, max_step),
@@ -118,9 +136,15 @@ where
     let mut t = t0;
     let mut y = y0.to_vec();
     let mut nfev = 0;
+    let mut success = true;
 
     while t < tf {
         let step = dt.min(tf - t);
+        if t + step == t {
+            // The step is below the spacing of `t`: `t` cannot advance.
+            success = false;
+            break;
+        }
         y = euler(f, t, &y, step);
         nfev += 1;
         t += step;
@@ -131,7 +155,7 @@ where
     OdeResult {
         t: t_vals,
         y: y_vals,
-        success: true,
+        success,
         nfev,
     }
 }
@@ -146,9 +170,15 @@ where
     let mut t = t0;
     let mut y = y0.to_vec();
     let mut nfev = 0;
+    let mut success = true;
 
     while t < tf {
         let step = dt.min(tf - t);
+        if t + step == t {
+            // The step is below the spacing of `t`: `t` cannot advance.
+            success = false;
+            break;
+        }
         y = rk4(f, t, &y, step);
         nfev += 4;
         t += step;
@@ -159,7 +189,7 @@ where
     OdeResult {
         t: t_vals,
         y: y_vals,
-        success: true,
+        success,
         nfev,
     }
 }
@@ -333,6 +363,37 @@ mod tests {
     /// share one instantiation of `rk45_solve`.
     fn decay(_t: f64, y: &[f64]) -> Vec<f64> {
         vec![-y[0]]
+    }
+
+    #[test]
+    fn a_max_step_that_is_not_positive_does_not_hang() {
+        for solver in [OdeSolver::Euler, OdeSolver::RK4, OdeSolver::RK45] {
+            for max_step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+                let r = solve_ivp(decay, (0.0, 1.0), &[1.0], solver, max_step, 1e-6);
+                assert!(!r.success);
+                assert_eq!(r.t, vec![0.0]);
+                assert_eq!(r.y, vec![vec![1.0]]);
+                assert_eq!(r.nfev, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_below_the_spacing_of_t_gives_failure() {
+        for solver in [OdeSolver::Euler, OdeSolver::RK4] {
+            let r = solve_ivp(decay, (1e17, 1e17 + 100.0), &[1.0], solver, 1.0, 1e-6);
+            assert!(!r.success);
+            assert_eq!(r.t, vec![1e17]);
+        }
+    }
+
+    #[test]
+    fn a_backward_span_gives_failure() {
+        for solver in [OdeSolver::Euler, OdeSolver::RK4, OdeSolver::RK45] {
+            let r = solve_ivp(decay, (1.0, 0.0), &[1.0], solver, 0.1, 1e-6);
+            assert!(!r.success);
+            assert_eq!(r.t, vec![1.0]);
+        }
     }
 
     use super::*;
