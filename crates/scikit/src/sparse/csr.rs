@@ -560,4 +560,10 @@ mod tests {
         assert!((csc.get(0, 2) - 2.0).abs() < 1e-10);
         assert!((csc.get(1, 1) - 3.0).abs() < 1e-10);
     }
+
+    #[test]
+    fn new_returns_an_error_when_the_row_count_overflows() {
+        let err = CsrMatrix::new(usize::MAX, 1, vec![], vec![], vec![]).unwrap_err();
+        assert!(matches!(err, SparseError::LengthMismatch(_)));
+    }
 }

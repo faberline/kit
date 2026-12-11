@@ -380,4 +380,10 @@ mod tests {
         let err = CscMatrix::new(2, 2, vec![0, 1], vec![1], vec![1.0]).unwrap_err();
         assert!(matches!(err, super::SparseError::LengthMismatch(_)));
     }
+
+    #[test]
+    fn new_returns_an_error_when_the_column_count_overflows() {
+        let err = CscMatrix::new(1, usize::MAX, vec![], vec![], vec![]).unwrap_err();
+        assert!(matches!(err, super::SparseError::LengthMismatch(_)));
+    }
 }

@@ -50,11 +50,11 @@ pub(super) fn check_compressed(
     indices: &[usize],
     data: &[f64],
 ) -> Result<(), SparseError> {
-    if indptr.len() != n_major + 1 {
+    if n_major.checked_add(1) != Some(indptr.len()) {
         return Err(SparseError::LengthMismatch(format!(
-            "indptr has {} entries, expected {}",
+            "indptr has {} entries, expected {} plus 1",
             indptr.len(),
-            n_major + 1
+            n_major
         )));
     }
     if indices.len() != data.len() {
