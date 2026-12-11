@@ -192,6 +192,11 @@ pub fn sosfilt(sos: &[SosSection], x: &[f64]) -> Vec<f64> {
 /// * `order` - Filter order (1-8 typical)
 /// * `wn` - Normalized cutoff frequency (0 to 1, where 1 = Nyquist)
 /// * `ftype` - Lowpass or Highpass
+///
+/// # Panics
+///
+/// Panics if `order` is 0, or if `wn` is not in the open interval (0, 1)
+/// (this includes NaN).
 pub fn butter(order: usize, wn: f64, ftype: FilterType) -> Vec<SosSection> {
     assert!(order > 0, "order must be > 0");
     assert!(wn > 0.0 && wn < 1.0, "wn must be in (0, 1)");
@@ -270,6 +275,30 @@ pub fn butter(order: usize, wn: f64, ftype: FilterType) -> Vec<SosSection> {
 mod tests {
     use super::*;
     use std::f64::consts::FRAC_1_SQRT_2;
+
+    #[test]
+    #[should_panic(expected = "order must be > 0")]
+    fn butter_panics_for_order_zero() {
+        butter(0, 0.3, FilterType::Lowpass);
+    }
+
+    #[test]
+    #[should_panic(expected = "wn must be in (0, 1)")]
+    fn butter_panics_for_wn_one() {
+        butter(2, 1.0, FilterType::Lowpass);
+    }
+
+    #[test]
+    #[should_panic(expected = "wn must be in (0, 1)")]
+    fn butter_panics_for_wn_zero() {
+        butter(2, 0.0, FilterType::Lowpass);
+    }
+
+    #[test]
+    #[should_panic(expected = "wn must be in (0, 1)")]
+    fn butter_panics_for_nan_wn() {
+        butter(2, f64::NAN, FilterType::Lowpass);
+    }
 
     #[test]
     fn lfilter_accepts_a_small_nonzero_a0() {
