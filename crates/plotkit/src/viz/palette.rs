@@ -1,6 +1,6 @@
 //! Color palettes for visualizations.
 
-use super::style::Color;
+use super::style::{Color, BLUE};
 
 /// A named color palette.
 #[derive(Debug, Clone)]
@@ -22,8 +22,13 @@ impl Palette {
     }
 
     /// Get color at index (wraps around).
+    ///
+    /// An empty palette gives [`BLUE`], the first color of the default palette.
     pub fn get(&self, idx: usize) -> Color {
-        self.colors[idx % self.colors.len()]
+        self.colors
+            .get(idx % self.colors.len().max(1))
+            .copied()
+            .unwrap_or(BLUE)
     }
 
     /// Number of colors in the palette.
@@ -142,6 +147,13 @@ pub fn interpolate_color(palette: &Palette, t: f64) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_palette_get_gives_the_default_color() {
+        let p = Palette::new("p", vec![]);
+        assert_eq!(p.get(0), crate::viz::style::BLUE);
+        assert_eq!(p.get(7), crate::viz::style::BLUE);
+    }
 
     #[test]
     fn test_categorical_palette() {
