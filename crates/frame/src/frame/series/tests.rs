@@ -446,7 +446,9 @@ fn test_series_round() {
 #[test]
 fn test_series_mask() {
     let s = Series::new(vec![1, 2, 3, 4, 5]);
-    let masked = s.mask(&[false, true, false, true, false], &Value::Int(0));
+    let masked = s
+        .mask(&[false, true, false, true, false], &Value::Int(0))
+        .unwrap();
     assert_eq!(masked.iloc(0).unwrap(), &Value::Int(1));
     assert_eq!(masked.iloc(1).unwrap(), &Value::Int(0));
     assert_eq!(masked.iloc(2).unwrap(), &Value::Int(3));
@@ -456,7 +458,9 @@ fn test_series_mask() {
 #[test]
 fn test_series_where_cond() {
     let s = Series::new(vec![1, 2, 3, 4, 5]);
-    let result = s.where_cond(&[true, false, true, false, true], &Value::Int(-1));
+    let result = s
+        .where_cond(&[true, false, true, false, true], &Value::Int(-1))
+        .unwrap();
     assert_eq!(result.iloc(0).unwrap(), &Value::Int(1));
     assert_eq!(result.iloc(1).unwrap(), &Value::Int(-1));
     assert_eq!(result.iloc(2).unwrap(), &Value::Int(3));
@@ -784,7 +788,9 @@ fn astype_converts_each_dtype() {
 fn where_cond_keeps_true_and_replaces_false() {
     let s = Series::new(vec![1, 2, 3]);
     assert_eq!(
-        s.where_cond(&[true, false, true], &Value::Int(0)).values(),
+        s.where_cond(&[true, false, true], &Value::Int(0))
+            .unwrap()
+            .values(),
         &[Value::Int(1), Value::Int(0), Value::Int(3)]
     );
 }
@@ -1015,4 +1021,24 @@ fn astype_bool_converts_floats() {
             Value::Null
         ]
     );
+}
+
+#[test]
+fn where_cond_and_mask_refuse_a_condition_of_the_wrong_length() {
+    let s = Series::new(vec![1, 2, 3]);
+    for result in [
+        s.where_cond(&[true], &Value::Null),
+        s.mask(&[true, false, true, false], &Value::Null),
+    ] {
+        assert!(
+            matches!(
+                result,
+                Err(FrameError::ShapeMismatch {
+                    expected: 3,
+                    actual: 1 | 4
+                })
+            ),
+            "{result:?}"
+        );
+    }
 }

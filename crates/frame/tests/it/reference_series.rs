@@ -221,7 +221,7 @@ fn map_matches_pandas() {
 fn mask_matches_pandas() {
     let cond: Vec<bool> = (0..8).map(|i| i % 3 == 0).collect();
     assert_close(
-        small().mask(&cond, &Value::Int(0)).sum().unwrap(),
+        small().mask(&cond, &Value::Int(0)).unwrap().sum().unwrap(),
         "series.mask.small.sum",
     );
 }
@@ -356,7 +356,11 @@ fn value_counts_matches_pandas() {
 fn where_cond_matches_pandas() {
     let keep: Vec<bool> = (0..8).map(|i| i % 3 != 0).collect();
     assert_close(
-        small().where_cond(&keep, &Value::Int(0)).sum().unwrap(),
+        small()
+            .where_cond(&keep, &Value::Int(0))
+            .unwrap()
+            .sum()
+            .unwrap(),
         "series.where_cond.small.sum",
     );
 }

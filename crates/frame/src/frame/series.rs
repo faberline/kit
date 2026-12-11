@@ -642,27 +642,43 @@ impl Series {
     }
 
     /// Conditional replacement: where condition is false, replace with other.
-    pub fn where_cond(&self, cond: &[bool], other: &Value) -> Series {
-        let data: Vec<Value> = self
-            .values()
-            .iter()
-            .zip(cond.iter())
-            .map(|(v, &c)| if c { v.clone() } else { other.clone() })
-            .collect();
-
-        Series::from_parts(self.name.clone(), data, self.index.clone())
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::ShapeMismatch`] when `cond` and the series have a different length.
+    pub fn where_cond(&self, cond: &[bool], other: &Value) -> Result<Series> {
+        self.select_by(cond, |c| c, other)
     }
 
     /// Mask: where condition is true, replace with other.
-    pub fn mask(&self, cond: &[bool], other: &Value) -> Series {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::ShapeMismatch`] when `cond` and the series have a different length.
+    pub fn mask(&self, cond: &[bool], other: &Value) -> Result<Series> {
+        self.select_by(cond, |c| !c, other)
+    }
+
+    /// Keep a value where `keep(cond)` is true. Put `other` in the other places.
+    fn select_by(&self, cond: &[bool], keep: fn(bool) -> bool, other: &Value) -> Result<Series> {
+        if cond.len() != self.len() {
+            return Err(FrameError::ShapeMismatch {
+                expected: self.len(),
+                actual: cond.len(),
+            });
+        }
         let data: Vec<Value> = self
             .values()
             .iter()
             .zip(cond.iter())
-            .map(|(v, &c)| if c { other.clone() } else { v.clone() })
+            .map(|(v, &c)| if keep(c) { v.clone() } else { other.clone() })
             .collect();
 
-        Series::from_parts(self.name.clone(), data, self.index.clone())
+        Ok(Series::from_parts(
+            self.name.clone(),
+            data,
+            self.index.clone(),
+        ))
     }
 
     /// Absolute value.
