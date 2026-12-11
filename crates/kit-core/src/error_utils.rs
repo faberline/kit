@@ -81,18 +81,21 @@ fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|[^\s{\[]\S*)"#,
         )
         .expect("valid regex")
     })
 }
 
 /// Regex for matching auth headers and tokens
+///
+/// An unquoted value does not start with `{` or `[`. A JSON object or array after the key word is
+/// not a value, and the keys inside it are matched on their own (#1028).
 fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|[^\s{\[]\S*)"#,
         )
         .expect("valid regex")
     })
@@ -474,6 +477,22 @@ mod tests {
             categorize_error("Something went wrong"),
             ErrorCategory::Unknown
         );
+    }
+
+    /// A key word in prose before a JSON object must not hide the JSON key (#1028).
+    #[test]
+    fn sanitize_json_secret_after_a_prose_key_word() {
+        for (input, secret) in [
+            (r#"invalid token {"token": "x y"}"#, "x y"),
+            (r#"invalid token {"token":"ab cd"}"#, "cd"),
+            (r#"invalid bearer {"token": "s3cr3t"}"#, "s3cr3t"),
+            (r#"bad api_key {"api_key": "k 1 2"}"#, "k 1"),
+            (r#"bad password: {"password": "a b"}"#, "a b"),
+            (r#"bad token: ["x", {"token": "p q"}]"#, "p q"),
+        ] {
+            let out = sanitize_error(input, false);
+            assert!(!out.contains(secret), "{input} -> {out}");
+        }
     }
 
     #[test]
