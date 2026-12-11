@@ -149,6 +149,10 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
 }
 
 /// Write a DataFrame to a CSV file.
+///
+/// A null is an empty field. In a frame with one column, a null at the end of
+/// the column is a quoted empty field (`""`), because the reader drops blank
+/// records at the end of a file. `read_csv` reads that field as empty text.
 pub fn write_csv<P: AsRef<Path>>(df: &DataFrame, path: P) -> Result<()> {
     write_csv_with_options(df, path, CsvOptions::default())
 }
@@ -175,6 +179,11 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
         writeln!(writer, "{}", header).map_err(|e| FrameError::IoError(e.to_string()))?;
     }
 
+    // The reader drops blank records at the end of the file. A null row of a
+    // one-column frame is a blank record, so a null at the end is written as a
+    // quoted empty field, as pandas does. Then the row count survives a round trip.
+    let quoted_empty_from = quoted_empty_from(df);
+
     // Write data rows
     for i in 0..df.nrows() {
         let row: Vec<String> = df
@@ -188,6 +197,7 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
                     .unwrap_or_default()
             })
             .collect();
+        let row = quote_empty_null(row, i >= quoted_empty_from, options.quote);
 
         writeln!(writer, "{}", row.join(&delim.to_string()))
             .map_err(|e| FrameError::IoError(e.to_string()))?;
@@ -197,6 +207,34 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
     writer
         .flush()
         .map_err(|e| FrameError::IoError(e.to_string()))
+}
+
+/// Write the first field of a row as a quoted empty field when `quote_it` is
+/// true and the field is empty (a null).
+fn quote_empty_null(mut row: Vec<String>, quote_it: bool, quote: char) -> Vec<String> {
+    if quote_it && row[0].is_empty() {
+        row[0] = format!("{0}{0}", quote);
+    }
+    row
+}
+
+/// The first row from which `write_csv` writes a null as a quoted empty field:
+/// the row after the last non-null value of a frame with one column. A frame
+/// with another number of columns has no such row.
+fn quoted_empty_from(df: &DataFrame) -> usize {
+    let [name] = df.columns() else {
+        return usize::MAX;
+    };
+    let mut from = 0;
+    // `Result::iter` has one item for a column that exists.
+    for series in df.get(name).iter() {
+        for (i, value) in series.values().iter().enumerate() {
+            if !value.is_null() {
+                from = i + 1;
+            }
+        }
+    }
+    from
 }
 
 /// Split CSV text into records. A newline inside a quoted field stays in the
@@ -457,6 +495,7 @@ mod tests {
         assert_eq!(parse_value("42"), Value::Int(42));
         assert_eq!(parse_value("2.5"), Value::Float(2.5));
         assert_eq!(parse_value("true"), Value::Bool(true));
+        assert_eq!(parse_value("false"), Value::Bool(false));
         assert_eq!(parse_value("hello"), Value::String("hello".to_string()));
         assert_eq!(parse_value(""), Value::Null);
     }
@@ -591,6 +630,29 @@ mod tests {
         let df = read_csv(temp.path()).unwrap();
         assert_eq!(df.shape(), (1, 1));
         assert_eq!(df.get("n").unwrap().values(), &[Value::Int(1)]);
+    }
+
+    #[test]
+    fn one_column_trailing_nulls_keep_their_rows_on_round_trip() {
+        // pandas writes a quoted empty field for a null row of a one-column frame.
+        let df = DataFrame::from_columns(vec![(
+            "n",
+            Series::new(vec![Value::Int(1), Value::Null, Value::Int(3), Value::Null]),
+        )])
+        .unwrap();
+        let output = NamedTempFile::new().unwrap();
+        write_csv(&df, output.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(output.path()).unwrap(),
+            "n\n1\n\n3\n\"\"\n"
+        );
+        assert_eq!(read_csv(output.path()).unwrap().shape(), (4, 1));
+
+        let all_null =
+            DataFrame::from_columns(vec![("n", Series::new(vec![Value::Null, Value::Null]))])
+                .unwrap();
+        write_csv(&all_null, output.path()).unwrap();
+        assert_eq!(read_csv(output.path()).unwrap().shape(), (2, 1));
     }
 
     #[test]
