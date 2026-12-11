@@ -269,6 +269,10 @@ impl CsrMatrix {
     }
 
     /// Matrix-vector multiplication: y = A * x.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `x.len()` is not the number of columns.
     pub fn dot(&self, x: &[f64]) -> Vec<f64> {
         assert_eq!(x.len(), self.ncols, "vector length mismatch");
         let mut y = vec![0.0; self.nrows];
@@ -281,6 +285,10 @@ impl CsrMatrix {
     }
 
     /// Sparse matrix addition: C = A + B.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the two matrices differ in row count or in column count.
     pub fn add(&self, other: &CsrMatrix) -> CsrMatrix {
         assert_eq!(self.nrows, other.nrows, "row count mismatch");
         assert_eq!(self.ncols, other.ncols, "column count mismatch");
@@ -403,6 +411,30 @@ impl CsrMatrix {
 
 #[cfg(test)]
 mod tests {
+    use super::CsrMatrix;
+
+    #[test]
+    #[should_panic(expected = "vector length mismatch")]
+    fn dot_panics_for_a_wrong_vector_length() {
+        CsrMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2).dot(&[1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "row count mismatch")]
+    fn add_panics_for_a_different_row_count() {
+        let a = CsrMatrix::from_dense(&[1.0, 0.0], 1, 2);
+        let b = CsrMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
+        a.add(&b);
+    }
+
+    #[test]
+    #[should_panic(expected = "column count mismatch")]
+    fn add_panics_for_a_different_column_count() {
+        let a = CsrMatrix::from_dense(&[1.0, 0.0], 2, 1);
+        let b = CsrMatrix::from_dense(&[1.0, 0.0, 0.0, 2.0], 2, 2);
+        a.add(&b);
+    }
+
     #[test]
     fn duplicate_entries_are_summed_by_get_to_dense_and_dot() {
         // SciPy csr_matrix gives 3.0 for the three reads.
