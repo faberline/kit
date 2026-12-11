@@ -115,9 +115,15 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
     }
 
     // Read data rows
+    // Blank lines before the first row of a file with no header: the column
+    // count is not known yet, so they are null rows only if the file has one column.
+    let mut leading_blank = 0usize;
     for line in records {
         // A blank line is skipped, except in a one-column file (a null row).
         if options.skip_blank_lines && line.trim().is_empty() && columns.len() != 1 {
+            if column_names.is_empty() {
+                leading_blank += 1;
+            }
             continue;
         }
 
@@ -127,6 +133,13 @@ pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Re
         if column_names.is_empty() {
             column_names = (0..fields.len()).map(|i| format!("col_{}", i)).collect();
             columns = vec![Vec::new(); fields.len()];
+            if fields.len() == 1 {
+                let null = Cell {
+                    text: String::new(),
+                    quoted: false,
+                };
+                columns[0] = vec![null; leading_blank];
+            }
         }
 
         // Add values to columns

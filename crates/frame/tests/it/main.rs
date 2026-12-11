@@ -6,6 +6,7 @@ mod coverage_io_rest;
 mod coverage_reshape_groupby;
 mod coverage_window;
 mod csv_nan_is_null;
+mod csv_null_no_header;
 mod csv_short_row;
 mod duplicate_columns;
 mod frame;
