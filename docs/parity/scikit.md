@@ -34,7 +34,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | integrate::quad | scipy.integrate.quad | partial | crates/scikit/src/integrate/quad.rs; adaptive Simpson, not QUADPACK; no infinite limits |
 | integrate::trapezoid | scipy.integrate.trapezoid | has | crates/scikit/src/integrate/quad.rs |
 | integrate::cumulative_trapezoid | scipy.integrate.cumulative_trapezoid | has | crates/scikit/src/integrate/quad.rs |
-| integrate::simps | scipy.integrate.simpson | partial | crates/scikit/src/integrate/quad.rs; an odd interval count uses the trapezoid rule for the last interval |
+| integrate::simps | scipy.integrate.simpson | partial | crates/scikit/src/integrate/quad.rs; an odd interval count uses the Cartwright correction as SciPy 1.11 does; evenly spaced data only, no x array |
 | integrate::fixed_quad | scipy.integrate.fixed_quad | partial | crates/scikit/src/integrate/quad.rs; Gauss-Legendre orders 1 to 5 only; fixed in issue 53 |
 | integrate::QuadResult | none (tuple in SciPy) | has | crates/scikit/src/integrate/quad.rs |
 
