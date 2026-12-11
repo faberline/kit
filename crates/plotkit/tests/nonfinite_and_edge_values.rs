@@ -208,3 +208,21 @@ fn stacked_bar_skips_a_nan_value() {
     assert!(!svg.contains("NaN"));
     assert!(!svg.contains("inf"));
 }
+
+#[test]
+fn polar_chart_draws_a_non_finite_value_at_the_centre() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let svg = svg_of(DataSeries::Polar {
+            axis_labels: labels(&["A", "B", "C"]),
+            datasets: vec![("s".to_string(), vec![1.0, bad, 2.0])],
+        });
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{bad}");
+        // The finite values keep their radius: 2.0 is the maximum, on the third axis.
+        let off_centre = svg
+            .split("<circle ")
+            .filter(|c| c.contains("r=\"3.0\""))
+            .filter(|c| !c.contains("cx=\"200.0\""))
+            .count();
+        assert!(off_centre >= 1, "{bad}");
+    }
+}

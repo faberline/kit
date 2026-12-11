@@ -27,8 +27,17 @@ impl SvgRenderer {
         let global_max = datasets
             .iter()
             .flat_map(|(_, vals)| vals.iter().copied())
+            .filter(|v| v.is_finite())
             .fold(0.0_f64, f64::max)
             .max(1e-10);
+        // A non-finite value has no radius. It is drawn at the centre.
+        let scale = |val: f64| {
+            if val.is_finite() {
+                (val / global_max).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
 
         // Draw concentric grid circles (3 levels)
         let grid_levels = 3;
@@ -77,7 +86,7 @@ impl SvgRenderer {
 
             for (i, &val) in vals.iter().take(n_axes).enumerate() {
                 let angle = -std::f64::consts::FRAC_PI_2 + i as f64 * angle_step;
-                let r = radius * (val / global_max).clamp(0.0, 1.0);
+                let r = radius * scale(val);
                 let px = cx + r * angle.cos();
                 let py = cy + r * angle.sin();
                 if i == 0 {
@@ -99,7 +108,7 @@ impl SvgRenderer {
             // Data points
             for (i, &val) in vals.iter().take(n_axes).enumerate() {
                 let angle = -std::f64::consts::FRAC_PI_2 + i as f64 * angle_step;
-                let r = radius * (val / global_max).clamp(0.0, 1.0);
+                let r = radius * scale(val);
                 let px = cx + r * angle.cos();
                 let py = cy + r * angle.sin();
                 self.circle(px, py, 3.0, &color.to_hex(), 1.0);
