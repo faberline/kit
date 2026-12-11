@@ -49,6 +49,12 @@ impl ArimaOrder {
     }
 }
 
+/// Reserve room for `h` more values, or return an error when `h` is too large.
+fn reserve_horizon(v: &mut Vec<f64>, h: usize) -> Result<()> {
+    v.try_reserve_exact(h)
+        .map_err(|_| TsError::InvalidParameter("forecast horizon is too large".into()))
+}
+
 impl ArimaModel {
     /// Returns the order of the autoregressive part.
     pub fn p(&self) -> usize {
@@ -207,14 +213,10 @@ impl ArimaModel {
         }
 
         // Extend series for forecasting
-        let too_large = || TsError::InvalidParameter("forecast horizon is too large".into());
-        let mut extended = Vec::new();
-        extended
-            .try_reserve_exact(n.checked_add(h).ok_or_else(too_large)?)
-            .map_err(|_| too_large())?;
-        extended.extend_from_slice(&diffed);
+        let mut extended = diffed.clone();
+        reserve_horizon(&mut extended, h)?;
         let mut ext_resid = residuals;
-        ext_resid.try_reserve_exact(h).map_err(|_| too_large())?;
+        reserve_horizon(&mut ext_resid, h)?;
 
         for _ in 0..h {
             let t = extended.len();
