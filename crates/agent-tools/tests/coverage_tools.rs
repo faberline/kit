@@ -329,3 +329,13 @@ async fn list_tools_follows_a_cursor_to_the_last_page() {
         .collect();
     assert_eq!(names, ["a", "b"]);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn client_replies_to_server_requests_and_keeps_waiting() {
+    let client = McpClient::new(ScriptedTransport::new(vec![
+        json!({"jsonrpc": "2.0", "id": "s1", "method": "ping"}),
+        json!({"jsonrpc": "2.0", "id": "s2", "method": "roots/list"}),
+        json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "x"}}),
+    ]));
+    assert_eq!(client.initialize().await.unwrap(), "x");
+}
