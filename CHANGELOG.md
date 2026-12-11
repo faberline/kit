@@ -4,6 +4,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: the `# Panics` docs of `hann`, `hamming`, `blackman`, `kaiser`, `fftfreq`, `rfftfreq`, `irfft`, `CsrMatrix::eye` and the smoothing `forecast` methods say that `capacity overflow` applies above `isize::MAX` bytes and that a smaller size the allocator cannot provide aborts the process. Before, the docs promised a panic for every size that cannot be allocated. (#1483)
+- scikit: `optimize::nelder_mead` stops only when the simplex values and the simplex size are both within `tol`. Before, a start simplex with equal values at all vertices returned the start point with `success = true` and `nit = 0`. (#1481)
+- kit-http: preflight and openapi_json normalize the method, path and parameter location of an Endpoint when they read it. Before, an Endpoint from serde or a field write with method `get` or path `items` gave 404 and a wrong OpenAPI path, and a parameter with location `Header` was read from the query. (#1479)
+- agent: ClaudeProvider::complete_stream redacts the API key in the status error and in the stream error event. Claude and OpenAI also redact the key in transport errors, and OpenAI redacts it in its stream error event. Before, a proxy that echoed the key could put it in the error text. (#1477)
+- scikit: `optimize::bisect` returns an end point where `f` is exactly zero. Before, the bracket moved away from a root at `a` and the result was far from the root. (#1472)
+- arraykit: `NdArray::histogram` gives finite edges and correct counts when `max - min` overflows `f64`. Before, the data `[-1e308, 1e308]` gave NaN edges and put every value in bin 0. (#1471)
+- kit-http: sanitize_error_message redacts an Authorization credential that holds an unclosed double quote. Before, `Authorization: Bearer "sk-abc123` kept the token in the output (regression from #1463). (#1474)
+
 - arraykit: `rand_uniform`, `rand_normal`, `rand_int`, `rand_binomial` and `rand_poisson` panic with a message that names the function for a shape that is too large, and document the panic. Before, they panicked with 'capacity overflow' or aborted. (#1468)
 - arraykit: `NdArray::linspace` panics with a message that starts with `linspace:` for a `num` that is too large, and documents the panic. Before, it panicked with 'capacity overflow' or aborted. (#1466)
 - scikit: Ridge::fit returns InvalidInput when the n_features x n_features normal matrix cannot be allocated. Before, fit aborted or overflowed for a very wide x. (#1464)
