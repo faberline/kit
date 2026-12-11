@@ -436,13 +436,13 @@ mod tests {
 
     #[test]
     fn accessors_return_the_constructor_input() {
-        let m = CscMatrix::new(2, 3, vec![0, 1, 2], vec![2, 0], vec![1.0, 2.0]).unwrap();
+        let m = CscMatrix::new(2, 3, vec![0, 1, 2, 2], vec![1, 0], vec![1.0, 2.0]).unwrap();
         assert_eq!((m.nrows(), m.ncols(), m.shape()), (2, 3, (2, 3)));
-        assert_eq!(m.indptr(), &[0, 1, 2]);
-        assert_eq!(m.indices(), &[2, 0]);
+        assert_eq!(m.indptr(), &[0, 1, 2, 2]);
+        assert_eq!(m.indices(), &[1, 0]);
         assert_eq!(m.data(), &[1.0, 2.0]);
         let (r, c, p, i, d) = m.into_parts();
         assert_eq!((r, c), (2, 3));
-        assert_eq!((p, i, d), (vec![0, 1, 2], vec![2, 0], vec![1.0, 2.0]));
+        assert_eq!((p, i, d), (vec![0, 1, 2, 2], vec![1, 0], vec![1.0, 2.0]));
     }
 }
