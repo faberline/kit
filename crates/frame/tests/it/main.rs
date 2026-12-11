@@ -26,4 +26,5 @@ mod reference_series;
 mod reference_series_window;
 mod reference_window;
 mod row_index_kept;
+mod value_int_float_exact;
 mod workbook_roundtrip;
