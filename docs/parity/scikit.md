@@ -54,7 +54,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| optimize::curve_fit | scipy.optimize.curve_fit | partial | crates/scikit/src/optimize/curve_fit.rs; Gauss-Newton only; no bounds, p0 or sigma |
+| optimize::curve_fit | scipy.optimize.curve_fit | partial | crates/scikit/src/optimize/curve_fit.rs; Levenberg-Marquardt with Marquardt damping only; no bounds, p0 or sigma |
 | optimize::CurveFitResult | none (tuple in SciPy) | has | crates/scikit/src/optimize/curve_fit.rs |
 | optimize::OptimizeError | none | has | crates/scikit/src/optimize/error.rs |
 | optimize::linprog | scipy.optimize.linprog | partial | crates/scikit/src/optimize/linprog.rs; x >= 0 and A_ub only; no equality constraints or bounds |

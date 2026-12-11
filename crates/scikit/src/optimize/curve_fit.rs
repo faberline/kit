@@ -1,4 +1,4 @@
-//! Non-linear curve fitting (Gauss-Newton method).
+//! Non-linear curve fitting (Levenberg-Marquardt method).
 
 use super::error::{OptimizeError, Result};
 
@@ -18,7 +18,7 @@ pub struct CurveFitResult {
     pub success: bool,
 }
 
-/// Fit a model function to data using Gauss-Newton method.
+/// Fit a model function to data using the Levenberg-Marquardt method.
 ///
 /// The model function `f(x, params) -> y` is fit to `(xdata, ydata)`.
 ///
@@ -29,6 +29,12 @@ pub struct CurveFitResult {
 /// * `p0` - Initial parameter guess
 /// * `max_iter` - Maximum number of iterations
 /// * `tol` - Convergence tolerance on parameter change
+///
+/// The damping scales with the diagonal of `J^T J` (Marquardt). Each
+/// iteration tries one step. A step that lowers the cost is taken and the
+/// damping falls by a factor of 10. A step that does not is dropped and the
+/// damping rises by a factor of 10. The fit stops with `success = true` when
+/// the largest parameter change of a step is below `tol`.
 pub fn curve_fit<F>(
     model: F,
     xdata: &[f64],
@@ -53,6 +59,7 @@ where
     let p = p0.len(); // number of parameters
     let mut params = p0.to_vec();
     let eps = 1e-8; // finite difference step
+    let mut lambda = 1e-3; // relative damping
 
     for iter in 0..max_iter {
         // Compute residuals: r_i = ydata_i - model(xdata_i, params)
@@ -90,22 +97,31 @@ where
                 .sum();
         }
 
-        // Add damping (Levenberg-Marquardt style)
-        let lambda = 1e-3;
+        // Marquardt damping: lambda times the diagonal of J^T J.
+        let diag: Vec<f64> = (0..p).map(|i| jt_j[i * p + i]).collect();
         for i in 0..p {
-            jt_j[i * p + i] += lambda;
+            jt_j[i * p + i] += lambda * diag[i];
         }
 
-        // Gauss-Newton step: (J^T J + λI) * delta = -J^T r
+        // Damped step: (J^T J + lambda diag(J^T J)) * delta = -J^T r
         let neg_jt_r: Vec<f64> = jt_r.iter().map(|v| -v).collect();
         let delta = solve_linear(p, &jt_j, &neg_jt_r);
 
-        // Update parameters
-        let mut max_change = 0.0_f64;
-        for i in 0..p {
-            params[i] += delta[i];
-            max_change = max_change.max(delta[i].abs());
-        }
+        // Take the step only when it lowers the cost.
+        let trial: Vec<f64> = (0..p).map(|i| params[i] + delta[i]).collect();
+        let trial_cost: f64 = (0..n)
+            .map(|i| (ydata[i] - model(xdata[i], &trial)).powi(2))
+            .sum();
+        let cost: f64 = residuals.iter().map(|r| r * r).sum();
+        let accepted = trial_cost < cost;
+        lambda = if accepted {
+            (lambda / 10.0).max(1e-12)
+        } else {
+            (lambda * 10.0).min(1e12)
+        };
+        let max_change = delta.iter().fold(0.0_f64, |m, d| m.max(d.abs()));
+        let next = if accepted { trial } else { params.clone() };
+        params = next;
 
         if max_change < tol {
             let residuals: Vec<f64> = (0..n)
@@ -193,6 +209,18 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_jacobian_converges() {
+        // y = p x with x ~ 1e-4: J^T J = 1.4e-7, far below the old fixed damping 1e-3.
+        // The answer is p = 1e4. SciPy converges in one or two iterations.
+        let x = [1e-4, 2e-4, 3e-4];
+        let y = [1.0, 2.0, 3.0];
+        let fit = curve_fit(|x, p| p[0] * x, &x, &y, &[0.0], 1000, 1e-10).unwrap();
+        assert!(fit.success);
+        assert!(fit.nit < 20, "nit {}", fit.nit);
+        assert!((fit.params[0] - 1e4).abs() < 1e-2, "{:?}", fit.params);
+    }
 
     #[test]
     fn test_curve_fit_linear() {
