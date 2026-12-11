@@ -138,7 +138,6 @@ fn stable_http_version(version: http::Version) -> String {
 
 /// Builder for assembling a `Response` in tests. Production code constructs
 /// responses via `HttpClient` (client) or server-side handlers.
-#[derive(Default)]
 pub struct HttpResponseBuilder {
     status_code: u16,
     headers: HashMap<String, String>,
@@ -166,6 +165,12 @@ impl std::fmt::Debug for HttpResponseBuilder {
     }
 }
 
+impl Default for HttpResponseBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HttpResponseBuilder {
     /// Creates a builder with status code 200, version `HTTP/1.1`, no headers, an empty body, zero latency and an empty final URL.
     ///
@@ -188,8 +193,11 @@ impl HttpResponseBuilder {
     pub fn new() -> Self {
         Self {
             status_code: 200,
+            headers: HashMap::new(),
+            body: Vec::new(),
+            latency_ms: 0,
+            final_url: String::new(),
             version: "HTTP/1.1".to_string(),
-            ..Default::default()
         }
     }
 
@@ -241,6 +249,14 @@ impl HttpResponseBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_builder_default_equals_new() {
+        let response = HttpResponseBuilder::default().build();
+        assert_eq!(response.status_code, 200);
+        assert!(response.is_success());
+        assert_eq!(response.version, "HTTP/1.1");
+    }
 
     #[test]
     fn test_response_status_checks() {
