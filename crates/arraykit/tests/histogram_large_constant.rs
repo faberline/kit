@@ -35,3 +35,11 @@ fn constant_data_small_values_still_widen_by_half() {
     assert_eq!(counts, vec![0, 3]);
     assert_eq!(edges, vec![4.5, 5.0, 5.5]);
 }
+
+#[test]
+#[should_panic(expected = "histogram: bins + 1 overflows usize")]
+fn histogram_panics_with_a_message_when_bins_plus_one_overflows() {
+    let _ = NdArray::new(vec![1.0, 2.0], vec![2])
+        .unwrap()
+        .histogram(usize::MAX);
+}

@@ -978,10 +978,20 @@ impl NdArray<f64> {
     /// (NumPy raises an error there).
     /// `-inf` counts in the first bin and `+inf` counts in the last bin.
     /// The result is empty when there are no finite values or `bins` is zero.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bins + 1` overflows `usize`, with the message
+    /// `histogram: bins + 1 overflows usize`. Panics or aborts too when the
+    /// memory for `bins` counts and `bins + 1` edges cannot be allocated.
     pub fn histogram(&self, bins: usize) -> (Vec<usize>, Vec<f64>) {
         if bins == 0 {
             return (vec![], vec![]);
         }
+        assert!(
+            bins.checked_add(1).is_some(),
+            "histogram: bins + 1 overflows usize"
+        );
 
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
