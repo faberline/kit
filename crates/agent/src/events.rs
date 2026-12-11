@@ -33,6 +33,9 @@ use crate::error::{AgentError, AgentResult};
 /// further behind will see a lag, and the publisher does not block.
 pub const EVENT_BUS_CAPACITY: usize = 1024;
 
+/// The largest capacity that `EventBus::with_capacity` accepts.
+const MAX_CAPACITY: usize = 1 << 20;
+
 /// Typed event emitted from `Agent::run`. Each variant carries the
 /// minimum data a downstream consumer needs to reconstruct what
 /// happened without re-reading the conversation transcript.
@@ -155,8 +158,11 @@ where
     /// Create a fresh bus with an explicit per-subscriber capacity.
     /// Capacities below 1 are coerced to 1; `tokio::broadcast` panics
     /// on a zero capacity, so we normalise rather than propagate.
+    /// Capacities above 1,048,576 (`1 << 20`) are coerced to that value;
+    /// `tokio::broadcast` allocates all slots at once and panics or aborts
+    /// for a huge capacity.
     pub fn with_capacity(capacity: usize) -> Self {
-        let (sender, _) = broadcast::channel(capacity.max(1));
+        let (sender, _) = broadcast::channel(capacity.clamp(1, MAX_CAPACITY));
         Self { sender }
     }
 
@@ -292,6 +298,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(delivered, 0);
+    }
+
+    #[test]
+    fn with_capacity_clamps_a_huge_capacity() {
+        for capacity in [usize::MAX, usize::MAX / 2 + 1, 1usize << 40] {
+            let bus: EventBus<u8> = EventBus::with_capacity(capacity);
+            let mut sub = bus.subscribe();
+            assert_eq!(bus.emit(7).unwrap(), 1);
+            assert_eq!(sub.inner.try_recv().unwrap(), 7);
+        }
     }
 
     #[tokio::test]
