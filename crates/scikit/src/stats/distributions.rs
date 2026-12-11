@@ -735,7 +735,9 @@ pub fn gamma_fn(x: f64) -> f64 {
     }
 
     let t = x + LANCZOS_G + 0.5;
-    (2.0 * PI).sqrt() * t.powf(x + 0.5) * (-t).exp() * sum
+    // Split the power so that t^(x + 0.5) does not overflow before exp(-t) scales it.
+    let tp = t.powf((x + 0.5) / 2.0);
+    (2.0 * PI).sqrt() * tp * ((-t).exp() * tp) * sum
 }
 
 /// Log gamma function ln Γ(x), finite for large x. Poles return +infinity.
@@ -1271,6 +1273,21 @@ mod tests {
         // PDF at 0.5
         let pdf_val = b.pdf(0.5);
         assert!(pdf_val > 0.0);
+    }
+
+    #[test]
+    fn gamma_fn_is_finite_up_to_the_overflow_point() {
+        let exact = (1..142).fold(1.0_f64, |a, k| a * k as f64); // 141!
+        let g = gamma_fn(142.0);
+        assert!((g - exact).abs() / exact < 1e-12, "{g}");
+        let g143 = gamma_fn(143.0);
+        assert!(
+            (g143 - exact * 142.0).abs() / (exact * 142.0) < 1e-12,
+            "{g143}"
+        );
+        assert!(gamma_fn(171.0).is_finite());
+        assert!(gamma_fn(-142.5) != 0.0);
+        assert!(gamma_fn(172.0).is_infinite());
     }
 
     #[test]
