@@ -418,6 +418,10 @@ mod tests {
     async fn sub_second_limit_reports_one_second() {
         let executor = ToolExecutor::new(Arc::new(ToolRegistry::new()))
             .with_timeout(Duration::from_millis(100));
+        let definition = SlowTool.definition();
+        assert_eq!(definition.name, "slow");
+        assert!(definition.description.contains("two seconds"));
+        assert!(definition.parameters.is_empty());
         let err = executor
             .execute_with_timeout(Arc::new(SlowTool), serde_json::Value::Null)
             .await
