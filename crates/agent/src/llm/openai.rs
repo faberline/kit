@@ -378,7 +378,9 @@ impl LLMProvider for OpenAIProvider {
         let body = self.build_body(&request, &model)?;
 
         let builder = self.build_request("/v1/chat/completions", body);
-        let response = self.client.execute_builder(builder).await?;
+        let response = self.client.execute_builder(builder).await.map_err(|e| {
+            AgentError::HttpError(super::claude::redact(&e.to_string(), &self.api_key))
+        })?;
 
         if !response.is_success() {
             let error_text = response
@@ -421,6 +423,7 @@ impl LLMProvider for OpenAIProvider {
             })?;
 
         let chunk_stream = Box::pin(openai_stream::parse_openai_sse_stream(byte_stream));
+        let chunk_stream = super::claude::redact_stream_errors(chunk_stream, self.api_key.clone());
         let chunk_stream = super::claude::with_idle_timeout(chunk_stream, self.stream_idle_timeout);
 
         Ok(Box::pin(chunk_stream))
@@ -987,5 +990,27 @@ mod tests {
             matches!(&err, AgentError::ApiError(m) if m == "OpenAI API error (400): Unknown error"),
             "expected ApiError, got {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn complete_stream_error_event_redacts_key() {
+        let body = "data: {\"error\":{\"message\":\"bad sk-secret-key\"}}\n\n".to_string();
+        let url = super::super::test_server::serve(200, "text/event-stream", Some(body)).await;
+        let provider = OpenAIProvider::with_base_url("sk-secret-key", url).unwrap();
+        let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
+        let mut stream = provider.complete_stream(request).await.unwrap();
+        use futures::StreamExt;
+        let text = stream.next().await.unwrap().unwrap_err().to_string();
+        assert!(!text.contains("sk-secret-key"), "key leaked: {text}");
+        assert!(text.contains("[redacted]"), "no redaction: {text}");
+    }
+
+    #[tokio::test]
+    async fn complete_transport_error_is_an_http_error() {
+        let url = super::super::test_server::serve(200, "text/plain", None).await;
+        let provider = OpenAIProvider::with_base_url("sk-secret-key", url).unwrap();
+        let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
+        let err = provider.complete(request).await.unwrap_err();
+        assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
     }
 }

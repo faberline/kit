@@ -6,7 +6,7 @@ use crate::error::{AgentError, AgentResult};
 use crate::types::{Message, Role, TokenUsage, ToolCall};
 use async_trait::async_trait;
 use futures::StreamExt;
-use kit_http::client::{HttpClient, HttpClientConfig, HttpMethod, RequestBuilder};
+use kit_http::client::{HttpClient, HttpClientConfig, HttpError, HttpMethod, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -257,7 +257,11 @@ impl LLMProvider for ClaudeProvider {
         let (body, is_structured) = self.build_completion_body(&request, &model)?;
 
         let builder = self.build_request("/v1/messages", body);
-        let response = self.client.execute_builder(builder).await?;
+        let response = self
+            .client
+            .execute_builder(builder)
+            .await
+            .map_err(|e| AgentError::HttpError(redact(&e.to_string(), &self.api_key)))?;
 
         if !response.is_success() {
             let error_text = error_body_text(response.text());
@@ -334,9 +338,20 @@ impl LLMProvider for ClaudeProvider {
         }
 
         let builder = self.build_request("/v1/messages", body);
-        let byte_stream = self.stream_client.execute_builder_stream(builder).await?;
+        let byte_stream = self
+            .stream_client
+            .execute_builder_stream(builder)
+            .await
+            .map_err(|e| match e {
+                HttpError::Status { code, message } => AgentError::ApiError(format!(
+                    "Claude API error ({code}): {}",
+                    redact(&message, &self.api_key)
+                )),
+                other => AgentError::HttpError(redact(&other.to_string(), &self.api_key)),
+            })?;
 
         let chunk_stream = Box::pin(parse_claude_sse_stream(byte_stream));
+        let chunk_stream = redact_stream_errors(chunk_stream, self.api_key.clone());
         let chunk_stream = with_idle_timeout(chunk_stream, self.stream_idle_timeout);
 
         Ok(Box::pin(chunk_stream))
@@ -418,11 +433,27 @@ fn error_body_text(result: kit_http::client::HttpResult<String>) -> String {
 }
 
 /// Replace every occurrence of `secret` in `text` (an empty secret changes nothing).
-fn redact(text: &str, secret: &str) -> String {
+pub(super) fn redact(text: &str, secret: &str) -> String {
     if secret.is_empty() {
         return text.to_string();
     }
     text.replace(secret, "[redacted]")
+}
+
+/// Redact `secret` in the text of every streaming error of `stream`.
+pub(super) fn redact_stream_errors<S>(
+    stream: S,
+    secret: String,
+) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send
+where
+    S: futures::Stream<Item = AgentResult<StreamChunk>> + Send,
+{
+    stream.map(move |item| match item {
+        Err(AgentError::StreamingError(text)) => {
+            Err(AgentError::StreamingError(redact(&text, &secret)))
+        }
+        other => other,
+    })
 }
 
 /// Wrap a stream so that silence longer than `idle` ends it with one error.
@@ -663,6 +694,74 @@ struct ClaudeUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KEY: &str = "sk-ant-secret-key";
+
+    fn key_request() -> CompletionRequest {
+        CompletionRequest::new(vec![Message::user("hi")], "claude-x")
+    }
+
+    fn assert_redacted(err: &AgentError) {
+        let text = err.to_string();
+        assert!(!text.contains(KEY), "key leaked: {text}");
+        assert!(text.contains("[redacted]"), "no redaction: {text}");
+    }
+
+    #[tokio::test]
+    async fn complete_stream_status_error_redacts_key() {
+        let url = super::super::test_server::serve(
+            401,
+            "application/json",
+            Some(format!("bad key {KEY}")),
+        )
+        .await;
+        let provider = ClaudeProvider::with_base_url(KEY, url).unwrap();
+        let err = provider.complete_stream(key_request()).await.err().unwrap();
+        assert_redacted(&err);
+    }
+
+    #[tokio::test]
+    async fn complete_stream_error_event_redacts_key() {
+        let body = format!(
+            "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"message\":\"bad {KEY}\"}}}}\n\n"
+        );
+        let url = super::super::test_server::serve(200, "text/event-stream", Some(body)).await;
+        let provider = ClaudeProvider::with_base_url(KEY, url).unwrap();
+        let mut stream = provider.complete_stream(key_request()).await.unwrap();
+        let err = stream.next().await.unwrap().unwrap_err();
+        assert_redacted(&err);
+    }
+
+    #[tokio::test]
+    async fn redact_stream_errors_keeps_other_items() {
+        let chunk = StreamChunk {
+            content: "hi".to_string(),
+            tool_calls: None,
+            finish_reason: None,
+            is_final: false,
+        };
+        let items: Vec<AgentResult<StreamChunk>> = vec![
+            Ok(chunk),
+            Err(AgentError::ApiError(format!("api {KEY}"))),
+            Err(AgentError::StreamingError(format!("bad {KEY}"))),
+        ];
+        let out: Vec<_> = redact_stream_errors(futures::stream::iter(items), KEY.to_string())
+            .collect()
+            .await;
+        assert_eq!(out[0].as_ref().unwrap().content, "hi");
+        assert!(matches!(&out[1], Err(AgentError::ApiError(m)) if m.contains(KEY)));
+        assert!(matches!(&out[2], Err(AgentError::StreamingError(m)) if m == "bad [redacted]"));
+    }
+
+    #[tokio::test]
+    async fn transport_errors_are_mapped_for_both_calls() {
+        let url = super::super::test_server::serve(200, "text/plain", None).await;
+        let provider = ClaudeProvider::with_base_url(KEY, url).unwrap();
+        let err = provider.complete(key_request()).await.unwrap_err();
+        assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
+        let err = provider.complete_stream(key_request()).await.err().unwrap();
+        assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
+    }
 
     #[tokio::test]
     async fn complete_stream_with_a_response_schema_is_not_supported() {
