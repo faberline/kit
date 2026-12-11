@@ -4,6 +4,24 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: the constructors of `Normal`, `Uniform`, `Exponential`, `Gamma`, `Beta`, `StudentT`, `ChiSquared`, `FDistribution`, `Binomial`, `Poisson` and `Geometric` have a `# Panics` section that names the parameter domain. Before, the doc did not say when they panic (#1314)
+- scikit: `signal::butter` has a `# Panics` section. It lists an order of 0, and a `wn` outside (0, 1) or NaN. Before, the doc did not say when it panics (#1312)
+- scikit: `CscMatrix::from_dense`, `CsrMatrix::dot`, `CscMatrix::dot`, `CsrMatrix::add` and `CscMatrix::add` have a `# Panics` section. It lists a wrong data length, a wrong vector length and a shape mismatch. Before, the doc did not say when they panic (#1310)
+- scikit: `minkowski` and `cosine_distance` have a `# Panics` section. It lists a length mismatch, and for `minkowski` a `p` below 1 or NaN. Before, the doc did not say when they panic (#1308)
+- limits: `docs/limits.md` lists each accepted edge limit with its input range, behaviour, reason and a pinning test. A `kit-core` test checks that each named test exists. (#1306)
+- scikit: `KdTree::query` and `KdTree::query_ball` have a `# Panics` section. It lists a wrong dimension, a NaN coordinate, `k` equal to 0, and a negative or NaN radius. Before, the doc did not say when they panic (#1304)
+- frame: `read_csv` reads an unquoted `NaN` (any case, any sign) as `Null` in a text column too. A quoted `"NaN"` stays text. Before, a column that held text kept the cell `NaN` as `Value::String`, and `isna` did not see it. (#1302)
+- kit-core: `sanitize_error` redacts a JSON array or object that is the value of a suffixed secret key, such as `secret_key`, `aws_secret_access_key` or `password_hash`. Before, the value stayed in the text. (#1297)
+- agent: the Gemini transport-error test and the kit-http refused-connection test keep their refused port bound, so a parallel test cannot take it. Before, a parallel mock server could get the freed port and the test failed at random. (#1296)
+- agent, agent-tools, kit-http: tests now reach the OS-failure branches that a test can cause: a failed DNS lookup, a request that cannot be built, a closed MCP pipe, a failed read of a child pipe, and a file that cannot be opened or written. docs/coverage.md lists each branch that no test can reach, with the reason. Before, these branches had no test and no list. (#1295)
+- arraykit: `NdArray::histogram` of constant data returns `bins` bins and bins+1 edges, as `numpy.histogram` does. It widens a zero-width range by 0.5 on each side. Before, it returned one bin and the edges `[v, v]`, whatever `bins` was. (#1293)
+- frame: `Series::cummax` and `Series::cummin` skip a `Float(NaN)` as pandas does. The output is NaN at the NaN's own position, and later outputs ignore it. Before, a leading NaN made every output NaN, and a NaN in the middle was replaced by the running value. (#1291)
+- kit-core: `sanitize_error` redacts an IPv6 address that ends in `::` when a `.` or `:` follows it, such as `2001:db8::.` or `fe80:::`. Before, the code cut all trailing `.` and `:` together, the core did not parse, and the address stayed in the text. (#1286)
+- kit-http: `App` preflight `uniqueItems` compares numbers by value, as JSON Schema 2020-12 says. Before, `[1, 1.0]` and `[{"a":1},{"a":1.0}]` passed as unique. (#1285)
+- kit-http: `App` preflight checks the keywords next to `anyOf`. Before, a schema with `anyOf` skipped `type`, `required`, `properties`, `items`, `minLength` and the other keywords next to it. (#1284)
+- scikit: the fields of `ArimaModel` are private. Read them with the new methods `p`, `d`, `q`, `ar_coeffs`, `ma_coeffs` and `intercept`. Before, the fields were public and writable, so a caller could set `p` above the length of `ar_coeffs`, and `forecast`, `fitted_values` and `aic` then panicked with an index out of bounds. Breaking: code that reads or writes a field must use the methods (#1283)
+- agent: `SecurityPolicy::check_command` refuses `(` and `)` when `allow_all_commands` is false. Before, `ls () ( cat x ); ls` defined a shell function with the name of an allowed command and ran a command that was not in `allowed_commands`. The doc of `check_command` and `docs/threat-model.md` say so. (#1282)
+
 ## 1.0.0-rc.4 - 2026-12-11
 
 - agent: the docs of the protocol types name no agent, product or file that kit does not ship (`ReferenceCodebaseContextAgent`, `ChangeSpecAgent`, `CodebaseToSpecAgent`, `RestructureIssueAgent`, `CodeAgent`, `Conductor`, `agents/restructure.rs`). The docs test checks these names (#1278).
