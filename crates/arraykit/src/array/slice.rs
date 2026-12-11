@@ -67,7 +67,11 @@ impl AxisSlice {
     }
 
     /// Normalize this slice for an axis of given length.
+    ///
+    /// Returns an error when `len` is larger than `isize::MAX`, because the
+    /// slice bounds are `isize`.
     pub fn normalize(&self, len: usize) -> Result<NormalizedSlice> {
+        let ilen = axis_len(len)?;
         match self {
             AxisSlice::Index(i) => {
                 if *i >= len {
@@ -88,7 +92,7 @@ impl AxisSlice {
             }
             AxisSlice::Full => Ok(NormalizedSlice {
                 start: 0,
-                stop: len as isize,
+                stop: ilen,
                 step: 1,
                 output_len: len,
                 is_index: false,
@@ -98,7 +102,7 @@ impl AxisSlice {
                 if step == 0 {
                     return Err(ArrayError::InvalidSlice {
                         start: start.unwrap_or(0),
-                        stop: stop.unwrap_or(len as isize),
+                        stop: stop.unwrap_or(ilen),
                         step: 0,
                         len,
                     });
@@ -107,7 +111,6 @@ impl AxisSlice {
                 // Same rules as CPython `PySlice_AdjustIndices` (NumPy).
                 // A positive step clamps to [0, len].
                 // A negative step clamps to [-1, len - 1].
-                let ilen = len as isize;
                 let (lower, upper) = if step > 0 { (0, ilen) } else { (-1, ilen - 1) };
                 let adjust = |raw: isize| -> isize {
                     let shifted = if raw < 0 { raw + ilen } else { raw };
@@ -230,7 +233,7 @@ impl SliceInfo {
         for &dim in &input_shape[self.slices.len()..] {
             result.push(NormalizedSlice {
                 start: 0,
-                stop: dim as isize,
+                stop: axis_len(dim)?,
                 step: 1,
                 output_len: dim,
                 is_index: false,
@@ -239,4 +242,14 @@ impl SliceInfo {
 
         Ok(result)
     }
+}
+
+/// Convert an axis length to `isize`. The cast `len as isize` wraps to a
+/// negative value for a length above `isize::MAX`.
+fn axis_len(len: usize) -> Result<isize> {
+    isize::try_from(len).map_err(|_| {
+        ArrayError::InvalidOperation(format!(
+            "slice: axis length {len} is larger than isize::MAX"
+        ))
+    })
 }
