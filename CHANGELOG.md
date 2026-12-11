@@ -4,6 +4,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `concatenate` returns `ArrayError::InvalidOperation` when the summed axis length overflows `usize`, and `stack` and `split` do not overflow when they count the size of an empty output with huge dims. Before, debug builds panicked and release builds wrapped the dims. (#1417)
+- scikit: incomplete_beta, Beta::cdf and FDistribution::cdf converge for large shape parameters. The continued fraction step cap grows with sqrt(max(a, b)). Before, Beta::new(1e6, 1e6).cdf(0.5) returned about 0.44, not 0.5. (#1415)
+- scikit: bisect and brentq compare the signs of f(a) and f(b), not their product. Before, a product that underflowed to zero gave a wrong root, or accepted a bracket with no sign change. (#1413)
+- kit-core: `sanitize_error` removes an IPv4 address and its port when the address touches a letter, `_` or CJK text, for example `连接10.0.0.5:5432失败`. Before, the Unicode word boundary kept the address, or kept the port. (#1410)
+- kit-http: `url_for_log` shows no text of a URL that does not parse. It returns only the scheme followed by `://[REDACTED]`, or only `[REDACTED]`. Before, it guessed where the user info ended, and `http://u:pa/ss?w@bad host/x` logged `http://u:pa/ss`. Breaking: a relative URL such as `/v1/items?token=s` now logs `[REDACTED]`. (#1408)
+- arraykit: `broadcast_to` returns `ArrayError::InvalidOperation` for a target shape that is too large. Before, a shape whose size saturates (for example `[usize::MAX, 2]`) made it panic with "capacity overflow". (#1406)
+- plotkit: Histogram bars now line up with the x-axis ticks. Before, the bars filled the plot width from the raw data range, while the ticks used the rounded range, so each bar was shifted against its tick labels. (#1404)
+- scikit: Binomial::cdf returns NaN at once when the public field p is NaN, infinite or outside 0 to 1. Before, it looped for up to 1.8e19 steps. (#1403)
+
 - scikit: `binomial_coef` stops at once when the result is infinite. Before, `binomial_coef(u64::MAX, u64::MAX / 2)` looped about 9.2e18 times. (#1400)
 - scikit: `factorial` returns infinity at once for `n` above 170. Before, `factorial(u64::MAX)` looped about 1.8e19 times. (#1397)
 - scikit: `bisect` finds the root when the bracket is reversed (`a > b`). Before, it returned the midpoint at once, and that point was not a root. (#1394)
