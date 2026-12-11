@@ -113,7 +113,7 @@ fn clean(v: f64, step: f64) -> f64 {
 /// assert_eq!(format_tick(3.5), "3.5");
 /// ```
 pub fn format_tick(val: f64) -> String {
-    if val.abs() < 1e-10 {
+    if val == 0.0 {
         "0".to_string()
     } else if val.abs() >= 1e6 || (val.abs() < 0.01 && val.abs() > 0.0) {
         format!("{:.1e}", val)
@@ -182,6 +182,19 @@ mod tests {
     #[test]
     fn test_format_tick_noise() {
         assert_eq!(format_tick(0.1 + 0.2), "0.3");
+    }
+
+    #[test]
+    fn a_small_tick_is_not_shown_as_zero() {
+        assert_eq!(format_tick(5e-11), "5.0e-11");
+        assert_eq!(format_tick(-5e-11), "-5.0e-11");
+        assert_eq!(format_tick(0.0), "0");
+        let info = nice_ticks(1e-11, 4e-11, 5);
+        let labels: Vec<String> = info.ticks.iter().map(|&t| format_tick(t)).collect();
+        let mut distinct = labels.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), labels.len(), "{labels:?}");
     }
 
     #[test]
