@@ -73,14 +73,8 @@ line of its file with that text.
 | `arraykit/src/array/linalg_decomp.rs` | `"svd basis is incomplete".into(),` | Numeric guard | Same as the row above. |
 | `arraykit/src/array/linalg_decomp.rs` | `));` | Numeric guard | Same as the row above. |
 | `frame/src/frame/series.rs` | `selected.unwrap_or_else(\|_\| self.clone())` | Unreachable guard | `or_self` takes a selection that cannot fail: the positions are below the length, and the mask has the length of the series. |
-| `kit-http/src/client/response.rs` | `_ => return format!("{version:?}"),` | Unreachable guard | The match lists each `http::Version` that the `http` crate defines. The `_` arm is for a future version. |
-| `scikit/src/ts/acf.rs` | `d = 1e-30;` | Numeric guard | Lentz method: a denominator below `1e-30`. No known input makes it. |
-| `scikit/src/ts/acf.rs` | `c = 1e-30;` | Numeric guard | Same as the row above, for the other denominator. |
-| `scikit/src/ts/arima.rs` | `let mut coeffs = vec![0.0; p];` | Unreachable guard | The autocorrelation matrix of a series is positive definite, so the Levinson-Durbin denominator is not near 0. |
-| `scikit/src/ts/arima.rs` | `coeffs[..k - 1].copy_from_slice(&phi[k - 1][1..k]);` | Unreachable guard | Same as the row above. |
-| `scikit/src/ts/arima.rs` | `return Ok(coeffs);` | Unreachable guard | Same as the row above. |
 
-Count: 22 lines. Unreachable guard 7, numeric guard 11, OS failure 4.
+Count: 16 lines. Unreachable guard 3, numeric guard 9, OS failure 4.
 
 ### Lines that only Linux covers
 

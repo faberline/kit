@@ -314,7 +314,13 @@ fn yule_walker(data: &[f64], p: usize, scale: f64) -> Result<Vec<f64>> {
     // Normalize to autocorrelation (r[k] / r[0])
     let acf: Vec<f64> = r.iter().map(|&x| x / r[0]).collect();
 
-    // Durbin-Levinson recursion
+    Ok(durbin_levinson(&acf, p))
+}
+
+/// Durbin-Levinson recursion on the autocorrelations `acf[0..=p]`.
+/// It stops early and returns the lower-order coefficients, padded with zeros,
+/// when the denominator is near zero.
+fn durbin_levinson(acf: &[f64], p: usize) -> Vec<f64> {
     let mut phi = vec![vec![0.0; p + 1]; p + 1];
     phi[1][1] = acf[1];
 
@@ -326,7 +332,7 @@ fn yule_walker(data: &[f64], p: usize, scale: f64) -> Result<Vec<f64>> {
             // Near-singular: return what we have so far
             let mut coeffs = vec![0.0; p];
             coeffs[..k - 1].copy_from_slice(&phi[k - 1][1..k]);
-            return Ok(coeffs);
+            return coeffs;
         }
 
         phi[k][k] = num / den;
@@ -335,8 +341,7 @@ fn yule_walker(data: &[f64], p: usize, scale: f64) -> Result<Vec<f64>> {
         }
     }
 
-    let coeffs: Vec<f64> = (1..=p).map(|j| phi[p][j]).collect();
-    Ok(coeffs)
+    (1..=p).map(|j| phi[p][j]).collect()
 }
 
 // ============================================================================
@@ -424,6 +429,13 @@ fn compute_css(data: &[f64], ar: &[f64], ma: &[f64], start: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn durbin_levinson_stops_at_a_singular_step() {
+        // Fully correlated series: the denominator at order 2 is 0.
+        let coeffs = super::durbin_levinson(&[1.0, 1.0, 1.0, 1.0], 3);
+        assert_eq!(coeffs, vec![1.0, 0.0, 0.0]);
+    }
+
     use super::*;
 
     #[test]

@@ -126,14 +126,10 @@ fn parse_set_cookie(text: &str) -> Option<Cookie> {
 
 fn stable_http_version(version: http::Version) -> String {
     match version {
-        http::Version::HTTP_09 => "HTTP/0.9",
-        http::Version::HTTP_10 => "HTTP/1.0",
-        http::Version::HTTP_11 => "HTTP/1.1",
-        http::Version::HTTP_2 => "HTTP/2",
-        http::Version::HTTP_3 => "HTTP/3",
-        _ => return format!("{version:?}"),
+        http::Version::HTTP_2 => "HTTP/2".to_string(),
+        http::Version::HTTP_3 => "HTTP/3".to_string(),
+        other => format!("{other:?}"),
     }
-    .to_string()
 }
 
 /// Builder for assembling a `Response` in tests. Production code constructs
