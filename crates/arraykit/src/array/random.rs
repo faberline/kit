@@ -199,7 +199,8 @@ impl KitRng {
     /// Generate a Poisson random variable with given mean (lambda).
     ///
     /// A `lambda` that is NaN or at most 0 gives 0. An infinite `lambda` gives `u64::MAX`.
-    /// The draw is exact for every `lambda`.
+    /// The draw is exact for a `lambda` up to 2^53 (PTRS, as in NumPy). A larger finite
+    /// `lambda` saturates to `u64::MAX`, the same as an infinite `lambda`.
     pub fn poisson(&mut self, lambda: f64) -> u64 {
         if lambda.is_nan() || lambda <= 0.0 {
             return 0;
