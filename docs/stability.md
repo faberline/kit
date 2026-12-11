@@ -34,11 +34,17 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
-## Breaking changes in 1.0.0-rc.2
+## Breaking changes after 1.0.0-rc.2
+
+These changes are in `main` and not in the tag `v1.0.0-rc.2`. [CHANGELOG.md](../CHANGELOG.md) lists them under `Unreleased`.
 
 - scikit: `ArimaModel::forecast` returns `Result<Vec<f64>>` (#1001). It returns `TsError::InsufficientData` when the data hold fewer than `d + max(p, q)` values. Before, it returned a `Vec` and panicked for such data. `ArimaModel::aic` gives infinity for such data. Before, a debug build panicked and a release build gave `-inf`.
 - agent-derive: `#[derive(AgentSchema)]` gives a compile error for `min_length` or `max_length` on a field that is not a `String` (or `Option<String>`), and for `ge`, `le`, `minimum` or `maximum` on a field that is not a number (#984). Before, such a field compiled and the schema did not check the constraint.
 - frame: `Series::where_cond` and `Series::mask` return `Result<Series>` (#976). They return `FrameError::ShapeMismatch` when `cond` has another length than the series. Before, they returned a `Series`. A `cond` of the wrong length gave a series with fewer values than index labels, and `loc` panicked on it.
+- arraykit: the trait `NumericOps` has four new required methods, `elem_add`, `elem_sub`, `elem_mul` and `elem_div`. A type outside arraykit that implements `NumericOps` must add them. Integer `add`, `sub`, `mul`, `div`, `add_scalar` and `mul_scalar` now wrap on overflow in every build, and an integer division by zero gives 0 (#983).
+
+## Breaking changes in 1.0.0-rc.2
+
 - frame: `read_csv` reads the text `NaN` (any case, any sign) as `Null` (#897). Before, it gave `Value::Float(NaN)`, which `isna` and `dropna` did not see.
 - frame: `Series::ewm_span`, `ewm_alpha`, `ewm_halflife` and `Ewm::with_span`, `with_alpha`, `with_halflife` panic for a value pandas refuses: span below 1, alpha outside (0, 1], halflife not above 0, or a non-finite span or halflife (#890). Before, they gave inf or NaN, or clamped alpha to 1.
 - frame: `Series::rolling(0)` panics with the message `rolling window must be at least 1` (#874). Before, it panicked with a subtract overflow in a debug build and gave an expanding window in a release build.
@@ -179,7 +185,6 @@ Change the item, make the public API block again in the same pull request, and a
   ```
 
 - kit-http: `HttpError::UrlParse` holds a `String` and no longer a `url::ParseError`, so the `url` crate is not part of the public API (#723). `HttpError` no longer implements `From<url::ParseError>`. The `Display` text stays `URL parse error: <message>`.
-- arraykit: the trait `NumericOps` has four new required methods, `elem_add`, `elem_sub`, `elem_mul` and `elem_div`. A type outside arraykit that implements `NumericOps` must add them. Integer `add`, `sub`, `mul`, `div`, `add_scalar` and `mul_scalar` now wrap on overflow in every build, and an integer division by zero gives 0 (#983).
 
 ## Breaking changes in 1.0.0-rc.1
 
