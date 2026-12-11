@@ -6,6 +6,19 @@ use super::error::{OptimizeError, Result};
 /// as `scipy.optimize.brentq` uses).
 const XRTOL: f64 = 4.0 * f64::EPSILON;
 
+/// True when `x` and `y` are both non-zero and have the same sign.
+///
+/// Compares the signs, not the product, because the product of two tiny
+/// values underflows to zero. NaN is never the same sign as anything.
+fn same_sign(x: f64, y: f64) -> bool {
+    (x > 0.0 && y > 0.0) || (x < 0.0 && y < 0.0)
+}
+
+/// True when `x` and `y` are both non-zero and have opposite signs.
+fn opposite_sign(x: f64, y: f64) -> bool {
+    (x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0)
+}
+
 /// Find a root of `f` in the interval `[a, b]` using Brent's method.
 ///
 /// Requires `f(a)` and `f(b)` to have opposite signs.
@@ -22,7 +35,7 @@ where
     let mut fa = f(a);
     let mut fb = f(b);
 
-    if fa * fb > 0.0 {
+    if same_sign(fa, fb) {
         return Err(OptimizeError::InvalidBounds(
             "f(a) and f(b) must have opposite signs".into(),
         ));
@@ -83,7 +96,7 @@ where
         c = b;
         fc = fb;
 
-        if fa * fs < 0.0 {
+        if opposite_sign(fa, fs) {
             b = s;
             fb = fs;
         } else {
@@ -147,7 +160,7 @@ where
     let mut b = b;
     let mut fa = f(a);
 
-    if fa * f(b) > 0.0 {
+    if same_sign(fa, f(b)) {
         return Err(OptimizeError::InvalidBounds(
             "f(a) and f(b) must have opposite signs".into(),
         ));
@@ -161,7 +174,7 @@ where
             return Ok(mid);
         }
 
-        if fa * fmid < 0.0 {
+        if opposite_sign(fa, fmid) {
             b = mid;
         } else {
             a = mid;
@@ -175,6 +188,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiny_function_values_do_not_underflow_the_sign_test() {
+        let scaled = |x: f64| 1e-170 * (x - 0.3);
+        let root = bisect(scaled, 0.0, 1.0, 1e-12, 200).unwrap();
+        assert!((root - 0.3).abs() < 1e-10, "bisect root = {root}");
+        let root = brentq(scaled, 0.0, 1.0, 1e-12, 200).unwrap();
+        assert!((root - 0.3).abs() < 1e-10, "brentq root = {root}");
+        let no_root = |x: f64| 1e-200 * (x * x + 1.0);
+        assert!(bisect(no_root, 0.0, 1.0, 1e-12, 200).is_err());
+        assert!(brentq(no_root, 0.0, 1.0, 1e-12, 200).is_err());
+    }
 
     #[test]
     fn test_bisect_reversed_bracket() {
