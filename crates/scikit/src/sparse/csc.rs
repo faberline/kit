@@ -1,7 +1,7 @@
 //! Compressed Sparse Column (CSC) matrix format.
 
 use super::csr::CsrMatrix;
-use super::error::{check_compressed, Minor, SparseError};
+use super::error::{check_compressed, dense_len, zeroed_indptr, Minor, SparseError};
 
 /// A sparse matrix in Compressed Sparse Column (CSC) format.
 ///
@@ -103,10 +103,18 @@ impl CscMatrix {
     ///
     /// # Panics
     ///
-    /// Panics if `dense.len()` is not `nrows * ncols`.
+    /// Panics if `dense.len()` is not `nrows * ncols`, if `nrows * ncols`
+    /// overflows `usize`, or if the index pointer array of
+    /// `ncols + 1` entries cannot be allocated.
     pub fn from_dense(dense: &[f64], nrows: usize, ncols: usize) -> Self {
-        assert_eq!(dense.len(), nrows * ncols, "dense data size mismatch");
-        let mut indptr = vec![0usize];
+        assert_eq!(
+            dense.len(),
+            dense_len(nrows, ncols),
+            "dense data size mismatch"
+        );
+        let mut indptr = zeroed_indptr(ncols).expect("indptr is too large");
+        indptr.clear();
+        indptr.push(0);
         let mut indices = Vec::new();
         let mut data = Vec::new();
 
@@ -160,8 +168,12 @@ impl CscMatrix {
     }
 
     /// Convert to dense row-major format.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `nrows * ncols` overflows `usize`.
     pub fn to_dense(&self) -> Vec<f64> {
-        let mut dense = vec![0.0; self.nrows * self.ncols];
+        let mut dense = vec![0.0; dense_len(self.nrows, self.ncols)];
         for j in 0..self.ncols {
             for k in self.indptr[j]..self.indptr[j + 1] {
                 dense[self.indices[k] * self.ncols + j] += self.data[k];
@@ -187,6 +199,11 @@ impl CscMatrix {
     }
 
     /// Convert to CSR format.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `capacity overflow` if the count arrays of `nrows` and
+    /// `nrows + 1` entries would be larger than `isize::MAX` bytes.
     pub fn to_csr(&self) -> CsrMatrix {
         let mut row_counts = vec![0usize; self.nrows];
         for &r in &self.indices {
@@ -280,7 +297,7 @@ impl CscMatrix {
         if self.nrows == 0 || self.ncols == 0 {
             return 0.0;
         }
-        self.nnz() as f64 / (self.nrows * self.ncols) as f64
+        self.nnz() as f64 / (self.nrows as f64 * self.ncols as f64)
     }
 }
 
@@ -484,5 +501,31 @@ mod tests {
         let (r, c, p, i, d) = m.into_parts();
         assert_eq!((r, c), (2, 3));
         assert_eq!((p, i, d), (vec![0, 1, 2, 2], vec![1, 0], vec![1.0, 2.0]));
+    }
+
+    #[test]
+    fn huge_dimensions_density_is_finite() {
+        let m = CscMatrix::new(1usize << 63, 2, vec![0, 1, 1], vec![5], vec![1.0]).unwrap();
+        let d = m.density();
+        assert!(d.is_finite() && d > 0.0 && d < 1e-19, "density {d}");
+    }
+
+    #[test]
+    #[should_panic(expected = "overflows usize")]
+    fn huge_dimensions_to_dense_panics_with_message() {
+        let m = CscMatrix::new(1usize << 63, 2, vec![0, 1, 1], vec![5], vec![1.0]).unwrap();
+        let _ = m.to_dense();
+    }
+
+    #[test]
+    #[should_panic(expected = "overflows usize")]
+    fn from_dense_product_overflow_panics_with_message() {
+        let _ = CscMatrix::from_dense(&[], 1usize << 63, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "indptr is too large")]
+    fn from_dense_huge_zero_size_panics_at_once() {
+        let _ = CscMatrix::from_dense(&[], 0, usize::MAX);
     }
 }

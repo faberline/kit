@@ -1,7 +1,7 @@
 //! Compressed Sparse Row (CSR) matrix format.
 
 use super::csc::CscMatrix;
-use super::error::{check_compressed, Minor, SparseError};
+use super::error::{check_compressed, dense_len, zeroed_indptr, Minor, SparseError};
 
 /// A sparse matrix in Compressed Sparse Row (CSR) format.
 ///
@@ -113,7 +113,9 @@ impl CsrMatrix {
     ///
     /// # Panics
     ///
-    /// Panics if `dense.len()` is not `nrows * ncols`.
+    /// Panics if `dense.len()` is not `nrows * ncols`, if `nrows * ncols`
+    /// overflows `usize`, or if the index pointer array of
+    /// `nrows + 1` entries cannot be allocated.
     ///
     /// # Examples
     ///
@@ -126,8 +128,14 @@ impl CsrMatrix {
     /// assert_eq!(m.dot(&[1.0, 1.0]), vec![1.0, 2.0]);
     /// ```
     pub fn from_dense(dense: &[f64], nrows: usize, ncols: usize) -> Self {
-        assert_eq!(dense.len(), nrows * ncols, "dense data size mismatch");
-        let mut indptr = vec![0usize];
+        assert_eq!(
+            dense.len(),
+            dense_len(nrows, ncols),
+            "dense data size mismatch"
+        );
+        let mut indptr = zeroed_indptr(nrows).expect("indptr is too large");
+        indptr.clear();
+        indptr.push(0);
         let mut indices = Vec::new();
         let mut data = Vec::new();
 
@@ -161,7 +169,9 @@ impl CsrMatrix {
     /// Returns [`SparseError::LengthMismatch`] if `rows`, `cols` and
     /// `values` differ in length, [`SparseError::RowOutOfRange`] if a row
     /// index is not less than `nrows`, and [`SparseError::ColumnOutOfRange`]
-    /// if a column index is not less than `ncols`.
+    /// if a column index is not less than `ncols`. It returns
+    /// [`SparseError::LengthMismatch`] if the index pointer array of
+    /// `nrows + 1` entries is too large to allocate.
     pub fn from_coo(
         nrows: usize,
         ncols: usize,
@@ -193,7 +203,7 @@ impl CsrMatrix {
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
 
-        let mut indptr = vec![0usize; nrows + 1];
+        let mut indptr = zeroed_indptr(nrows)?;
         let mut indices = Vec::with_capacity(entries.len());
         let mut data = Vec::with_capacity(entries.len());
 
@@ -258,8 +268,12 @@ impl CsrMatrix {
     }
 
     /// Convert to dense row-major format.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `nrows * ncols` overflows `usize`.
     pub fn to_dense(&self) -> Vec<f64> {
-        let mut dense = vec![0.0; self.nrows * self.ncols];
+        let mut dense = vec![0.0; dense_len(self.nrows, self.ncols)];
         for i in 0..self.nrows {
             for k in self.indptr[i]..self.indptr[i + 1] {
                 dense[i * self.ncols + self.indices[k]] += self.data[k];
@@ -351,6 +365,11 @@ impl CsrMatrix {
     }
 
     /// Convert to CSC format.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `capacity overflow` if the count arrays of `ncols` and
+    /// `ncols + 1` entries would be larger than `isize::MAX` bytes.
     pub fn to_csc(&self) -> CscMatrix {
         let mut col_counts = vec![0usize; self.ncols];
         for &c in &self.indices {
@@ -411,7 +430,7 @@ impl CsrMatrix {
         if self.nrows == 0 || self.ncols == 0 {
             return 0.0;
         }
-        self.nnz() as f64 / (self.nrows * self.ncols) as f64
+        self.nnz() as f64 / (self.nrows as f64 * self.ncols as f64)
     }
 }
 
@@ -518,9 +537,9 @@ mod tests {
     #[test]
     fn from_coo_refuses_arrays_of_different_lengths() {
         let err = CsrMatrix::from_coo(2, 2, &[0, 1], &[0], &[1.0, 2.0]).unwrap_err();
-        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        assert!(matches!(err, crate::sparse::SparseError::LengthMismatch(_)));
         let err = CsrMatrix::from_coo(2, 2, &[0, 1], &[0, 1], &[1.0]).unwrap_err();
-        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        assert!(matches!(err, crate::sparse::SparseError::LengthMismatch(_)));
         assert!(err.to_string().starts_with("length mismatch: "));
     }
 
@@ -534,13 +553,13 @@ mod tests {
     #[test]
     fn new_refuses_a_bad_indptr_or_bad_lengths() {
         let err = CsrMatrix::new(2, 2, vec![0, 1], vec![0], vec![1.0]).unwrap_err();
-        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        assert!(matches!(err, crate::sparse::SparseError::LengthMismatch(_)));
         let err = CsrMatrix::new(1, 2, vec![0, 1], vec![0], vec![]).unwrap_err();
-        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        assert!(matches!(err, crate::sparse::SparseError::LengthMismatch(_)));
         let err = CsrMatrix::new(1, 2, vec![1, 1], vec![0], vec![1.0]).unwrap_err();
-        assert!(matches!(err, SparseError::InvalidIndptr(_)));
+        assert!(matches!(err, crate::sparse::SparseError::InvalidIndptr(_)));
         let err = CsrMatrix::new(1, 2, vec![0, 2], vec![0], vec![1.0]).unwrap_err();
-        assert!(matches!(err, SparseError::InvalidIndptr(_)));
+        assert!(matches!(err, crate::sparse::SparseError::InvalidIndptr(_)));
         let err = CsrMatrix::new(2, 2, vec![0, 2, 1], vec![0], vec![1.0]).unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -653,7 +672,7 @@ mod tests {
     #[test]
     fn new_returns_an_error_when_the_row_count_overflows() {
         let err = CsrMatrix::new(usize::MAX, 1, vec![], vec![], vec![]).unwrap_err();
-        assert!(matches!(err, SparseError::LengthMismatch(_)));
+        assert!(matches!(err, crate::sparse::SparseError::LengthMismatch(_)));
     }
 
     #[test]
@@ -666,5 +685,42 @@ mod tests {
         let (r, c, p, i, d) = m.into_parts();
         assert_eq!((r, c), (2, 3));
         assert_eq!((p, i, d), (vec![0, 1, 2], vec![2, 0], vec![1.0, 2.0]));
+    }
+
+    #[test]
+    fn huge_dimensions_density_is_finite() {
+        let m = CsrMatrix::new(2, 1usize << 63, vec![0, 1, 1], vec![5], vec![1.0]).unwrap();
+        let d = m.density();
+        assert!(d.is_finite() && d > 0.0 && d < 1e-19, "density {d}");
+    }
+
+    #[test]
+    #[should_panic(expected = "overflows usize")]
+    fn huge_dimensions_to_dense_panics_with_message() {
+        let m = CsrMatrix::new(2, 1usize << 63, vec![0, 1, 1], vec![5], vec![1.0]).unwrap();
+        let _ = m.to_dense();
+    }
+
+    #[test]
+    #[should_panic(expected = "overflows usize")]
+    fn from_dense_product_overflow_panics_with_message() {
+        let _ = CsrMatrix::from_dense(&[], 2, 1usize << 63);
+    }
+
+    #[test]
+    #[should_panic(expected = "indptr is too large")]
+    fn from_dense_huge_zero_size_panics_at_once() {
+        let _ = CsrMatrix::from_dense(&[], usize::MAX, 0);
+    }
+
+    #[test]
+    fn from_coo_huge_nrows_is_an_error() {
+        for nrows in [usize::MAX, 1usize << 61] {
+            let err = CsrMatrix::from_coo(nrows, 1, &[], &[], &[]).unwrap_err();
+            assert!(
+                matches!(err, crate::sparse::SparseError::LengthMismatch(_)),
+                "{err:?}"
+            );
+        }
     }
 }
