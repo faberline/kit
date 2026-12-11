@@ -418,8 +418,11 @@ fn parse_schema_f64_arg(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<f6
 }
 
 /// True when `ty`, after peeling `Vec<T>` and `Option<T>`, is the struct
-/// itself (a single-segment path by name or as `Self`). The eager schema tree has no `$ref`,
+/// itself (by name, as `Self`, or as `self::Name`). The eager schema tree has no `$ref`,
 /// so such a field would make `schema()` call itself without end.
+///
+/// A path with `crate::` or `super::` is not detected: the macro does not know
+/// the module path of the struct, so it cannot tell if the path names the struct.
 fn refers_to_struct(ty: &Type, struct_ident: &Ident) -> bool {
     if let Some(inner) =
         extract_generic_inner(ty, "Vec").or_else(|| extract_generic_inner(ty, "Option"))
@@ -429,12 +432,16 @@ fn refers_to_struct(ty: &Type, struct_ident: &Ident) -> bool {
     let Type::Path(TypePath { qself: None, path }) = ty else {
         return false;
     };
-    // A longer path, such as `v1::Config`, names another type.
-    path.segments.len() == 1
-        && path
-            .segments
-            .first()
-            .is_some_and(|seg| seg.ident == *struct_ident || seg.ident == "Self")
+    // A longer path, such as `v1::Config`, names another type. `self::Name`
+    // names a type of the same module, so it is the struct when the name is.
+    let mut segments = path.segments.iter();
+    let (Some(first), second, None) = (segments.next(), segments.next(), segments.next()) else {
+        return false;
+    };
+    match second {
+        None => first.ident == *struct_ident || first.ident == "Self",
+        Some(last) => first.ident == "self" && last.ident == *struct_ident,
+    }
 }
 
 /// Build the per-field schema expression and decide whether the field
@@ -830,6 +837,9 @@ mod tests {
             quote!(Option<Tree>),
             quote!(Option<Vec<Tree>>),
             quote!(Vec<Self>),
+            quote!(self::Tree),
+            quote!(Vec<self::Tree>),
+            quote!(Option<Vec<self::Tree>>),
         ] {
             let input: DeriveInput = parse_quote! {
                 struct Tree { name: String, children: #ty }
