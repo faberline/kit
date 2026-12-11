@@ -40,6 +40,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 - scikit: the fields of `ArimaModel` are private (#1283). Read them with `p`, `d`, `q`, `ar_coeffs`, `ma_coeffs` and `intercept`. `ar_coeffs` and `ma_coeffs` return `&[f64]`. Before, the fields were public and writable, so a caller could set `p` above the length of `ar_coeffs`, and `forecast`, `fitted_values` and `aic` then panicked with an index out of bounds.
 - scikit: the fields of `HoltWintersResult` are private (#1317). Read them with `fitted`, `params`, `level`, `trend` and `seasonal_components`. `fitted` and `seasonal_components` return `&[f64]`, and `params` returns `&HoltWintersParams`. Before, the fields were public and writable, so a caller could set `params.period` to 0 or above the length of `seasonal_components`, and `forecast` then panicked.
+- frame: `Value` compares `Int` and `Float` by exact value in `Eq`, `Hash` and `Ord` (#1335). Before, the `Int` was cast to `f64`. Code that joins, groups or deduplicates `Int` and `Float` keys above 2^53 can now see keys that differ, where before they matched.
 
 ## Breaking changes in 1.0.0-rc.4
 
