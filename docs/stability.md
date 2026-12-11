@@ -46,6 +46,7 @@ Change the item, make the public API block again in the same pull request, and a
 - frame: `SeriesRolling::min_periods` panics when `min_periods` is above the window (#1442), as pandas raises `ValueError`. Before, the rolling result was `Null` everywhere, with no error.
 - frame: `read_csv_with_options` returns `FrameError::ShapeMismatch` for a file with no header, `skip_blank_lines` off, a blank first line and a first data row with more than one field (#1451). Before, it returned `Ok` with only the first column.
 - frame: the column `Series` of a `DataFrame` carry the row index of the frame (#1486). A `Series` that you insert takes the index of the frame, and its own index is dropped. `df.get(name)` after `set_index` returns a `Series` with the frame index, so `loc` on it uses the frame labels. Before, a column kept the range index `0..n`.
+- frame: `DataFrame::select` and `DataFrame::get_columns` keep the row index of the source frame (#1503). Before, the new frame had a new range index.
 
 ## Breaking changes in 1.0.0-rc.4
 
@@ -100,7 +101,6 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 
 - frame: `Workbook::to_string` and `Workbook::save` return `FrameError::InvalidOperation` for a sheet name with a comma, `\n` or `\r` (#768). Before, the file did not read back. They write a null cell as `null`. Before, they wrote an empty cell, and a null row of a one-column sheet was lost on load.
 
-- frame: `DataFrame::select` and `DataFrame::get_columns` keep the row index of the source frame (#1503). Before, the new frame had a new range index.
 - frame: `DataFrame::from_columns` returns `FrameError::InvalidOperation` when two columns have the same name (#740). Before, it kept both columns, and `join` panicked on them. `read_csv` and the other readers refuse a duplicate header in the same way.
 
 - all crates: the public config structs, the public error enums, most other public enums and the result structs that the library builds are `#[non_exhaustive]` (#667). A later minor version can add a field or a variant without a break. Code outside the crate can no longer build such a struct with a literal, not even with `..Default::default()`, and a `match` on such an enum needs a `_` arm. Each config struct has `new()` (and `Default` where a default makes sense) and a setter for each public field. `Display` and `source()` of the error enums do not change.
