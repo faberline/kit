@@ -43,7 +43,7 @@ pub enum DataSeries {
     Histogram {
         /// Raw values. The renderer counts them into bins.
         data: Vec<f64>,
-        /// Number of bins.
+        /// Number of bins. `to_svg` returns `VizError::InvalidParameter` for more than 10 000 bins.
         bins: usize,
         /// Legend label.
         label: Option<String>,

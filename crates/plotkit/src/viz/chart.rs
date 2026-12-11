@@ -8,6 +8,9 @@ use super::style::ChartStyle;
 use super::theme::ThemeName;
 use std::path::Path;
 
+/// The largest bin count that a histogram series can have.
+pub(crate) const MAX_HISTOGRAM_BINS: usize = 10_000;
+
 /// A chart that can render multiple data series.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -175,7 +178,23 @@ impl Chart {
                 self.width, self.height
             )));
         }
+        self.check_series()?;
         Ok(self.render_svg())
+    }
+
+    /// Refuse a series that the renderer cannot draw: a histogram with more
+    /// than `MAX_HISTOGRAM_BINS` bins.
+    pub(crate) fn check_series(&self) -> Result<()> {
+        for series in &self.series {
+            if let DataSeries::Histogram { bins, .. } = series {
+                if *bins > MAX_HISTOGRAM_BINS {
+                    return Err(VizError::InvalidParameter(format!(
+                        "histogram bin count {bins} is above the limit of {MAX_HISTOGRAM_BINS}"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Render the chart at its size: title, series, style, axis labels and
@@ -216,6 +235,26 @@ mod tests {
             .unwrap();
         assert!(!svg.contains("width=\"-"), "{svg}");
         assert!(!svg.contains("height=\"-"), "{svg}");
+    }
+
+    #[test]
+    fn a_histogram_with_too_many_bins_is_refused() {
+        for bins in [usize::MAX, 1 << 40, MAX_HISTOGRAM_BINS + 1] {
+            let result = Chart::new()
+                .add_series(DataSeries::histogram(vec![1.0, 2.0, 3.0], bins))
+                .to_svg();
+            assert!(
+                matches!(result, Err(VizError::InvalidParameter(_))),
+                "{bins}"
+            );
+        }
+        let ok = Chart::new()
+            .add_series(DataSeries::histogram(
+                vec![1.0, 2.0, 3.0],
+                MAX_HISTOGRAM_BINS,
+            ))
+            .to_svg();
+        assert!(ok.is_ok());
     }
 
     #[test]
