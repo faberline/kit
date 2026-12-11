@@ -990,11 +990,14 @@ fn complete_basis(cols: Vec<Vec<f64>>, d: usize) -> Result<Vec<Vec<f64>>> {
         }
     }
     if basis.len() != d {
-        return Err(ArrayError::InvalidOperation(
-            "svd basis is incomplete".into(),
-        ));
+        return Err(svd_basis_incomplete());
     }
     Ok(basis)
+}
+
+/// The error for an SVD basis that has fewer vectors than needed.
+fn svd_basis_incomplete() -> ArrayError {
+    ArrayError::InvalidOperation("svd basis is incomplete".into())
 }
 
 /// Packs `cols` (each of length `d`) as the columns of a `d × d` row-major matrix.
@@ -1146,6 +1149,14 @@ mod tests {
     #[test]
     fn solve_linear_singular_is_none() {
         assert!(solve_linear(&[0.0; 4], &[1.0, 1.0], 2).is_none());
+    }
+
+    #[test]
+    fn svd_basis_incomplete_names_the_cause() {
+        assert_eq!(
+            svd_basis_incomplete(),
+            ArrayError::InvalidOperation("svd basis is incomplete".into())
+        );
     }
 
     #[test]

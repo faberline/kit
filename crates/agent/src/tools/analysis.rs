@@ -262,8 +262,8 @@ pub struct WebSearchTool {
 impl WebSearchTool {
     /// Create a new WebSearchTool.
     pub fn new() -> AgentResult<Self> {
-        let http_client = kit_http::client::HttpClient::default_client()
-            .map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;
+        let http_client =
+            kit_http::client::HttpClient::default_client().map_err(http_client_error)?;
 
         Ok(Self {
             http_client,
@@ -451,7 +451,12 @@ fn fetch_client(block: bool, limit: usize) -> AgentResult<kit_http::client::Http
         .max_body_bytes(limit.saturating_add(1))
         .truncate_body(true);
     let made = HttpClient::new(config);
-    made.map_err(|e| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))
+    made.map_err(http_client_error)
+}
+
+/// The error for an HTTP client that cannot start.
+fn http_client_error(e: impl std::fmt::Display) -> AgentError {
+    AgentError::ConfigError(format!("Failed to create HTTP client: {e}"))
 }
 
 impl Default for WebFetchTool {
@@ -746,6 +751,16 @@ fn extract_text_from_html(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn http_client_error_names_the_cause() {
+        let err = super::http_client_error("no tls");
+        assert_eq!(
+            err.to_string(),
+            super::AgentError::ConfigError("Failed to create HTTP client: no tls".into())
+                .to_string()
+        );
+    }
+
     use super::*;
 
     #[test]
