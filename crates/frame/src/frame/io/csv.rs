@@ -186,7 +186,7 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
 
     // Write data rows
     for i in 0..df.nrows() {
-        let mut row: Vec<String> = df
+        let row: Vec<String> = df
             .columns()
             .iter()
             .map(|col| {
@@ -197,9 +197,7 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
                     .unwrap_or_default()
             })
             .collect();
-        if i >= quoted_empty_from && row[0].is_empty() {
-            row[0] = format!("{0}{0}", options.quote);
-        }
+        let row = quote_empty_null(row, i >= quoted_empty_from, options.quote);
 
         writeln!(writer, "{}", row.join(&delim.to_string()))
             .map_err(|e| FrameError::IoError(e.to_string()))?;
@@ -209,6 +207,15 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
     writer
         .flush()
         .map_err(|e| FrameError::IoError(e.to_string()))
+}
+
+/// Write the first field of a row as a quoted empty field when `quote_it` is
+/// true and the field is empty (a null).
+fn quote_empty_null(mut row: Vec<String>, quote_it: bool, quote: char) -> Vec<String> {
+    if quote_it && row[0].is_empty() {
+        row[0] = format!("{0}{0}", quote);
+    }
+    row
 }
 
 /// The first row from which `write_csv` writes a null as a quoted empty field:
