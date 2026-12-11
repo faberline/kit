@@ -465,12 +465,9 @@ async fn gemini_complete_stream_error_status_redacts_key() {
 #[tokio::test]
 // The transport error text depends on the OS, so the test checks only that the key is not in it.
 async fn gemini_complete_transport_error_is_http_error() {
-    // Bind and drop the listener, so the port refuses connections.
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
-    let err = provider(port)
+    // Keep the port bound and not listening, so no other test can take it.
+    let closed = crate::closed_port::closed_port();
+    let err = provider(closed.port())
         .complete(CompletionRequest::new(vec![Message::user("hi")], ""))
         .await
         .expect_err("a refused connection is an error");
