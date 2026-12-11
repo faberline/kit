@@ -944,10 +944,7 @@ impl DataFrame {
         let mut seen: HashSet<usize> = HashSet::new();
         let mut indices: Vec<usize> = Vec::with_capacity(n);
         while indices.len() < n {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let idx = ((state >> 33) as usize) % nrows;
+            let idx = sample_position(&mut state, nrows as u64) as usize;
             if seen.insert(idx) {
                 indices.push(idx);
             }
@@ -963,6 +960,28 @@ impl DataFrame {
         }
         Ok(df)
     }
+}
+
+/// Draw one row position below `nrows` from the generator `state`.
+///
+/// One step of the generator gives 31 bits. A frame of more than 2^31 rows
+/// needs more bits to reach every row, so the draw takes more steps.
+fn sample_position(state: &mut u64, nrows: u64) -> u64 {
+    let mut bits = ((step_state(state) >> 33) as u128, 1u128 << 31);
+    while bits.1 < nrows as u128 {
+        bits = (
+            (bits.0 << 31) | (step_state(state) >> 33) as u128,
+            bits.1 << 31,
+        );
+    }
+    (bits.0 % nrows as u128) as u64
+}
+
+fn step_state(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    *state
 }
 
 impl Default for DataFrame {
