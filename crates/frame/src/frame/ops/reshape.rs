@@ -130,6 +130,11 @@ pub fn unstack(df: &DataFrame, index: &str, variable: &str, value: &str) -> Resu
     df.pivot(index, variable, value)
 }
 
+/// The error for a stub name that `wide_to_long` got twice.
+fn duplicate_stub(stub: &str) -> FrameError {
+    FrameError::InvalidOperation(format!("duplicate stub name '{stub}'"))
+}
+
 /// Wide to long format conversion.
 ///
 /// Converts columns with a common prefix (e.g., "score_1", "score_2")
@@ -145,9 +150,7 @@ pub fn wide_to_long(
     // A stub name is an output column name, so it must be unique.
     for (n, stub) in stub_names.iter().enumerate() {
         if stub_names[..n].contains(stub) {
-            return Err(FrameError::InvalidOperation(format!(
-                "duplicate stub name '{stub}'"
-            )));
+            return Err(duplicate_stub(stub));
         }
     }
     // Identify columns matching each stub
