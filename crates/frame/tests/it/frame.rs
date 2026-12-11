@@ -1695,7 +1695,7 @@ mod null_column_tests {
         );
         assert_eq!(
             v.column(),
-            &Column::Int(vec![1, 0, 0, 3], vec![false, true, true, false])
+            &Column::from_ints(vec![1, 0, 0, 3], vec![false, true, true, false]).unwrap()
         );
 
         let output = NamedTempFile::new().unwrap();
@@ -1721,7 +1721,7 @@ mod null_column_tests {
         );
         assert_eq!(
             m.get("v").unwrap().column(),
-            &Column::Float(vec![1.0, 0.0, 3.0], vec![false, true, false])
+            &Column::from_floats(vec![1.0, 0.0, 3.0], vec![false, true, false]).unwrap()
         );
     }
 

@@ -860,7 +860,7 @@ fn column_int_with_null() {
     let s = Series::new(vec![Value::Int(1), Value::Null, Value::Int(3)]);
     assert_eq!(
         s.column(),
-        &Column::Int(vec![1, 0, 3], vec![false, true, false])
+        &Column::from_ints(vec![1, 0, 3], vec![false, true, false]).unwrap()
     );
     assert_eq!(s.values(), &[Value::Int(1), Value::Null, Value::Int(3)]);
     assert_eq!(s.iloc(1).unwrap(), &Value::Null);
@@ -869,21 +869,19 @@ fn column_int_with_null() {
 #[test]
 fn column_float_with_nan_and_null() {
     let s = Series::new(vec![Value::Float(1.5), Value::Float(f64::NAN), Value::Null]);
-    match s.column() {
-        Column::Float(_, mask) => assert_eq!(mask, &vec![false, false, true]),
-        other => panic!("expected a Float column, got {other:?}"),
-    }
+    assert!(s.column().as_floats().is_some());
+    assert_eq!(s.column().nulls(), &[false, false, true]);
 }
 
 #[test]
 fn column_str_and_bool() {
     assert_eq!(
         Series::new(vec!["a", "b"]).column(),
-        &Column::Str(vec!["a".to_string(), "b".to_string()], vec![false, false])
+        &Column::from_strings(vec!["a".to_string(), "b".to_string()], vec![false, false]).unwrap()
     );
     assert_eq!(
         Series::new(vec![true, false]).column(),
-        &Column::Bool(vec![true, false], vec![false, false])
+        &Column::from_bools(vec![true, false], vec![false, false]).unwrap()
     );
 }
 
