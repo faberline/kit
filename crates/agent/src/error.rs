@@ -57,10 +57,6 @@ pub enum AgentError {
     #[error("Context overflow: token budget exceeded")]
     ContextOverflow,
 
-    /// A stream failed.
-    #[error("Streaming error: {0}")]
-    StreamError(String),
-
     /// A required setting is missing or wrong.
     #[error("Configuration error: {0}")]
     ConfigError(String),
@@ -98,7 +94,7 @@ pub enum AgentError {
     #[error("Invalid request: {0}")]
     InvalidRequest(String),
 
-    /// A streamed reply failed.
+    /// A streamed reply failed. The failure can be transient, so it is retriable.
     #[error("Streaming error: {0}")]
     StreamingError(String),
 
@@ -163,7 +159,7 @@ impl AgentError {
             self,
             AgentError::LLMError(_)
                 | AgentError::Timeout(_)
-                | AgentError::StreamError(_)
+                | AgentError::StreamingError(_)
                 | AgentError::HttpError(_)
         )
     }
