@@ -162,6 +162,8 @@ impl<T: ArrayElement> NdArray<T> {
     /// Set values at fancy index positions.
     ///
     /// For 1D arrays, sets elements at given indices to the given values.
+    /// When an index is out of bounds, the function returns an error and
+    /// does not change the array.
     pub fn fancy_set(&mut self, indices: &[usize], values: &[T]) -> Result<()> {
         if indices.len() != values.len() {
             return Err(ArrayError::InvalidOperation(
@@ -171,14 +173,15 @@ impl<T: ArrayElement> NdArray<T> {
 
         if self.ndim() == 1 {
             let n = self.size();
-            for (i, &idx) in indices.iter().enumerate() {
-                if idx >= n {
-                    return Err(ArrayError::IndexOutOfBounds {
-                        index: vec![idx],
-                        shape: self.dims().to_vec(),
-                    });
-                }
-                self.data[idx] = values[i];
+            // Check every index before the first write, so an error leaves the array unchanged.
+            if let Some(&idx) = indices.iter().find(|&&idx| idx >= n) {
+                return Err(ArrayError::IndexOutOfBounds {
+                    index: vec![idx],
+                    shape: self.dims().to_vec(),
+                });
+            }
+            for (&idx, &value) in indices.iter().zip(values) {
+                self.data[idx] = value;
             }
             return Ok(());
         }
