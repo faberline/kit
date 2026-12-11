@@ -117,9 +117,9 @@ async fn bash_execute_with_timeout_builder() {
         "timeout took {:?}",
         started.elapsed()
     );
-    // 300 ms / 1000 = 0 s (integer division in execute_impl).
+    // 300 ms is rounded up to 1 s (#1072).
     assert!(
-        matches!(result, Err(AgentError::CommandTimeout(0))),
+        matches!(result, Err(AgentError::CommandTimeout(1))),
         "got {result:?}"
     );
 }

@@ -51,7 +51,7 @@ async fn within<T>(
 ) -> AgentResult<T> {
     tokio::time::timeout(timeout, operation)
         .await
-        .map_err(|_| AgentError::Timeout(timeout.as_secs()))?
+        .map_err(|_| AgentError::Timeout(crate::cancellation_timeout::timeout_secs(timeout)))?
 }
 
 /// Tool for reading file contents
@@ -1449,7 +1449,8 @@ mod within_tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.to_string(), "Timeout after 0s");
+        // A limit under one second is rounded up, not shown as 0 (#1072).
+        assert_eq!(err.to_string(), "Timeout after 1s");
     }
 
     #[tokio::test]
