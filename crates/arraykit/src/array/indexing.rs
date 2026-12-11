@@ -195,6 +195,13 @@ impl<T: ArrayElement> NdArray<T> {
     /// Advanced indexing with per-axis specification.
     ///
     /// Each axis can use Full, Fancy, Bool, or Single indexing.
+    ///
+    /// Differences from NumPy: when two or more axes use Fancy or Bool, the
+    /// function takes the outer product of the selections, like
+    /// `numpy.ix_`. NumPy zips (broadcasts) the index lists instead, so
+    /// `a[[0, 2], [1, 3]]` gives shape `[2]` in NumPy and `[2, 2]` here.
+    /// When every axis uses Single, the result has shape `[1]`. NumPy gives
+    /// a 0-d scalar.
     pub fn advanced_index(&self, indices: &[AxisIndex]) -> Result<NdArray<T>> {
         if indices.is_empty() {
             return Ok(self.clone());

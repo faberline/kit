@@ -527,3 +527,30 @@ fn bool_index_array_needs_the_shape_of_the_array() {
     let same = NdArray::new(vec![true, false, true, false, true, false], vec![2, 3]).unwrap();
     assert_eq!(a.bool_index_array(&same).unwrap().data(), &[1, 3, 5]);
 }
+
+#[test]
+fn advanced_index_takes_the_outer_product_and_the_parity_row_says_so() {
+    // NumPy a[[0, 2], [1, 3]] zips the two lists: shape [2], values [1, 11].
+    // `advanced_index` takes the outer product like `numpy.ix_`: shape [2, 2].
+    let a = NdArray::new((0..12).collect::<Vec<i32>>(), vec![3, 4]).unwrap();
+    let outer = a
+        .advanced_index(&[AxisIndex::Fancy(vec![0, 2]), AxisIndex::Fancy(vec![1, 3])])
+        .unwrap();
+    assert_eq!(outer.dims(), &[2, 2]);
+    assert_eq!(outer.data(), &[1, 3, 9, 11]);
+    // NumPy gives a 0-d scalar for a[1, 2]. `advanced_index` gives shape [1].
+    let one = a
+        .advanced_index(&[AxisIndex::Single(1), AxisIndex::Single(2)])
+        .unwrap();
+    assert_eq!(one.dims(), &[1]);
+    // The parity row names the difference.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/parity/arraykit.md");
+    let parity = std::fs::read_to_string(path).unwrap();
+    let row = parity
+        .lines()
+        .find(|line| line.starts_with("| `advanced_index` |"))
+        .unwrap();
+    assert!(row.contains("partial"), "{row}");
+    assert!(row.contains("numpy.ix_"), "{row}");
+}
