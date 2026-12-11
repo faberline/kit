@@ -48,6 +48,7 @@ Change the item, make the public API block again in the same pull request, and a
 - frame: `read_csv_with_options` returns `FrameError::ShapeMismatch` for a file with no header, `skip_blank_lines` off, a blank first line and a first data row with more than one field (#1451). Before, it returned `Ok` with only the first column.
 - frame: the column `Series` of a `DataFrame` carry the row index of the frame (#1486). A `Series` that you insert takes the index of the frame, and its own index is dropped. `df.get(name)` after `set_index` returns a `Series` with the frame index, so `loc` on it uses the frame labels. Before, a column kept the range index `0..n`.
 - frame: `DataFrame::select` and `DataFrame::get_columns` keep the row index of the source frame (#1503). Before, the new frame had a new range index.
+- frame: `Series::cumsum` and `Series::cumprod` skip a Float NaN as pandas does (#1520). The output is NaN at the NaN position, and later values continue from the running value. Before, every value after one NaN was NaN. For example, `cumsum([1, NaN, 2])` is now `[1, NaN, 3]`.
 
 ## Breaking changes in 1.0.0-rc.4
 
