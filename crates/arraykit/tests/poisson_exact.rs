@@ -43,6 +43,17 @@ fn poisson_lambda_that_is_not_positive_or_not_a_number_gives_zero() {
 
 #[test]
 fn poisson_above_u64_range_saturates() {
-    // The doc names this limit: a lambda above 2^53 is not exact and saturates.
+    // A draw above u64::MAX saturates, as the doc says.
     assert_eq!(KitRng::new(1).poisson(1e20), u64::MAX);
+}
+
+#[test]
+fn poisson_above_2_pow_53_stays_near_lambda() {
+    // A finite lambda above 2^53 does not saturate: the draw is near lambda.
+    // The spread is sqrt(lambda), about 3.2e8 here.
+    let lambda = 1e17_f64;
+    for seed in 1..=5u64 {
+        let k = KitRng::new(seed).poisson(lambda) as f64;
+        assert!((k - lambda).abs() < 1e10, "seed {seed}: draw {k}");
+    }
 }

@@ -34,4 +34,8 @@ fn poisson_docs_name_ptrs_and_the_saturation_limit() {
         src.contains("saturates to `u64::MAX`"),
         "the poisson doc must name the saturation limit"
     );
+    assert!(
+        !src.contains("`u64::MAX`, the same as an infinite `lambda`"),
+        "the poisson doc says that a finite lambda above 2^53 saturates"
+    );
 }
