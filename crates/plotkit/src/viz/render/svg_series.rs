@@ -537,6 +537,8 @@ impl SvgRenderer {
         labels: &[String],
         style: &ChartStyle,
     ) {
+        let groups = finite_groups(groups);
+        let groups = groups.as_slice();
         if groups.is_empty() {
             return;
         }
@@ -608,43 +610,46 @@ impl SvgRenderer {
             let density = kernel_density(group, y_ticks.min, y_ticks.max, 50);
             let max_density = density.iter().copied().fold(0.0_f64, f64::max);
             if max_density < 1e-15 {
-                continue;
-            }
+                // No spread: draw one horizontal line at the group value.
+                let mean = group.iter().sum::<f64>() / group.len() as f64;
+                let py = self.map_y(mean, y_ticks.min, y_ticks.max);
+                self.line(cx - half_w, py, cx + half_w, py, &color.to_hex(), 2.0);
+            } else {
+                // Build mirrored path
+                let n_pts = density.len();
+                let mut right_points = Vec::with_capacity(n_pts);
+                let mut left_points = Vec::with_capacity(n_pts);
 
-            // Build mirrored path
-            let n_pts = density.len();
-            let mut right_points = Vec::with_capacity(n_pts);
-            let mut left_points = Vec::with_capacity(n_pts);
+                for (i, &d) in density.iter().enumerate() {
+                    let t = i as f64 / (n_pts - 1) as f64;
+                    let val = y_ticks.min + t * (y_ticks.max - y_ticks.min);
+                    let py = self.map_y(val, y_ticks.min, y_ticks.max);
+                    let dx = d / max_density * half_w;
+                    right_points.push((cx + dx, py));
+                    left_points.push((cx - dx, py));
+                }
 
-            for (i, &d) in density.iter().enumerate() {
-                let t = i as f64 / (n_pts - 1) as f64;
-                let val = y_ticks.min + t * (y_ticks.max - y_ticks.min);
-                let py = self.map_y(val, y_ticks.min, y_ticks.max);
-                let dx = d / max_density * half_w;
-                right_points.push((cx + dx, py));
-                left_points.push((cx - dx, py));
-            }
-
-            // Build SVG path: right side top-to-bottom, then left side bottom-to-top
-            let mut path = String::new();
-            for (i, &(px, py)) in right_points.iter().enumerate() {
-                if i == 0 {
-                    path.push_str(&format!("M{:.1},{:.1}", px, py));
-                } else {
+                // Build SVG path: right side top-to-bottom, then left side bottom-to-top
+                let mut path = String::new();
+                for (i, &(px, py)) in right_points.iter().enumerate() {
+                    if i == 0 {
+                        path.push_str(&format!("M{:.1},{:.1}", px, py));
+                    } else {
+                        path.push_str(&format!(" L{:.1},{:.1}", px, py));
+                    }
+                }
+                for &(px, py) in left_points.iter().rev() {
                     path.push_str(&format!(" L{:.1},{:.1}", px, py));
                 }
-            }
-            for &(px, py) in left_points.iter().rev() {
-                path.push_str(&format!(" L{:.1},{:.1}", px, py));
-            }
-            path.push_str(" Z");
+                path.push_str(" Z");
 
-            self.elements.push(format!(
-                r#"<path d="{}" fill="{}" opacity="0.6" stroke="{}" stroke-width="1" />"#,
-                path,
-                color.to_hex(),
-                color.to_hex()
-            ));
+                self.elements.push(format!(
+                    r#"<path d="{}" fill="{}" opacity="0.6" stroke="{}" stroke-width="1" />"#,
+                    path,
+                    color.to_hex(),
+                    color.to_hex()
+                ));
+            }
 
             // Label
             if gi < labels.len() {
