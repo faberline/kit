@@ -516,3 +516,20 @@ fn linspace_returns_stop_exactly_as_last_value() {
     let b = NdArray::<f64>::linspace(0.91, -3.98, 22);
     assert_eq!(b.data()[21], -3.98);
 }
+
+#[test]
+fn vstack_f64_promotes_each_1d_input_on_its_own() {
+    // np.vstack([[1, 2, 3], [[4, 5, 6], [7, 8, 9]]]) -> shape (3, 3)
+    let v = f(vec![1.0, 2.0, 3.0], vec![3]);
+    let m = f(vec![4.0, 5.0, 6.0, 7.0, 8.0, 9.0], vec![2, 3]);
+    let s = NdArray::vstack(&[&v, &m]).unwrap();
+    assert_eq!(s.dims(), &[3, 3]);
+    assert_eq!(s.data(), &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+    // np.vstack([[[4, 5, 6], [7, 8, 9]], [1, 2, 3]]) -> shape (3, 3)
+    let s = NdArray::vstack(&[&m, &v]).unwrap();
+    assert_eq!(s.dims(), &[3, 3]);
+    assert_eq!(s.data(), &[4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 1.0, 2.0, 3.0]);
+    // np.vstack([[1, 2, 3, 4, 5, 6], [[4, 5, 6], [7, 8, 9]]]) raises ValueError
+    let long = f(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![6]);
+    assert!(NdArray::vstack(&[&long, &m]).is_err());
+}
