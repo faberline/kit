@@ -4,7 +4,7 @@
 
 use super::dtype::ArrayElement;
 use super::error::Result;
-use super::ndarray::NdArray;
+use super::ndarray::{try_vec_with_capacity, NdArray};
 use super::shape::Shape;
 
 /// Trait for types that support floating-point math operations.
@@ -73,6 +73,10 @@ impl<T: FloatOps> NdArray<T> {
     /// * `stop` - End value (inclusive)
     /// * `num` - Number of samples
     ///
+    /// # Panics
+    ///
+    /// Panics if `num` is too large to allocate.
+    ///
     /// # Example
     /// ```
     /// use arraykit::NdArray;
@@ -97,9 +101,9 @@ impl<T: FloatOps> NdArray<T> {
         let stop_f = stop.to_f64();
         let step = (stop_f - start_f) / (num - 1) as f64;
 
-        let mut data: Vec<T> = (0..num)
-            .map(|i| T::from_f64(start_f + step * i as f64))
-            .collect();
+        let mut data =
+            try_vec_with_capacity::<T>(&[num]).unwrap_or_else(|e| panic!("linspace: {e}"));
+        data.extend((0..num).map(|i| T::from_f64(start_f + step * i as f64)));
         // Like NumPy: the last value is exactly `stop`, with no rounding drift.
         data[num - 1] = stop;
 
