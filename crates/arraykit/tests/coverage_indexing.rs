@@ -359,6 +359,21 @@ fn fancy_set_out_of_bounds() {
 }
 
 #[test]
+fn fancy_set_out_of_bounds_leaves_the_array_unchanged() {
+    // NumPy: a[[0, 99]] = [7, 8] raises IndexError and does not change a.
+    let mut v = NdArray::new(vec![1, 2, 3], vec![3]).unwrap();
+    let error = expect_err(v.fancy_set(&[0, 99], &[7, 8]));
+    assert_eq!(
+        error,
+        ArrayError::IndexOutOfBounds {
+            index: vec![99],
+            shape: vec![3]
+        }
+    );
+    assert_eq!(v.data(), &[1, 2, 3]);
+}
+
+#[test]
 fn fancy_set_one_dim_ok_and_two_dim_error() {
     let mut v = NdArray::new(vec![1, 2, 3], vec![3]).unwrap();
     v.fancy_set(&[0, 2], &[9, 8]).unwrap();
