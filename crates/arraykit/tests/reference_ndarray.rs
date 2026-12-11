@@ -397,8 +397,7 @@ fn poisson_matches_scipy() {
     let small: Vec<f64> = (0..DRAWS).map(|_| rng.poisson(4.0) as f64).collect();
     assert_moments(&small, "random.poisson.l4");
 
-    // lambda = 50 takes the normal approximation: its variance is about 1/12 above
-    // lambda after rounding, which is inside the tolerance of the check.
+    // lambda = 50 takes the PTRS algorithm (exact).
     let mut rng = KitRng::new(SEED);
     let large: Vec<f64> = (0..DRAWS).map(|_| rng.poisson(50.0) as f64).collect();
     assert_moments(&large, "random.poisson.l50");

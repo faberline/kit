@@ -40,3 +40,9 @@ fn poisson_lambda_that_is_not_positive_or_not_a_number_gives_zero() {
     assert_eq!(rng.poisson(-1.0), 0);
     assert_eq!(rng.poisson(f64::INFINITY), u64::MAX);
 }
+
+#[test]
+fn poisson_above_u64_range_saturates() {
+    // The doc names this limit: a lambda above 2^53 is not exact and saturates.
+    assert_eq!(KitRng::new(1).poisson(1e20), u64::MAX);
+}
