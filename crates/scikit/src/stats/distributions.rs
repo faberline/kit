@@ -1035,9 +1035,14 @@ fn poisson_pmf_exact(k: u64, lambda: f64) -> f64 {
 }
 
 /// Factorial n!
+///
+/// Returns infinity for `n` above 170, where the result does not fit in an `f64`.
 pub fn factorial(n: u64) -> f64 {
     if n <= 1 {
         return 1.0;
+    }
+    if n > 170 {
+        return f64::INFINITY;
     }
     (2..=n).fold(1.0, |acc, x| acc * x as f64)
 }
@@ -1062,6 +1067,13 @@ pub fn binomial_coef(n: u64, k: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn factorial_is_infinite_for_a_huge_n() {
+        assert_eq!(factorial(u64::MAX), f64::INFINITY);
+        assert_eq!(factorial(171), f64::INFINITY);
+        assert!(factorial(170).is_finite());
+    }
 
     #[test]
     fn poisson_cdf_is_nan_for_an_invalid_lambda_field() {
