@@ -298,6 +298,13 @@ impl<T: ArrayElement> NdArray<T> {
     /// Slice the array.
     pub fn slice(&self, info: &SliceInfo) -> Result<Self> {
         let output_shape = info.output_shape(self.dims())?;
+        if self.data.is_empty() || output_shape.contains(&0) {
+            // No element to copy: do not walk the index space.
+            return Ok(Self {
+                data: Vec::new(),
+                shape: Shape::new(output_shape),
+            });
+        }
         let output_size: usize = output_shape.iter().product();
 
         let mut result = Vec::with_capacity(output_size);
@@ -493,6 +500,10 @@ impl<T: ArrayElement + fmt::Display> fmt::Debug for NdArray<T> {
 
 impl<T: ArrayElement + fmt::Display> fmt::Display for NdArray<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.data.is_empty() {
+            // No element to print: do not walk the dims.
+            return write!(f, "[]");
+        }
         self.fmt_recursive(f, 0, &mut vec![])
     }
 }
