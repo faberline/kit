@@ -547,6 +547,19 @@ impl App {
     /// The function does not check the value of a parameter against its
     /// `schema_json`. That schema is only metadata for the OpenAPI document.
     ///
+    /// The body check is a subset of JSON Schema. It reads these keywords:
+    /// `anyOf`; a `type` that is one string (`object`, `array`, `string`,
+    /// `integer`, `number`, `boolean` or `null`); `properties` and `required`
+    /// of an object; `items`, `minItems`, `maxItems` and `uniqueItems` of an
+    /// array; `minLength`, `maxLength` and `pattern` of a string; and
+    /// `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and
+    /// `multipleOf` of a number. Two integers compare exactly, also above
+    /// 2^53. The check ignores every other keyword without an error. This
+    /// includes `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`,
+    /// `additionalProperties` and `patternProperties`. It also ignores a
+    /// `type` that is an array, and `properties` or `items` in a schema that
+    /// has no `type`. A body that breaks an ignored keyword passes.
+    ///
     /// The result is a JSON object with the keys `matched`, `status_code`,
     /// `method`, `path`, `body`, `errors` and, for a match, `request_model`,
     /// `response_model`, `parameters`, `dependencies`, `detail` and

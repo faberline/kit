@@ -545,3 +545,68 @@ fn app_validation_integer_accepts_a_float_with_zero_fraction() {
         "$: expected integer, got number",
     );
 }
+
+#[test]
+fn app_validation_integer_bounds_compare_exactly_above_2_pow_53() {
+    let max = r#"{"type":"integer","maximum":9007199254740992}"#;
+    ok(max, json!(9007199254740992_u64));
+    err1(
+        max,
+        json!(9007199254740993_u64),
+        "$: expected <= 9007199254740992",
+    );
+    err1(
+        r#"{"type":"integer","minimum":9007199254740993}"#,
+        json!(9007199254740992_u64),
+        "$: expected >= 9007199254740993",
+    );
+    err1(
+        r#"{"type":"integer","exclusiveMinimum":9007199254740993}"#,
+        json!(9007199254740993_u64),
+        "$: expected > 9007199254740993",
+    );
+    err1(
+        r#"{"type":"integer","exclusiveMaximum":9007199254740993}"#,
+        json!(9007199254740993_u64),
+        "$: expected < 9007199254740993",
+    );
+    err1(
+        r#"{"type":"integer","maximum":-9223372036854775808}"#,
+        json!(-9223372036854775807_i64),
+        "$: expected <= -9223372036854775808",
+    );
+    let multiple = r#"{"type":"integer","multipleOf":2}"#;
+    ok(multiple, json!(9007199254740994_u64));
+    err1(
+        multiple,
+        json!(9007199254740993_u64),
+        "$: expected multiple of 2",
+    );
+    err1(
+        r#"{"type":"integer","multipleOf":0}"#,
+        json!(4),
+        "$: expected multiple of 0",
+    );
+    err1(
+        r#"{"type":"number","multipleOf":0}"#,
+        json!(1.5),
+        "$: expected multiple of 0",
+    );
+}
+
+#[test]
+fn app_validation_ignores_keywords_that_it_does_not_check() {
+    // The check does not read these keywords. A body that breaks them passes.
+    // The doc of `App::preflight_request_json_with_context` lists them.
+    ok(
+        r#"{"type":"object","properties":{"kind":{"enum":["a","b"]}},"additionalProperties":false}"#,
+        json!({"kind": "c", "extra": 1}),
+    );
+    ok(r#"{"const":1}"#, json!(2));
+    ok(r#"{"not":{}}"#, json!(2));
+    ok(r#"{"allOf":[{"type":"string"}]}"#, json!(2));
+    ok(r#"{"oneOf":[{"type":"string"}]}"#, json!(2));
+    ok(r#"{"type":["string","null"]}"#, json!(2));
+    ok(r#"{"properties":{"a":{"type":"string"}}}"#, json!({"a": 2}));
+    ok(r##"{"$ref":"#/components/schemas/X"}"##, json!(2));
+}
