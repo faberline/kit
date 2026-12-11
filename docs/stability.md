@@ -253,6 +253,7 @@ These public types stay exhaustive, because they never get a new variant or fiel
 - agent `types::AgentId(String)`, kit-core `HttpStatus(u16)` and agent-tools `FnHandler(F)`: a newtype around one value.
 - kit-http `RequestContext`: a unit struct with no data.
 - kit-http `LoggingMiddleware`: a unit struct with no data. Callers write the bare value `LoggingMiddleware` (for example `.with(LoggingMiddleware)`), so it never gets a field.
+- agent `stream::NoOpHandler` and agent `tools::AskUserTool`: unit structs with no data. Callers write the bare values (for example `registry.register(Arc::new(AskUserTool))`), so they never get a field.
 
 ## Breaking changes in 0.5.0
 
