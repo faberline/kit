@@ -287,10 +287,12 @@ fn tiktoken_cl100k_and_o200k_count_and_truncate() {
 #[test]
 fn estimate_tokenizer_truncate() {
     let tokenizer = EstimateTokenizer::default();
-    assert_eq!(tokenizer.truncate("abcdefghij", 2), "abcdefgh");
+    // Two tokens count as 8 to 11 bytes. A text that fits stays whole (#1004).
+    assert_eq!(tokenizer.truncate("abcdefghij", 2), "abcdefghij");
+    assert_eq!(tokenizer.truncate("abcdefghijklm", 2), "abcdefghijk");
     assert_eq!(tokenizer.truncate("abc", 5), "abc");
-    // 4 bytes fall inside the first multi-byte char, so the cut goes back to 3.
-    assert_eq!(tokenizer.truncate("aaa\u{e9}\u{e9}", 1), "aaa");
+    // 7 bytes fall inside the first multi-byte char, so the cut goes back to 6.
+    assert_eq!(tokenizer.truncate("aaaaaa\u{e9}\u{e9}", 1), "aaaaaa");
     assert_eq!(tokenizer.count(""), 1);
     assert_eq!(tokenizer.count("abcdefgh"), 2);
 }
@@ -326,8 +328,8 @@ fn count_message_tokens_counts_tool_calls() {
 #[test]
 fn truncate_function_uses_model() {
     assert_eq!(
-        agent::tokenizer::truncate("abcdefghij", 2, "claude-x"),
-        "abcdefgh"
+        agent::tokenizer::truncate("abcdefghijklm", 2, "claude-x"),
+        "abcdefghijk"
     );
 }
 

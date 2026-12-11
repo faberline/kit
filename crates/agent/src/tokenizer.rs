@@ -109,12 +109,18 @@ impl Tokenizer for EstimateTokenizer {
     }
 
     fn truncate(&self, text: &str, max_tokens: u32) -> String {
-        let max_chars = (max_tokens as usize).saturating_mul(self.chars_per_token as usize);
-        if text.len() <= max_chars {
+        if max_tokens == 0 {
+            return String::new();
+        }
+        if self.count(text) <= max_tokens {
             return text.to_string();
         }
+        // The longest prefix that `count` still counts as `max_tokens` tokens.
+        let max_chars = (max_tokens as usize + 1)
+            .saturating_mul(self.chars_per_token as usize)
+            .saturating_sub(1);
         // Truncate at char boundary
-        let mut end = max_chars;
+        let mut end = max_chars.min(text.len());
         while end > 0 && !text.is_char_boundary(end) {
             end -= 1;
         }
@@ -236,6 +242,29 @@ mod tests {
         let text = "Hi";
         let truncated = truncate(text, 100, "gpt-4o");
         assert_eq!(truncated, text);
+    }
+
+    /// `truncate` keeps a text that `count` says already fits, and the result
+    /// of a cut never counts more than the limit (#1004).
+    #[test]
+    fn test_estimate_truncate_agrees_with_count() {
+        let t = EstimateTokenizer::new();
+        assert_eq!(t.truncate("abcdefg", 1), "abcdefg");
+        for s in [
+            "a",
+            "abcd",
+            "abcdefg",
+            "abcdefghij",
+            "héllo wörld, ünï",
+            "日本語のテキスト",
+        ] {
+            assert_eq!(t.truncate(s, t.count(s)), s);
+            for n in 1..8 {
+                assert!(t.count(&t.truncate(s, n)) <= n, "{s} {n}");
+            }
+        }
+        assert_eq!(t.truncate("abcdefghij", 1), "abcdefg");
+        assert_eq!(t.truncate("abcdefghij", 0), "");
     }
 
     #[test]
