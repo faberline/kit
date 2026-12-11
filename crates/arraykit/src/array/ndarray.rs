@@ -126,20 +126,11 @@ impl<T: ArrayElement> NdArray<T> {
                 "arange step must not be zero".into(),
             ));
         }
-        if !T::range_bounds_ok(start, stop, step) {
-            return Err(ArrayError::InvalidOperation(
-                "arange bounds must be finite".into(),
-            ));
-        }
-        let len = T::range_len(start, stop, step);
-        if len
-            .checked_mul(std::mem::size_of::<T>().max(1))
-            .is_none_or(|bytes| bytes > isize::MAX as usize)
-        {
-            return Err(ArrayError::InvalidOperation(
-                "arange length exceeds the maximum allowed size".into(),
-            ));
-        }
+        let len = check_arange_len(
+            T::range_bounds_ok(start, stop, step),
+            T::range_len(start, stop, step),
+            std::mem::size_of::<T>(),
+        )?;
         let data: Vec<T> = (0..len).map(|i| T::range_nth(start, step, i)).collect();
         Ok(Self {
             data,
@@ -534,4 +525,23 @@ impl<T: ArrayElement + fmt::Display> NdArray<T> {
         }
         Ok(())
     }
+}
+
+/// Check the bounds and the length of an `arange` result. This is not generic, so
+/// that one copy of the error paths serves every element type.
+fn check_arange_len(bounds_ok: bool, len: usize, elem_size: usize) -> Result<usize> {
+    if !bounds_ok {
+        return Err(ArrayError::InvalidOperation(
+            "arange bounds must be finite".into(),
+        ));
+    }
+    if len
+        .checked_mul(elem_size.max(1))
+        .is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return Err(ArrayError::InvalidOperation(
+            "arange length exceeds the maximum allowed size".into(),
+        ));
+    }
+    Ok(len)
 }
