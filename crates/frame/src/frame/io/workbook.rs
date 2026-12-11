@@ -592,4 +592,12 @@ mod tests {
         let df = wb.get_sheet("s").unwrap();
         assert_eq!(df.get("b").unwrap().values(), &[Value::Bool(false)]);
     }
+
+    #[test]
+    fn a_sheet_marker_with_no_lines_after_it_is_a_sheet_with_no_columns() {
+        let wb = Workbook::from_string("---SHEET:s---\n").unwrap();
+        let df = wb.get_sheet("s").unwrap();
+        assert_eq!(df.ncols(), 0);
+        assert_eq!(df.nrows(), 0);
+    }
 }
