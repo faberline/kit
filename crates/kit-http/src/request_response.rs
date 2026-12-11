@@ -1,6 +1,7 @@
 //! Schema-driven request, response and cookie records.
 //!
-//! These types are plain data with a validating constructor. The
+//! These types are plain data. `Cookie` and `Response` have a validating
+//! constructor. The
 //! [`crate::http`] module holds the richer wire types.
 
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,9 @@ impl Cookie {
         http_only: bool,
         max_age: Option<i64>,
     ) -> Result<Self, String> {
+        if name.is_empty() {
+            return Err("cookie name must not be empty".to_string());
+        }
         Ok(Self {
             name,
             value,
@@ -67,7 +71,7 @@ impl Cookie {
     }
 }
 
-/// A request record with a validating constructor.
+/// A request record. Its constructor checks nothing and always returns `Ok`.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Request {
@@ -113,8 +117,8 @@ impl std::fmt::Debug for Request {
 }
 
 impl Request {
-    /// Creates the value from its fields. Returns `Err(String)` when
-    /// a validation rule fails.
+    /// Creates the value from its fields. It checks nothing and always
+    /// returns `Ok`.
     pub fn new(
         method: String,
         path: String,

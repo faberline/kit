@@ -21,6 +21,12 @@ fn cookie_with_secure_http_only_defaults_to_false() {
 }
 
 #[test]
+fn cookie_with_an_empty_name_is_an_error() {
+    let err = Cookie::new(String::new(), "v".into(), None, None, false, false, None).unwrap_err();
+    assert_eq!(err, "cookie name must not be empty");
+}
+
+#[test]
 fn cookie_secure_flag_roundtrips() {
     let c = Cookie::new(
         "sid".to_string(),
