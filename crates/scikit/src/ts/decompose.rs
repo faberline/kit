@@ -278,11 +278,14 @@ impl DecomposeResult {
 /// True when `var` (the variance of `data`) is zero up to rounding, relative to
 /// the mean square of `data`. The test does not depend on the scale of `data`.
 fn is_flat(data: &[f64], var: f64) -> bool {
-    if data.is_empty() {
+    // Scale by the largest absolute value, so the squares cannot overflow.
+    let scale = data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if scale == 0.0 {
         return true;
     }
-    let mean_sq = data.iter().map(|x| x * x).sum::<f64>() / data.len() as f64;
-    var <= 1e-24 * mean_sq
+    let mean_sq = data.iter().map(|x| (x / scale).powi(2)).sum::<f64>() / data.len() as f64;
+    // Same test as `var <= 1e-24 * mean_sq`, on the standard deviation.
+    var.sqrt() / scale <= 1e-12 * mean_sq.sqrt()
 }
 
 fn variance(data: &[f64]) -> f64 {
@@ -398,6 +401,11 @@ mod tests {
         assert!((a.trend_strength() - b.trend_strength()).abs() < 1e-6);
         assert!(a.seasonal_strength() > 0.0);
         assert!((a.seasonal_strength() - b.seasonal_strength()).abs() < 1e-6);
+        let large: Vec<f64> = (0..24)
+            .map(|i| 2e154 + 1e150 * (i as f64 + season[i % 4]))
+            .collect();
+        let c = seasonal_decompose(&large, 4, DecomposeModel::Additive).unwrap();
+        assert!(c.trend_strength() > 0.9);
     }
 
     #[test]
