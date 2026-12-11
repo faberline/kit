@@ -89,3 +89,26 @@ pub(super) fn check_compressed(
     }
     Ok(())
 }
+
+/// Makes an index pointer array of `n_major + 1` zeros, or fails when the
+/// length overflows `usize` or the memory cannot be reserved.
+pub(super) fn zeroed_indptr(n_major: usize) -> Result<Vec<usize>, SparseError> {
+    let too_large =
+        || SparseError::LengthMismatch(format!("indptr of {n_major} plus 1 entries is too large"));
+    let len = n_major.checked_add(1).ok_or_else(too_large)?;
+    let mut indptr: Vec<usize> = Vec::new();
+    indptr.try_reserve_exact(len).map_err(|_| too_large())?;
+    indptr.resize(len, 0);
+    Ok(indptr)
+}
+
+/// The number of entries of a dense `nrows` by `ncols` matrix.
+///
+/// # Panics
+///
+/// Panics if `nrows * ncols` overflows `usize`.
+pub(super) fn dense_len(nrows: usize, ncols: usize) -> usize {
+    nrows
+        .checked_mul(ncols)
+        .unwrap_or_else(|| panic!("dense size {nrows} * {ncols} overflows usize"))
+}
