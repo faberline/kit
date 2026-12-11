@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 1.0.0-rc.4 - 2026-12-11
+
 - agent: the docs of the protocol types name no agent, product or file that kit does not ship (`ReferenceCodebaseContextAgent`, `ChangeSpecAgent`, `CodebaseToSpecAgent`, `RestructureIssueAgent`, `CodeAgent`, `Conductor`, `agents/restructure.rs`). The docs test checks these names (#1278).
 - plotkit: `SvgRenderer::render` and `SvgRenderer::render_full` return `Result<String, VizError>` and return `VizError::InvalidParameter` for a canvas size that is not finite and positive, and for a histogram with more than 10 000 bins. Before, they returned `String` and skipped the checks of `Chart::to_svg`, so `usize::MAX` bins aborted and a NaN width wrote `width="NaN"`. Breaking: add `?` or `.unwrap()` to each call. (#1276)
 - agent: the OpenAI provider sends a response schema with an open `additionalProperties` (for example a flattened map) unchanged with `strict: false`. Before, it set `additionalProperties` to `false`, so the model could not return the extra keys (#1274).
