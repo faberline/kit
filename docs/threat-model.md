@@ -1,0 +1,223 @@
+# Threat model
+
+This page covers the agent tools, the HTTP client, the MCP code and secret handling in this repository. It names the code that enforces each control. It also lists the gaps that the code has today. It is a review aid, not a promise: a control applies only where the named code path runs.
+
+## 1. Agent bash tool
+
+### Assets
+
+- The host shell and the files it can reach.
+- Output the model reads back, which can hold secrets from the host.
+
+### Threats
+
+- Command injection from model output. The shell runs `/bin/bash -c` on the whole command string.
+- A command that runs forever.
+- A command with very large output.
+- A path escape through the working directory.
+
+### Controls (code path)
+
+- `SecurityPolicy::check_command` in `crates/agent/src/security.rs` runs before each command of `BashTool` and `StreamingBashTool` (`crates/agent/src/tools/bash.rs`). A refused command does not start a shell (#595).
+- The default policy is deny by default: `SecurityPolicy::default` allows no command. `SecurityPolicy::permissive()` is the explicit opt-out.
+- A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
+- Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517). Parentheses are refused too, because `ls () ( cat x ); ls` defines a shell function with the name of an allowed command (#1282).
+- Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
+- The timeout kills the child process, and `kill_on_drop` is set (issue #68). On Unix the shell leads its own process group, and the timeout kills the whole group, so a background child such as `sleep 30 &` ends too (#635).
+- The tool returns soon after the shell exits (`EXIT_DRAIN`), also when a background process keeps the output pipes open (#623, #635).
+- `SecurityPolicy::shell_timeout` caps the default time limit and the `timeout` argument from the model (#594).
+- The shell starts with an empty environment plus the variables in `DEFAULT_INHERITED_ENV` (`PATH`, `HOME`, locale, `TERM`, `TMPDIR`), or the list from `BashTool::with_inherited_env`. A key in the host environment does not reach the command, so `echo $KEY` prints nothing (#591).
+- The tool keeps at most `max_output_size` bytes of each output stream in memory. It reads and discards the rest, and cuts the kept output on a character boundary with `truncate_at_char_boundary` (#588).
+- `bash` is in the default `approval_required` list. `Agent` and `ToolExecutor` do not run a tool in this list unless an `Approver` allows the call. With no approver they refuse it with `ApprovalRequired` (#590).
+
+### Gaps
+
+- An allowed command can run another command through its arguments, for example `find -exec`, `xargs`, `env` or `sh -c`. Allow only commands that cannot do this.
+- With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
+- The working directory is not a sandbox. A command can read or write any path that the host user can reach.
+- No issue for these gaps: they are limits of a text check, not defects. A real sandbox is out of scope for kit 1.0.
+- When the shell exits before the time limit, a background child of the command keeps running. A process can also leave the group (`setsid`). Use a sandbox when this matters.
+
+## 2. Agent file tools
+
+### Assets
+
+- Files in and around the working directory.
+- Files outside it that the host user can read or write.
+
+### Threats
+
+- Path traversal with `..`.
+- A symlink that points outside the allowed root.
+- A write outside the work directory.
+- A very large file read or written.
+
+### Controls (code path)
+
+- `SecurityPolicy::check_path` in `crates/agent/src/security.rs` runs in `ReadFileTool`, `WriteFileTool` and `EditFileTool` (`crates/agent/src/tools/file.rs`). It refuses any `..` component.
+- `GlobTool` and `GrepTool` hold a `SecurityPolicy` (issue #518). The search root must pass `check_path`. The walk skips each entry that `check_path` refuses and does not descend into a refused directory. A symlink whose target is outside the allowed roots is not listed and not read. Their walk uses the bounded walker of `walk.rs`: at most 32 levels, at most 50000 entries, on a blocking thread. A walk that stops at a limit returns `"truncated": true`.
+- The policy allows a path only under `allowed_paths`, unless `allow_all_paths` is set. `blocked_paths` refuses a listed directory in every case. A relative `allowed_paths` or `blocked_paths` entry is joined to `working_directory`, as a relative tool path is.
+- `check_path` resolves symlinks in the path and in each allowed and blocked root before it compares them. For a path that does not exist yet, it resolves the nearest existing ancestor (issue #516). A blocked directory given through a symlink therefore blocks its real path, and a new file under a symlinked directory is checked against its real target. A symlink in the path that points to a missing target is read, and its target is checked too (#991). On macOS `/var` is `/private/var`, so the default policy blocks the system temp directory (`/var/folders/...`).
+- An absolute path outside the working directory is refused unless `allow_absolute_paths` is set.
+- The file tools open the path that `SecurityPolicy::checked_path` returns: a relative path joined to `working_directory`, where `check_path` checked it. The process current directory does not change which file is opened (issue #528).
+- `max_file_bytes` limits reads and writes. The default is 1 MiB.
+- `edit_file` and `read_file` check the file size with metadata before they read the file. `edit_file` refuses an empty `old_string` and computes the result size before it replaces text. `grep` skips each file above `max_file_bytes`, clamps `context` to 20 lines and stops at `max_file_bytes` of output with `truncated: true` (issue #589).
+- `write_file` and `edit_file` are in the default `approval_required` list, so they run only when an `Approver` allows the call (#590).
+- The file storage of sessions (`crates/agent/src/storage/file.rs`) takes a session id of 1 to 128 ASCII letters, digits, `-`, `_` or `.` that does not start with `.`. Other ids fail with `InvalidArguments`, so an id cannot name a file outside the directory (#595).
+- `read_manifest`, `list_folder_summary` and `estimate_tokens` hold a `SecurityPolicy` and open the path that `checked_path` returns. Their walk (`crates/agent/src/tools/walk.rs`) does not follow a symlink, goes at most 32 levels down, visits at most 50000 entries and runs on a blocking thread. A walk that stops at a limit returns `"truncated": true` (#592).
+
+### Gaps
+
+- A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open. No issue: a fix needs `openat`-style access, which is out of scope for kit 1.0.
+
+## 3. web_fetch tool
+
+### Assets
+
+- The internal network that the host can reach.
+- The host's memory and time.
+
+### Threats
+
+- Server-side request forgery (SSRF) to a private or local address.
+- A redirect to a host that the policy blocks.
+- A very large response body.
+
+### Controls (code path)
+
+- `SecurityPolicy::check_url` in `crates/agent/src/security.rs` allows only the `http` and `https` schemes.
+- The default allows no host. A host must be in `allowed_hosts`, or `allow_all_hosts` must be set.
+- `WebFetchTool` (`crates/agent/src/tools/analysis.rs`) builds its client with `follow_redirects(false)`. It follows redirects itself, up to `MAX_REDIRECTS` (3), and it checks each hop with `check_url`. A blocked redirect target is returned as data and is not requested.
+- The body is cut to the smaller of `max_fetch_bytes` and the tool's content limit. The client stops reading at that size, so a large page is not read into memory. The result has `truncated: true` and the content ends with `... [truncated]` (#716).
+- Unless `allow_private_addresses` is set, `check_url` refuses an IP-literal host that is not public (loopback, private, link-local, unspecified, shared, broadcast, multicast, the IPv4-mapped IPv6 forms, NAT64 `64:ff9b::/96` and 6to4 `2002::/16` with a non-public embedded IPv4 address, and the local-use NAT64 prefix `64:ff9b:1::/48`), also with `allow_all_hosts`. `WebFetchTool` then connects through a client with `HttpClientConfig::block_private_addresses`: its resolver drops these addresses, so a name in `allowed_hosts` that resolves (or is changed by DNS to resolve) to such an address is not fetched. That client uses no system proxy (#607).
+- The issue clients (`crates/agent/src/integrations/`) and the sync adapters (`crates/agent/src/sync_adapter/`) check each id and path from the model before it goes into a URL path (`crates/agent/src/url_path.rs`). A GitHub or GitLab issue id must be a number, a Jira issue must be a key like `PROJ-12` or a number, and a branch or file path is encoded per segment with no empty, `.` or `..` segment. Other input fails with `InvalidArguments` before a request is sent (#593).
+- These clients do not follow redirects, so a redirect does not take the token header to another host. A base URL must use `https`; `http` is allowed only for `localhost`, `127.0.0.1` and `::1`. Other base URLs fail with `ConfigError` (`token_client` in `crates/agent/src/llm/base_url.rs`, #595).
+
+### Gaps
+
+- `allow_all_hosts` removes the host name check. The address check stays.
+- With `allow_private_addresses` set (and in `SecurityPolicy::permissive`), a fetch can reach loopback and private addresses.
+
+## 4. HTTP client and LLM providers
+
+### Assets
+
+- The API keys for the LLM providers.
+- The request and response data sent to each provider.
+
+### Threats
+
+- A plain `http://` base URL sends the key without encryption.
+- A redirect sends the key to another host.
+- A retry storm against a provider.
+- A request that hangs.
+
+### Controls (code path)
+
+- `HttpClientConfig` in `crates/kit-http/src/client/config.rs` sets a total timeout of 30 seconds, a connect timeout of 10 seconds, and a maximum of 10 redirects.
+- `RetryConfig` in the same file retries responses with status 429 and 5xx, with backoff. Retry is off by default. `HttpClient` and `RetryMiddleware` (`middleware.rs`) send a `POST` or `PATCH` request only once. `RetryMiddleware` retries an error only for a connection or timeout error (#603). `HttpClient` retries a timeout when `retry_on_timeout` is set and a connection error when `retry_on_connection_error` is set, only for a retry-safe method, with the same backoff and `max_retries` (#671).
+- A `reqwest` error in `HttpError::Transport` has no URL (`without_url`), and `LoggingMiddleware` logs the URL without its query, fragment and user (`url_for_log`) and the error with `sanitized_message`. A token in the query does not reach a log or an error text (#603).
+- `HttpClientConfig::read_timeout` is passed to `reqwest` and ends a silent read (#603).
+- `HttpClient::send`, `send_stream`, `execute` and `execute_stream` refuse a request cookie with a bad name or value (`check_cookie`, RFC 6265) before they connect. This includes a `MiddlewareChain` whose last step calls `execute`. A value such as `x; admin=1` cannot add a cookie (#603).
+- TLS uses `rustls` with the system roots. The workspace `Cargo.toml` enables `rustls-tls-native-roots` in `reqwest`. The crates do not use `native-tls`.
+- `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` in `crates/agent/src/llm/` each take a base URL with `with_base_url`. The default base URL is the provider's `https` endpoint.
+- The three providers call `check_base_url` (`crates/agent/src/llm/base_url.rs`) in `with_base_url` and refuse a non-`https` base URL, except for the loopback hosts `localhost`, `127.0.0.1` and `::1`.
+- The provider clients are built with `follow_redirects(false)`, so a redirect response is returned as an error and the key header is not sent to another host.
+- The kit-http types `Auth`, `ExtractedAuth`, `AuthMiddleware`, `Request`, `ExtractedRequest`, `Response`, the two `Cookie` types, the schema `Request` and `Response`, `NativeRequestHead`, `NativeResponseHead`, `HTTPException` and `HttpResponseBuilder` have a manual `Debug` (`crates/kit-http/src/redact.rs`). A password, a token, a cookie value and the value of a secret header (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key` and others) print as `[REDACTED]` (#602).
+- With `follow_redirects` on, `HttpClient` follows a redirect only to the same origin (scheme, host and port), up to `max_redirects`. A redirect to another origin, or from `https` to `http`, is not followed: the caller gets the 3xx response, so a header such as `x-api-key` does not go to another host (#600).
+- The `App` preflight validation (`crates/kit-http/src/app/validation.rs`) checks `uniqueItems` with a hash set of canonical values, compiles each `pattern` once for each call, and stops after `MAX_SCHEMA_ERRORS` (100) errors with a last "stopped after" line (#601).
+- `HttpClientConfig::max_body_bytes` (16 MiB by default) limits a buffered response body. `from_reqwest_limited` in `crates/kit-http/src/client/response.rs` enforces it by the `Content-Length` header and while it reads chunks.
+- `execute_stream` reads the error body of a non-2xx status with the same limit (issue #519). A longer body gives `response body exceeds limit of N bytes` as the message of `HttpError::Status`.
+- The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes. The framer scans each byte for a separator about once, also when the bytes arrive in small chunks (#595).
+- The Claude provider stops each token count of a response at `u32::MAX`, so a large count from the server does not overflow (#595).
+
+### Gaps
+
+- The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
+- `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
+- No issue for these gaps: a stream is open-ended by design.
+- kit-http has no server. `HostConfig::limits` (`ProtocolLimits`), `CORSMiddleware` and the `secure` and `http_only` fields of `Cookie` are data for a host outside this repo, and the crate does not enforce them. That host must apply the limits, must not send `Access-Control-Allow-Origin: *` together with credentials, and must set `Secure` and `HttpOnly` on a session cookie. `Cookie::new` keeps both flags off, because the same type is also a request cookie, where the flags have no meaning (#603).
+
+## 5. MCP client and server
+
+### Assets
+
+- The local tools that the MCP server exposes.
+- The messages that the client sends and receives.
+
+### Threats
+
+- A hostile server sends a huge or malformed message.
+- A server answers a request with the wrong id, or floods the client with unrelated messages.
+- A caller runs a server tool with no check of who the caller is.
+- The transport has no encryption.
+
+### Controls (code path)
+
+- `McpClient` in `crates/agent-tools/src/mcp_client.rs` checks the `jsonrpc` version of each reply. An error reply becomes a `ToolError`.
+- The client stops after 100 unrelated messages (`too many unrelated messages`) and after too many result pages (`too many pages`).
+- `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
+- The stdio transport (`crates/agent-tools/src/stdio.rs`) reads at most `MAX_MCP_MESSAGE_BYTES` of one line (`with_max_line_bytes` changes it). A longer line is an error before the rest is read, and every later `recv` gives the same error (issue #519).
+- `McpServer` in `crates/agent-tools/src/mcp_server.rs` sends a fixed message for each handler error. `InvalidArguments`, `ValidationFailed` and `InvalidRequest` give `-32602` with `invalid params`. `ToolNotFound` gives `-32601` with the tool name of the request. Every other error gives `-32603` with `INTERNAL_ERROR_MESSAGE`. The error text of the handler stays on the server (#599, #785). A notification gets no reply.
+- `McpClient` holds one lock from the send of a request to its response, so two tasks that share a client do not read each other's response (#599).
+- `StdioTransport::send` and `recv` are cancel safe: a cancelled `recv` keeps the bytes it read, and the next `send` first writes the rest of a cancelled line. The line limit uses `saturating_add`. `serve_stdio` answers a line that is not JSON or not UTF-8 with a `-32700` error and goes on (#599).
+- `McpBridgeTool` cuts a tool or parameter description to `MAX_BRIDGE_DESCRIPTION_BYTES` (4 KiB). A call output above `MAX_BRIDGE_OUTPUT_BYTES` (256 KiB) is a `ToolError`, and a longer error text is cut (#599).
+- `McpTransport` is a trait with `send` and `recv`. The caller supplies the transport.
+- `McpBridgeTool` (`crates/agent-tools/src/bridge.rs`) names each bridged tool `mcp__<server>__<tool>` and refuses a name outside `[A-Za-z0-9_-]`, a full name longer than 64 characters and a name listed twice. `AgentBuilder::build` refuses two tools with the same name. A server cannot take the name of a built-in tool such as `bash` (#596).
+- `spawn_stdio_client` starts the server binary with an empty environment plus `DEFAULT_CHILD_ENV` (`PATH`, `HOME`, locale, `TERM`, `TMPDIR`), and sends its stderr to the null device. `spawn_stdio_command` takes a `Command`, so the caller sets the environment and stderr (#597).
+- `McpClient::list_tools` stops at `MAX_MCP_TOOL_PAGES` (100) pages, `MAX_MCP_TOOLS` (1024) tools, `MAX_MCP_TOOL_BYTES` (64 KiB) for one tool entry and `MAX_MCP_TOOL_LIST_BYTES` (4 MiB) for all entries. It takes each page by value and does not copy it (#598).
+
+### Gaps
+
+- A transport that the caller supplies must bound its own reads. `McpClient` checks the size only after `recv` returns.
+- The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
+- `register` replaces an existing tool with the same name, without a warning.
+- The transport encryption is the caller's job. No code in the crates sets it.
+
+## 6. Secret handling
+
+### Assets
+
+- The API keys for the LLM providers.
+
+### Threats
+
+- A key appears in an error message, a log line or a `Debug` print.
+- A key appears in a URL, where a proxy or a log can record it.
+
+### Controls (code path)
+
+- `redact` in `crates/agent/src/llm/claude.rs` replaces the key in the error text of a failed Claude request.
+- `api_error` in `crates/agent/src/llm/openai.rs` replaces the key in the body of a failed OpenAI request. Its test `api_error_redacts_the_key` checks the replacement.
+- `redact_key` in `crates/agent/src/llm/gemini.rs` replaces the key in the transport error and the error body. The Gemini key goes in the `x-goog-api-key` header, not in the URL. The test `crates/agent/tests/it/gemini_key_header.rs` checks the header.
+- `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` do not derive `Debug`. A `{:?}` print of a provider cannot show `api_key`.
+
+### Gaps
+
+- The key is a `String`, not a type that clears its memory on drop.
+- The redaction is a text replace. It works only when the error text holds the key as the same string.
+- The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. Its findings, a handler error text in `McpServer` (#599) and the URL in kit-http errors and logs (#603), are fixed.
+- The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.
+
+## 7. Columnar reader (frame)
+
+### Assets
+
+- The memory of the process that reads a `CCLF` file with `read_columnar`, `load_columnar` or `DataFrame::from_columnar_bytes`.
+
+### Threats
+
+- A header claims many rows. The reader builds one 32-byte `Value` for each row, but a null column needs 1 bit of input for a row and a bool column needs 2 bits. A 125 MB file with 10^9 rows made the reader allocate about 32 GB (#1101).
+
+### Controls (code path)
+
+- `read_columnar` in `crates/frame/src/frame/io/binary.rs` refuses a row count above 2^26 (about 67 million) before it reads a column. `write_columnar` refuses the same count, so a file that the writer makes can be read.
+- `read_block` reads only the bytes that the input holds, so a long name, bitmap or string length cannot make a large allocation (#675).
+
+### Gaps
+
+- A file with 2^26 rows and many columns still builds `ncols * 2^26` values. The caller must limit the size of the input file.
+
+## Review
+
+Reviewed on 2026-12-09, after an independent security review of `agent`, `agent-tools` and `kit-http` (phase 4 of #515). Each high finding of the review is fixed: #587 (command check and Unicode whitespace), #588 (bash output in memory) and #589 (`edit_file`, `read_file` and `grep` sizes). Each medium and low finding has an open issue, named in the gaps above.

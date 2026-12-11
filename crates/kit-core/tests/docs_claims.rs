@@ -70,3 +70,29 @@ fn each_accepted_edge_limit_names_an_existing_test() {
         }
     }
 }
+
+/// Every local Markdown file that the workspace README links to under `docs/`
+/// exists and has text. An edit once left `docs/threat-model.md` empty while
+/// the README still named it as the threat model.
+#[test]
+fn docs_linked_from_the_readme_are_not_empty() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let root = format!("{dir}/../..");
+    let readme = std::fs::read_to_string(format!("{root}/README.md")).expect("README.md");
+    let mut checked = 0;
+    for part in readme.split("](").skip(1) {
+        let target = part.split(')').next().unwrap_or("");
+        let path = target.split('#').next().unwrap_or("");
+        if !path.starts_with("docs/") || !path.ends_with(".md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(format!("{root}/{path}"))
+            .unwrap_or_else(|e| panic!("README links to {path}: {e}"));
+        assert!(
+            text.trim().len() > 200,
+            "README links to {path}, but the file has almost no text"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "README links to no docs/*.md file");
+}
