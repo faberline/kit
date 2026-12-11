@@ -124,19 +124,37 @@ fn redact_bracket_values(text: &str) -> String {
     while let Some(caps) = bracket_value_regex().captures(&text[rest..]) {
         let whole = caps.get(0).expect("group 0");
         let open = rest + whole.end() - 1;
+        // In escaped JSON (`\"a]\"`) the quote is `\"`. Else a backslash escapes one character.
+        let escaped_json = whole.as_str().contains("\\\"");
         let mut depth = 0usize;
         let mut end = text.len();
+        let mut quote: Option<char> = None;
+        let mut prev_backslash = false;
         for (i, c) in text[open..].char_indices() {
-            match c {
-                '[' | '{' => depth += 1,
-                ']' | '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = open + i + 1;
-                        break;
+            let escaped = prev_backslash;
+            prev_backslash = c == '\\' && !(escaped && !escaped_json);
+            if c == '\\' {
+                continue;
+            }
+            let is_quote = (c == '"' || c == '\'') && (escaped == escaped_json);
+            match quote {
+                Some(q) => {
+                    if is_quote && c == q {
+                        quote = None;
                     }
                 }
-                _ => {}
+                None => match c {
+                    _ if is_quote => quote = Some(c),
+                    '[' | '{' => depth += 1,
+                    ']' | '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                },
             }
         }
         out.push_str(&text[rest..rest + whole.start()]);
@@ -492,12 +510,23 @@ mod tests {
             ("password=[ hunter2 ]", "hunter2"),
             ("password=[a, [b], c] tail", "c]"),
             (r#"x token: ["unclosed", "tail9""#, "tail9"),
+            (r#"{"token": ["a]", "s3cr3t"]}"#, "s3cr3t"),
+            (
+                r#"{"secret": {"note": "x}", "key": "s3cr3t value"}}"#,
+                "s3cr3t",
+            ),
+            (r#"{"password": ["p]q", "rest9"]}"#, "rest9"),
+            (r#"{"token": ["a\"]", "s3cr3t"]}"#, "s3cr3t"),
+            (r#"{\"token\": [\"a]\", \"s3cr3t\"]}"#, "s3cr3t"),
+            ("{'token': ['a]', 's3cr3t']}", "s3cr3t"),
         ] {
             let out = sanitize_error(input, false);
             assert!(!out.contains(secret), "{input} -> {out}");
         }
         let out = sanitize_error(r#"secret: ["a"] ok"#, false);
         assert!(out.ends_with("ok"), "{out}");
+        let out = sanitize_error(r#"token: ["a]", "b"] ok"#, false);
+        assert!(out.ends_with(" ok"), "{out}");
     }
 
     #[test]
