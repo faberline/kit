@@ -294,7 +294,7 @@ impl<T: ArrayElement> NdArray<T> {
         } else {
             Shape::new(out_shape.clone()).size()
         };
-        let mut result = Vec::with_capacity(out_size);
+        let mut result = try_vec_with_capacity::<T>(&[out_size])?;
 
         // Iterate through all combinations of selected indices
         let mut combo = vec![0usize; axis_selections.len()];
@@ -357,7 +357,7 @@ impl<T: ArrayElement> NdArray<T> {
         new_dims[axis] = indices.len();
 
         let out_size = Shape::new(new_dims.clone()).size();
-        let mut result = Vec::with_capacity(out_size);
+        let mut result = try_vec_with_capacity::<T>(&[out_size])?;
 
         let mut out_index = vec![0usize; self.ndim()];
         for _ in 0..out_size {
