@@ -58,12 +58,13 @@ pub(crate) async fn from_reqwest_limited(
         body.extend_from_slice(&chunk);
     }
 
+    let media_type = headers.get("content-type").cloned().unwrap_or_default();
     Ok(Response {
         status_code,
         headers,
         body,
         cookies,
-        media_type: String::new(),
+        media_type,
         latency_ms,
         final_url,
         version,

@@ -39,9 +39,10 @@ pub struct Response {
     pub body: Vec<u8>,
     /// Cookies of the response.
     pub cookies: Vec<Cookie>,
-    /// Content-Type the server is announcing. Mirrors the `content-type`
-    /// header but kept as a separate field for the server-builder ergonomics
-    /// (HTMLResponse / JSONResponse / ...).
+    /// Content-Type of the response. `HttpClient` sets it to the value of the
+    /// `content-type` header, or to an empty text when the header is absent.
+    /// A server-side builder (HTMLResponse / JSONResponse / ...) sets it with
+    /// `with_media_type`; the default is an empty text.
     pub media_type: String,
 
     // Client-side metrics (zero on server-constructed Response).
