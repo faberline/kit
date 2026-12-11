@@ -181,7 +181,8 @@ impl DataFrame {
     }
 
     /// Add a column to the DataFrame.
-    pub fn insert(&mut self, name: &str, series: Series) -> Result<()> {
+    pub fn insert(&mut self, name: &str, mut series: Series) -> Result<()> {
+        series.set_name(name);
         if series.len() != self.nrows() && !self.columns.is_empty() {
             return Err(FrameError::ShapeMismatch {
                 expected: self.nrows(),
