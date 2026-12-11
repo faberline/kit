@@ -256,4 +256,11 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(addrs, vec!["8.8.8.8:0".parse::<SocketAddr>().unwrap()]);
     }
+
+    #[tokio::test]
+    async fn the_resolver_returns_the_error_of_a_lookup_that_fails() {
+        // A name with a NUL byte cannot go to the system resolver.
+        let result = PublicOnlyResolver.resolve("a\0b".parse().unwrap()).await;
+        assert!(result.is_err());
+    }
 }

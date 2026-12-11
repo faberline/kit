@@ -1522,6 +1522,93 @@ mod tests {
             .unwrap()
             .starts_with("     2\tline 2"));
     }
+
+    /// Set the mode of `path`.
+    #[cfg(unix)]
+    fn chmod(path: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn read_regular_file_returns_the_error_of_a_missing_file() {
+        let dir = tempdir().unwrap();
+        let err = read_regular_file(
+            &dir.path().join("none.txt"),
+            10,
+            Duration::from_secs(5),
+            "too large",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AgentError::IoError(_)), "{err:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_regular_file_returns_the_error_of_a_file_that_cannot_open() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("locked.txt");
+        std::fs::write(&path, "x").unwrap();
+        chmod(&path, 0o000);
+        // A root user opens the file anyway, so the check is for other users.
+        let locked = std::fs::File::open(&path).is_err();
+        let result = read_regular_file(&path, 10, Duration::from_secs(5), "too large").await;
+        chmod(&path, 0o600);
+        assert_eq!(result.is_err(), locked);
+        if locked {
+            assert!(matches!(result, Err(AgentError::IoError(_))));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_file_returns_the_error_of_a_parent_that_is_a_file() {
+        let dir = tempdir().unwrap();
+        let parent = dir.path().join("plain");
+        std::fs::write(&parent, "x").unwrap();
+        let result = WriteFileTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "file_path": parent.join("sub").join("a.txt").to_string_lossy(),
+                "content": "x"
+            }))
+            .await;
+        assert!(matches!(result, Err(AgentError::IoError(_))), "{result:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_and_edit_return_the_error_of_a_read_only_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("fixed.txt");
+        std::fs::write(&path, "old").unwrap();
+        chmod(&path, 0o400);
+        // A root user writes the file anyway, so the check is for other users.
+        let locked = std::fs::OpenOptions::new().write(true).open(&path).is_err();
+        let write = WriteFileTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "file_path": path.to_string_lossy(),
+                "content": "new"
+            }))
+            .await;
+        let edit = EditFileTool::new()
+            .with_policy(allow_dir(dir.path()))
+            .execute(serde_json::json!({
+                "file_path": path.to_string_lossy(),
+                "old_string": "old",
+                "new_string": "new"
+            }))
+            .await;
+        chmod(&path, 0o600);
+        assert_eq!(write.is_err(), locked);
+        assert_eq!(edit.is_err(), locked);
+        if locked {
+            assert!(matches!(write, Err(AgentError::IoError(_))));
+            assert!(matches!(edit, Err(AgentError::IoError(_))));
+        }
+    }
 }
 
 #[cfg(test)]

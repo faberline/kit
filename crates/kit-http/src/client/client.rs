@@ -469,4 +469,13 @@ mod tests {
         assert_eq!(builder.url, "/post");
         assert!(builder.headers.contains_key("X-Custom"));
     }
+
+    #[tokio::test]
+    async fn a_request_that_cannot_be_built_is_an_error() {
+        let client = HttpClient::default_client().unwrap();
+        // The URL has no scheme, so reqwest cannot build the request.
+        let request = client.inner.client.get("no scheme");
+        let err = client.send_reqwest(request).await.unwrap_err();
+        assert!(matches!(err, HttpError::Transport { .. }), "got {err:?}");
+    }
 }

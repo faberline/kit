@@ -1365,4 +1365,24 @@ mod tests {
             "got {lines:?}"
         );
     }
+
+    /// A reader that fails on each read.
+    struct FailingReader;
+
+    impl tokio::io::AsyncRead for FailingReader {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::Error::other("read failed")))
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_lines_returns_the_error_of_a_pipe_that_fails() {
+        let mut lines = BoundedLines::new(BufReader::new(FailingReader), 100);
+        let err = lines.next_line().await.unwrap_err();
+        assert_eq!(err.to_string(), "read failed");
+    }
 }

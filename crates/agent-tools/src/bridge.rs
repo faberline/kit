@@ -752,4 +752,26 @@ mod tests {
             .unwrap()
             .is_empty());
     }
+
+    /// A transport whose pipe is closed.
+    struct ClosedTransport;
+
+    #[async_trait]
+    impl McpTransport for ClosedTransport {
+        async fn send(&self, _message: Value) -> AgentResult<()> {
+            Err(AgentError::ConfigError("pipe closed".into()))
+        }
+        async fn recv(&self) -> AgentResult<Value> {
+            Err(AgentError::ConfigError("pipe closed".into()))
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_pipe_is_an_error_when_the_tools_are_listed() {
+        let client = Arc::new(McpClient::new(ClosedTransport));
+        let result = McpBridgeTool::from_client(client, "srv").await;
+        assert!(matches!(result, Err(AgentError::ConfigError(m)) if m == "pipe closed"));
+        let recv = ClosedTransport.recv().await;
+        assert!(matches!(recv, Err(AgentError::ConfigError(m)) if m == "pipe closed"));
+    }
 }

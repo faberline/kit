@@ -483,6 +483,68 @@ mod tests {
         assert!(matches!(&result, Err(AgentError::ConfigError(m)) if m == "MCP stdio: boom"));
     }
 
+    /// A writer that fails on each write.
+    struct FailingWriter;
+
+    impl AsyncWrite for FailingWriter {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            _buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::task::Poll::Ready(Err(std::io::Error::other("closed pipe")))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failing_writer_flushes_and_shuts_down() {
+        use tokio::io::AsyncWriteExt as _;
+        let mut writer = FailingWriter;
+        writer.flush().await.unwrap();
+        writer.shutdown().await.unwrap();
+        assert!(writer.write(b"x").await.is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serve_stdio_returns_the_write_error_of_a_reply() {
+        use tokio::io::AsyncWriteExt as _;
+        let server = echo_server();
+        let (mut in_w, in_r) = tokio::io::duplex(4096);
+        in_w.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+            .await
+            .unwrap();
+        let result = serve_stdio(&server, in_r, FailingWriter).await;
+        assert!(
+            matches!(&result, Err(AgentError::ConfigError(m)) if m == "MCP stdio: closed pipe")
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serve_stdio_returns_the_write_error_of_a_parse_reply() {
+        use tokio::io::AsyncWriteExt as _;
+        let server = echo_server();
+        let (mut in_w, in_r) = tokio::io::duplex(4096);
+        in_w.write_all(b"not json\n").await.unwrap();
+        let result = serve_stdio(&server, in_r, FailingWriter).await;
+        assert!(
+            matches!(&result, Err(AgentError::ConfigError(m)) if m == "MCP stdio: closed pipe")
+        );
+    }
+
     /// `is_parse_error` is true only for a line that is not JSON or not UTF-8.
     #[test]
     fn only_a_bad_line_is_a_parse_error() {

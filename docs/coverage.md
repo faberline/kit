@@ -72,6 +72,37 @@ A local run on macOS also misses these lines. The tests that cover them need Lin
 - `agent/src/tools/file.rs`: the `}` after a file name that is not UTF-8. APFS refuses such a name.
 - `frame/src/frame/io/csv.rs`: the three `map_err` closures of a write error. The tests write to `/dev/full`, which macOS does not have.
 
+### OS-failure branches that no test reaches
+
+Line coverage does not see an error branch that sits on a line that also runs
+on success, such as `x.await.map_err(f)?;`. Kit checks these branches by hand
+(#1295). A test reaches each branch below that is not in this list, by a closed
+pipe, a failing reader or writer, a path that is a file, a name with a NUL byte,
+or a file without permission.
+
+The test for the error text of each branch is a function with a test (#1256).
+No test reaches the branch itself, for this reason:
+
+- **The OS or the TLS stack must fail, and no input makes it fail.**
+  - `kit-http/src/client/client.rs`: `builder.build()` in `HttpClient::new`.
+    `reqwest` fails here only when the TLS back end cannot start.
+  - The same error passes through `HttpClient::new(config)?` in
+    `agent/src/llm/{claude,gemini,openai,base_url}.rs`,
+    `HttpClient::default_client()` in `agent/src/tools/analysis.rs`,
+    and `token_client(None)?` in `agent/src/integrations/github.rs`,
+    `agent/src/sync_adapter/{github,gdocs}.rs`.
+  - `agent/src/tools/bash.rs`: `child.wait()` fails in `BashTool` and in
+    `StreamingBashTool`. A child that this process started always has a status.
+  - `agent/src/storage/file.rs`: `write_all` and `sync_all` of a new file fail
+    only when the disk is full or the device fails. A test must not fill a disk.
+  - `agent/src/tools/file.rs`: `read_to_end` of a regular file that opened
+    fails only on a device error.
+- **The task cannot fail.**
+  - `agent/src/tools/file.rs`: the `.await?` of the blocking task in `GlobTool`
+    and `GrepTool` fails only when the task panics.
+  - `agent-tools/src/stdio.rs`: `child.stdin.take()` and `child.stdout.take()`
+    give `None` only when `Stdio::piped()` was not set, and the code sets it.
+
 ### Keep the list true
 
 The `coverage` job runs `tools/coverage/uncovered_lines.py` after the shared
