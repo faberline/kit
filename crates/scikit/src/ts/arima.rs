@@ -58,7 +58,7 @@ impl ArimaModel {
     /// let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
     /// let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 0)).unwrap();
     /// assert_eq!(model.ar_coeffs.len(), 1);
-    /// assert_eq!(model.forecast(&data, 3).len(), 3);
+    /// assert_eq!(model.forecast(&data, 3).unwrap().len(), 3);
     /// ```
     pub fn fit(data: &[f64], order: ArimaOrder) -> Result<Self> {
         let n = data.len();
@@ -133,7 +133,19 @@ impl ArimaModel {
     }
 
     /// Forecast `h` steps ahead.
-    pub fn forecast(&self, data: &[f64], h: usize) -> Vec<f64> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TsError::InsufficientData`] if `data` has fewer than
+    /// `d + max(p, q)` values. The forecast needs that many past values.
+    pub fn forecast(&self, data: &[f64], h: usize) -> Result<Vec<f64>> {
+        let need = self.d + self.p.max(self.q);
+        if data.len() < need {
+            return Err(TsError::InsufficientData {
+                need,
+                got: data.len(),
+            });
+        }
         let diffed = difference(data, self.d);
         let n = diffed.len();
 
@@ -173,10 +185,13 @@ impl ArimaModel {
 
         // Extract forecast portion and undifference
         let forecast_diff: Vec<f64> = extended[n..].to_vec();
-        undifference_forecast(&forecast_diff, data, self.d)
+        Ok(undifference_forecast(&forecast_diff, data, self.d))
     }
 
     /// Compute AIC for model comparison.
+    ///
+    /// The AIC is infinite when `data` leave no residual, that is when they
+    /// hold at most `d + max(p, q)` values.
     ///
     /// AIC = n * ln(RSS/n) + 2 * k, where k = p + q + 1
     pub fn aic(&self, data: &[f64]) -> f64 {
@@ -185,7 +200,7 @@ impl ArimaModel {
 
         let n = diffed.len();
         let start = self.p.max(self.q);
-        let effective_n = n - start;
+        let effective_n = n.saturating_sub(start);
         if effective_n == 0 {
             return f64::INFINITY;
         }
@@ -477,7 +492,7 @@ mod tests {
     fn test_arima_forecast() {
         let data: Vec<f64> = (0..100).map(|i| 50.0 + 2.0 * i as f64).collect();
         let model = ArimaModel::fit(&data, ArimaOrder::new(1, 1, 0)).unwrap();
-        let forecast = model.forecast(&data, 5);
+        let forecast = model.forecast(&data, 5).unwrap();
         assert_eq!(forecast.len(), 5);
         // Forecast should continue the upward trend
         assert!(forecast[0] > data[99]);
@@ -549,7 +564,7 @@ mod tests {
         }
         let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 1)).unwrap();
         assert_eq!(model.ma_coeffs.len(), 1);
-        let fc = model.forecast(&data, 3);
+        let fc = model.forecast(&data, 3).unwrap();
         assert_eq!(fc.len(), 3);
     }
 
@@ -589,7 +604,8 @@ mod tests {
         let data: Vec<f64> = (0..30).map(|i| (i * i) as f64).collect();
         let fc = ArimaModel::fit(&data, ArimaOrder::new(0, 2, 0))
             .unwrap()
-            .forecast(&data, 3);
+            .forecast(&data, 3)
+            .unwrap();
         let expected = [900.0, 961.0, 1024.0];
         for (o, e) in fc.iter().zip(expected.iter()) {
             assert!((o - e).abs() < 1e-6, "got {o}, expected {e}");
@@ -646,6 +662,46 @@ mod tests {
             diff_mean: 0.0,
         };
         assert_eq!(model.aic(&[1.0]), f64::INFINITY);
+    }
+
+    fn short_data_model(p: usize, d: usize, q: usize) -> ArimaModel {
+        ArimaModel {
+            p,
+            d,
+            q,
+            ar_coeffs: vec![0.5; p],
+            ma_coeffs: vec![0.3; q],
+            intercept: 0.0,
+            diff_mean: 0.0,
+        }
+    }
+
+    #[test]
+    fn forecast_rejects_data_shorter_than_the_order() {
+        let err = short_data_model(2, 0, 0).forecast(&[1.0], 3).unwrap_err();
+        assert!(matches!(err, TsError::InsufficientData { need: 2, got: 1 }));
+        let err = short_data_model(0, 1, 0).forecast(&[], 1).unwrap_err();
+        assert!(matches!(err, TsError::InsufficientData { need: 1, got: 0 }));
+        let err = short_data_model(0, 0, 2).forecast(&[], 1).unwrap_err();
+        assert!(matches!(err, TsError::InsufficientData { need: 2, got: 0 }));
+        // Exactly d + max(p, q) values are enough.
+        let fc = short_data_model(2, 1, 0).forecast(&[1.0, 2.0, 4.0], 2);
+        assert_eq!(fc.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn aic_is_infinite_for_data_shorter_than_the_order() {
+        let model = ArimaModel {
+            p: 2,
+            d: 0,
+            q: 0,
+            ar_coeffs: vec![0.5, 0.2],
+            ma_coeffs: Vec::new(),
+            intercept: 0.0,
+            diff_mean: 0.0,
+        };
+        assert_eq!(model.aic(&[1.0]), f64::INFINITY);
+        assert_eq!(model.aic(&[]), f64::INFINITY);
     }
 
     #[test]

@@ -140,7 +140,7 @@ fn rk45_decay_matches_exact_and_scipy() {
 fn arima_011_forecast_matches_statsmodels() {
     let a = reference("arima_a_series");
     let model = ArimaModel::fit(&a, ArimaOrder::new(0, 1, 1)).expect("fit ARIMA(0,1,1)");
-    let forecast = model.forecast(&a, 5);
+    let forecast = model.forecast(&a, 5).expect("forecast");
     // Tolerance 1e-3: kit estimates the MA term by conditional sum of squares,
     // statsmodels by exact maximum likelihood. This is a stated estimator
     // difference, not a defect. Measured largest relative error on main: 3e-4.
@@ -151,7 +151,7 @@ fn arima_011_forecast_matches_statsmodels() {
 fn arima_120_forecast_matches_statsmodels() {
     let b = reference("arima_b_series");
     let model = ArimaModel::fit(&b, ArimaOrder::new(1, 2, 0)).expect("fit ARIMA(1,2,0)");
-    let forecast = model.forecast(&b, 5);
+    let forecast = model.forecast(&b, 5).expect("forecast");
     // Tolerance 1e-3: kit uses Yule-Walker, statsmodels uses maximum likelihood,
     // a stated estimator difference, not a defect. Measured largest relative
     // error on main: 3e-4. A forecast that ignores the second difference fails.
