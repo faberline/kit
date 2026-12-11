@@ -1,7 +1,7 @@
 //! Coverage tests for `frame::frame::dataframe` (`crates/frame/src/frame/dataframe.rs`).
 //! Tests only: every expected value is written out by hand from the current behavior of the code.
 
-use frame::frame::{DataFrame, FrameError, Series, Value};
+use frame::frame::{DataFrame, FrameError, Index, Series, Value};
 
 /// `a = [1, 2, 3]`, `b = [10, 20, 30]`
 fn df3() -> DataFrame {
@@ -183,4 +183,45 @@ fn dropna_subset_unknown_column_is_column_not_found() {
         df3().dropna_subset(&["a", "zz"]),
         Err(FrameError::ColumnNotFound(name)) if name == "zz"
     ));
+}
+
+#[test]
+fn concat_keeps_the_row_labels_of_the_inputs() {
+    let make = |values: Vec<i64>, index: Index| {
+        let mut df = DataFrame::from_columns(vec![("x", Series::new(values))]).unwrap();
+        df.set_index(index).unwrap();
+        df
+    };
+    let strings = |labels: &[&str]| Index::string(labels.iter().map(|s| s.to_string()).collect());
+    let range = |n| Index::range(n);
+
+    // String and string: the labels are kept in order.
+    let a = make(vec![1, 2], strings(&["a", "b"]));
+    let b = make(vec![3], strings(&["c"]));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(
+        both.index().to_values(),
+        strings(&["a", "b", "c"]).to_values()
+    );
+
+    // Int and range: the labels are kept as ints.
+    let a = make(vec![1, 2], Index::int(vec![10, 20]));
+    let b = make(vec![3], range(1));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(
+        both.index().to_values(),
+        Index::int(vec![10, 20, 0]).to_values()
+    );
+
+    // Range and range: a new range.
+    let a = make(vec![1, 2], range(2));
+    let b = make(vec![3], range(1));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(both.index().to_values(), range(3).to_values());
+
+    // String and int labels have no common type: a new range.
+    let a = make(vec![1, 2], strings(&["a", "b"]));
+    let b = make(vec![3], Index::int(vec![7]));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(both.index().to_values(), range(3).to_values());
 }

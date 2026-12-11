@@ -254,6 +254,47 @@ fn test_dataframe_concat() {
 }
 
 #[test]
+fn concat_keeps_the_row_labels_of_the_inputs() {
+    let make = |values: Vec<i64>, index: Index| {
+        let mut df = DataFrame::from_columns(vec![("x", Series::new(values))]).unwrap();
+        df.set_index(index).unwrap();
+        df
+    };
+    let strings = |labels: &[&str]| Index::string(labels.iter().map(|s| s.to_string()).collect());
+    let range = |n| Index::range(n);
+
+    // String and string: the labels are kept in order.
+    let a = make(vec![1, 2], strings(&["a", "b"]));
+    let b = make(vec![3], strings(&["c"]));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(
+        both.index().to_values(),
+        strings(&["a", "b", "c"]).to_values()
+    );
+
+    // Int and range: the labels are kept as ints.
+    let a = make(vec![1, 2], Index::int(vec![10, 20]));
+    let b = make(vec![3], range(1));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(
+        both.index().to_values(),
+        Index::int(vec![10, 20, 0]).to_values()
+    );
+
+    // Range and range: a new range.
+    let a = make(vec![1, 2], range(2));
+    let b = make(vec![3], range(1));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(both.index().to_values(), range(3).to_values());
+
+    // String and int labels have no common type: a new range.
+    let a = make(vec![1, 2], strings(&["a", "b"]));
+    let b = make(vec![3], Index::int(vec![7]));
+    let both = DataFrame::concat(&[&a, &b]).unwrap();
+    assert_eq!(both.index().to_values(), range(3).to_values());
+}
+
+#[test]
 fn from_records_uses_the_keys_of_every_record() {
     let r1 = HashMap::from([("a".to_string(), Value::Int(1))]);
     let r2 = HashMap::from([
