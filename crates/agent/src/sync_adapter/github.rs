@@ -35,13 +35,13 @@ pub struct GitHubSyncAdapter {
 impl GitHubSyncAdapter {
     /// Create a new GitHub sync adapter.
     ///
-    /// The default HTTP client always builds, so a failure here is a panic
-    /// (`expect`), not an `AgentError`.
-    ///
     /// # Arguments
     /// * `token` — GitHub personal access token
     /// * `owner` — Repository owner (user or organisation)
     /// * `repo` — Repository name
+    ///
+    /// # Errors
+    /// Returns an error when the HTTP client cannot be built.
     pub fn new(
         token: impl Into<String>,
         owner: impl Into<String>,
@@ -60,9 +60,16 @@ impl GitHubSyncAdapter {
 
     /// Point the adapter at another API host (for example a local test server).
     /// A trailing `/` is removed; the default is `https://api.github.com`.
-    pub fn with_api_base(mut self, api_base: impl Into<String>) -> Self {
-        self.api_base = api_base.into().trim_end_matches('/').to_string();
-        self
+    ///
+    /// # Errors
+    /// Returns [`AgentError::ConfigError`] when `api_base` is not a valid URL,
+    /// or when it is not `https` and its host is not `localhost`, `127.0.0.1`
+    /// or `::1`. The token must not travel over plain http to a remote host.
+    pub fn with_api_base(mut self, api_base: impl Into<String>) -> AgentResult<Self> {
+        let api_base = api_base.into();
+        crate::llm::base_url::check_base_url(&api_base)?;
+        self.api_base = api_base.trim_end_matches('/').to_string();
+        Ok(self)
     }
 
     fn api_url(&self, path: &str) -> String {
@@ -283,11 +290,26 @@ mod tests {
     fn github_with_api_base_replaces_host_and_trims_slash() {
         let adapter = GitHubSyncAdapter::new("t", "o", "r")
             .unwrap()
-            .with_api_base("http://127.0.0.1:9/");
+            .with_api_base("http://127.0.0.1:9/")
+            .unwrap();
         assert_eq!(
             adapter.api_url("issues"),
             "http://127.0.0.1:9/repos/o/r/issues"
         );
+    }
+
+    /// The token must not travel over plain http to a remote host.
+    #[test]
+    fn github_with_api_base_refuses_plain_http_to_a_remote_host() {
+        let adapter = GitHubSyncAdapter::new("t", "o", "r").unwrap();
+        let err = adapter
+            .with_api_base("http://example.com")
+            .err()
+            .expect("a remote http base must fail");
+        assert!(matches!(err, AgentError::ConfigError(_)), "{err:?}");
+
+        let adapter = GitHubSyncAdapter::new("t", "o", "r").unwrap();
+        assert!(adapter.with_api_base("https://ghe.example.com/api").is_ok());
     }
 
     #[tokio::test]
