@@ -27,6 +27,13 @@ fn docs_name_no_agent_that_kit_does_not_ship() {
             "RestructureCodebaseAgent",
             "AnalystAgent",
             "crate::agents::",
+            "ReferenceCodebaseContextAgent",
+            "ChangeSpecAgent",
+            "CodebaseToSpecAgent",
+            "RestructureIssueAgent",
+            "CodeAgent",
+            "Conductor",
+            "agents/restructure.rs",
         ] {
             assert!(
                 !text.contains(name),

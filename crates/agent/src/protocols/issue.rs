@@ -54,8 +54,7 @@ pub enum IssuePriority {
 
 /// Domain contract for an issue/ticket.
 ///
-/// Used by `RestructureIssueAgent`.  Consumers (Conductor, etc.) map
-/// their ORM issue models to/from this type.
+/// Consumers map their ORM issue models to/from this type.
 ///
 /// Consolidates: `Issue` + `IssueState` + `IssueSummary` from
 /// `integrations/mod.rs`.

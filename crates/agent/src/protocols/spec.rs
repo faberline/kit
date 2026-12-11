@@ -1,9 +1,7 @@
 //! SpecProtocol — domain contract for a specification file.
 //!
-//! Supersedes `SpecExcerpt` from `agents/restructure.rs`.  While
-//! `SpecExcerpt` represents a ranked search result, `SpecProtocol`
-//! is the full canonical contract used by agents that read or write
-//! specification files (ChangeSpecAgent, CodebaseToSpecAgent).
+//! `SpecProtocol` is the full canonical contract for agents that read or
+//! write specification files.  It is not a ranked search result.
 
 use serde::{Deserialize, Serialize};
 
@@ -43,11 +41,8 @@ impl std::fmt::Display for SpecFormat {
 
 /// Domain contract for a specification file.
 ///
-/// Used by `ChangeSpecAgent` and `CodebaseToSpecAgent`.  Consumers
-/// map their ORM spec records to/from this type.
-///
-/// Supersedes: `SpecExcerpt` in `agents/restructure.rs`
-/// (which is a search-result type, not a full domain contract).
+/// Consumers map their ORM spec records to/from this type.  It is a full
+/// domain contract, not a search-result type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SpecProtocol {
