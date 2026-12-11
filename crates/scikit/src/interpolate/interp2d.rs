@@ -13,7 +13,11 @@
 ///
 /// # Errors
 ///
-/// Returns an error if grid dimensions are invalid or the query point is outside the grid.
+/// Returns an error if a grid has fewer than 2 points, if `values` has the wrong length, or if
+/// a grid holds a NaN or infinite value or is not sorted in ascending order.
+///
+/// A query point outside the grid is not an error. The function clamps the point to the grid
+/// edge and returns the value at the edge.
 ///
 /// # Example
 ///
@@ -46,6 +50,13 @@ pub fn interp2d(
         });
     }
 
+    if !is_ascending(x_grid) {
+        return Err(Interp2dError::InvalidGrid { axis: 'x' });
+    }
+    if !is_ascending(y_grid) {
+        return Err(Interp2dError::InvalidGrid { axis: 'y' });
+    }
+
     // Clamp to grid boundaries
     let xi_clamped = xi.clamp(x_grid[0], x_grid[nx - 1]);
     let yi_clamped = yi.clamp(y_grid[0], y_grid[ny - 1]);
@@ -59,12 +70,12 @@ pub fn interp2d(
     let y1 = y_grid[iy + 1];
 
     // Normalized distances
-    let tx = if (x1 - x0).abs() < 1e-14 {
+    let tx = if x1 == x0 {
         0.0
     } else {
         (xi_clamped - x0) / (x1 - x0)
     };
-    let ty = if (y1 - y0).abs() < 1e-14 {
+    let ty = if y1 == y0 {
         0.0
     } else {
         (yi_clamped - y0) / (y1 - y0)
@@ -103,6 +114,11 @@ pub enum Interp2dError {
         /// Number of values given.
         got: usize,
     },
+    /// A grid holds a NaN or infinite value, or is not sorted in ascending order.
+    InvalidGrid {
+        /// The axis of the grid: `'x'` or `'y'`.
+        axis: char,
+    },
 }
 
 impl std::fmt::Display for Interp2dError {
@@ -114,11 +130,22 @@ impl std::fmt::Display for Interp2dError {
             Interp2dError::DimensionMismatch { expected, got } => {
                 write!(f, "values length mismatch: expected {expected}, got {got}")
             }
+            Interp2dError::InvalidGrid { axis } => {
+                write!(
+                    f,
+                    "{axis} grid must be finite and sorted in ascending order"
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for Interp2dError {}
+
+/// True when every value is finite and no value is smaller than the one before it.
+fn is_ascending(grid: &[f64]) -> bool {
+    grid.iter().all(|v| v.is_finite()) && grid.windows(2).all(|w| w[0] <= w[1])
+}
 
 /// Binary-search for the interval containing `val` in a sorted array.
 /// Returns `i` such that `grid[i] <= val <= grid[i+1]`.
@@ -251,5 +278,40 @@ mod tests {
         );
         let err = interp2d(&[0.0, 1.0], &[0.0, 1.0], &[1.0, 2.0, 3.0], 0.5, 0.5).unwrap_err();
         assert_eq!(err.to_string(), "values length mismatch: expected 4, got 3");
+    }
+
+    #[test]
+    fn interp2d_rejects_a_descending_or_non_finite_grid() {
+        let v = [0.0, 0.0, 1.0, 1.0];
+        let err = interp2d(&[1.0, 0.0], &[0.0, 1.0], &v, 0.5, 0.5).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "x grid must be finite and sorted in ascending order"
+        );
+        let err = interp2d(&[0.0, 1.0], &[1.0, 0.0], &v, 0.5, 0.5).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "y grid must be finite and sorted in ascending order"
+        );
+        assert!(interp2d(&[f64::NAN, 1.0], &[0.0, 1.0], &v, 0.5, 0.5).is_err());
+        assert!(interp2d(&[0.0, f64::NAN], &[0.0, 1.0], &v, 0.5, 0.5).is_err());
+        assert!(interp2d(&[0.0, f64::INFINITY], &[0.0, 1.0], &v, 0.5, 0.5).is_err());
+    }
+
+    #[test]
+    fn interp2d_clamps_a_point_outside_the_grid_to_the_edge() {
+        let values = [1.0, 2.0, 3.0, 4.0];
+        let z = interp2d(&[0.0, 1.0], &[0.0, 1.0], &values, 5.0, 5.0).unwrap();
+        assert_eq!(z, 4.0);
+    }
+
+    #[test]
+    fn interp2d_interpolates_on_a_grid_with_tiny_spacing() {
+        let values = [0.0, 0.0, 10.0, 10.0];
+        let z = interp2d(&[0.0, 1e-15], &[0.0, 1.0], &values, 0.5e-15, 0.0).unwrap();
+        assert!((z - 5.0).abs() < 1e-9, "got {z}");
+        let values = [0.0, 10.0, 0.0, 10.0];
+        let z = interp2d(&[0.0, 1.0], &[0.0, 1e-15], &values, 0.0, 0.5e-15).unwrap();
+        assert!((z - 5.0).abs() < 1e-9, "got {z}");
     }
 }

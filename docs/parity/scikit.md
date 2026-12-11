@@ -47,7 +47,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | interpolate::CubicSpline | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
 | interpolate::CubicSpline::new | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
 | interpolate::CubicSpline::eval | CubicSpline.__call__ | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
-| interpolate::interp2d | scipy.interpolate.RegularGridInterpolator | partial | crates/scikit/src/interpolate/interp2d.rs; bilinear only; a query outside the grid is an error |
+| interpolate::interp2d | scipy.interpolate.RegularGridInterpolator | partial | crates/scikit/src/interpolate/interp2d.rs; bilinear only; a query outside the grid is clamped to the grid edge; a grid that is not finite and ascending is an error |
 | interpolate::Interp2dError | none | has | crates/scikit/src/interpolate/interp2d.rs |
 
 ## optimize
