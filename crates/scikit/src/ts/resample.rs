@@ -125,7 +125,12 @@ fn upsample_linear(data: &[f64], factor: usize) -> Result<Vec<f64>> {
         let end = data[i + 1];
         for j in 0..factor {
             let t = j as f64 / factor as f64;
-            result.push(start + t * (end - start));
+            // At t == 0 the result is the sample itself, even when `end` is infinite.
+            result.push(if j == 0 {
+                start
+            } else {
+                start + t * (end - start)
+            });
         }
     }
     result.push(*data.last().unwrap());
@@ -203,7 +208,12 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
         let lo = t.floor() as usize;
         let hi = (lo + 1).min(data.len() - 1);
         let frac = t - lo as f64;
-        result.push(data[lo] * (1.0 - frac) + data[hi] * frac);
+        // At frac == 0 the result is the sample itself, even when `data[hi]` is infinite.
+        result.push(if frac == 0.0 {
+            data[lo]
+        } else {
+            data[lo] * (1.0 - frac) + data[hi] * frac
+        });
     }
     Ok(result)
 }
@@ -211,6 +221,18 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upsample_linear_keeps_a_sample_next_to_an_infinite_value() {
+        let out = upsample(&[1.0, f64::INFINITY], 2, InterpMethod::Linear).unwrap();
+        assert_eq!(out, vec![1.0, f64::INFINITY, f64::INFINITY]);
+    }
+
+    #[test]
+    fn resample_to_len_keeps_a_sample_next_to_an_infinite_value() {
+        let out = resample_to_len(&[1.0, f64::INFINITY], 2).unwrap();
+        assert_eq!(out, vec![1.0, f64::INFINITY]);
+    }
 
     #[test]
     fn resample_to_len_of_one_point_repeats_it_target_len_times() {
