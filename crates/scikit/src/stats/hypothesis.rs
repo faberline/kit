@@ -361,13 +361,10 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
 /// Correlation coefficient and p-value. Returns NaN if invalid input or if an
 /// input holds NaN. A `-0.0` and a `0.0` tie.
 pub fn spearmanr(x: &[f64], y: &[f64]) -> TestResult {
-    // Validate inputs
-    if x.len() != y.len() || x.len() < 3 {
-        return TestResult::new(f64::NAN, f64::NAN);
-    }
-
-    // A NaN has no rank. SciPy propagates it (nan_policy="propagate").
-    if x.iter().chain(y.iter()).any(|v| v.is_nan()) {
+    // Validate inputs. A NaN has no rank. SciPy propagates it
+    // (nan_policy="propagate").
+    let has_nan = x.iter().chain(y.iter()).any(|v| v.is_nan());
+    if x.len() != y.len() || x.len() < 3 || has_nan {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
@@ -465,12 +462,9 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
 /// two-sided p-value. `U1` counts the pairs in which an `x` value is above a `y`
 /// value, with a tie counting 1/2.
 pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
-    if x.is_empty() || y.is_empty() {
-        return TestResult::new(f64::NAN, f64::NAN);
-    }
-
     // A NaN has no rank. SciPy propagates it (nan_policy="propagate").
-    if x.iter().chain(y.iter()).any(|v| v.is_nan()) {
+    let has_nan = x.iter().chain(y.iter()).any(|v| v.is_nan());
+    if x.is_empty() || y.is_empty() || has_nan {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
