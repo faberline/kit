@@ -97,7 +97,12 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 /// row with more fields than the header drops the extra fields.
 pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Result<DataFrame> {
     let text = std::fs::read_to_string(path).map_err(|e| FrameError::IoError(e.to_string()))?;
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    parse_csv(&text, &options)
+}
+
+/// Parse CSV text. This is not generic, so each line has one copy in the binary.
+fn parse_csv(text: &str, options: &CsvOptions) -> Result<DataFrame> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
 
     let mut records = split_records(text, options.delimiter, options.quote);
     while records
