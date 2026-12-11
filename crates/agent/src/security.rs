@@ -365,7 +365,7 @@ const MAX_LINK_DEPTH: usize = 40;
 /// runs, so the appended components cannot leave the resolved ancestor.
 /// A dangling symlink is not an existing ancestor, but a write through it
 /// creates its target. So `resolve` reads such a link and resolves the
-/// target instead (#984).
+/// target instead (#991).
 fn resolve(path: &Path) -> PathBuf {
     resolve_at(path, 0)
 }
@@ -767,7 +767,7 @@ mod tests {
     }
 
     /// A dangling symlink whose target is outside the allowed root is refused,
-    /// also through a relative link, a chain of links and a link loop (#984).
+    /// also through a relative link, a chain of links and a link loop (#991).
     #[cfg(unix)]
     #[test]
     fn dangling_symlink_out_of_root_is_refused() {

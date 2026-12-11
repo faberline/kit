@@ -1118,7 +1118,7 @@ mod tests {
         assert!(!target.exists());
     }
 
-    /// A dangling symlink in the root must not let a write reach outside (#984).
+    /// A dangling symlink in the root must not let a write reach outside (#991).
     #[cfg(unix)]
     #[tokio::test]
     async fn write_file_through_dangling_symlink_is_refused() {
