@@ -114,6 +114,14 @@ mod optimize {
         assert!((fit.params[0] - 1.0).abs() < 1e-6, "{:?}", fit.params);
         assert!((fit.params[1] - 2.0).abs() < 1e-6, "{:?}", fit.params);
 
+        // tol = 0 never stops early. Once the fit is exact, a step cannot
+        // lower the cost, so the solver drops it and raises the damping.
+        let fit = curve_fit(line, &x, &y, &[0.0, 0.0], 50, 0.0).unwrap();
+        assert!(!fit.success);
+        assert_eq!(fit.nit, 50);
+        assert!((fit.params[0] - 1.0).abs() < 1e-6, "{:?}", fit.params);
+        assert!((fit.params[1] - 2.0).abs() < 1e-6, "{:?}", fit.params);
+
         let fit = curve_fit(line, &x, &y, &[0.0, 0.0], 1, 1e-10).unwrap();
         assert!(!fit.success);
         assert_eq!(fit.nit, 1);
