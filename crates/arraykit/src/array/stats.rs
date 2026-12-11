@@ -4,7 +4,7 @@
 
 use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
-use super::ndarray::NdArray;
+use super::ndarray::{try_vec_with_capacity, NdArray};
 use super::ops::NumericOps;
 use super::shape::Shape;
 use std::ops::{Add, Div};
@@ -280,6 +280,7 @@ impl<T: StatOps> NdArray<T> {
             .filter_map(|(i, &d)| if i != axis { Some(d) } else { None })
             .collect();
 
+        let mut result = try_vec_with_capacity::<T>(&out_dims)?;
         let out_size: usize = out_dims.iter().product();
         if out_size == 0 {
             return Ok(NdArray {
@@ -287,8 +288,6 @@ impl<T: StatOps> NdArray<T> {
                 shape: Shape::new(out_dims),
             });
         }
-
-        let mut result = Vec::with_capacity(out_size);
 
         // Calculate strides for iteration
         let strides = self.compute_strides();
