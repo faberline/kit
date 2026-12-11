@@ -478,11 +478,20 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | arraykit | arraykit::array/view::transpose_axes | shape, slice or view metadata |
 | arraykit | arraykit::array/window::min_periods | accessor, returns stored data or metadata |
 | arraykit | arraykit::array/window::new | constructor or conversion |
+| frame | frame::frame/column::as_bools | accessor, returns stored data or metadata |
+| frame | frame::frame/column::as_floats | accessor, returns stored data or metadata |
+| frame | frame::frame/column::as_ints | accessor, returns stored data or metadata |
+| frame | frame::frame/column::as_strings | accessor, returns stored data or metadata |
+| frame | frame::frame/column::from_bools | constructor or conversion |
+| frame | frame::frame/column::from_floats | constructor or conversion |
+| frame | frame::frame/column::from_ints | constructor or conversion |
+| frame | frame::frame/column::from_strings | constructor or conversion |
 | frame | frame::frame/column::from_values | constructor or conversion |
 | frame | frame::frame/column::get | accessor, returns stored data or metadata |
 | frame | frame::frame/column::is_empty | accessor, returns stored data or metadata |
 | frame | frame::frame/column::is_null | accessor, returns stored data or metadata |
 | frame | frame::frame/column::len | accessor, returns stored data or metadata |
+| frame | frame::frame/column::nulls | accessor, returns stored data or metadata |
 | frame | frame::frame/column::to_values | conversion between types or containers |
 | frame | frame::frame/dataframe::col | accessor, returns stored data or metadata |
 | frame | frame::frame/dataframe::columns | accessor, returns stored data or metadata |

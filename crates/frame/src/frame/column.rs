@@ -1,24 +1,41 @@
 //! Typed column with a null mask.
 
+use super::error::{FrameError, Result};
 use super::value::Value;
 
-/// A column of one type. The second vector is the null mask: `true` means null.
-/// Both vectors should have the same length; [`Column::from_values`] makes them
-/// so. The fields are public, so a caller can build a column with a shorter mask:
-/// then [`Column::len`] is the length of the data, and a slot beyond the mask is
-/// not null. A null slot holds a placeholder (`false`, `0`, `0.0`, `""`) that
-/// nobody may read as a value.
+/// A column of one type with a null mask. The data and the mask always have the
+/// same length. The fields are private, so a caller cannot break this rule: build
+/// a column with [`Column::from_values`] or with a checked constructor such as
+/// [`Column::from_ints`]. A null slot holds a placeholder (`false`, `0`, `0.0`,
+/// `""`) that nobody may read as a value.
 #[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum Column {
-    /// Boolean values and the null mask.
-    Bool(Vec<bool>, Vec<bool>),
-    /// 64-bit integer values and the null mask.
-    Int(Vec<i64>, Vec<bool>),
-    /// 64-bit float values and the null mask.
-    Float(Vec<f64>, Vec<bool>),
-    /// String values and the null mask.
-    Str(Vec<String>, Vec<bool>),
+pub struct Column {
+    data: ColumnData,
+    mask: Vec<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ColumnData {
+    Bool(Vec<bool>),
+    Int(Vec<i64>),
+    Float(Vec<f64>),
+    Str(Vec<String>),
+}
+
+fn checked(data: ColumnData, mask: Vec<bool>) -> Result<Column> {
+    let len = match &data {
+        ColumnData::Bool(d) => d.len(),
+        ColumnData::Int(d) => d.len(),
+        ColumnData::Float(d) => d.len(),
+        ColumnData::Str(d) => d.len(),
+    };
+    if mask.len() != len {
+        return Err(FrameError::ShapeMismatch {
+            expected: len,
+            actual: mask.len(),
+        });
+    }
+    Ok(Column { data, mask })
 }
 
 impl Column {
@@ -26,7 +43,10 @@ impl Column {
     pub fn from_values(values: &[Value]) -> Column {
         let mask: Vec<bool> = values.iter().map(Value::is_null).collect();
         if values.iter().all(Value::is_null) {
-            return Column::Float(vec![0.0; values.len()], mask);
+            return Column {
+                data: ColumnData::Float(vec![0.0; values.len()]),
+                mask,
+            };
         }
         let all = |pred: fn(&Value) -> bool| values.iter().filter(|v| !v.is_null()).all(pred);
         if all(|v| matches!(v, Value::Bool(_))) {
@@ -34,16 +54,25 @@ impl Column {
                 .iter()
                 .map(|v| matches!(v, Value::Bool(true)))
                 .collect();
-            Column::Bool(data, mask)
+            Column {
+                data: ColumnData::Bool(data),
+                mask,
+            }
         } else if all(|v| matches!(v, Value::Int(_))) {
             let data = values
                 .iter()
                 .map(|v| if let Value::Int(i) = v { *i } else { 0 })
                 .collect();
-            Column::Int(data, mask)
+            Column {
+                data: ColumnData::Int(data),
+                mask,
+            }
         } else if all(|v| matches!(v, Value::Int(_) | Value::Float(_))) {
             let data = values.iter().map(|v| v.as_float().unwrap_or(0.0)).collect();
-            Column::Float(data, mask)
+            Column {
+                data: ColumnData::Float(data),
+                mask,
+            }
         } else {
             let data = values
                 .iter()
@@ -55,7 +84,10 @@ impl Column {
                     }
                 })
                 .collect();
-            Column::Str(data, mask)
+            Column {
+                data: ColumnData::Str(data),
+                mask,
+            }
         }
     }
 
@@ -66,12 +98,7 @@ impl Column {
 
     /// Return the number of slots, null or not.
     pub fn len(&self) -> usize {
-        match self {
-            Column::Bool(d, _) => d.len(),
-            Column::Int(d, _) => d.len(),
-            Column::Float(d, _) => d.len(),
-            Column::Str(d, _) => d.len(),
-        }
+        self.mask.len()
     }
 
     /// Return `true` when the column has no slots.
@@ -84,20 +111,85 @@ impl Column {
         if self.is_null(i) {
             return Value::Null;
         }
-        match self {
-            Column::Bool(d, _) => Value::Bool(d[i]),
-            Column::Int(d, _) => Value::Int(d[i]),
-            Column::Float(d, _) => Value::Float(d[i]),
-            Column::Str(d, _) => Value::String(d[i].clone()),
+        match &self.data {
+            ColumnData::Bool(d) => Value::Bool(d[i]),
+            ColumnData::Int(d) => Value::Int(d[i]),
+            ColumnData::Float(d) => Value::Float(d[i]),
+            ColumnData::Str(d) => Value::String(d[i].clone()),
         }
     }
 
-    /// Return `true` when slot `i` is null. A slot beyond the null mask is not null.
+    /// Return `true` when slot `i` is null. A slot beyond the column is not null.
     pub fn is_null(&self, i: usize) -> bool {
-        match self {
-            Column::Bool(_, m) | Column::Int(_, m) | Column::Float(_, m) | Column::Str(_, m) => {
-                m.get(i).copied().unwrap_or(false)
-            }
+        self.mask.get(i).copied().unwrap_or(false)
+    }
+
+    /// Return the null mask: `true` means null. It has the length of the column.
+    pub fn nulls(&self) -> &[bool] {
+        &self.mask
+    }
+
+    /// Build a boolean column. `mask[i]` is `true` for a null slot.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::ShapeMismatch`] when `mask` and `data` differ in length.
+    pub fn from_bools(data: Vec<bool>, mask: Vec<bool>) -> Result<Column> {
+        checked(ColumnData::Bool(data), mask)
+    }
+
+    /// Build a 64-bit integer column. `mask[i]` is `true` for a null slot.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::ShapeMismatch`] when `mask` and `data` differ in length.
+    pub fn from_ints(data: Vec<i64>, mask: Vec<bool>) -> Result<Column> {
+        checked(ColumnData::Int(data), mask)
+    }
+
+    /// Build a 64-bit float column. `mask[i]` is `true` for a null slot.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::ShapeMismatch`] when `mask` and `data` differ in length.
+    pub fn from_floats(data: Vec<f64>, mask: Vec<bool>) -> Result<Column> {
+        checked(ColumnData::Float(data), mask)
+    }
+
+    /// Build a string column. `mask[i]` is `true` for a null slot.
+    ///
+    /// # Errors
+    /// Returns [`FrameError::ShapeMismatch`] when `mask` and `data` differ in length.
+    pub fn from_strings(data: Vec<String>, mask: Vec<bool>) -> Result<Column> {
+        checked(ColumnData::Str(data), mask)
+    }
+
+    /// Return the data when the column is boolean. A null slot holds `false`.
+    pub fn as_bools(&self) -> Option<&[bool]> {
+        match &self.data {
+            ColumnData::Bool(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Return the data when the column is integer. A null slot holds `0`.
+    pub fn as_ints(&self) -> Option<&[i64]> {
+        match &self.data {
+            ColumnData::Int(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Return the data when the column is float. A null slot holds `0.0`.
+    pub fn as_floats(&self) -> Option<&[f64]> {
+        match &self.data {
+            ColumnData::Float(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Return the data when the column is string. A null slot holds `""`.
+    pub fn as_strings(&self) -> Option<&[String]> {
+        match &self.data {
+            ColumnData::Str(d) => Some(d),
+            _ => None,
         }
     }
 }
@@ -112,7 +204,7 @@ mod tests {
         let c = Column::from_values(&input);
         assert_eq!(
             c,
-            Column::Bool(vec![true, false, false], vec![false, true, false])
+            Column::from_bools(vec![true, false, false], vec![false, true, false]).unwrap()
         );
         assert_eq!(c.to_values(), input);
     }
@@ -121,7 +213,7 @@ mod tests {
     fn int_round_trip() {
         let input = vec![Value::Int(1), Value::Null, Value::Int(-3)];
         let c = Column::from_values(&input);
-        assert!(matches!(c, Column::Int(_, _)));
+        assert!(c.as_ints().is_some());
         assert_eq!(c.to_values(), input);
         assert!(c.is_null(1));
         assert!(!c.is_null(0));
@@ -131,7 +223,7 @@ mod tests {
     fn float_round_trip() {
         let input = vec![Value::Float(1.5), Value::Float(f64::NAN), Value::Null];
         let c = Column::from_values(&input);
-        assert!(matches!(c, Column::Float(_, _)));
+        assert!(c.as_floats().is_some());
         assert_eq!(c.to_values(), input);
         // NaN is a value, not a null; only the mask decides null.
         assert!(!c.is_null(1));
@@ -146,7 +238,7 @@ mod tests {
             Value::String(String::new()),
         ];
         let c = Column::from_values(&input);
-        assert!(matches!(c, Column::Str(_, _)));
+        assert!(c.as_strings().is_some());
         assert_eq!(c.to_values(), input);
     }
 
@@ -156,7 +248,7 @@ mod tests {
         let c = Column::from_values(&input);
         assert_eq!(
             c,
-            Column::Float(vec![1.0, 2.5, 0.0], vec![false, false, true])
+            Column::from_floats(vec![1.0, 2.5, 0.0], vec![false, false, true]).unwrap()
         );
     }
 
@@ -170,7 +262,7 @@ mod tests {
             Value::Null,
         ];
         let c = Column::from_values(&input);
-        assert!(matches!(c, Column::Str(_, _)));
+        assert!(c.as_strings().is_some());
         assert_eq!(
             c.to_values(),
             vec![
@@ -186,7 +278,7 @@ mod tests {
     #[test]
     fn bool_with_int_becomes_str() {
         let c = Column::from_values(&[Value::Bool(true), Value::Int(2)]);
-        assert!(matches!(c, Column::Str(_, _)));
+        assert!(c.as_strings().is_some());
         assert_eq!(
             c.to_values(),
             vec![
@@ -226,18 +318,52 @@ mod tests {
     }
 
     #[test]
-    fn a_mask_shorter_than_the_data_does_not_panic() {
-        // The fields are public, so a caller can build a column whose mask is short.
-        // A slot beyond the mask is not null.
-        let c = Column::Int(vec![1, 2], vec![false]);
-        assert_eq!(c.len(), 2);
-        assert!(!c.is_null(1));
-        assert_eq!(c.to_values(), vec![Value::Int(1), Value::Int(2)]);
-        let c = Column::Str(vec!["a".to_string(), String::new()], vec![true]);
+    fn a_slot_beyond_the_column_is_not_null() {
+        let c = Column::from_ints(vec![1, 2], vec![false, true]).unwrap();
+        assert!(!c.is_null(2));
+        assert!(!c.is_null(usize::MAX));
+    }
+
+    #[test]
+    fn constructors_refuse_a_mask_of_another_length() {
+        let msg = |e: FrameError| e.to_string();
+        let want = "shape mismatch: expected 1, got 2";
         assert_eq!(
-            c.to_values(),
-            vec![Value::Null, Value::String(String::new())]
+            msg(Column::from_bools(vec![true], vec![false, false]).unwrap_err()),
+            want
         );
+        assert_eq!(
+            msg(Column::from_ints(vec![1], vec![false, false]).unwrap_err()),
+            want
+        );
+        assert_eq!(
+            msg(Column::from_floats(vec![1.0], vec![false, false]).unwrap_err()),
+            want
+        );
+        assert_eq!(
+            msg(Column::from_strings(vec!["a".to_string()], vec![false, false]).unwrap_err()),
+            want
+        );
+        assert!(Column::from_ints(vec![1, 2], vec![false]).is_err());
+    }
+
+    #[test]
+    fn constructors_and_accessors_agree() {
+        let b = Column::from_bools(vec![true, false], vec![false, true]).unwrap();
+        assert_eq!(b.as_bools(), Some(&[true, false][..]));
+        assert_eq!(b.nulls(), &[false, true]);
+        assert_eq!(b.as_ints(), None);
+        assert_eq!(b.get(1), Value::Null);
+        let i = Column::from_ints(vec![7], vec![false]).unwrap();
+        assert_eq!(i.as_ints(), Some(&[7][..]));
+        assert_eq!(i.as_floats(), None);
+        let f = Column::from_floats(vec![1.5], vec![false]).unwrap();
+        assert_eq!(f.as_floats(), Some(&[1.5][..]));
+        assert_eq!(f.as_strings(), None);
+        let s = Column::from_strings(vec!["x".to_string()], vec![false]).unwrap();
+        assert_eq!(s.as_strings(), Some(&["x".to_string()][..]));
+        assert_eq!(s.as_bools(), None);
+        assert_eq!(s.to_values(), vec![Value::String("x".to_string())]);
     }
 
     #[test]
