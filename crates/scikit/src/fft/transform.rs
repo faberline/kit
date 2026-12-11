@@ -167,7 +167,10 @@ pub fn rfft(input: &[f64]) -> Vec<Complex> {
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output or a working buffer would be
+/// larger than `isize::MAX` bytes. If all buffers are smaller than that but
+/// the allocator cannot provide the memory, the process aborts instead of
+/// panicking.
 pub fn irfft(input: &[Complex], n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -190,7 +193,9 @@ pub fn irfft(input: &[Complex], n: usize) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output would be larger than
+/// `isize::MAX` bytes. If the output is smaller than that but the allocator
+/// cannot provide the memory, the process aborts instead of panicking.
 pub fn fftfreq(n: usize, d: f64) -> Vec<f64> {
     let mut freqs = Vec::with_capacity(n);
     let val = 1.0 / (n as f64 * d);
@@ -210,7 +215,9 @@ pub fn fftfreq(n: usize, d: f64) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output would be larger than
+/// `isize::MAX` bytes. If the output is smaller than that but the allocator
+/// cannot provide the memory, the process aborts instead of panicking.
 pub fn rfftfreq(n: usize, d: f64) -> Vec<f64> {
     let val = 1.0 / (n as f64 * d);
     (0..n.min(n / 2 + 1)).map(|i| i as f64 * val).collect()

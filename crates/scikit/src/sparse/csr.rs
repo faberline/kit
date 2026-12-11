@@ -390,7 +390,9 @@ impl CsrMatrix {
     ///
     /// # Panics
     ///
-    /// Panics with `capacity overflow` if `n` is so large that the matrix cannot be allocated.
+    /// Panics with `capacity overflow` if the matrix would be larger than
+    /// `isize::MAX` bytes. If the matrix is smaller than that but the allocator
+    /// cannot provide the memory, the process aborts instead of panicking.
     pub fn eye(n: usize) -> Self {
         let indptr: Vec<usize> = (0..=n).collect();
         let indices: Vec<usize> = (0..n).collect();

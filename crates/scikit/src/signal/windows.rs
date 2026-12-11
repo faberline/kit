@@ -6,7 +6,9 @@ use std::f64::consts::PI;
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output would be larger than
+/// `isize::MAX` bytes. If the output is smaller than that but the allocator
+/// cannot provide the memory, the process aborts instead of panicking.
 pub fn hann(n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -23,7 +25,9 @@ pub fn hann(n: usize) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output would be larger than
+/// `isize::MAX` bytes. If the output is smaller than that but the allocator
+/// cannot provide the memory, the process aborts instead of panicking.
 pub fn hamming(n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -40,7 +44,9 @@ pub fn hamming(n: usize) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output would be larger than
+/// `isize::MAX` bytes. If the output is smaller than that but the allocator
+/// cannot provide the memory, the process aborts instead of panicking.
 pub fn blackman(n: usize) -> Vec<f64> {
     if n == 0 {
         return vec![];
@@ -62,7 +68,9 @@ pub fn blackman(n: usize) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics with `capacity overflow` if `n` is so large that the output cannot be allocated.
+/// Panics with `capacity overflow` if the output would be larger than
+/// `isize::MAX` bytes. If the output is smaller than that but the allocator
+/// cannot provide the memory, the process aborts instead of panicking.
 pub fn kaiser(n: usize, beta: f64) -> Vec<f64> {
     if n == 0 {
         return vec![];
