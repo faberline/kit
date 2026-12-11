@@ -157,7 +157,7 @@ where
         let mid = (a + b) / 2.0;
         let fmid = f(mid);
 
-        if fmid == 0.0 || (b - a) / 2.0 < tol + XRTOL * mid.abs() {
+        if fmid == 0.0 || ((b - a) / 2.0).abs() < tol + XRTOL * mid.abs() {
             return Ok(mid);
         }
 
@@ -175,6 +175,12 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_bisect_reversed_bracket() {
+        let root = bisect(|x| x - 0.25, 1.0, 0.0, 1e-12, 100).unwrap();
+        assert!((root - 0.25).abs() < 1e-10);
+    }
 
     #[test]
     fn test_brentq_polynomial() {
