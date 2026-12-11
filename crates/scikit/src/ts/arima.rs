@@ -180,6 +180,7 @@ impl ArimaModel {
     ///
     /// Returns [`TsError::InsufficientData`] if `data` has fewer than
     /// `d + max(p, q)` values. The forecast needs that many past values.
+    /// Returns [`TsError::InvalidParameter`] if `h` values do not fit in memory.
     pub fn forecast(&self, data: &[f64], h: usize) -> Result<Vec<f64>> {
         let need = self.d + self.p.max(self.q);
         if data.len() < need {
@@ -206,8 +207,14 @@ impl ArimaModel {
         }
 
         // Extend series for forecasting
-        let mut extended = diffed.clone();
+        let too_large = || TsError::InvalidParameter("forecast horizon is too large".into());
+        let mut extended = Vec::new();
+        extended
+            .try_reserve_exact(n.checked_add(h).ok_or_else(too_large)?)
+            .map_err(|_| too_large())?;
+        extended.extend_from_slice(&diffed);
         let mut ext_resid = residuals;
+        ext_resid.try_reserve_exact(h).map_err(|_| too_large())?;
 
         for _ in 0..h {
             let t = extended.len();
@@ -471,6 +478,14 @@ fn compute_css(data: &[f64], ar: &[f64], ma: &[f64], start: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn forecast_returns_an_error_for_a_huge_horizon() {
+        let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
+        let model = super::ArimaModel::fit(&data, super::ArimaOrder::new(1, 0, 1)).unwrap();
+        assert!(model.forecast(&data, usize::MAX).is_err());
+        assert!(model.forecast(&data, usize::MAX - 5).is_err());
+    }
+
     #[test]
     fn fit_returns_an_error_for_a_huge_order() {
         let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();

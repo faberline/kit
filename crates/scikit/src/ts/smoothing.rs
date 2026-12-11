@@ -65,6 +65,10 @@ pub fn ses(data: &[f64], alpha: f64) -> Result<SesResult> {
 
 impl SesResult {
     /// Forecast `h` steps ahead (flat forecast for SES).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `h` values do not fit in memory, for example `h = usize::MAX`.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         vec![self.level; h]
     }
@@ -127,6 +131,10 @@ pub fn holt(data: &[f64], alpha: f64, beta: f64) -> Result<HoltResult> {
 
 impl HoltResult {
     /// Forecast `h` steps ahead using linear extrapolation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `h` values do not fit in memory, for example `h = usize::MAX`.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         (1..=h)
             .map(|i| self.level + self.trend * i as f64)
@@ -365,6 +373,10 @@ impl HoltWintersResult {
     }
 
     /// Forecast `h` steps ahead.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `h` values do not fit in memory, for example `h = usize::MAX`.
     pub fn forecast(&self, h: usize) -> Vec<f64> {
         let m = self.params.period;
         (1..=h)
@@ -394,6 +406,28 @@ fn validate_alpha(val: f64, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn ses_forecast_panics_for_a_huge_horizon() {
+        ses(&[1.0, 2.0], 0.5).unwrap().forecast(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn holt_forecast_panics_for_a_huge_horizon() {
+        holt(&[1.0, 2.0, 3.0], 0.5, 0.5)
+            .unwrap()
+            .forecast(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn holt_winters_forecast_panics_for_a_huge_horizon() {
+        let params = HoltWintersParams::new(0.5, 0.5, 0.5, 2, HwSeasonal::Additive);
+        let data: Vec<f64> = (0..12).map(|i| i as f64 + (i % 2) as f64).collect();
+        holt_winters(&data, &params).unwrap().forecast(usize::MAX);
+    }
 
     #[test]
     fn holt_winters_returns_an_error_for_a_huge_period() {
