@@ -40,11 +40,11 @@ fn connection_string_regex() -> &'static Regex {
 }
 
 /// Regex for matching the user info of a URL (`user:password@`, `token@`). The user info runs to
-/// the last '@' before '/', '?', '#' or white space, as in URL parsers.
+/// the last '@' before '/', '?', '#' or white space, as in URL parsers. There is no `\b` before
+/// the scheme. A Unicode `\b` is false between a CJK character or `_` and a letter (#1428).
 fn url_user_info_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX
-        .get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s]*@").expect("valid regex"))
+    REGEX.get_or_init(|| Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)[^/?#\s]*@").expect("valid regex"))
 }
 
 /// Regex for matching IP addresses
@@ -518,6 +518,53 @@ mod tests {
         assert_eq!(
             sanitized,
             "clone failed: https://[REDACTED]@host.example/org/repo"
+        );
+    }
+
+    #[test]
+    fn sanitize_removes_url_user_info_when_the_scheme_touches_text() {
+        for (input, want) in [
+            (
+                "连接postgres://admin:s3cr3t@db.example/app失败",
+                "连接postgres://[REDACTED]@db.example/app失败",
+            ),
+            ("db_https://u:p@h/x", "db_https://[REDACTED]@h/x"),
+            ("x1https://u:p@h/x", "x1https://[REDACTED]@h/x"),
+            ("连接https://tok@h/x", "连接https://[REDACTED]@h/x"),
+        ] {
+            assert_eq!(sanitize_error(input, false), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn sanitize_redacts_every_kind_next_to_cjk_text() {
+        for (input, secret) in [
+            ("连接mongodb://u:pw9x@h:27017/db失败", "pw9x"),
+            ("连接mongodb+srv://u:pw9x@h/db失败", "pw9x"),
+            ("连接ftp://u:pw9x@h/x失败", "pw9x"),
+            ("失败password=pw9x", "pw9x"),
+            ("失败 secret: pw9x 结束", "pw9x"),
+            ("失败pwd=pw9x", "pw9x"),
+            ("失败passwd=pw9x", "pw9x"),
+            ("失败token=pw9x", "pw9x"),
+            ("失败api_key=pw9x", "pw9x"),
+            ("失败bearer pw9x", "pw9x"),
+            ("失败Authorization: Bearer pw9x", "pw9x"),
+            ("失败authorization=pw9x", "pw9x"),
+            ("失败{\"password\":\"pw9x\"}结束", "pw9x"),
+            ("失败password=[\"pw9x\"]", "pw9x"),
+            ("失败_token=pw9x", "pw9x"),
+            ("失败10.1.2.3结束", "10.1.2.3"),
+            ("失败8.8.4.4结束", "8.8.4.4"),
+            ("失败[fd00::7]:5432结束", "fd00::7"),
+            ("失败fd00::7结束", "fd00::7"),
+        ] {
+            let out = sanitize_error(input, false);
+            assert!(!out.contains(secret), "{input}: {out}");
+        }
+        assert_eq!(
+            sanitize_error("失败username和password结束", false),
+            "失败[USERNAME_REDACTED]和[PASSWORD_REDACTED]结束"
         );
     }
 
