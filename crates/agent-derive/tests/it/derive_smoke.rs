@@ -1,4 +1,4 @@
-//! Smoke tests for `#[derive(AgentSchema)]` (P4 / #1952 + P5 / #1953).
+//! Smoke tests for `#[derive(AgentSchema)]`.
 //!
 //! Covers:
 //! - Primitive field mapping (String, integer family, f32/f64, bool)
@@ -32,7 +32,7 @@ struct Mixed {
     b: bool,
 }
 
-// ── Nested + Vec + Option (P5 / #1953) ─────────────────────────────────────
+// ── Nested + Vec + Option ─────────────────────────────────────
 
 #[derive(AgentSchema)]
 #[allow(dead_code)]
@@ -152,7 +152,7 @@ fn derived_schema_rejects_wrong_type() {
     );
 }
 
-// ── P5 / #1953: Vec / Option / nested ──────────────────────────────────────
+// ── Vec / Option / nested ──────────────────────────────────────
 
 #[test]
 fn vec_of_string_emits_array_of_strings() {
