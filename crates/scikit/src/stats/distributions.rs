@@ -1060,6 +1060,10 @@ pub fn binomial_coef(n: u64, k: u64) -> f64 {
     let mut result = 1.0;
     for i in 0..k {
         result *= (n - i) as f64 / (i + 1) as f64;
+        if result.is_infinite() {
+            // The partial products only grow, so the result stays infinite.
+            break;
+        }
     }
     result
 }
@@ -1067,6 +1071,12 @@ pub fn binomial_coef(n: u64, k: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binomial_coef_is_infinite_for_a_huge_n() {
+        assert_eq!(binomial_coef(u64::MAX, u64::MAX / 2), f64::INFINITY);
+        assert_eq!(binomial_coef(10, 3), 120.0);
+    }
 
     #[test]
     fn factorial_is_infinite_for_a_huge_n() {
