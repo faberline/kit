@@ -213,8 +213,7 @@ impl BashTool {
                 ));
             }
         };
-        let status = status
-            .map_err(|e| AgentError::CommandFailed(format!("Command execution failed: {}", e)))?;
+        let status = status.map_err(command_execution_error)?;
 
         let exit_code = status.code().unwrap_or(-1);
         let mut stdout = String::from_utf8_lossy(&stdout_bytes).to_string();
@@ -535,8 +534,7 @@ impl StreamingBashTool {
             }
         };
 
-        let status = status
-            .map_err(|e| AgentError::CommandFailed(format!("Failed to wait for command: {}", e)))?;
+        let status = status.map_err(command_wait_error)?;
 
         Ok(status.code().unwrap_or(-1))
     }
@@ -557,8 +555,31 @@ pub enum StreamOutput {
     Stderr(String),
 }
 
+/// The error for a command whose exit status cannot be read.
+fn command_execution_error(e: std::io::Error) -> AgentError {
+    AgentError::CommandFailed(format!("Command execution failed: {e}"))
+}
+
+/// The error for a child process that cannot be waited for.
+fn command_wait_error(e: std::io::Error) -> AgentError {
+    AgentError::CommandFailed(format!("Failed to wait for command: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn os_errors_map_to_command_failed() {
+        let e = || std::io::Error::other("boom");
+        assert_eq!(
+            super::command_execution_error(e()).to_string(),
+            super::AgentError::CommandFailed("Command execution failed: boom".into()).to_string()
+        );
+        assert_eq!(
+            super::command_wait_error(e()).to_string(),
+            super::AgentError::CommandFailed("Failed to wait for command: boom".into()).to_string()
+        );
+    }
+
     use super::*;
 
     /// A policy that allows only the given first words of a command.

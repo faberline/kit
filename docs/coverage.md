@@ -58,18 +58,12 @@ line of its file with that text.
 | File | Code | Reason | Why |
 |---|---|---|---|
 | `agent-graph/src/graph.rs` | `.ok_or_else(\|\| GraphError::UnknownNode(current.clone()))?;` | Unreachable guard | `current` is the entry node or an edge target. The graph builder checks that each of them is a node. |
-| `agent/src/tools/analysis.rs` | `.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {}", e)))?;` | OS failure | The HTTP client with the default settings fails to build only when the TLS backend cannot start. |
-| `agent/src/tools/analysis.rs` | `made.map_err(\|e\| AgentError::ConfigError(format!("Failed to create HTTP client: {e}")))` | OS failure | Same as the line above, with redirects off. |
-| `agent/src/tools/bash.rs` | `.map_err(\|e\| AgentError::CommandFailed(format!("Command execution failed: {}", e)))?;` | OS failure | `child.wait()` fails only on an OS error for a child that the process started. |
-| `agent/src/tools/bash.rs` | `.map_err(\|e\| AgentError::CommandFailed(format!("Failed to wait for command: {}", e)))?;` | OS failure | Same as the row above, in `StreamingBashTool`. |
 | `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation("eigh did not converge".into()));` | Numeric guard | `eigh` (Jacobi) did not converge in 100 sweeps. Jacobi converges for each finite symmetric matrix. |
 | `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation("eig did not converge".into()));` | Numeric guard | `eig` (shifted QR) did not converge in the iteration limit. |
 | `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation("svd did not converge".into()));` | Numeric guard | `svd` did not converge in the iteration limit. |
-| `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation(` | Numeric guard | The SVD basis completion found fewer vectors than needed. The unit vectors always give enough. |
-| `arraykit/src/array/linalg_decomp.rs` | `"svd basis is incomplete".into(),` | Numeric guard | Same as the row above. |
-| `arraykit/src/array/linalg_decomp.rs` | `));` | Numeric guard | Same as the row above. |
+| `arraykit/src/array/linalg_decomp.rs` | `return Err(svd_basis_incomplete());` | Numeric guard | The SVD basis completion found fewer vectors than needed. The unit vectors always give enough. |
 
-Count: 11 lines. Unreachable guard 1, numeric guard 6, OS failure 4.
+Count: 5 lines. Unreachable guard 1, numeric guard 4, OS failure 0.
 
 ### Lines that only Linux covers
 
