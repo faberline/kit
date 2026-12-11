@@ -366,6 +366,17 @@ mod tests {
     }
 
     #[test]
+    fn euler_and_rk4_with_a_valid_span_succeed() {
+        // These calls use `decay`, so one instantiation of each solver runs
+        // both the normal path and the failure paths of the tests above.
+        for (solver, tol) in [(OdeSolver::Euler, 5e-3), (OdeSolver::RK4, 1e-8)] {
+            let r = solve_ivp(decay, (0.0, 1.0), &[1.0], solver, 0.01, 1e-6);
+            assert!(r.success);
+            assert!((r.y.last().unwrap()[0] - (-1.0_f64).exp()).abs() < tol);
+        }
+    }
+
+    #[test]
     fn a_max_step_that_is_not_positive_does_not_hang() {
         for solver in [OdeSolver::Euler, OdeSolver::RK4, OdeSolver::RK45] {
             for max_step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
