@@ -95,6 +95,13 @@ impl EstimateTokenizer {
     pub fn new() -> Self {
         Self { chars_per_token: 4 }
     }
+
+    /// Count tokens for a text of `len` bytes. Saturates at `u32::MAX`.
+    fn count_len(&self, len: usize) -> u32 {
+        u32::try_from(len / self.chars_per_token as usize)
+            .unwrap_or(u32::MAX)
+            .max(1)
+    }
 }
 
 impl Default for EstimateTokenizer {
@@ -105,7 +112,7 @@ impl Default for EstimateTokenizer {
 
 impl Tokenizer for EstimateTokenizer {
     fn count(&self, text: &str) -> u32 {
-        (text.len() as u32 / self.chars_per_token).max(1)
+        self.count_len(text.len())
     }
 
     fn truncate(&self, text: &str, max_tokens: u32) -> String {
@@ -202,6 +209,13 @@ pub fn estimate_cost(input_tokens: u32, output_tokens: u32, model: &str) -> f64 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimate_count_saturates_for_huge_length() {
+        let t = EstimateTokenizer::new();
+        assert_eq!(t.count_len((1usize << 32) + 4), (1 << 30) + 1);
+        assert_eq!(t.count_len(usize::MAX), u32::MAX);
+    }
 
     #[test]
     fn a_vocabulary_that_fails_to_load_is_a_config_error() {
