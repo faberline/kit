@@ -496,7 +496,13 @@ pub(super) enum GeminiPart {
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct GeminiFunctionCall {
     pub(super) name: String,
+    /// A function with no parameters comes without `args`.
+    #[serde(default = "empty_args")]
     pub(super) args: serde_json::Value,
+}
+
+fn empty_args() -> serde_json::Value {
+    serde_json::json!({})
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -757,6 +763,17 @@ mod tests {
         assert_eq!(calls[0].arguments, serde_json::json!({"city": "Paris"}));
         assert_eq!(response.finish_reason, "stop");
         assert_eq!(response.usage.total_tokens, 3);
+    }
+
+    /// A function with no parameters comes without `args`. It is still a tool call.
+    #[test]
+    fn function_call_without_args_is_a_tool_call_with_empty_arguments() {
+        let raw = r#"{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}"#;
+        let response = parse_response(raw, "gemini-2.0-flash".into()).unwrap();
+        let calls = response.tool_calls.expect("one tool call expected");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "get_time");
+        assert_eq!(calls[0].arguments, serde_json::json!({}));
     }
 
     /// The thought signature of a function call goes back unchanged (Gemini 3).

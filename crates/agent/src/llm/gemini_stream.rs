@@ -240,6 +240,21 @@ mod tests {
         assert!(chunks[1].is_final);
     }
 
+    /// A function with no parameters comes without `args`. It is still a tool call.
+    #[test]
+    fn gemini_sse_function_call_without_args_is_one_chunk() {
+        let mut parser = GeminiSseParser::new();
+        let out = parser.push(
+            sse(r#"{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}"#)
+                .as_bytes(),
+        );
+        let chunks: Vec<StreamChunk> = out.into_iter().map(|c| c.unwrap()).collect();
+        let calls = chunks[0].tool_calls.as_ref().expect("a tool call chunk");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "get_time");
+        assert_eq!(calls[0].arguments, serde_json::json!({}));
+    }
+
     #[test]
     fn gemini_sse_function_call_keeps_its_thought_signature() {
         let mut parser = GeminiSseParser::new();
