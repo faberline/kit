@@ -215,11 +215,13 @@ where
 
     let max_iter = 1_000_000;
     let mut iter = 0;
+    // Time tolerance relative to the time scale of the span, not absolute.
+    let eps_t = 10.0 * f64::EPSILON * t0.abs().max(tf.abs()).max(f64::MIN_POSITIVE);
 
-    while t < tf - 1e-14 && iter < max_iter {
+    while t < tf - eps_t && iter < max_iter {
         iter += 1;
         dt = dt.min(tf - t);
-        if dt < 1e-15 {
+        if dt < eps_t {
             break;
         }
 
@@ -291,18 +293,23 @@ where
             .collect();
 
         // Error estimate
-        let err: f64 = y_new
-            .iter()
-            .zip(y_err.iter())
-            .map(|(a, b)| {
-                let scale = rtol * a.abs().max(1.0);
-                ((a - b) / scale).powi(2)
-            })
-            .sum::<f64>()
-            .sqrt()
-            / (n as f64).sqrt();
+        // An empty state has no error: every step is exact.
+        let err: f64 = if n == 0 {
+            0.0
+        } else {
+            y_new
+                .iter()
+                .zip(y_err.iter())
+                .map(|(a, b)| {
+                    let scale = rtol * a.abs().max(1.0);
+                    ((a - b) / scale).powi(2)
+                })
+                .sum::<f64>()
+                .sqrt()
+                / (n as f64).sqrt()
+        };
 
-        if err <= 1.0 || dt <= 1e-14 {
+        if err <= 1.0 {
             // Accept step
             t += dt;
             y = y_new;
@@ -326,13 +333,31 @@ where
         y: y_vals,
         // Success means the solver reached the end time. It stops early when
         // the step becomes too small or after `max_iter` steps (issue #539).
-        success: t >= tf - 1e-14,
+        success: t >= tf - eps_t,
         nfev,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rk45_short_time_span_integrates_to_the_end() {
+        let f = |_: f64, y: &[f64]| vec![-1e14 * y[0]];
+        let r = solve_ivp(f, (0.0, 1e-14), &[1.0], OdeSolver::RK45, 1e-15, 1e-6);
+        assert!(r.success);
+        assert_eq!(*r.t.last().unwrap(), 1e-14);
+        let y = r.y.last().unwrap()[0];
+        assert!((y - (-1.0f64).exp()).abs() < 1e-6, "y = {y}");
+    }
+
+    #[test]
+    fn rk45_with_an_empty_state_succeeds() {
+        let r = solve_ivp(decay, (0.0, 1.0), &[], OdeSolver::RK45, 0.1, 1e-6);
+        assert!(r.success);
+        assert!((r.t.last().unwrap() - 1.0).abs() < 1e-12);
+        assert!(r.y.last().unwrap().is_empty());
+    }
+
     #[test]
     fn rk45_with_a_too_small_step_does_not_succeed() {
         let r = solve_ivp(decay, (0.0, 1.0), &[1.0], OdeSolver::RK45, 1e-16, 1e-6);
@@ -362,7 +387,7 @@ mod tests {
     /// dy/dt = -y. The RK45 tests use this one named function, so they
     /// share one instantiation of `rk45_solve`.
     fn decay(_t: f64, y: &[f64]) -> Vec<f64> {
-        vec![-y[0]]
+        y.iter().map(|v| -v).collect()
     }
 
     #[test]
