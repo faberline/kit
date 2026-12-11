@@ -259,7 +259,11 @@ where
 
     /// Drive the run loop for a single user turn. Returns the typed
     /// `Output` on success, or a `AgentError` on the first hard failure
-    /// (max turns reached, max revisions reached, tool error, LLM error).
+    /// (max turns reached, max revisions reached, LLM error).
+    ///
+    /// A tool error is not a hard failure. The agent emits
+    /// [`AgentEvent::ToolCallFailed`] and sends the error to the model as the
+    /// tool result, so the model can react to it.
     ///
     /// On validation failure, the agent feeds the error back to the LLM and
     /// asks for a corrected reply, up to [`max_revisions`](AgentBuilder::max_revisions)
