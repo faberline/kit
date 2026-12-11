@@ -67,10 +67,13 @@ fn internal_ip_regex() -> &'static Regex {
 }
 
 /// Regex for matching an `Authorization:` header with any scheme
+///
+/// An unquoted value is the scheme word and the comma-separated auth-params after it
+/// (`Digest username="bob", nonce="n", response="h"`) (#1175).
 fn authorization_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+(?:\s+\S+)?)"#)
+        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#)
             .expect("valid regex")
     })
 }
@@ -462,6 +465,14 @@ mod tests {
             ("401 with Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
             ("401 with authorization: Digest abc", "abc"),
             ("401 with Authorization: rawtoken42", "rawtoken42"),
+            (
+                "401 Authorization: AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20250101/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=fe5f80f77d5fa3beca038a248ff027",
+                "fe5f80f77d5fa3beca038a248ff027",
+            ),
+            (
+                r#"Authorization: Digest username="bob", realm="x", nonce="n", response="6629fae49393a05397450978507c4ef1""#,
+                "6629fae49393a05397450978507c4ef1",
+            ),
         ] {
             let sanitized = sanitize_error(error, false);
             assert!(!sanitized.contains(value), "{error} -> {sanitized}");
