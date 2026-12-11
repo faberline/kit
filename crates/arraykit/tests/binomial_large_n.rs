@@ -22,6 +22,18 @@ fn mean_var(xs: &[u64]) -> (f64, f64) {
 }
 
 #[test]
+fn binomial_above_2_pow_53_is_approximate_but_near_the_mean() {
+    // Binomial(2^60, 0.5): an f64 cannot hold every n above 2^53, so the draw
+    // is approximate. It stays within 8 standard deviations (2^29 each) of 2^59.
+    let draws = draws_in_time(1 << 60, 0.5, 100);
+    let mean = (1u64 << 59) as f64;
+    let sd = (1u64 << 29) as f64;
+    for d in draws {
+        assert!(((d as f64) - mean).abs() < 8.0 * sd, "draw {d}");
+    }
+}
+
+#[test]
 fn binomial_with_a_huge_n_returns() {
     // Binomial(2^50, 0.5): mean 2^49, standard deviation 2^24.
     let draws = draws_in_time(1 << 50, 0.5, 100);
