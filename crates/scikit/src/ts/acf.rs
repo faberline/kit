@@ -147,11 +147,10 @@ impl LjungBoxResult {
 /// Uses chi-squared CDF approximation for p-value.
 pub fn ljung_box(data: &[f64], lags: usize) -> Result<LjungBoxResult> {
     let n = data.len();
-    if n < lags + 1 {
-        return Err(TsError::InsufficientData {
-            need: lags + 1,
-            got: n,
-        });
+    // A huge `lags` saturates, so the check still fails.
+    let need = lags.saturating_add(1);
+    if n < need {
+        return Err(TsError::InsufficientData { need, got: n });
     }
 
     let acf_vals = acf(data, lags)?;
@@ -287,6 +286,18 @@ fn ln_gamma(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ljung_box_returns_an_error_for_a_huge_lags() {
+        let r = super::ljung_box(&[1.0, 2.0, 3.0], usize::MAX);
+        assert!(matches!(
+            r,
+            Err(super::TsError::InsufficientData {
+                need: usize::MAX,
+                got: 3
+            })
+        ));
+    }
+
     #[test]
     fn floor_tiny_replaces_values_near_zero() {
         assert_eq!(super::floor_tiny(0.0), 1e-30);
