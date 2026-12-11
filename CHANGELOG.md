@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `NdArray::histogram` documents its panics. For `bins = usize::MAX` it panics with "histogram: bins + 1 overflows usize". Before, the message was "capacity overflow" and the doc had no `# Panics` section. (#1348)
+- arraykit: `pad` returns `ArrayError::InvalidOperation` when the memory for the result cannot be reserved. Before, it panicked with "capacity overflow" when the padded size fitted `usize` but not the allocation limit. (#1346)
+- agent: ReadFileTool and EditFileTool read the whole file when the size limit is usize::MAX. Before, the limit plus one overflowed: a debug build panicked and a release build read 0 bytes, so edit_file said old_string was not found. (#1344)
+- kit-http: `url_for_log` removes the user name and password when the URL does not parse. Before, a URL such as `http://user:secret@host:99999/x` kept `user:secret@`, and `LoggingMiddleware` wrote it to the log. (#1342)
+- scikit: upsample and resample_to_len return TsError::InvalidParameter when the output length overflows usize or cannot be reserved. Before, a huge factor or target length panicked, looped for a very long time or aborted. (#1340)
+- docs: `docs/threat-model.md` has its text again. #1325 had removed it by accident. A `kit-core` test fails when a `docs/*.md` file that the README links to is empty. (#1338)
+
 - frame: `Value` compares `Int` and `Float` by exact value in `Eq`, `Hash` and `Ord`. A `Float` equals an `Int` only when it is whole, in the `i64` range and has the same value. Before, the `Int` was cast to `f64`, so `Int(2^53+1)` equalled `Float(2^53)` and `Eq` was not transitive. Breaking: a join of `Int` and `Float` keys above 2^53 no longer matches keys that differ. (#1335)
 - scikit: `lfilter`, `sosfilt`, `filtfilt` and `filtfilt_with` document when they panic: an empty `a`, an `a[0]` that is zero or not finite, and for `filtfilt` a pole at z = 1. A `should_panic` test covers each case. Before, only the padlen panic of `filtfilt_with` was documented. (#1333)
 - arraykit: `NdArray::eye`, `identity` and `repeat` document their panic when the result size does not fit in `usize`, and panic with a clear message. `NdArray::pad` returns `ArrayError::InvalidOperation` when the padded size overflows. Before, a release build wrapped the size and then panicked out of bounds, and `pad` panicked on the overflow. (#1331)
