@@ -295,12 +295,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_connection_is_a_connection_error() {
-        // Bind a port, then close it, so nothing listens there.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // Keep the socket bound and not listening, so the kernel refuses each
+        // connect and no other test can take the port. macOS drops a connect
+        // to such a socket, so there the port is freed as before.
+        let addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let socket =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        socket.bind(&addr.into()).unwrap();
+        let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+        let _keep = cfg!(target_os = "linux").then_some(socket);
         let error = reqwest::get(format!("http://127.0.0.1:{port}/"))
             .await
             .unwrap_err();
