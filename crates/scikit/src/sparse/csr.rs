@@ -187,15 +187,27 @@ impl CsrMatrix {
     }
 
     /// Get value at (row, col). Returns 0.0 if not stored.
+    ///
+    /// The values of a duplicate position are added, as in SciPy.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `row` or `col` is out of range, where SciPy raises `IndexError`.
     pub fn get(&self, row: usize, col: usize) -> f64 {
-        let start = self.indptr[row];
-        let end = self.indptr[row + 1];
-        for k in start..end {
-            if self.indices[k] == col {
-                return self.data[k];
-            }
-        }
-        0.0
+        assert!(
+            row < self.nrows,
+            "row {row} out of bounds for {} rows",
+            self.nrows
+        );
+        assert!(
+            col < self.ncols,
+            "column {col} out of bounds for {} columns",
+            self.ncols
+        );
+        (self.indptr[row]..self.indptr[row + 1])
+            .filter(|&k| self.indices[k] == col)
+            .map(|k| self.data[k])
+            .sum()
     }
 
     /// Convert to dense row-major format.
@@ -203,7 +215,7 @@ impl CsrMatrix {
         let mut dense = vec![0.0; self.nrows * self.ncols];
         for i in 0..self.nrows {
             for k in self.indptr[i]..self.indptr[i + 1] {
-                dense[i * self.ncols + self.indices[k]] = self.data[k];
+                dense[i * self.ncols + self.indices[k]] += self.data[k];
             }
         }
         dense
@@ -344,6 +356,27 @@ impl CsrMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn duplicate_entries_are_summed_by_get_to_dense_and_dot() {
+        // SciPy csr_matrix gives 3.0 for the three reads.
+        let m = super::CsrMatrix::new(1, 2, vec![0, 2], vec![0, 0], vec![1.0, 2.0]).unwrap();
+        assert_eq!(m.get(0, 0), 3.0);
+        assert_eq!(m.to_dense(), vec![3.0, 0.0]);
+        assert_eq!(m.dot(&[1.0, 1.0]), vec![3.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "column 5 out of bounds")]
+    fn get_panics_for_a_column_out_of_range() {
+        super::CsrMatrix::eye(2).get(0, 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "row 5 out of bounds")]
+    fn get_panics_for_a_row_out_of_range() {
+        super::CsrMatrix::eye(2).get(5, 0);
+    }
+
     #[test]
     fn from_coo_sums_duplicates() {
         let m = super::CsrMatrix::from_coo(2, 2, &[0, 1, 0], &[1, 0, 1], &[2.0, 5.0, 3.0]).unwrap();
