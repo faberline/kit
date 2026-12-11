@@ -576,11 +576,7 @@ mod tests {
             let x = x as f64;
             let stirling = (x + 0.5) * (x + 1.0).ln() - (x + 1.0) + 0.5 * (2.0 * PI).ln();
             let want = ln_gamma(x + 1.0) - stirling;
-            assert!(
-                (stirling_tail(x) - want).abs() < 1e-10,
-                "x {x}: {} against {want}",
-                stirling_tail(x)
-            );
+            assert!((stirling_tail(x) - want).abs() < 1e-10);
         }
     }
 
