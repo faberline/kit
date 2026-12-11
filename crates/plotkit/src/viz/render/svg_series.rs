@@ -277,15 +277,18 @@ impl SvgRenderer {
             return;
         }
         let n_rows = data.len();
-        let n_cols = data[0].len();
+        // Rows may differ in length. The grid is as wide as the longest row.
+        let n_cols = data.iter().map(Vec::len).max().unwrap_or(0);
+        if n_cols == 0 {
+            return;
+        }
 
+        // The colour scale uses finite values only.
         let mut vmin = f64::INFINITY;
         let mut vmax = f64::NEG_INFINITY;
-        for row in data {
-            for &v in row {
-                vmin = vmin.min(v);
-                vmax = vmax.max(v);
-            }
+        for &v in data.iter().flatten().filter(|v| v.is_finite()) {
+            vmin = vmin.min(v);
+            vmax = vmax.max(v);
         }
 
         let cell_w = self.plot_width() / n_cols as f64;
@@ -293,6 +296,10 @@ impl SvgRenderer {
 
         for (i, row) in data.iter().enumerate() {
             for (j, &val) in row.iter().enumerate() {
+                // A non-finite cell is missing: it has no fill.
+                if !val.is_finite() {
+                    continue;
+                }
                 let t = if (vmax - vmin).abs() < 1e-15 {
                     0.5
                 } else {
