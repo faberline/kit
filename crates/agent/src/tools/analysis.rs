@@ -359,22 +359,35 @@ fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<serde_json::V
     let link_re = regex::Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([^<]+)</a>"#)
         .expect("Invalid regex");
     let snippet_re =
-        regex::Regex::new(r#"class="result__snippet"[^>]*>([^<]+)</a>"#).expect("Invalid regex");
+        regex::Regex::new(r#"(?s)class="result__snippet"[^>]*>(.*?)</a>"#).expect("Invalid regex");
 
     let links: Vec<_> = link_re.captures_iter(html).collect();
-    let snippets: Vec<_> = snippet_re.captures_iter(html).collect();
+    let tag_re = regex::Regex::new(r"<[^>]*>").expect("Invalid regex");
 
     for (i, link_cap) in links.iter().take(max_results).enumerate() {
-        let url = link_cap.get(1).map(|m| m.as_str()).unwrap_or("");
+        let url = link_cap
+            .get(1)
+            .map(|m| html_escape::decode_html_entities(m.as_str()).to_string())
+            .unwrap_or_default();
         let title = link_cap
             .get(2)
             .map(|m| html_escape::decode_html_entities(m.as_str()).to_string())
             .unwrap_or_default();
 
-        let snippet = snippets
-            .get(i)
+        // The snippet belongs to this result only when it lies between this
+        // link and the next one.
+        let block_start = link_cap.get(0).map_or(0, |m| m.end());
+        let block_end = links
+            .get(i + 1)
+            .and_then(|cap| cap.get(0))
+            .map_or(html.len(), |m| m.start());
+        let snippet = snippet_re
+            .captures(&html[block_start..block_end])
             .and_then(|cap| cap.get(1))
-            .map(|m| html_escape::decode_html_entities(m.as_str()).to_string())
+            .map(|m| {
+                let text = tag_re.replace_all(m.as_str(), "");
+                html_escape::decode_html_entities(&text).to_string()
+            })
             .unwrap_or_default();
 
         if !url.is_empty() {
@@ -1187,6 +1200,29 @@ mod coverage_web_tests {
                 "snippet": ""
             })]
         );
+    }
+
+    #[test]
+    fn parse_snippet_goes_to_its_own_result() {
+        let html = r#"<a class="result__a" href="https://a/1">A</a><a class="result__a" href="https://b/2">B</a><a class="result__snippet" href="x">Snip B</a>"#;
+        let results = parse_duckduckgo_results(html, 10);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["snippet"], "");
+        assert_eq!(results[1]["snippet"], "Snip B");
+    }
+
+    #[test]
+    fn parse_snippet_with_inline_tags_is_stripped() {
+        let html = r#"<a class="result__a" href="https://a/1">A</a><a class="result__snippet" href="x">one <b>bold</b> &amp; two</a>"#;
+        let results = parse_duckduckgo_results(html, 10);
+        assert_eq!(results[0]["snippet"], "one bold & two");
+    }
+
+    #[test]
+    fn parse_url_is_entity_decoded() {
+        let html = r#"<a class="result__a" href="https://x/?a=1&amp;b=2">X</a>"#;
+        let results = parse_duckduckgo_results(html, 10);
+        assert_eq!(results[0]["url"], "https://x/?a=1&b=2");
     }
 
     #[tokio::test]
