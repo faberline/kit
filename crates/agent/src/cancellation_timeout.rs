@@ -180,6 +180,11 @@ where
     }
 }
 
+/// The seconds in [`AgentError::Timeout`]: the duration rounded up, at least 1.
+pub(crate) fn timeout_secs(duration: Duration) -> u64 {
+    (duration.as_secs() + u64::from(duration.subsec_nanos() > 0)).max(1)
+}
+
 /// Race `future` against `duration`. On expiry returns
 /// [`AgentError::Timeout`] carrying the requested duration (seconds,
 /// rounded up); otherwise returns the future's output.
@@ -189,7 +194,7 @@ where
 {
     match tokio::time::timeout(duration, future).await {
         Ok(v) => Ok(v),
-        Err(_) => Err(AgentError::Timeout(duration.as_secs().max(1))),
+        Err(_) => Err(AgentError::Timeout(timeout_secs(duration))),
     }
 }
 
@@ -210,7 +215,7 @@ where
         _ = token.cancelled() => Err(AgentError::Cancelled),
         out = tokio::time::timeout(duration, future) => match out {
             Ok(v) => Ok(v),
-            Err(_) => Err(AgentError::Timeout(duration.as_secs().max(1))),
+            Err(_) => Err(AgentError::Timeout(timeout_secs(duration))),
         }
     }
 }
@@ -335,6 +340,29 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::Cancelled));
+    }
+
+    /// The seconds in `Timeout` are rounded up, and at least 1 (#1018).
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn timeout_seconds_are_rounded_up() {
+        let token = CancellationToken::new();
+        for (ms, secs) in [(1500, 2), (1000, 1), (1, 1), (0, 1), (2001, 3)] {
+            let d = Duration::from_millis(ms);
+            let err = with_timeout(std::future::pending::<()>(), d)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::Timeout(s) if s == secs),
+                "{ms} {err:?}"
+            );
+            let err = run_with_deadline(std::future::pending::<()>(), &token, d)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, AgentError::Timeout(s) if s == secs),
+                "{ms} {err:?}"
+            );
+        }
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
