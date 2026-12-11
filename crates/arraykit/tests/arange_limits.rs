@@ -24,3 +24,9 @@ fn arange_with_a_normal_range_still_works() {
         &[0.0, 0.25, 0.5, 0.75]
     );
 }
+
+#[test]
+fn arange_of_i32_checks_bounds_too() {
+    assert_eq!(NdArray::<i32>::arange(0, 5, 2).unwrap().data(), &[0, 2, 4]);
+    assert!(NdArray::<i32>::arange(0, 5, 0).is_err());
+}
