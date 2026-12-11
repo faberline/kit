@@ -746,6 +746,12 @@ fn test_abs() {
 }
 
 #[test]
+fn test_clip_min_above_max_upper_bound_wins() {
+    let arr: NdArray<f64> = NdArray::new(vec![3.0, 10.0], vec![2]).unwrap();
+    assert_eq!(arr.clip(5.0, 1.0).data(), &[1.0, 1.0]);
+}
+
+#[test]
 fn test_clip() {
     let arr: NdArray<f64> = NdArray::new(vec![1.0, 5.0, 10.0, 15.0], vec![4]).unwrap();
     let clipped = arr.clip(3.0, 12.0);
