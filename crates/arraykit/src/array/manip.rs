@@ -160,17 +160,24 @@ impl<T: ArrayElement> NdArray<T> {
             return Err(ArrayError::InvalidOperation("empty array list".into()));
         }
 
-        // A 1D array is one row: as in numpy.vstack, it becomes shape (1, n) first.
-        if arrays[0].ndim() == 1 {
-            let rows = arrays
-                .iter()
-                .map(|a| NdArray::new(a.data().to_vec(), vec![1, a.size()]))
-                .collect::<Result<Vec<_>>>()?;
-            let refs: Vec<&NdArray<T>> = rows.iter().collect();
-            return Self::concatenate(&refs, 0);
-        }
-
-        Self::concatenate(arrays, 0)
+        // As in numpy.vstack, each array of fewer than 2 dimensions becomes
+        // one row of shape (1, n). Other arrays stay as they are.
+        let rows = arrays
+            .iter()
+            .map(|a| {
+                if a.ndim() < 2 {
+                    NdArray::new(a.data().to_vec(), vec![1, a.size()]).map(Some)
+                } else {
+                    Ok(None)
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let refs: Vec<&NdArray<T>> = arrays
+            .iter()
+            .zip(&rows)
+            .map(|(a, row)| row.as_ref().unwrap_or(a))
+            .collect();
+        Self::concatenate(&refs, 0)
     }
 
     /// Horizontal stack (column-wise, axis=1 for 2D, axis=0 for 1D).
