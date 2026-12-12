@@ -139,7 +139,8 @@ impl NdArray<f64> {
 
     /// Cholesky decomposition for symmetric positive-definite matrices.
     ///
-    /// Returns lower triangular L such that A = L * L^T.
+    /// Returns lower triangular L such that A = L * L^T. Only the lower triangle of A is read.
+    /// A matrix that is not positive definite, or that holds a NaN there, is an error.
     pub fn cholesky(&self) -> Result<NdArray<f64>> {
         if self.ndim() != 2 {
             return Err(ArrayError::ShapeMismatch {
@@ -167,7 +168,7 @@ impl NdArray<f64> {
 
                 if i == j {
                     let diag = self.data[i * n + i] - sum;
-                    if diag <= 0.0 {
+                    if diag.is_nan() || diag <= 0.0 {
                         return Err(ArrayError::InvalidOperation(
                             "matrix is not positive definite".into(),
                         ));

@@ -27,10 +27,16 @@ impl Value {
     }
 
     /// Try to get as i64.
+    ///
+    /// A float loses its fraction. NaN, an infinity and a float outside the `i64` range
+    /// have no integer value and give `None`.
     pub fn as_int(&self) -> Option<i64> {
         match self {
             Value::Int(v) => Some(*v),
-            Value::Float(v) => Some(*v as i64),
+            // 2^63 is exact in f64, so the range test is exact.
+            Value::Float(v) => (-9223372036854775808.0..9223372036854775808.0)
+                .contains(v)
+                .then_some(*v as i64),
             Value::Bool(v) => Some(if *v { 1 } else { 0 }),
             _ => None,
         }

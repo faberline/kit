@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- frame: `Value::as_int` gives `None`, and `Series::to_i64` gives `FrameError::TypeMismatch`, for a float that is NaN, infinite or outside the `i64` range (#1651), as pandas raises an error. Before, NaN gave 0 and the other values gave the nearest end of the range.
 - kit-core, kit-http: `sanitize_error` and kit-http `sanitize_error_message` redact more (#1640). The value of a `private_key`, `access_key`, `credential`, `cookie`, `session_id` or `passphrase` key goes, with the same affixes as `token`, when `:` or `=` comes after the key. An unquoted `cookie` or `passphrase` value goes to the end of the line. A PEM private key block goes, also without a key name. Before, these values stayed. When the values of two keys touch, one `[REDACTED]` takes the place of both, and the key name of the second can go. The list of key names is closed; `docs/threat-model.md` has it.
 - agent: the default models of `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider`, the default summary model of `ContextManager` and the lists of `supported_models` are the current ones (#1636). Before, they were models that the providers retired. A default model can change in a minor version when its provider retires it. Set the model in your code to keep one.
 - agent: `ClaudeProvider` and `OpenAIProvider` return `AgentError::ApiError` for a reply that the model refused (#1636). Before, the reply was empty.

@@ -1,4 +1,5 @@
-//! FFT implementation: radix-2 for powers of two and a direct DFT for other lengths.
+//! FFT implementation: radix-2 for powers of two, mixed radix for a length with small odd
+//! factors, and Bluestein for the other lengths.
 
 use std::f64::consts::PI;
 
@@ -78,7 +79,8 @@ impl std::ops::Mul<f64> for Complex {
 /// Compute the FFT of a complex signal.
 ///
 /// Powers of two use radix-2 Cooley-Tukey. Other lengths use the exact
-/// length-n DFT, so the output has the same length as the input.
+/// length-n DFT, so the output has the same length as the input. The time is
+/// O(n log n) for each length.
 ///
 /// # Examples
 ///
@@ -132,18 +134,37 @@ pub fn ifft(input: &[Complex]) -> Vec<Complex> {
     data
 }
 
-/// Direct DFT of exact length `n = input.len()`, O(n^2). No scaling.
+/// DFT of exact length `n = input.len()`, not a power of two. No scaling.
 ///
-/// `X[k] = sum_j x[j] * exp(-+2 pi i (j k mod n) / n)`; `inverse` picks `+`.
+/// `X[k] = sum_j x[j] * exp(-+2 pi i (j k mod n) / n)`; `inverse` picks `+`. A small odd
+/// prime factor `p` splits the sum into `p` transforms of length `n / p`. A length with no
+/// such factor takes `bluestein`.
 fn dft(input: &[Complex], inverse: bool) -> Vec<Complex> {
     let n = input.len();
-    let sign = if inverse { 1.0 } else { -1.0 };
+    let Some(p) = (3..64).step_by(2).find(|p| n.is_multiple_of(*p)) else {
+        return bluestein(input, inverse);
+    };
+    let m = n / p;
+    // parts[r] is the transform of x[r], x[r + p], x[r + 2p], ...
+    let parts: Vec<Vec<Complex>> = (0..p)
+        .map(|r| {
+            let mut part: Vec<Complex> = input.iter().skip(r).step_by(p).copied().collect();
+            if m.is_power_of_two() {
+                fft_radix2(&mut part, inverse);
+                part
+            } else {
+                dft(&part, inverse)
+            }
+        })
+        .collect();
+    let roots: Vec<Complex> = (0..n).map(|k| root_of_unity(k, n, inverse)).collect();
     (0..n)
         .map(|k| {
+            let mut root = 0;
             let mut acc = Complex::zero();
-            for (j, &x) in input.iter().enumerate() {
-                let angle = sign * 2.0 * PI * ((j * k) % n) as f64 / n as f64;
-                acc = acc + x * Complex::new(angle.cos(), angle.sin());
+            for part in &parts {
+                acc = acc + part[k % m] * roots[root];
+                root = (root + k) % n;
             }
             acc
         })
@@ -245,28 +266,76 @@ fn fft_radix2(data: &mut [Complex], inverse: bool) {
         }
     }
 
+    // The roots of unity come from one table. A product of `w` in a loop would add a
+    // rounding error in each step.
+    let roots: Vec<Complex> = (0..n / 2).map(|k| root_of_unity(k, n, inverse)).collect();
+
     // Butterfly passes
-    let sign = if inverse { 1.0 } else { -1.0 };
     let mut len = 2;
     while len <= n {
         let half = len / 2;
-        let angle = sign * 2.0 * PI / len as f64;
-        let wn = Complex::new(angle.cos(), angle.sin());
-
-        let mut start = 0;
-        while start < n {
-            let mut w = Complex::new(1.0, 0.0);
+        let stride = n / len;
+        for start in (0..n).step_by(len) {
             for k in 0..half {
                 let u = data[start + k];
-                let t = w * data[start + k + half];
+                let t = roots[k * stride] * data[start + k + half];
                 data[start + k] = u + t;
                 data[start + k + half] = u - t;
-                w = w * wn;
             }
-            start += len;
         }
         len <<= 1;
     }
+}
+
+/// `exp(-2 pi i k / n)` for `k < n`, or its conjugate for the inverse transform.
+fn root_of_unity(k: usize, n: usize, inverse: bool) -> Complex {
+    let sign = if inverse { 1.0 } else { -1.0 };
+    let angle = sign * 2.0 * PI * k as f64 / n as f64;
+    Complex::new(angle.cos(), angle.sin())
+}
+
+/// DFT of any length `n >= 1` in O(n log n), as a convolution (Bluestein). No scaling.
+///
+/// `j * k = (j^2 + k^2 - (k - j)^2) / 2`, so with `w[j] = exp(-+pi i j^2 / n)` the sum is
+/// `X[k] = w[k] * sum_j (x[j] * w[j]) * conj(w[k - j])`.
+fn bluestein(input: &[Complex], inverse: bool) -> Vec<Complex> {
+    let n = input.len();
+    // j^2 modulo 2n, one step at a time, so the square does not overflow.
+    let mut square = 0;
+    let chirp: Vec<Complex> = (0..n)
+        .map(|j| {
+            let w = root_of_unity(square, 2 * n, inverse);
+            square = (square + 2 * j + 1) % (2 * n);
+            w
+        })
+        .collect();
+
+    let m = (2 * n - 1).next_power_of_two();
+    let mut a = vec![Complex::zero(); m];
+    let mut b = vec![Complex::zero(); m];
+    for (j, (&x, &w)) in input.iter().zip(&chirp).enumerate() {
+        a[j] = x * w;
+        b[j] = w.conj();
+        // The index k - j can be negative: it wraps to the end.
+        b[(m - j) % m] = w.conj();
+    }
+    fft_radix2(&mut a, false);
+    fft_radix2(&mut b, false);
+    for (x, y) in a.iter_mut().zip(&b) {
+        *x = *x * *y;
+    }
+    fft_radix2(&mut a, true);
+    let scale = 1.0 / m as f64;
+    let mut out: Vec<Complex> = a.iter().zip(&chirp).map(|(&x, &w)| x * w * scale).collect();
+    if input.iter().all(|x| x.im == 0.0) {
+        // The transform of a real signal is symmetric, and bin 0 is real. Remove the rounding.
+        out[0].im = 0.0;
+        for k in 1..=n / 2 {
+            out[k] = (out[k] + out[n - k].conj()) * 0.5;
+            out[n - k] = out[k].conj();
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -386,5 +455,68 @@ mod tests {
         assert!(rfftfreq(0, 1.0).is_empty());
         assert_eq!(rfftfreq(0, 1.0).len(), rfft(&[]).len());
         assert_eq!(rfftfreq(1, 1.0), vec![0.0]);
+    }
+
+    /// The largest error of the transform of `exp(2 pi i f j / n)`, which is `n` in bin `f`
+    /// and 0 in the other bins, relative to `n`.
+    fn tone_error(n: usize, f: usize) -> f64 {
+        let tone: Vec<Complex> = (0..n).map(|j| root_of_unity(j * f % n, n, true)).collect();
+        let spectrum = fft(&tone);
+        assert_eq!(spectrum.len(), n);
+        let error = |(k, c): (usize, &Complex)| {
+            let want = if k == f { n as f64 } else { 0.0 };
+            (*c - Complex::new(want, 0.0)).norm() / n as f64
+        };
+        spectrum.iter().enumerate().map(error).fold(0.0, f64::max)
+    }
+
+    /// The error does not grow with the length, for each kind of length (#1651).
+    #[test]
+    fn a_tone_is_one_bin_for_each_length() {
+        for n in [
+            1,
+            2,
+            3,
+            63,
+            64,
+            65,
+            97,
+            100,
+            1000,
+            1009,
+            44_100,
+            1 << 16,
+            100_003,
+        ] {
+            let error = tone_error(n, n / 3);
+            assert!(error < 4e-15, "{n}: {error:e}");
+        }
+    }
+
+    /// Bin 0 of a real signal is real, and the spectrum is symmetric, for each algorithm.
+    #[test]
+    fn the_spectrum_of_a_real_signal_is_symmetric() {
+        for n in [67, 134, 1009] {
+            let x: Vec<Complex> = (0..n)
+                .map(|j| Complex::new((j as f64 * 1.3).sin() * 1e3 + 5.0, 0.0))
+                .collect();
+            let y = fft(&x);
+            assert_eq!(y[0].im, 0.0, "{n}");
+            for k in 1..n {
+                assert_eq!(y[k], y[n - k].conj(), "{n} {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_length_that_is_not_a_power_of_two_round_trips() {
+        for n in [3, 64, 65, 77, 1001, 50_021] {
+            let x: Vec<Complex> = (0..n)
+                .map(|j| Complex::new((j as f64).sin(), (j as f64 * 0.7).cos()))
+                .collect();
+            let back = ifft(&fft(&x));
+            let error = back.iter().zip(&x).map(|(a, b)| (*a - *b).norm());
+            assert!(error.fold(0.0, f64::max) < 1e-13, "{n}");
+        }
     }
 }

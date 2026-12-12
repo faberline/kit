@@ -155,7 +155,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::iloc_many | Series.iloc[list] | has | crates/frame/src/frame/series.rs |
 | Series::values | Series.values | has | crates/frame/src/frame/series.rs |
 | Series::to_f64 | Series.astype(float) | partial | crates/frame/src/frame/series.rs; fails on Null and on text |
-| Series::to_i64 | Series.astype(int) | partial | crates/frame/src/frame/series.rs; fails on Null and on text |
+| Series::to_i64 | Series.astype(int) | partial | crates/frame/src/frame/series.rs; fails on Null, on text and on a float with no i64 value |
 | Series::sum | Series.sum | partial | crates/frame/src/frame/series.rs; always returns a float; skips nulls |
 | Series::mean | Series.mean | partial | crates/frame/src/frame/series.rs; error on empty or all-Null input; pandas gives NaN |
 | Series::min | Series.min | partial | crates/frame/src/frame/series.rs; error on empty or all-Null input; pandas gives NaN |

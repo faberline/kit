@@ -1124,3 +1124,90 @@ fn pick_drops_a_position_that_is_not_below_the_length() {
         vec![Value::Int(2), Value::Int(0)]
     );
 }
+
+/// The result is the one of a scan over all the valid points, for each gap (#1651).
+#[test]
+fn interpolate_finds_the_neighbours_of_each_gap() {
+    let mut seed = 11u64;
+    let values: Vec<Value> = (0..200)
+        .map(|_| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            if seed >> 62 == 0 {
+                Value::Float((seed >> 30) as f64 / 1e9)
+            } else {
+                Value::Null
+            }
+        })
+        .collect();
+    let valid: Vec<(usize, f64)> = values
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| v.as_float().map(|f| (i, f)))
+        .collect();
+    let s = Series::new(values.clone());
+    let (linear, nearest) = (s.interpolate(), s.interpolate_method("nearest"));
+    for i in 0..values.len() {
+        let prev = valid.iter().rev().find(|(k, _)| *k <= i);
+        let next = valid.iter().find(|(k, _)| *k >= i);
+        let (want_linear, want_nearest) = match (prev, next) {
+            (Some(&(a, x)), Some(&(b, y))) if a < b => (
+                Value::Float(x + (i - a) as f64 / (b - a) as f64 * (y - x)),
+                Value::Float(if i - a <= b - i { x } else { y }),
+            ),
+            (Some(&(_, x)), Some(_)) => (Value::Float(x), Value::Float(x)),
+            (Some(&(_, x)), None) => (Value::Float(x), Value::Null),
+            _ => (Value::Null, Value::Null),
+        };
+        assert_eq!(linear.values()[i], want_linear, "{i}");
+        assert_eq!(nearest.values()[i], want_nearest, "{i}");
+    }
+}
+
+/// A float with no i64 value is an error, not 0 or i64::MAX (#1651).
+#[test]
+fn to_i64_rejects_a_float_with_no_integer_value() {
+    for f in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        9223372036854775808.0,
+        -1e19,
+    ] {
+        assert_eq!(Value::Float(f).as_int(), None, "{f}");
+        assert!(Series::new(vec![1.0, f]).to_i64().is_err(), "{f}");
+        assert!(Series::new(vec![f]).astype("int").values()[0].is_null());
+    }
+    let s = Series::new(vec![-9223372036854775808.0, -1.9, 2.5]);
+    assert_eq!(s.to_i64().unwrap(), vec![i64::MIN, -1, 2]);
+}
+
+/// The scaled value must not overflow to infinity or NaN (#1651).
+#[test]
+fn round_keeps_a_value_that_has_no_digit_at_the_position() {
+    let s = Series::new(vec![1e300, -2.5, 1e-5]);
+    assert_eq!(s.round(20).values()[0], Value::Float(1e300));
+    assert_eq!(s.round(400).values(), s.values());
+    assert_eq!(s.round(i32::MAX).values(), s.values());
+    assert!(s
+        .round(i32::MIN)
+        .values()
+        .iter()
+        .all(|v| *v == Value::Float(0.0)));
+    let s = Series::new(vec![1250.0, 1249.0, f64::INFINITY]);
+    let want = vec![1300.0, 1200.0, f64::INFINITY];
+    assert_eq!(s.round(-2).values(), Series::new(want).values());
+    assert!(Series::new(vec![f64::NAN]).round(2).to_f64().unwrap()[0].is_nan());
+}
+
+/// A linear relation has a correlation of at most 1 (#1651).
+#[test]
+fn corr_is_never_above_one() {
+    for n in 3..200 {
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin() * 0.1).collect();
+        let y: Vec<f64> = x.iter().map(|v| 3.0 * v).collect();
+        let r = Series::new(x.clone()).corr(&Series::new(y)).unwrap();
+        assert!(r <= 1.0 && r > 1.0 - 1e-12, "{n}: {r}");
+    }
+}

@@ -52,44 +52,15 @@ impl<T: ArrayElement> NdArray<T> {
         let total_size = Shape::new(new_dims.clone()).size();
         let mut result = Vec::with_capacity(total_size);
 
-        // For simple 1D case
-        if ndim == 1 {
-            for arr in arrays {
-                result.extend_from_slice(&arr.data);
-            }
-            return NdArray::new(result, new_dims);
-        }
-
-        // For higher dimensions, iterate through all indices
-        let _out_shape = Shape::new(new_dims.clone());
-        let mut out_index = vec![0usize; ndim];
-
-        for _ in 0..total_size {
-            // Find which array and local index this maps to
-            let mut axis_pos = out_index[axis];
-            let mut arr_idx = 0;
-            for (i, arr) in arrays.iter().enumerate() {
-                let arr_axis_len = arr.dims()[axis];
-                if axis_pos < arr_axis_len {
-                    arr_idx = i;
-                    break;
+        // Each array gives one block of contiguous values for each index of the axes
+        // before `axis`. An empty result has no block: do not walk a huge empty axis.
+        if total_size > 0 {
+            let blocks: usize = new_dims[..axis].iter().product();
+            for block in 0..blocks {
+                for arr in arrays {
+                    let len = arr.data.len() / blocks;
+                    result.extend_from_slice(&arr.data[block * len..(block + 1) * len]);
                 }
-                axis_pos -= arr_axis_len;
-            }
-
-            let mut local_index = out_index.clone();
-            local_index[axis] = axis_pos;
-
-            let offset = arrays[arr_idx].shape.offset(&local_index)?;
-            result.push(arrays[arr_idx].data[offset]);
-
-            // Increment index
-            for j in (0..ndim).rev() {
-                out_index[j] += 1;
-                if out_index[j] < new_dims[j] {
-                    break;
-                }
-                out_index[j] = 0;
             }
         }
 
@@ -442,4 +413,46 @@ fn checked_axis_sum(lens: &[usize]) -> Result<usize> {
     lens.iter()
         .try_fold(0usize, |n, &len| n.checked_add(len))
         .ok_or_else(|| ArrayError::InvalidOperation("concatenate: axis length overflows".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each cell of the result comes from the array that owns its index (#1651).
+    #[test]
+    fn concatenate_joins_arrays_of_different_lengths_on_each_axis() {
+        for axis in 0..3 {
+            let mut start = 0;
+            let parts: Vec<NdArray<i64>> = [2, 0, 1, 3]
+                .iter()
+                .map(|&len| {
+                    let mut dims = vec![2, 3, 2];
+                    dims[axis] = len;
+                    let size = dims.iter().product::<usize>() as i64;
+                    let data = (start..start + size).collect();
+                    start += size;
+                    NdArray::new(data, dims).unwrap()
+                })
+                .collect();
+            let refs: Vec<&NdArray<i64>> = parts.iter().collect();
+            let joined = NdArray::concatenate(&refs, axis).unwrap();
+            assert_eq!(joined.dims()[axis], 6);
+            assert_eq!(joined.size() as i64, start);
+            let mut first = 0;
+            for part in &parts {
+                let d = part.dims().to_vec();
+                for k in 0..part.size() {
+                    let mut index = vec![k / (d[1] * d[2]), k / d[2] % d[1], k % d[2]];
+                    let want = part.get(&index).unwrap();
+                    index[axis] += first;
+                    assert_eq!(joined.get(&index).unwrap(), want);
+                }
+                first += d[axis];
+            }
+        }
+        let empty = NdArray::<i64>::new(vec![], vec![usize::MAX, 0]).unwrap();
+        let joined = NdArray::concatenate(&[&empty, &empty], 1).unwrap();
+        assert_eq!(joined.dims(), &[usize::MAX, 0]);
+    }
 }

@@ -862,28 +862,21 @@ impl DataFrame {
         let unique_idx = idx_col.unique();
         let unique_cols = col_col.unique();
 
-        // Build index -> row mapping
-        let idx_map: HashMap<Value, usize> = unique_idx
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (v.clone(), i))
-            .collect();
+        // Build the key -> position mappings
+        let positions =
+            |keys: &[Value]| -> HashMap<Value, usize> { keys.iter().cloned().zip(0..).collect() };
+        let idx_map = positions(&unique_idx);
+        let col_map = positions(&unique_cols);
 
         // Build result
         let mut result_data: Vec<Vec<Value>> =
             vec![vec![Value::Null; unique_idx.len()]; unique_cols.len()];
 
         for i in 0..self.nrows() {
-            let idx_val = idx_col.iloc(i)?;
-            let col_val = col_col.iloc(i)?;
-            let val = val_col.iloc(i)?;
-
-            if let (Some(&row_idx), Some(col_idx)) = (
-                idx_map.get(idx_val),
-                unique_cols.iter().position(|c| c == col_val),
-            ) {
-                result_data[col_idx][row_idx] = val.clone();
-            }
+            // Each key of the columns is in its map.
+            let row_idx = idx_map[idx_col.iloc(i)?];
+            let col_idx = col_map[col_col.iloc(i)?];
+            result_data[col_idx][row_idx] = val_col.iloc(i)?.clone();
         }
 
         // Create columns. The names live in `names` until from_columns has copied them.

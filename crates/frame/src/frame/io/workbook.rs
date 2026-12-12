@@ -150,7 +150,9 @@ struct Field {
 
 /// Split text into records of fields. Quoted fields may hold the delimiter,
 /// doubled quotes and line breaks.
-fn split_records(s: &str) -> Vec<Vec<Field>> {
+/// A quoted field that is still open at the end of the text is an error, because it
+/// would hold the rest of the sheets.
+fn split_records(s: &str) -> Result<Vec<Vec<Field>>> {
     let mut records: Vec<Vec<Field>> = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
     let mut text = String::new();
@@ -199,20 +201,27 @@ fn split_records(s: &str) -> Vec<Vec<Field>> {
             _ => text.push(c),
         }
     }
+    if in_quotes {
+        return Err(FrameError::IoError(
+            "unterminated quoted field: end of file inside a quoted field".to_string(),
+        ));
+    }
     if pending {
         fields.push(Field { text, quoted });
         records.push(fields);
     }
-    records
+    Ok(records)
 }
 
 /// Read workbook from string.
 fn read_workbook_string(s: &str) -> Result<Workbook> {
+    // A byte order mark before the first marker would hide the first sheet.
+    let s = s.strip_prefix('\u{FEFF}').unwrap_or(s);
     let mut wb = Workbook::new();
     let mut current_sheet: Option<String> = None;
     let mut current_records: Vec<Vec<Field>> = Vec::new();
 
-    for record in split_records(s) {
+    for record in split_records(s)? {
         let marker = match record.as_slice() {
             [f] if !f.quoted
                 && f.text.starts_with(SHEET_PREFIX)
@@ -346,6 +355,19 @@ fn format_value(v: &crate::frame::value::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No sheet is lost in silence (#1651).
+    #[test]
+    fn an_open_quote_is_an_error_and_a_byte_order_mark_is_removed() {
+        let text = "---SHEET:a---\nx\n1\n---SHEET:b---\ny\n2\n";
+        let wb = Workbook::from_string(&format!("\u{FEFF}{text}")).unwrap();
+        assert_eq!(wb.sheet_names(), ["a", "b"]);
+        let open = text.replace("\n1\n", "\n\"1\n");
+        assert!(matches!(
+            Workbook::from_string(&open),
+            Err(FrameError::IoError(_))
+        ));
+    }
     use crate::frame::series::Series;
 
     #[test]

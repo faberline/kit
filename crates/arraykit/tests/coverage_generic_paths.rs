@@ -232,6 +232,10 @@ fn concatenate_i32_covers_each_check_and_both_layouts() {
     let r = NdArray::concatenate(&[&flat, &i(vec![3], vec![1])], 0).unwrap();
     assert_eq!(r.data(), &[1, 2, 3]);
 
+    let empty = i(vec![], vec![2, 0]);
+    let r = NdArray::concatenate(&[&empty, &empty], 1).unwrap();
+    assert_eq!(r.dims(), &[2, 0]);
+
     // 2-D, axis 1: [[1, 2], [3, 4]] + [[5], [6]] -> [[1, 2, 5], [3, 4, 6]]
     let col = i(vec![5, 6], vec![2, 1]);
     let r = NdArray::concatenate(&[&a, &col], 1).unwrap();

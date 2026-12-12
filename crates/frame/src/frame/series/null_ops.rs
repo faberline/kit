@@ -158,9 +158,10 @@ impl Series {
         // Only interpolate Null values, preserve non-null non-numeric values
         for (i, slot) in result.iter_mut().enumerate().take(n) {
             if slot.is_null() {
-                // Find surrounding valid numeric points
-                let prev = valid.iter().rev().find(|(idx, _)| *idx < i);
-                let next = valid.iter().find(|(idx, _)| *idx > i);
+                // The valid points on both sides. `valid` is in index order and does not hold `i`.
+                let after = valid.partition_point(|(idx, _)| *idx < i);
+                let prev = valid[..after].last();
+                let next = valid.get(after);
 
                 match (prev, next) {
                     (Some(&(i0, v0)), Some(&(i1, v1))) => {
@@ -215,15 +216,16 @@ impl Series {
         let last = valid[valid.len() - 1].0;
         for (i, slot) in result.iter_mut().enumerate().take(n) {
             if slot.is_null() && i > first && i < last {
-                // Find nearest valid numeric point
-                let nearest = valid
-                    .iter()
-                    .min_by_key(|(idx, _)| (*idx as isize - i as isize).unsigned_abs())
-                    .map(|(_, v)| *v);
-
-                if let Some(v) = nearest {
-                    *slot = Value::Float(v);
-                }
+                // `i` is between two valid points. At the same distance the earlier one wins.
+                let after = valid.partition_point(|(idx, _)| *idx < i);
+                let (before, earlier) = valid[after - 1];
+                let (behind, later) = valid[after];
+                let nearest = if i - before <= behind - i {
+                    earlier
+                } else {
+                    later
+                };
+                *slot = Value::Float(nearest);
             }
             // Non-null values are preserved as-is
         }
