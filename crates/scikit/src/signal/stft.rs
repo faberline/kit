@@ -282,11 +282,8 @@ fn stft_core(x: &[f64], fs: f64, plan: &Plan) -> StftResult {
             .collect();
         spectrogram.push(row);
 
-        // A hop that overflows ends the loop: no frame can follow.
-        match start.checked_add(nstep) {
-            Some(next) => start = next,
-            None => break,
-        }
+        // A hop that overflows saturates at usize::MAX, which ends the loop.
+        start = start.saturating_add(nstep);
     }
 
     StftResult {
