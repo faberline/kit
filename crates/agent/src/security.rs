@@ -10,7 +10,7 @@ use std::time::Duration;
 pub struct SecurityPolicy {
     /// Directories that file tools can reach. A path is allowed only under one of them, unless `allow_all_paths` is set. A relative entry is joined to `working_directory`.
     pub allowed_paths: Vec<PathBuf>,
-    /// Directories that file tools can never reach. This list wins over the allowed paths. A relative entry is joined to `working_directory`, also when it does not exist yet.
+    /// Directories that file tools can never reach. This list wins over the allowed paths. A relative entry is joined to `working_directory`, also when it does not exist yet. On macOS and Windows the case of a name does not count.
     pub blocked_paths: Vec<PathBuf>,
     /// Names of the tools that need user approval before they run.
     pub approval_required: HashSet<String>,
@@ -241,7 +241,13 @@ impl SecurityPolicy {
 
         for blocked in &self.blocked_paths {
             let blocked = self.root(blocked);
-            if normalized.starts_with(&blocked) || normalized.starts_with(resolve(&blocked)) {
+            let resolved = resolve(&blocked);
+            // `resolve` gives an existing name as it is on the disk. It cannot do so for a
+            // blocked path that does not exist yet.
+            if normalized.starts_with(&blocked)
+                || normalized.starts_with(&resolved)
+                || (FOLDS_NAMES && fold_names(&normalized).starts_with(fold_names(&resolved)))
+            {
                 return Err(AgentError::PathNotAllowed(format!(
                     "Path '{}' is in blocked directory '{}'",
                     normalized.display(),
@@ -1040,6 +1046,21 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// True on a system whose file systems usually ignore the case of a name.
+const FOLDS_NAMES: bool = cfg!(any(target_vendor = "apple", windows));
+
+/// `path` with one spelling for all names that such a file system can see as equal: the case,
+/// the Unicode normal form and characters that print nothing do not count.
+fn fold_names(path: &Path) -> PathBuf {
+    let nfd = icu_normalizer::DecomposingNormalizer::new_nfd();
+    let text = path.to_string_lossy().to_uppercase().to_lowercase();
+    let mut folded = nfd.normalize(&text).into_owned();
+    folded.retain(
+        |c| !matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}'),
+    );
+    PathBuf::from(folded)
+}
+
 /// The most dangling links that `resolve` follows before it gives up.
 const MAX_LINK_DEPTH: usize = 40;
 
@@ -1340,6 +1361,38 @@ mod tests {
     #[cfg(not(unix))]
     fn tempdir() -> std::io::Result<tempfile::TempDir> {
         tempfile::tempdir()
+    }
+
+    #[test]
+    fn fold_names_gives_one_spelling() {
+        let fold = |s: &str| fold_names(Path::new(s));
+        for (a, b) in [
+            ("/A/Later/x", "/a/later/X"),
+            ("/a/caf\u{e9}", "/a/CAFE\u{301}"),
+            ("/a/.s\u{200c}sh", "/a/.ssh"),
+            ("/a/.\u{17f}sh", "/a/.SSH"),
+        ] {
+            assert_eq!(fold(a), fold(b), "{a} {b}");
+        }
+        assert_ne!(fold("/a/later"), fold("/a/late"));
+        assert!(!fold("/a/later2").starts_with(fold("/a/later")));
+    }
+
+    /// The blocked directory does not exist yet, so the disk does not give its name.
+    #[test]
+    fn a_blocked_path_that_does_not_exist_yet_ignores_the_case_of_the_system() {
+        let dir = tempdir().unwrap();
+        let policy = SecurityPolicy::builder()
+            .with_working_directory(dir.path().to_path_buf())
+            .with_allowed_paths(vec![dir.path().to_path_buf()])
+            .with_blocked_paths(vec![PathBuf::from("later")])
+            .build();
+        assert!(policy.check_path(Path::new("later/x")).is_err());
+        assert!(policy.check_path(Path::new("later2/x")).is_ok());
+        for other in ["LATER/x", "Later"] {
+            let allowed = policy.check_path(Path::new(other)).is_ok();
+            assert_eq!(allowed, !FOLDS_NAMES, "{other}");
+        }
     }
 
     #[test]

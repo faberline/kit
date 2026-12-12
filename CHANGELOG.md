@@ -4,6 +4,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: Security fix. The text of an HTML page in `WebFetchTool` takes linear time. Before, the time grew with the square of the length for a page with many tags that have no end (#1657).
+- kit-http, agent: Security fix. `is_blocked_address` is true for each IPv6 address outside the global unicast range `2000::/3` (an IPv4-mapped or NAT64 address still counts as its IPv4 address) and for the documentation prefix `3fff::/20` (#1657).
+- agent: Security fix. On macOS and Windows, `SecurityPolicy::blocked_paths` ignores the case and the Unicode form of a name, also when the blocked path does not exist yet (#1657).
 - agent-tools: `McpClient` accepts a reply with a result and `"error": null`. Before, it was an error (#1655).
 - **Breaking**, agent: a stream that the server ends before the reply is complete gives `AgentError::StreamingError`. Before, it ended with no error, so a cut reply looked complete. The last event of a stream needs no blank line after it, and an OpenAI-compatible server can leave out `[DONE]` (#1655).
 - kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` redact the value of a listed key whose name directly follows the value before it (#1655).

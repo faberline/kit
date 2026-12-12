@@ -14,9 +14,10 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 /// (`192.0.0.0/24`), benchmarking (`198.18.0.0/15`), reserved (`240.0.0.0/4`),
 /// broadcast or multicast. An IPv4-mapped or IPv4-compatible IPv6 address, a
 /// NAT64 address in `64:ff9b::/96`, a Teredo address in `2001::/32` and a 6to4
-/// address in `2002::/16` are checked as the IPv4 address that they embed. The
-/// local-use NAT64 prefix `64:ff9b:1::/48`, the IETF protocol assignments in
-/// `2001::/23` and the documentation prefix `2001:db8::/32` are always blocked.
+/// address in `2002::/16` are checked as the IPv4 address that they embed. Each
+/// other IPv6 address outside the global unicast range `2000::/3`, the IETF
+/// protocol assignments in `2001::/23` and the documentation prefixes
+/// `2001:db8::/32` and `3fff::/20` are always blocked.
 ///
 /// # Examples
 ///
@@ -65,22 +66,21 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
     if embedded_ipv4(ip).is_some_and(is_blocked_v4) {
         return true;
     }
-    let [first, second, third, ..] = ip.segments();
-    ip.is_multicast()
-        // 64:ff9b:1::/48: local-use NAT64 (RFC 8215). The IPv4 address can
-        // be at several offsets, so the whole prefix is blocked.
-        || (first == 0x64 && second == 0xff9b && third == 1)
+    let [first, second, ..] = ip.segments();
+    // 64:ff9b::/96 with a public IPv4 address. The local-use prefix
+    // 64:ff9b:1::/48 is not in it, so it is blocked below.
+    if ip.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return false;
+    }
+    // Only 2000::/3 is global unicast (RFC 4291). The rest holds multicast, unique local,
+    // link-local, site-local, discard-only and IPv4-translated (`::ffff:0:a.b.c.d`) addresses.
+    (first & 0xe000) != 0x2000
         // 2001::/23: IETF protocol assignments (RFC 2928). It holds Teredo (2001::/32),
         // ORCHID and similar prefixes. It is the IPv6 analogue of 192.0.0.0/24.
         || (first == 0x2001 && second < 0x200)
-        // 2001:db8::/32: documentation (RFC 3849).
+        // 2001:db8::/32 (RFC 3849) and 3fff::/20 (RFC 9637): documentation.
         || (first == 0x2001 && second == 0xdb8)
-        // fc00::/7: unique local.
-        || (first & 0xfe00) == 0xfc00
-        // fe80::/10: link-local.
-        || (first & 0xffc0) == 0xfe80
-        // fec0::/10: deprecated site-local (RFC 3879). It can still be routed inside a site.
-        || (first & 0xffc0) == 0xfec0
+        || (first == 0x3fff && second < 0x1000)
 }
 
 /// The IPv4 address in a NAT64 address of `64:ff9b::/96` (the last 32 bits,
@@ -232,6 +232,19 @@ mod tests {
             "::ffff:192.0.0.192",
             "2002:c000:00c0::",
             "64:ff9b::c000:c0",
+            // Outside 2000::/3: next to the NAT64 prefixes, IPv4-translated (RFC 2765),
+            // discard-only (RFC 6666) and segment routing (RFC 9602).
+            "64:ff9b:2::1",
+            "64:ff9b:0:1::808:808",
+            "::ffff:0:7f00:1",
+            "::ffff:0:a00:1",
+            "100::1",
+            "1fff:ffff::1",
+            "4000::1",
+            "5f00::1",
+            // Documentation (RFC 9637).
+            "3fff::1",
+            "3fff:fff::1",
         ] {
             assert!(blocked(ip), "{ip}");
         }
@@ -248,8 +261,9 @@ mod tests {
             // NAT64 and 6to4 of the public 8.8.8.8.
             "64:ff9b::808:808",
             "2002:808:808::1",
-            // Not in 64:ff9b::/96 or 64:ff9b:1::/48.
-            "64:ff9b:2::1",
+            // The edges of 2000::/3, and next to 3fff::/20.
+            "2000::1",
+            "3fff:1000::1",
         ] {
             assert!(!blocked(ip), "{ip}");
         }
