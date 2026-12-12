@@ -1105,15 +1105,16 @@ mod tests {
     async fn output_cut_inside_a_multibyte_char_does_not_panic() {
         // 10 000 two-byte characters = 20 000 bytes, cut at 101 bytes, which
         // falls inside a character. `check_command` refuses non-ASCII text
-        // (#587) and a backslash escape (#1557), so awk writes the two bytes
-        // of "é" from the byte values 195 and 169.
+        // (#587) and a backslash escape (#1557), so the characters come from
+        // a file that the test writes.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("wide.txt"), "é".repeat(10_000)).unwrap();
         let tool = BashTool::new()
-            .with_policy(allow_commands(&["yes", "head", "awk"]))
+            .with_policy(allow_commands(&["cat"]))
+            .with_working_dir(dir.path().to_string_lossy().into_owned())
             .with_max_output_size(101);
         let result = tool
-            .execute(serde_json::json!({
-                "command": "yes | head -n 10000 | awk '{ printf \"%c%c\", 195, 169 }'"
-            }))
+            .execute(serde_json::json!({ "command": "cat wide.txt" }))
             .await
             .unwrap();
 
