@@ -46,6 +46,10 @@ pub enum InterpMethod {
 ///
 /// If the data length is not evenly divisible by `factor`, the last
 /// (partial) group is still included.
+///
+/// A NaN in a group gives NaN for the mean, the sum and the median. The minimum and the maximum
+/// skip it. `First` and `Last` give the value at that place, also when it is NaN; pandas gives the
+/// first or the last value that is not NaN.
 pub fn downsample(data: &[f64], factor: usize, method: AggMethod) -> Result<Vec<f64>> {
     if factor == 0 {
         return Err(TsError::InvalidParameter(

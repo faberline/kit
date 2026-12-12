@@ -38,6 +38,10 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- scikit: `solve_ivp` with Euler or RK4 gives `success = false` when it needs more than 10 million steps (#1688). Before, it took all memory.
+- scikit: `ArimaModel::fit` with `q > 0` starts its search at more points, so some series give other coefficients with a smaller sum of squares (#1688).
+- scikit, frame, arraykit: the mean of floats has no rounding error of the sum (#1688). The last digits of a mean, a variance and the statistics made from them can differ.
+- scikit: `interp1d` with `Linear` gives the value of a data point when the next value is NaN or infinite (#1686). Before, it gave NaN.
 - kit-core: `sanitize_error` removes the user info of a URL also when the password holds a `/` (#1688). A URL with a port and an `@` in its path loses its host.
 - agent: for the runtimes `deno` and `bun`, `SecurityPolicy::check_command` reads the subcommand (#1688). It refuses each one that is not in a short list, and `inspect` as the first word of an interpreter.
 - frame: `read_csv` and the workbook reader read only `NaN`, `nan`, `-NaN` and `-nan` as `Null`, as pandas does (#1688). Another case, such as the name `Nan`, is text.

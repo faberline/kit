@@ -157,7 +157,8 @@ impl<T: FloatOps> NdArray<T> {
     /// Clip values to a range [min, max].
     ///
     /// The lower bound applies first and the upper bound second, as in
-    /// `numpy.clip`. When `min > max`, every value becomes `max`.
+    /// `numpy.clip`. When `min > max`, every value becomes `max`. A NaN as a bound is no
+    /// limit; `numpy.clip` gives NaN for every value.
     pub fn clip(&self, min: T, max: T) -> Self
     where
         T: PartialOrd,

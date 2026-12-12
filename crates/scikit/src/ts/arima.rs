@@ -130,7 +130,7 @@ impl ArimaModel {
 
         // Step 1: Difference the series
         let diffed = difference(data, order.d);
-        let mean = diffed.iter().sum::<f64>() / diffed.len() as f64;
+        let mean = crate::stats::mean_of(&diffed);
 
         // Center the data and divide by the largest value. The coefficients do not
         // depend on the unit, and the squares stay in the range of `f64`.
@@ -713,7 +713,7 @@ impl ArmaCss<'_> {
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut starts: Vec<_> = ranked
             .into_iter()
-            .take(12)
+            .take(40)
             .map(|(_, point)| point)
             .collect();
         if let Some((ar, ma)) = hannan_rissanen(self.data, p, q) {
@@ -740,7 +740,7 @@ impl ArmaCss<'_> {
         coarse.sort_by(by_css);
         // Starts that end in the same point need one more search only.
         coarse.dedup_by(|a, b| a.css - b.css <= 1e-9 * b.css);
-        let fine = coarse.into_iter().take(3);
+        let fine = coarse.into_iter().take(6);
         let best = fine
             .map(|c| self.search(c.params, limit, self.p + self.q <= MAX_NEWTON_ORDER))
             .min_by(by_css)?;
@@ -1211,8 +1211,8 @@ mod tests {
         // The fit then starts from the grid only.
         let data = [1.0, -1.0, 2.0, 0.5, -1.0];
         let starts = |data| ArmaCss { data, p: 1, q: 1 }.starts().len();
-        assert_eq!(starts(&data), 12);
-        assert_eq!(starts(&simulate(&[], &[], 50)), 13);
+        assert_eq!(starts(&data), 25);
+        assert_eq!(starts(&simulate(&[], &[], 50)), 26);
         let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 1)).unwrap();
         assert!(model.ma_coeffs()[0].abs() <= MAX_PARTIAL);
     }

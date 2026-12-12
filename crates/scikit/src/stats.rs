@@ -6,6 +6,7 @@ mod descriptive;
 mod distributions;
 mod hypothesis;
 
+pub(crate) use descriptive::mean_of;
 pub use descriptive::*;
 pub use distributions::*;
 pub use hypothesis::*;

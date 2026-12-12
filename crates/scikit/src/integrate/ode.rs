@@ -50,7 +50,8 @@ pub enum OdeSolver {
 ///
 /// `success` is `false` (with the initial point as the only result) when
 /// `max_step` is not valid, when `t_final < t0`, when a time
-/// is not finite, or when `rtol` or `atol` of RK45 is negative or not finite. Euler and RK4 also
+/// is not finite, when Euler or RK4 needs more than 10 million steps, or when `rtol` or `atol` of
+/// RK45 is negative or not finite. Euler and RK4 also
 /// give `success = false` when the step is below the spacing of `t`. Every solver gives
 /// `success = false` (with the points computed so far) when `f` returns a vector whose length is not
 /// `y0.len()`.
@@ -96,7 +97,9 @@ where
         && max_step > 0.0
         && match solver {
             OdeSolver::RK45 => tolerance(rtol) && tolerance(atol),
-            OdeSolver::Euler | OdeSolver::RK4 => max_step.is_finite(),
+            OdeSolver::Euler | OdeSolver::RK4 => {
+                max_step.is_finite() && (tf - t0) / max_step <= MAX_FIXED_STEPS
+            }
         };
     if !valid {
         return OdeResult {
@@ -108,6 +111,10 @@ where
     }
     solve_dyn(&f, t_span, y0, solver, max_step, rtol, atol)
 }
+
+/// The largest number of steps of Euler and RK4. Each step stays in memory, so a step that is
+/// much too small would take all of it.
+const MAX_FIXED_STEPS: f64 = 1e7;
 
 type Rhs<'a> = &'a dyn Fn(f64, &[f64]) -> Vec<f64>;
 
@@ -740,6 +747,16 @@ mod tests {
                 assert_eq!(r.y, vec![vec![1.0]]);
                 assert_eq!(r.nfev, 0);
             }
+        }
+    }
+
+    /// Without the limit this takes about 1e17 steps and all memory (#1688).
+    #[test]
+    fn too_many_fixed_steps_give_failure() {
+        for solver in [OdeSolver::Euler, OdeSolver::RK4] {
+            let r = solve_ivp(decay, (0.0, 1.0), &[1.0], solver, 1e-17, 1e-6, 1e-9);
+            assert!(!r.success);
+            assert_eq!((r.t, r.nfev), (vec![0.0], 0));
         }
     }
 
