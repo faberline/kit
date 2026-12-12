@@ -243,9 +243,9 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | ts::decompose::DecomposeResult::trend_strength | none (kit helper) | has | crates/scikit/src/ts/decompose.rs |
 | ts::decompose::DecomposeResult::seasonal_strength | none (kit helper) | has | crates/scikit/src/ts/decompose.rs |
 | ts::error::TsError | none (kit type) | has | crates/scikit/src/ts/error.rs |
-| ts::ops::ewma | pandas.Series.ewm(alpha=) | has | crates/scikit/src/ts/ops.rs |
-| ts::ops::ewma_span | pandas.Series.ewm(span=) | has | crates/scikit/src/ts/ops.rs |
-| ts::ops::ewma_halflife | pandas.Series.ewm(halflife=) | has | crates/scikit/src/ts/ops.rs |
+| ts::ops::ewma | pandas.Series.ewm(alpha=) | partial | crates/scikit/src/ts/ops.rs; adjust=False only |
+| ts::ops::ewma_span | pandas.Series.ewm(span=) | partial | crates/scikit/src/ts/ops.rs; adjust=False only |
+| ts::ops::ewma_halflife | pandas.Series.ewm(halflife=) | partial | crates/scikit/src/ts/ops.rs; adjust=False only |
 | ts::ops::expanding_mean | pandas.Series.expanding().mean | has | crates/scikit/src/ts/ops.rs |
 | ts::ops::expanding_sum | pandas.Series.expanding().sum | has | crates/scikit/src/ts/ops.rs |
 | ts::ops::expanding_std | pandas.Series.expanding().std | partial | crates/scikit/src/ts/ops.rs; population std; pandas default ddof 1 |
