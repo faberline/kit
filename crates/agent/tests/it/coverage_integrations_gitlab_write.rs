@@ -162,6 +162,19 @@ async fn create_branch_bad_json() {
 
 // PlatformIntegration: create_commit
 
+/// The URL that GitLab returns wins: a numeric project ID is not a page (#1659).
+#[tokio::test]
+async fn create_commit_returns_the_url_of_the_reply() {
+    let url = "https://gitlab.com/group/project/-/commit/deadbeef";
+    let reply = json!({"id": "deadbeef", "web_url": url}).to_string();
+    let (port, _log) = serve(vec![("/repository/commits", 201, reply)]);
+    let files = [CommitFile::new("a.txt".to_string(), "hello".to_string())];
+
+    let commit = gl(port).create_commit("main", "add", &files).await.unwrap();
+
+    assert_eq!(commit.url, url);
+}
+
 #[tokio::test]
 async fn create_commit_returns_sha_and_url() {
     let (port, log) = serve(vec![(

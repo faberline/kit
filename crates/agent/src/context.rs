@@ -174,6 +174,11 @@ impl ContextManager {
         while self.current_tokens > target_tokens && self.messages.len() > self.keep_recent {
             // Find the next removable chunk (respecting tool-call pairing)
             let remove_count = self.paired_remove_count(0);
+            // The recent messages stay. Without this, a call with many results could go
+            // before its last result arrives, and that result would have no call.
+            if remove_count > self.messages.len() - self.keep_recent {
+                break;
+            }
             let mut removed_tokens = 0u32;
             for i in 0..remove_count {
                 removed_tokens += self.estimate_message_tokens(&self.messages[i]);
@@ -414,6 +419,25 @@ impl ContextStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many large results of one parallel call: the call stays with its results (#1659).
+    #[test]
+    fn fifo_keeps_the_call_of_the_recent_results() {
+        let mut ctx = ContextManager::new(1000);
+        ctx.add_user_message("word ".repeat(300));
+        let calls = (0..7)
+            .map(|i| crate::types::ToolCall::new(format!("t{i}"), "read", serde_json::json!({})))
+            .collect();
+        ctx.add_message(Message::assistant("").with_tool_calls(calls));
+        for i in 0..7 {
+            ctx.add_tool_result(format!("t{i}"), "word ".repeat(150));
+            let messages = ctx.get_messages();
+            let call = messages.iter().position(|m| m.tool_calls.is_some());
+            let result = messages.iter().position(|m| m.role == Role::Tool);
+            assert!(call.is_some() && call < result, "after result {i}");
+            assert!(messages.len() >= DEFAULT_KEEP_RECENT.min(i + 2));
+        }
+    }
 
     #[test]
     fn test_context_manager_creation() {

@@ -125,21 +125,20 @@ impl JiraSyncAdapter {
 impl SyncAdapter for JiraSyncAdapter {
     async fn push_issue(&self, issue: &IssueProtocol) -> AgentResult<SyncResult> {
         let url = self.api_url("issue");
-        let body = serde_json::json!({
-            "fields": {
-                "project": { "key": self.project_key },
-                "summary": issue.title,
-                "description": {
-                    "type": "doc",
-                    "version": 1,
-                    "content": [{
-                        "type": "paragraph",
-                        "content": [{ "type": "text", "text": issue.description }]
-                    }]
-                },
-                "issuetype": { "name": self.issue_type }
-            }
+        let mut fields = serde_json::json!({
+            "project": { "key": self.project_key },
+            "summary": issue.title,
+            "issuetype": { "name": self.issue_type }
         });
+        // Jira refuses a text node with no text, and a project can have no
+        // label field, so an empty value is not sent (#1659).
+        if !issue.description.trim().is_empty() {
+            fields["description"] = JiraIntegration::markdown_to_adf(&issue.description);
+        }
+        if !issue.labels.is_empty() {
+            fields["labels"] = serde_json::json!(issue.labels);
+        }
+        let body = serde_json::json!({ "fields": fields });
 
         let created: JiraCreateResponse = self.post(&url, body).await?;
         let issue_url = format!("{}/browse/{}", self.base_url, created.key);
@@ -158,9 +157,13 @@ impl SyncAdapter for JiraSyncAdapter {
             .map(JiraIntegration::extract_text_from_adf)
             .unwrap_or_default();
 
-        let status = match jira.fields.status.name.as_str() {
-            "Done" | "Closed" | "Resolved" => IssueStatus::Resolved,
-            "In Progress" => IssueStatus::InProgress,
+        // The name is in the language of the account, and a project can have its
+        // own names. The key of the category is always the same (#1659).
+        let status = &jira.fields.status;
+        let key = status.category.as_ref().and_then(|c| c.key.as_deref());
+        let status = match key.unwrap_or(&status.name) {
+            "done" | "Done" | "Closed" | "Resolved" => IssueStatus::Resolved,
+            "indeterminate" | "In Progress" => IssueStatus::InProgress,
             _ => IssueStatus::Open,
         };
 
@@ -218,6 +221,13 @@ struct JiraIssueFields {
 #[derive(Debug, Deserialize)]
 struct JiraStatus {
     name: String,
+    #[serde(rename = "statusCategory")]
+    category: Option<JiraStatusCategory>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JiraStatusCategory {
+    key: Option<String>,
 }
 
 #[cfg(test)]

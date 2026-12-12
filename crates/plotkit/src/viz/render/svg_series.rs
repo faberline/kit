@@ -1,6 +1,7 @@
 //! Series rendering methods for SvgRenderer.
 
-use crate::viz::axis::{format_tick, fraction, is_constant_range, nice_ticks, TickInfo};
+use crate::viz::axis::{fraction, is_constant_range, nice_ticks, TickInfo};
+use crate::viz::series_data::DataSeries;
 use crate::viz::style::{ChartStyle, Color};
 
 use super::svg::{box_stats, viridis, SharedAxes, SvgRenderer};
@@ -49,6 +50,8 @@ impl SvgRenderer {
         ));
     }
 
+    /// Draw bar series number `slot` of the group. The bars of all series at one
+    /// position are side by side, and they share one y axis (#1659).
     pub(crate) fn render_bar(
         &mut self,
         labels: &[String],
@@ -56,40 +59,52 @@ impl SvgRenderer {
         color: &Color,
         opacity: f64,
         style: &ChartStyle,
+        group: &BarGroup,
+        slot: usize,
     ) {
-        if labels.is_empty() {
-            return;
-        }
-        let y_ticks = bar_y_ticks(values);
+        let y_ticks = &group.y;
         let zero_y = self.map_y(0.0, y_ticks.min, y_ticks.max);
+        let position_w = self.plot_width() / group.positions as f64;
+        let group_w = position_w * 0.7;
+        let bar_width = group_w / group.series as f64;
+        let left = self.margin.left + position_w * 0.15;
 
-        for &tick in &y_ticks.ticks {
-            let py = self.map_y(tick, y_ticks.min, y_ticks.max);
-            if style.show_grid {
-                self.line(
-                    self.margin.left,
-                    py,
-                    self.margin.left + self.plot_width(),
-                    py,
-                    &style.grid_color.to_hex(),
-                    1.0,
+        if slot == 0 {
+            for &tick in &y_ticks.ticks {
+                let py = self.map_y(tick, y_ticks.min, y_ticks.max);
+                if style.show_grid {
+                    self.line(
+                        self.margin.left,
+                        py,
+                        self.margin.left + self.plot_width(),
+                        py,
+                        &style.grid_color.to_hex(),
+                        1.0,
+                    );
+                }
+                self.text(
+                    self.margin.left - 5.0,
+                    py + 4.0,
+                    &y_ticks.label(tick),
+                    &style.text_color.to_hex(),
+                    style.font_size,
+                    "end",
                 );
             }
-            self.text(
-                self.margin.left - 5.0,
-                py + 4.0,
-                &format_tick(tick),
-                &style.text_color.to_hex(),
-                style.font_size,
-                "end",
-            );
+            for (i, label) in group.labels.iter().enumerate() {
+                self.text(
+                    left + i as f64 * position_w + group_w / 2.0,
+                    self.margin.top + self.plot_height() + 15.0,
+                    label,
+                    &style.text_color.to_hex(),
+                    style.font_size * 0.9,
+                    "middle",
+                );
+            }
         }
 
-        let bar_width = self.plot_width() / labels.len() as f64 * 0.7;
-        let gap = self.plot_width() / labels.len() as f64 * 0.15;
-
-        for (i, (label, &val)) in labels.iter().zip(values.iter()).enumerate() {
-            let bx = self.margin.left + gap + i as f64 * (bar_width + 2.0 * gap);
+        for (i, (_, &val)) in labels.iter().zip(values.iter()).enumerate() {
+            let bx = left + i as f64 * position_w + slot as f64 * bar_width;
             // A bar grows from the zero line: up for a positive value, down for a negative one.
             if val.is_finite() {
                 let vy = self.map_y(val, y_ticks.min, y_ticks.max);
@@ -97,15 +112,6 @@ impl SvgRenderer {
                 let bar_h = (zero_y - vy).abs();
                 self.rect(bx, by, bar_width, bar_h, &color.to_hex(), opacity);
             }
-
-            self.text(
-                bx + bar_width / 2.0,
-                self.margin.top + self.plot_height() + 15.0,
-                label,
-                &style.text_color.to_hex(),
-                style.font_size * 0.9,
-                "middle",
-            );
         }
 
         self.line(
@@ -141,20 +147,25 @@ impl SvgRenderer {
         }
     }
 
+    /// Draw the bars of one histogram on the axes that all histograms share.
     pub(crate) fn render_histogram(
         &mut self,
         data: &[f64],
         bins: usize,
         color: &Color,
         opacity: f64,
-        style: &ChartStyle,
+        axes: &SharedAxes,
     ) {
-        let Some((counts, x_ticks, y_ticks, first_edge, bin_width)) = histogram_layout(data, bins)
+        let Some(Bins {
+            counts,
+            min: first_edge,
+            width: bin_width,
+            ..
+        }) = histogram_layout(data, bins)
         else {
             return;
         };
-
-        self.draw_axes(&x_ticks.ticks, &y_ticks.ticks, &x_ticks, &y_ticks, style);
+        let (x_ticks, y_ticks) = (&axes.x, &axes.y);
 
         for (i, &count) in counts.iter().enumerate() {
             // Each bin edge goes through the drawn axis, so that a bar
@@ -201,7 +212,7 @@ impl SvgRenderer {
             self.text(
                 self.margin.left - 5.0,
                 py + 4.0,
-                &format_tick(tick),
+                &y_ticks.label(tick),
                 &style.text_color.to_hex(),
                 style.font_size,
                 "end",
@@ -500,7 +511,7 @@ impl SvgRenderer {
             self.text(
                 self.margin.left - 5.0,
                 py + 4.0,
-                &format_tick(tick),
+                &y_ticks.label(tick),
                 &style.text_color.to_hex(),
                 style.font_size,
                 "end",
@@ -591,7 +602,7 @@ impl SvgRenderer {
             self.text(
                 self.margin.left - 5.0,
                 py + 4.0,
-                &format_tick(tick),
+                &y_ticks.label(tick),
                 &style.text_color.to_hex(),
                 style.font_size,
                 "end",
@@ -738,28 +749,96 @@ pub(crate) fn slice_values(values: &[f64]) -> Vec<f64> {
     }
 }
 
-/// Y ticks of a bar chart. The axis spans zero and the finite values, so a negative bar fits.
-pub(crate) fn bar_y_ticks(values: &[f64]) -> TickInfo {
-    let finite = values.iter().copied().filter(|v| v.is_finite());
-    let y_min = finite.clone().fold(0.0, f64::min);
-    let y_max = finite.fold(0.0, f64::max);
-    nice_ticks(y_min, y_max, 5)
+/// What the bar series of one chart share.
+pub(crate) struct BarGroup {
+    /// The y axis. It spans zero and the finite values, so a negative bar fits.
+    pub(crate) y: TickInfo,
+    /// Number of bar series with a label.
+    series: usize,
+    /// Number of bar positions: the length of the longest label list.
+    positions: usize,
+    /// The label of each position, from the first series that has one.
+    labels: Vec<String>,
 }
 
-/// Bin counts, x and y ticks, first bin edge and bin width of a histogram.
-/// Non-finite values have no bin. Returns `None` when nothing can be drawn.
-pub(crate) fn histogram_layout(
-    data: &[f64],
-    bins: usize,
-) -> Option<(Vec<usize>, TickInfo, TickInfo, f64, f64)> {
+/// Collect the bar series of a chart. Returns `None` when no bar series has a label.
+pub(crate) fn bar_group(series: &[DataSeries]) -> Option<BarGroup> {
+    let (mut y_min, mut y_max) = (0.0_f64, 0.0_f64);
+    let mut count = 0;
+    let mut names: Vec<String> = Vec::new();
+    for s in series {
+        let DataSeries::Bar { labels, values, .. } = s else {
+            continue;
+        };
+        if labels.is_empty() {
+            continue;
+        }
+        count += 1;
+        names.extend(labels.iter().skip(names.len()).cloned());
+        for &v in values.iter().filter(|v| v.is_finite()) {
+            y_min = y_min.min(v);
+            y_max = y_max.max(v);
+        }
+    }
+    (count > 0).then(|| BarGroup {
+        y: nice_ticks(y_min, y_max, 5),
+        series: count,
+        positions: names.len(),
+        labels: names,
+    })
+}
+
+/// The bins of one histogram.
+#[derive(Debug)]
+pub(crate) struct Bins {
+    counts: Vec<usize>,
+    /// The first edge.
+    min: f64,
+    /// The last edge.
+    max: f64,
+    width: f64,
+}
+
+/// The axes that all histograms of a chart share. Returns `None` when no
+/// histogram can be drawn.
+pub(crate) fn histogram_axes(series: &[DataSeries]) -> Option<SharedAxes> {
+    let all: Vec<Bins> = series
+        .iter()
+        .filter_map(|s| match s {
+            DataSeries::Histogram { data, bins, .. } => histogram_layout(data, *bins),
+            _ => None,
+        })
+        .collect();
+    if all.is_empty() {
+        return None;
+    }
+    let min = all.iter().map(|b| b.min).fold(f64::INFINITY, f64::min);
+    let max = all.iter().map(|b| b.max).fold(f64::NEG_INFINITY, f64::max);
+    let count = all.iter().flat_map(|b| &b.counts).copied().max();
+    Some(SharedAxes {
+        x: nice_ticks(min, max, 5),
+        y: nice_ticks(0.0, count.unwrap_or(1) as f64, 5),
+    })
+}
+
+/// The bins of a histogram. Non-finite values have no bin. Returns `None` when
+/// nothing can be drawn.
+pub(crate) fn histogram_layout(data: &[f64], bins: usize) -> Option<Bins> {
     let data: Vec<f64> = data.iter().copied().filter(|v| v.is_finite()).collect();
     if data.is_empty() || bins == 0 {
         return None;
     }
-    let min_val = data.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_val = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut min_val = data.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut max_val = data.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if is_constant_range(min_val, max_val) {
+        // Equal values get a range around the value, as in NumPy. A large value
+        // gets a larger range, because 0.5 does not change it (#1659).
+        let pad = 0.5_f64.max(max_val.abs() * 1e-12);
+        min_val -= pad;
+        max_val += pad;
+    }
     // A range that overflows f64 has no finite bin width.
-    if is_constant_range(min_val, max_val) || !(max_val - min_val).is_finite() {
+    if !(max_val - min_val).is_finite() {
         return None;
     }
     let bin_width = (max_val - min_val) / bins as f64;
@@ -774,14 +853,12 @@ pub(crate) fn histogram_layout(
         }
         counts[idx] += 1;
     }
-    let max_count = *counts.iter().max().unwrap_or(&1);
-    Some((
+    Some(Bins {
         counts,
-        nice_ticks(min_val, max_val, 5),
-        nice_ticks(0.0, max_count as f64, 5),
-        min_val,
-        bin_width,
-    ))
+        min: min_val,
+        max: max_val,
+        width: bin_width,
+    })
 }
 
 /// The groups of a box plot without non-finite values, which have no place in the statistics.
@@ -894,7 +971,11 @@ mod tests {
     #[test]
     fn a_histogram_with_a_tiny_range_draws_bars() {
         assert!(histogram_layout(&[1e-17, 2e-17, 3e-17], 3).is_some());
-        assert!(histogram_layout(&[2e-17, 2e-17], 3).is_none());
+        // Equal values are in the middle bin, as in NumPy.
+        for v in [2e-17, 4.0, -1e300, 1e17] {
+            let layout = histogram_layout(&[v, v], 3).unwrap();
+            assert_eq!(layout.counts, [0, 2, 0], "{layout:?}");
+        }
         let svg = render_series(crate::viz::series_data::DataSeries::histogram(
             vec![1e-17, 2e-17, 3e-17],
             3,
@@ -905,11 +986,11 @@ mod tests {
     #[test]
     fn a_histogram_value_on_an_edge_is_in_the_bin_that_starts_there() {
         // numpy.histogram([4.2, 3.8, 5.0, 4.5, 3.8, 4.1], 4)
-        let (counts, ..) = histogram_layout(&[4.2, 3.8, 5.0, 4.5, 3.8, 4.1], 4).unwrap();
-        assert_eq!(counts, [2, 2, 1, 1]);
+        let layout = histogram_layout(&[4.2, 3.8, 5.0, 4.5, 3.8, 4.1], 4).unwrap();
+        assert_eq!(layout.counts, [2, 2, 1, 1]);
         // numpy.histogram([0.1, 0.3, 0.5], 6): 0.3 is one step below the edge 3
-        let (counts, ..) = histogram_layout(&[0.1, 0.3, 0.5], 6).unwrap();
-        assert_eq!(counts, [1, 0, 1, 0, 0, 1]);
+        let layout = histogram_layout(&[0.1, 0.3, 0.5], 6).unwrap();
+        assert_eq!(layout.counts, [1, 0, 1, 0, 0, 1]);
     }
 
     #[test]

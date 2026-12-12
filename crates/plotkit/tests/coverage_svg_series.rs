@@ -161,10 +161,14 @@ fn svg_series_render_histogram_zero_bins_draws_nothing() {
     assert_eq!(count(&svg, "<text"), 0);
 }
 
+/// Equal values are in one bin around the value, as in NumPy (#1659).
 #[test]
-fn svg_series_render_histogram_all_equal_draws_nothing() {
+fn svg_series_render_histogram_all_equal_draws_one_full_bar() {
+    let base = rect_count(&svg_of(DataSeries::histogram(vec![], 3)));
     let svg = svg_of(DataSeries::histogram(vec![4.0, 4.0, 4.0], 3));
-    assert_eq!(count(&svg, "<text"), 0);
+    assert_eq!(rect_count(&svg), base + 3);
+    assert_eq!(count(&svg, r#"height="0.0""#), 2, "{svg}");
+    assert!(svg.contains(">4<"), "{svg}");
 }
 
 #[test]

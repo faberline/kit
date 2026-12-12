@@ -106,6 +106,55 @@ async fn jira_push_issue_posts_fields_and_returns_browse_url() {
     assert!(body.contains(r#""text":"D""#));
 }
 
+/// Each line of the description is a paragraph, and the labels are sent (#1659).
+#[tokio::test]
+async fn jira_push_issue_sends_the_labels_and_each_line() {
+    let (port, log) = serve(201, r#"{"key":"PROJ-7"}"#);
+    let mut issue = IssueProtocol::new("1", "T").with_description("one\n\ntwo");
+    issue.labels = vec!["bug".into(), "ui".into()];
+
+    jira(port).push_issue(&issue).await.unwrap();
+
+    let body = raw(&log);
+    assert!(body.contains(r#""labels":["bug","ui"]"#), "{body}");
+    assert!(body.contains(r#""text":"one""#), "{body}");
+    assert!(body.contains(r#""text":"two""#), "{body}");
+}
+
+/// Jira refuses a text node with no text: an empty description is not sent (#1659).
+#[tokio::test]
+async fn jira_push_issue_leaves_out_empty_fields() {
+    for description in ["", " \n"] {
+        let (port, log) = serve(201, r#"{"key":"PROJ-7"}"#);
+        let issue = IssueProtocol::new("1", "T").with_description(description);
+
+        jira(port).push_issue(&issue).await.unwrap();
+
+        let body = raw(&log);
+        assert!(body.contains(r#""summary":"T""#), "{body}");
+        assert!(!body.contains("description"), "{body}");
+        assert!(!body.contains("labels"), "{body}");
+    }
+}
+
+/// The category decides the status, also for a name in another language (#1659).
+#[tokio::test]
+async fn jira_pull_issue_reads_the_status_category() {
+    let cases = [
+        ("Erledigt", "done", IssueStatus::Resolved),
+        ("In Review", "indeterminate", IssueStatus::InProgress),
+        ("Zu erledigen", "new", IssueStatus::Open),
+    ];
+    for (name, key, expected) in cases {
+        let body = format!(
+            r#"{{"key":"PROJ-7","fields":{{"summary":"S","status":{{"name":"{name}","statusCategory":{{"key":"{key}"}}}}}}}}"#
+        );
+        let (port, _log) = serve(200, &body);
+        let issue = jira(port).pull_issue("PROJ-7").await.unwrap();
+        assert_eq!(issue.status, expected, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn jira_push_issue_http_error_exact() {
     let (port, _log) = serve(400, r#"{"errors":1}"#);
