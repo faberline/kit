@@ -1184,6 +1184,17 @@ mod tests {
     }
 
     #[test]
+    fn lstsq_of_a_wide_matrix_gives_the_minimum_norm_solution() {
+        // x + y = 2: the minimum-norm solution is [1, 1]
+        let a = NdArray::new(vec![1.0, 1.0], vec![1, 2]).unwrap();
+        let b = NdArray::new(vec![2.0], vec![1]).unwrap();
+        let result = a.lstsq(&b).unwrap();
+        assert_eq!(result.rank, 1);
+        assert!((result.x.data()[0] - 1.0).abs() < 1e-12);
+        assert!((result.x.data()[1] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn t_rejects_non_2d() {
         let v = NdArray::new(vec![1.0, 2.0], vec![2]).unwrap();
         assert_eq!(
