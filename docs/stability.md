@@ -38,6 +38,9 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- arraykit, plotkit: `NdArray::histogram` and the histogram chart count a value on a bin edge in the bin that starts there (#1630). Before, rounding could put it in the bin before. The last edge is exactly the maximum.
+- frame: an outer join puts rows with a Null key last (#1630). Before, they came first.
+- scikit: `ttest_1samp`, `ttest_ind` and `ttest_rel` return an infinite statistic and the p-value 0 for samples without variance and with different means (#1630). Before, they returned NaN for both. Equal means still give NaN.
 - scikit: `optimize::linprog` returns `OptimizeError::InvalidInput` for a NaN or infinite value in `c`, `a_ub` or `b_ub` (#1628). Before, it could return `success: true`.
 - arraykit: `eigh` returns an error for a matrix that is not symmetric also when its entries are small: the tolerance is 1e-12 times the largest entry (#1628). Before, entries below 1e-12 always passed.
 - agent: `SecurityPolicy::check_command` refuses `jobs` with `-x`, also when `jobs` is in the list, and refuses a word of `jobs` that the shell can change after the check (#1626). `jobs`, `jobs -l` and `jobs -p` still pass.

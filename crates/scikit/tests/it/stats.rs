@@ -538,3 +538,23 @@ fn ttest_tiny_input_is_nan() {
     assert!(ttest_rel(&[1., 2.], &[1.]).statistic.is_nan());
     assert!(ttest_rel(&[3., 3., 3.], &[3., 3., 3.]).statistic.is_nan());
 }
+
+#[test]
+fn ttest_without_variance_and_with_different_means_is_infinite() {
+    // scipy.stats: statistic = +inf or -inf, pvalue = 0.0
+    let inf = f64::INFINITY;
+    for (r, want) in [
+        (ttest_1samp(&[4., 4., 4.], 0.5), inf),
+        (ttest_1samp(&[4., 4., 4.], 5.0), -inf),
+        (ttest_ind(&[2., 2.], &[1., 1., 1.], true), inf),
+        (ttest_ind(&[1., 1.], &[2., 2., 2.], false), -inf),
+        (ttest_rel(&[3., 4.], &[2., 3.]), inf),
+    ] {
+        assert_eq!((r.statistic, r.pvalue), (want, 0.0));
+    }
+    // A NaN in the data stays NaN.
+    for equal_var in [true, false] {
+        let r = ttest_ind(&[f64::NAN, 1.], &[1., 2.], equal_var);
+        assert!(r.statistic.is_nan() && r.pvalue.is_nan());
+    }
+}

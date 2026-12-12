@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- **Breaking**, arraykit, plotkit: `NdArray::histogram` and the histogram chart count each value in the bin that the bin edges give, as NumPy. Before, a value on an edge could count in the bin before it. The last edge is exactly the maximum (#1630).
+- **Breaking**, frame: an outer join puts rows with a Null key last, as pandas. Before, they came first (#1630).
+- **Breaking**, scikit: `ttest_1samp`, `ttest_ind` and `ttest_rel` return an infinite statistic and the p-value 0 for samples without variance and with different means, as SciPy. Before, they returned NaN (#1630).
+- scikit: `Normal::cdf` keeps its relative accuracy in the lower tail, so `mannwhitneyu` returns a small p-value where it returned 0. The docs of `mannwhitneyu` say that the p-value has no continuity correction (#1630).
 - **Breaking**, scikit: `optimize::linprog` keeps the constraints when the bounds are very small. Before, bounds near 1e-13 could give a result that breaks a constraint. A NaN or infinite input is an error (#1628).
 - **Breaking**, arraykit: the symmetry check of `eigh` follows the scale of the matrix. `eig` and `eigh` give correct eigenvalues for entries near the ends of the `f64` range; before, `eigh` could return the diagonal and `eig` an error (#1628).
 - plotkit: the violin, polar and 3D surface charts have the same shape for very small and very large values as for values near 1 (#1628).

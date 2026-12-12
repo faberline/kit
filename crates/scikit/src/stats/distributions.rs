@@ -79,9 +79,10 @@ impl ContinuousDistribution for Normal {
     }
 
     fn cdf(&self, x: f64) -> f64 {
-        // Standard formula: CDF(x) = 0.5 * (1 + erf((x - μ) / (σ * sqrt(2))))
+        // CDF(x) = 0.5 * erfc(-(x - μ) / (σ * sqrt(2))). The form 1 + erf cancels in
+        // the lower tail, so a small probability had no correct digit.
         let z = (x - self.mu) / (self.sigma * std::f64::consts::SQRT_2);
-        0.5 * (1.0 + erf(z))
+        0.5 * erfc(-z)
     }
 
     fn mean(&self) -> f64 {
@@ -682,7 +683,7 @@ const LANCZOS_C: [f64; 9] = [
 
 /// Error function (erf), accurate to about 1e-12.
 ///
-/// Uses the Maclaurin series for |x| < 3 and 1 - erfc(x) above it.
+/// Uses the Maclaurin series for |x| < 2 and 1 - erfc(x) above it.
 pub fn erf(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -692,7 +693,7 @@ pub fn erf(x: f64) -> f64 {
     }
     let sign = x.signum();
     let ax = x.abs();
-    if ax < 3.0 {
+    if ax < 2.0 {
         // erf(x) = 2/sqrt(pi) * sum_n (-1)^n x^(2n+1) / (n! (2n+1))
         let mut term = ax;
         let mut sum = ax;
@@ -712,7 +713,16 @@ pub fn erf(x: f64) -> f64 {
     sign * (1.0 - erfc_cf(ax))
 }
 
-/// erfc(x) for x > 0 from a continued fraction (backward evaluation, 100 terms).
+/// erfc(x) = 1 - erf(x), with a small relative error for a large positive `x`.
+fn erfc(x: f64) -> f64 {
+    if x >= 2.0 {
+        erfc_cf(x)
+    } else {
+        1.0 - erf(x)
+    }
+}
+
+/// erfc(x) for x >= 2 from a continued fraction (backward evaluation, 100 terms).
 fn erfc_cf(x: f64) -> f64 {
     let mut f = x;
     for k in (1..=100).rev() {
@@ -1252,6 +1262,31 @@ mod tests {
         // Use reasonable tolerance for numerical approximation
         assert!((n.cdf(0.0) - 0.5).abs() < 1e-8);
         assert!((n.cdf(1.96) - 0.975).abs() < 0.01);
+    }
+
+    #[test]
+    fn normal_cdf_keeps_the_lower_tail() {
+        // scipy.stats.norm.cdf
+        let n = Normal::standard();
+        for (x, want) in [
+            (-37.0, 5.725571222523923e-300),
+            (-20.0, 2.753624118606155e-89),
+            (-8.5, 9.479534822203251e-18),
+            (-6.0, 9.865876450376944e-10),
+            (-4.0, 3.167124183311986e-05),
+            (-2.9, 0.0018658133003840382),
+            (-2.8, 0.002555130330427932),
+            (-1.0, 0.15865525393145707),
+            (0.5, 0.6914624612740131),
+            (2.0, 0.9772498680518208),
+            (4.0, 0.9999683287581669),
+        ] {
+            let got = n.cdf(x);
+            assert!((got / want - 1.0).abs() < 1e-11, "{x}: {got:e} {want:e}");
+        }
+        assert_eq!(n.cdf(f64::NEG_INFINITY), 0.0);
+        assert_eq!(n.cdf(f64::INFINITY), 1.0);
+        assert!(n.cdf(f64::NAN).is_nan());
     }
 
     #[test]
