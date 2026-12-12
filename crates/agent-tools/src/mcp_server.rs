@@ -227,7 +227,9 @@ impl McpServer {
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(|| AgentError::InvalidArguments("tools/call: missing name".into()))?;
-        let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+        // Some clients send `"arguments": null` for a tool without parameters.
+        let arguments = params.get("arguments").filter(|value| !value.is_null());
+        let arguments = arguments.cloned().unwrap_or(json!({}));
 
         let registered = self
             .tools
@@ -397,6 +399,22 @@ mod tests {
             .await;
         assert_eq!(resp["result"]["isError"], false);
         assert_eq!(resp["result"]["content"][0]["text"], "hi");
+    }
+
+    /// `null` is the same as no arguments (#1688).
+    #[tokio::test(flavor = "current_thread")]
+    async fn tools_call_with_null_arguments_gives_an_empty_object() {
+        let mut server = McpServer::new("agentkit", "0.1.0");
+        server.register_fn(echo_tool(), |args| async move {
+            Ok(McpToolCallResult::new(vec![args]))
+        });
+        for params in [
+            json!({ "name": "echo", "arguments": null }),
+            json!({ "name": "echo" }),
+        ] {
+            let resp = server.handle_request(req(3, "tools/call", params)).await;
+            assert_eq!(resp["result"]["content"], json!([{}]));
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -123,7 +123,7 @@ impl JiraIntegration {
             .map_err(|e| AgentError::HttpError(format!("Jira API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "Jira API error {}: {}",
                 response.status_code, body
@@ -152,7 +152,7 @@ impl JiraIntegration {
             .map_err(|e| AgentError::HttpError(format!("Jira API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "Jira API error {}: {}",
                 response.status_code, body

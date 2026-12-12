@@ -19,6 +19,9 @@
 /// A query point outside the grid is not an error. The function clamps the point to the grid
 /// edge and returns the value at the edge.
 ///
+/// The result uses all four corners of the cell, so a NaN or an infinite value in one corner gives
+/// NaN also at a grid point of that cell. `interp1d` gives the value of the data point there.
+///
 /// # Example
 ///
 /// ```

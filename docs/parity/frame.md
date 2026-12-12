@@ -3,7 +3,7 @@
 The reference library is pandas. Each row is one public item of the `frame` crate (`pub fn`, reachable from the crate root).
 The states are `has` (the same result as pandas for the cases the tests cover), `partial` (part only; the gap follows the path), and `missing` (Table 2).
 
-Statistics skip Null; see the null policy in crates/frame/src/frame.rs. A float NaN that code builds is a number, not Null, so `isna`, `dropna` and the statistics (`mean`, `sum`, `min`, `max`, `GroupBy`) treat it as a value; `read_csv` reads the text `NaN` as Null.
+Statistics skip Null; see the null policy in crates/frame/src/frame.rs. A float NaN that code builds is a number, not Null, so `isna`, `dropna` and the statistics (`mean`, `sum`, `min`, `max`, `GroupBy`) treat it as a value; `read_csv` reads the texts `NaN`, `nan`, `-NaN` and `-nan` as Null, and keeps another case as text.
 
 A pandas name of `none` means a kit helper with no pandas name; its state is `has`.
 
@@ -262,12 +262,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| reshape::pivot_table | pd.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
+| reshape::pivot_table | pd.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; the count is a float; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | reshape::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | reshape::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column; a repeated index and variable pair is an error |
 | reshape::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; the suffix is text and can be any text (pandas: numbers by default, set with suffix=); a column belongs to the longest stub that fits; `i` is one column and can have repeated values, where pandas raises an error |
 | reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas; a value that is only next to a Null keeps a row or column of 0 |
-| DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
+| DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; the count is a float; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | DataFrame::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | DataFrame::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column; a repeated index and variable pair is an error |
 | DataFrame::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; the suffix is text and can be any text (pandas: numbers by default, set with suffix=); a column belongs to the longest stub that fits; `i` is one column and can have repeated values, where pandas raises an error |

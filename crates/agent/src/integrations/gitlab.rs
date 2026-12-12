@@ -61,8 +61,6 @@ impl GitLabIntegration {
     /// * `base_url` - GitLab instance URL (e.g., `https://gitlab.com`)
     /// * `project_id` - Project ID or path (e.g., "group/project"). A path that is
     ///   already URL-encoded (e.g., "group%2Fproject") is decoded once, so both forms work.
-    ///   GitLab does not return the URL of a comment: with a numeric ID,
-    ///   [`PostedComment::url`] is not a page that a browser can open.
     pub fn new(
         token: impl Into<String>,
         base_url: impl Into<String>,
@@ -166,7 +164,7 @@ impl GitLabIntegration {
             .map_err(|e| AgentError::HttpError(format!("GitLab API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "GitLab API error {}: {}",
                 response.status_code, body
@@ -195,7 +193,7 @@ impl GitLabIntegration {
             .map_err(|e| AgentError::HttpError(format!("GitLab API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "GitLab API error {}: {}",
                 response.status_code, body

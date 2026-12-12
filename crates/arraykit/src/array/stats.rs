@@ -101,11 +101,26 @@ impl StatOps for i64 {
 ///
 /// The mean of equal values is that value. Their sum has a rounding error, so without this rule
 /// data without variance would get a small one.
+///
+/// For floats, the mean of the deviations corrects the rounding error of the sum. Without this, the
+/// variance of data far from 0, such as Unix times, has a large error (#1688).
 pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
+    let mean_by = |value: &dyn Fn(T) -> T| {
+        data.iter()
+            .fold(T::zero(), |acc, &x| acc.elem_add(value(x)))
+            / T::from_usize(data.len())
+    };
     match data {
         [] => T::empty_value(),
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
-        _ => data.iter().fold(T::zero(), |acc, &x| acc.elem_add(x)) / T::from_usize(data.len()),
+        _ => {
+            let mean = mean_by(&|x| x);
+            let is_float = is_nan_like(T::empty_value());
+            let better = is_float.then(|| mean.elem_add(mean_by(&|x| x.elem_sub(mean))));
+            // The correction of an infinite mean is NaN.
+            let better = better.filter(|&m| !is_nan_like(m.elem_sub(m)));
+            better.unwrap_or(mean)
+        }
     }
 }
 
@@ -221,13 +236,8 @@ impl<T: StatOps> NdArray<T> {
     /// Returns NaN for an empty array. Use this instead of `mean` when an
     /// integer array must not truncate (`[1, 2]` gives `1.5`).
     pub fn mean_f64(&self) -> f64 {
-        if self.size() == 0 {
-            return f64::NAN;
-        }
-        if self.data.iter().all(|x| *x == self.data[0]) {
-            return self.data[0].to_f64();
-        }
-        self.data.iter().map(|&x| x.to_f64()).sum::<f64>() / self.size() as f64
+        let data: Vec<f64> = self.data.iter().map(|&x| x.to_f64()).collect();
+        mean_of(&data)
     }
 
     /// Minimum of all elements.
@@ -1115,5 +1125,17 @@ mod equal_values_tests {
             assert_eq!(rolling.var().data()[n - 1], 0.0);
             assert_eq!(rolling.std().data()[n - 1], 0.0);
         }
+    }
+
+    /// The sum of many Unix times has a rounding error, and the mean must not get it (#1688).
+    #[test]
+    fn the_mean_of_large_values_has_no_error_of_the_sum() {
+        let base = 1.7e9;
+        let data: Vec<f64> = (0..20_000).map(|i| base + (i % 7) as f64 * 0.1).collect();
+        let offsets: Vec<f64> = data.iter().map(|x| x - base).collect();
+        let want = base + offsets.iter().sum::<f64>() / 20_000.0;
+        assert!((mean_of(&data) - want).abs() <= 2.4e-7);
+        // An infinite mean stays infinite.
+        assert_eq!(mean_of(&[1.0, f64::INFINITY]), f64::INFINITY);
     }
 }

@@ -420,7 +420,10 @@ impl NdArray<f64> {
         NdArray::new(out, shape)
     }
 
-    /// Compute norm of array.
+    /// Compute the vector norm of all elements, for an array of any number of dimensions.
+    ///
+    /// `None` is order 2. For a 2-D array that is the Frobenius norm, as in NumPy. Each other
+    /// order is not the matrix norm that `numpy.linalg.norm` gives for a 2-D array.
     pub fn norm(&self, ord: Option<f64>) -> f64 {
         let ord = ord.unwrap_or(2.0);
 

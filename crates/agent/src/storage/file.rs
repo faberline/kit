@@ -3,11 +3,12 @@
 use super::{SessionInfo, SessionState, Storage};
 use crate::error::{AgentError, AgentResult};
 use async_trait::async_trait;
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
-use tokio::fs;
-use tokio::io::AsyncWriteExt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use tracing::debug;
 
 /// The longest session id that `FileStorage` takes.
@@ -23,7 +24,7 @@ const TMP_ATTEMPTS: u32 = 1000;
 /// Create a new, empty temporary file next to `path`. A name that exists
 /// already (a leftover, or a file of another process) is skipped, never
 /// removed (#1659).
-async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
     let mut attempt = 0;
     loop {
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -31,8 +32,7 @@ async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
         name.push(format!(".{}.{n}.tmp", std::process::id()));
         let tmp = PathBuf::from(name);
         attempt += 1;
-        let mut options = fs::OpenOptions::new();
-        match options.write(true).create_new(true).open(&tmp).await {
+        match fs::File::create_new(&tmp) {
             Ok(file) => return Ok((tmp, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < TMP_ATTEMPTS => {}
             Err(e) => return Err(e),
@@ -44,46 +44,62 @@ async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
 /// storages of the process use it, because two of them can have the same directory.
 static CHANGE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Runs `change` on a thread for blocking work, with the lock. When the caller stops to wait,
-/// `change` still runs to its end with the lock.
-async fn with_lock<T: Send + 'static>(
-    change: impl FnOnce() -> AgentResult<T> + Send + 'static,
+/// Says to the blocking work that its caller stopped to wait. Then the work changes no file that
+/// a load can see: a later save or delete of the caller can be done already (#1688).
+#[derive(Default)]
+struct CallerGone(Arc<AtomicBool>);
+
+impl Drop for CallerGone {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Runs `work` on a thread for blocking work. When the caller stops to wait, the argument of
+/// `work` becomes true, and `work` still runs to its end, so it can remove its temporary file. Its
+/// log events go where those of the caller go.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce(&AtomicBool) -> AgentResult<T> + Send + 'static,
 ) -> AgentResult<T> {
-    let run = move || {
-        let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        change()
-    };
+    let caller = CallerGone::default();
+    let is_gone = Arc::clone(&caller.0);
+    let span = tracing::Span::current();
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
+    let run =
+        move || tracing::dispatcher::with_default(&dispatch, || span.in_scope(|| work(&is_gone)));
     let done = tokio::task::spawn_blocking(run).await;
     done.map_err(std::io::Error::from)?
 }
 
-/// Writes `bytes` to `file`, then renames `tmp` to `path` when no other session is there.
-async fn write_then_rename(
-    mut file: fs::File,
-    tmp: &Path,
-    path: &Path,
-    id: &str,
-    bytes: &[u8],
-) -> AgentResult<()> {
-    file.write_all(bytes).await?;
-    file.sync_all().await?;
+/// Writes `bytes` to a new file, then gives it the name `path` when no other session is there.
+fn write_session(path: &Path, id: &str, bytes: &[u8], is_gone: &AtomicBool) -> AgentResult<()> {
+    // Each save has its own temporary file, so two saves of one session
+    // at the same time do not write into the same file (#695).
+    let (tmp, mut file) = create_tmp(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let (tmp, path, id) = (tmp.to_path_buf(), path.to_path_buf(), id.to_string());
-    with_lock(move || {
-        if path.exists() && !is_stored(&path, &id) {
+    let result = written.map_err(AgentError::from).and_then(|()| {
+        let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if is_gone.load(Ordering::SeqCst) {
+            return Err(AgentError::Cancelled);
+        }
+        if path.exists() && !is_stored(path, id) {
             return Err(AgentError::InvalidArguments(format!(
                 "session id {id:?} differs only in case from the id of a stored session"
             )));
         }
-        Ok(std::fs::rename(tmp, path)?)
-    })
-    .await
+        Ok(fs::rename(&tmp, path)?)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// True when the name of the file at `path` differs from `path`, but only in case.
 fn is_other_case(path: &Path) -> bool {
     let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
-    std::fs::canonicalize(path)
+    fs::canonicalize(path)
         .is_ok_and(|real| real.file_name() != path.file_name() && lower(&real) == lower(path))
 }
 
@@ -103,7 +119,7 @@ fn is_stored(path: &Path, id: &str) -> bool {
     struct Stored {
         id: String,
     }
-    match std::fs::read(path) {
+    match fs::read(path) {
         Ok(content) => {
             let stored = serde_json::from_slice::<Stored>(&content).ok();
             is_session(path, id, stored.as_ref().map(|stored| stored.id.as_str()))
@@ -121,6 +137,9 @@ fn is_stored(path: &Path, id: &str) -> bool {
 /// a save gives `InvalidArguments` when the id of a stored session differs only in case. This
 /// holds for all storages of one process. Two processes that save such ids for the first time, at
 /// the same moment, can still replace the session of each other.
+///
+/// A save or a delete that the caller cancels is done fully or not at all. It never changes what a
+/// later call did, and it leaves no temporary file.
 #[derive(Debug, Clone)]
 pub struct FileStorage {
     directory: PathBuf,
@@ -169,80 +188,29 @@ impl FileStorage {
         own == path || real(&own).is_some_and(|own| Some(own) == real(path))
     }
 
-    /// Ensure the storage directory exists.
-    async fn ensure_directory(&self) -> AgentResult<()> {
-        if !self.directory.exists() {
-            fs::create_dir_all(&self.directory).await?;
-            debug!("Created storage directory: {:?}", self.directory);
-        }
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl Storage for FileStorage {
-    async fn save_session(&self, state: &SessionState) -> AgentResult<()> {
-        self.ensure_directory().await?;
-
-        let path = self.session_path(&state.id)?;
-        let json = serde_json::to_string_pretty(state)?;
-
-        // Each save has its own temporary file, so two saves of one session
-        // at the same time do not write into the same file (#695).
-        let (tmp_path, file) = create_tmp(&path).await?;
-        let result = write_then_rename(file, &tmp_path, &path, &state.id, json.as_bytes()).await;
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp_path).await;
-        }
-        result?;
-        debug!("Saved session {} to {:?}", state.id, path);
-
-        Ok(())
-    }
-
-    async fn load_session(&self, id: &str) -> AgentResult<Option<SessionState>> {
-        let path = self.session_path(id)?;
-
-        let content = match fs::read_to_string(&path).await {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            content => content?,
-        };
-        let state = serde_json::from_str::<SessionState>(&content);
-        if !is_session(
-            &path,
-            id,
-            state.as_ref().ok().map(|state| state.id.as_str()),
-        ) {
-            return Ok(None);
-        }
-        let state = state.map_err(|e| {
-            AgentError::ConfigError(format!("Failed to parse session file {}: {}", id, e))
-        })?;
-
-        debug!("Loaded session {} from {:?}", id, path);
-        Ok(Some(state))
-    }
-
-    async fn list_sessions(&self) -> AgentResult<Vec<SessionInfo>> {
+    /// The stored sessions, without an order.
+    fn read_all(&self) -> AgentResult<Vec<SessionInfo>> {
         if !self.directory.exists() {
             return Ok(Vec::new());
         }
 
         let mut sessions = Vec::new();
-        let mut dir = fs::read_dir(&self.directory).await?;
-
-        while let Some(entry) = dir.next_entry().await? {
-            let path = entry.path();
+        // A link can give one file two names.
+        let mut ids = HashSet::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let path = entry?.path();
 
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
 
-            match fs::read_to_string(&path).await {
+            match fs::read_to_string(&path) {
                 Ok(content) => {
                     match serde_json::from_str::<SessionState>(&content) {
                         Ok(state) if self.is_file_of(&path, &state.id) => {
-                            sessions.push(SessionInfo::from(&state));
+                            if ids.insert(state.id.clone()) {
+                                sessions.push(SessionInfo::from(&state));
+                            }
                         }
                         Ok(_) => {
                             debug!("Skipping session file {path:?}: its name is not its id");
@@ -261,6 +229,50 @@ impl Storage for FileStorage {
                 }
             }
         }
+        Ok(sessions)
+    }
+}
+
+#[async_trait]
+impl Storage for FileStorage {
+    async fn save_session(&self, state: &SessionState) -> AgentResult<()> {
+        let path = self.session_path(&state.id)?;
+        let json = serde_json::to_string_pretty(state)?;
+        let (directory, id) = (self.directory.clone(), state.id.clone());
+        blocking(move |is_gone| {
+            fs::create_dir_all(directory)?;
+            write_session(&path, &id, json.as_bytes(), is_gone)?;
+            debug!("Saved session {id} to {path:?}");
+            Ok(())
+        })
+        .await
+    }
+
+    async fn load_session(&self, id: &str) -> AgentResult<Option<SessionState>> {
+        let (path, id) = (self.session_path(id)?, id.to_string());
+        blocking(move |_| {
+            let content = match fs::read_to_string(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                content => content?,
+            };
+            let state = serde_json::from_str::<SessionState>(&content);
+            let stored = state.as_ref().ok().map(|state| state.id.as_str());
+            if !is_session(&path, &id, stored) {
+                return Ok(None);
+            }
+            let state = state.map_err(|e| {
+                AgentError::ConfigError(format!("Failed to parse session file {id}: {e}"))
+            })?;
+
+            debug!("Loaded session {id} from {path:?}");
+            Ok(Some(state))
+        })
+        .await
+    }
+
+    async fn list_sessions(&self) -> AgentResult<Vec<SessionInfo>> {
+        let storage = self.clone();
+        let mut sessions = blocking(move |_| storage.read_all()).await?;
 
         // Sort by updated_at descending (most recent first)
         sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
@@ -269,24 +281,21 @@ impl Storage for FileStorage {
     }
 
     async fn delete_session(&self, id: &str) -> AgentResult<()> {
-        let path = self.session_path(id)?;
-        let (file, key) = (path.clone(), id.to_string());
-        let deleted = with_lock(move || {
-            let stored = is_stored(&file, &key);
-            if stored {
-                std::fs::remove_file(&file)?;
+        let (path, id) = (self.session_path(id)?, id.to_string());
+        blocking(move |is_gone| {
+            let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            if !is_gone.load(Ordering::SeqCst) && is_stored(&path, &id) {
+                fs::remove_file(&path)?;
+                debug!("Deleted session {id} from {path:?}");
             }
-            Ok(stored)
+            Ok(())
         })
-        .await?;
-        if deleted {
-            debug!("Deleted session {} from {:?}", id, path);
-        }
-        Ok(())
+        .await
     }
 
     async fn session_exists(&self, id: &str) -> AgentResult<bool> {
-        Ok(is_stored(&self.session_path(id)?, id))
+        let (path, id) = (self.session_path(id)?, id.to_string());
+        blocking(move |_| Ok(is_stored(&path, &id))).await
     }
 }
 
@@ -587,6 +596,35 @@ mod tests {
         storage.save_session(&first).await.unwrap();
     }
 
+    /// A save or a delete that the caller cancels does not change what a later save did, and leaves
+    /// no temporary file (#1688).
+    #[tokio::test]
+    async fn a_cancelled_call_does_not_undo_a_later_save() {
+        let (storage, temp) = create_temp_storage().await;
+        for n in 0..50 {
+            let id = format!("s{n}");
+            let old = SessionState::with_title(&id, "old ".repeat(10_000));
+            // One poll starts the work. A fast disk can end it before the poll returns.
+            let _ = futures::poll!(storage.save_session(&old));
+            let _ = futures::poll!(storage.delete_session(&id));
+            let new = SessionState::with_title(&id, "new");
+            storage.save_session(&new).await.unwrap();
+        }
+        // The cancelled calls end on the other threads.
+        let count = || fs::read_dir(temp.path()).unwrap().count();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let listed = storage.list_sessions().await.unwrap();
+        assert_eq!(listed.len(), 50);
+        assert!(listed.iter().all(|info| info.title == "new"));
+        assert_eq!(count(), 50);
+
+        // The caller stops to wait while the file is written.
+        let path = temp.path().join("s0.json");
+        let result = write_session(&path, "s0", b"{}", &AtomicBool::new(true));
+        assert!(matches!(result, Err(AgentError::Cancelled)));
+        assert_eq!(count(), 50);
+    }
+
     /// Two saves at the same time do not replace the session of each other (#1686).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn saves_at_the_same_time_keep_ids_that_differ_only_in_case() {
@@ -629,8 +667,8 @@ mod tests {
         }
 
         let listed = storage.list_sessions().await.unwrap();
-        assert!(!listed.is_empty());
-        assert!(listed.iter().all(|info| info.id == "ab"), "{listed:?}");
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].id, "ab");
         assert!(storage.session_exists("ab").await.unwrap());
         assert!(!storage.session_exists("Ab").await.unwrap());
         assert!(storage.load_session("Ab").await.unwrap().is_none());

@@ -125,7 +125,7 @@ Test: `crates/scikit/src/stats/hypothesis.rs::the_limits_of_the_lilliefors_pvalu
 
 - Item: `ArimaModel::fit` with `q > 0` (`crates/scikit/src/ts/arima.rs`).
 - Input: a series whose best model is not stationary or not invertible, for example a pure wave.
-- Behaviour: no partial autocorrelation of the AR or the MA part is above 0.999 in absolute value. The fit stops there. The sum of squares can have more than one minimum; the search starts at many points, but a short series can give a local minimum.
+- Behaviour: no partial autocorrelation of the AR or the MA part is above 0.999 in absolute value. The fit stops there. The sum of squares can have more than one minimum; the search starts at many points, but the result can still be a local minimum, mostly for a model with more coefficients than the series needs.
 - Reason: outside the limit the forecast can grow without end.
 - A model of a high order can end with `TsError::ConvergenceFailed`: sometimes for (4, 4) with 300 values or fewer, and often when `p + q` is above 12.
 

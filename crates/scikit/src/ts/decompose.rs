@@ -38,7 +38,9 @@ pub struct DecomposeResult {
 /// Uses centered moving average for trend extraction.
 ///
 /// A NaN in `data` is a missing value. The trend and the residual are NaN at each point whose
-/// window has it, and the seasonal component is the mean of the other points.
+/// window has it, and the seasonal component is the mean of the other points. A place in the
+/// period without such a point has the seasonal component NaN, and the mean of the component is
+/// the mean of the other places.
 ///
 /// # Errors
 ///
@@ -174,23 +176,21 @@ fn compute_seasonal_pattern(detrended: &[f64], period: usize, model: DecomposeMo
     let mut pattern: Vec<f64> = sums
         .iter()
         .zip(counts.iter())
-        .map(|(&s, &c)| if c > 0 { s / c as f64 } else { 0.0 })
+        .map(|(&s, &c)| if c > 0 { s / c as f64 } else { f64::NAN })
         .collect();
+    let known: Vec<f64> = pattern.iter().copied().filter(|v| !v.is_nan()).collect();
+    let mean = known.iter().sum::<f64>() / known.len() as f64;
 
     // Normalize: additive → zero-mean, multiplicative → mean = 1
     match model {
         DecomposeModel::Additive => {
-            let mean = pattern.iter().sum::<f64>() / period as f64;
             for v in &mut pattern {
                 *v -= mean;
             }
         }
         DecomposeModel::Multiplicative => {
-            let mean = pattern.iter().sum::<f64>() / period as f64;
-            if mean != 0.0 {
-                for v in &mut pattern {
-                    *v /= mean;
-                }
+            for v in &mut pattern {
+                *v /= mean;
             }
         }
     }
@@ -317,7 +317,7 @@ fn variance(data: &[f64]) -> f64 {
     if data.len() < 2 {
         return 0.0;
     }
-    let mean = data.iter().sum::<f64>() / data.len() as f64;
+    let mean = crate::stats::mean_of(data);
     data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / data.len() as f64
 }
 
@@ -447,18 +447,59 @@ mod tests {
         assert!(seasonal_decompose(&[1.0; 20], 1, DecomposeModel::Additive).is_err());
     }
 
+    /// A place in the period without data is NaN and does not change the other places (#1688).
+    #[test]
+    fn a_place_without_data_does_not_change_the_other_places() {
+        let shape = [0.8, 1.3, 0.9, 1.0];
+        for model in [DecomposeModel::Additive, DecomposeModel::Multiplicative] {
+            let mut data: Vec<f64> = (0..12)
+                .map(|i| match model {
+                    DecomposeModel::Additive => 10.0 + shape[i % 4],
+                    DecomposeModel::Multiplicative => 10.0 * shape[i % 4],
+                })
+                .collect();
+            let full = seasonal_decompose(&data, 4, model).unwrap();
+            // The windows of the points 4 to 8 have this value. Only 2, 3 and 9 are left.
+            data[6] = f64::NAN;
+            let cut = seasonal_decompose(&data, 4, model).unwrap();
+            assert!(cut.seasonal[0].is_nan() && cut.seasonal[8].is_nan());
+            assert!(cut.residual[8].is_nan());
+            for (a, b) in [(1, 2), (2, 3)] {
+                let step = |r: &DecomposeResult| match model {
+                    DecomposeModel::Additive => r.seasonal[a] - r.seasonal[b],
+                    DecomposeModel::Multiplicative => r.seasonal[a] / r.seasonal[b],
+                };
+                assert!((step(&cut) - step(&full)).abs() < 1e-12);
+            }
+            let mean = cut.seasonal[1..4].iter().sum::<f64>() / 3.0;
+            let want = f64::from(model == DecomposeModel::Multiplicative);
+            assert!((mean - want).abs() < 1e-12, "{model:?}: {mean}");
+        }
+    }
+
     #[test]
     fn multiplicative_decompose_of_zero_series_gives_nan_not_infinity() {
         // The trend of an all-zero series is 0 where it exists (index 1 and 2
         // for period 2), so detrending and the residual divide by zero. The
-        // functions return NaN there, and the seasonal pattern stays 0.
+        // functions return NaN there. No place in the period has a value, so the
+        // seasonal pattern is NaN too.
         let result = decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative);
         assert!(result.trend[0].is_nan());
         assert_eq!(result.trend[1], 0.0);
         assert_eq!(result.trend[2], 0.0);
         assert!(result.trend[3].is_nan());
-        assert_eq!(result.seasonal, vec![0.0; 4]);
+        assert!(result.seasonal.iter().all(|s| s.is_nan()));
         assert!(result.residual.iter().all(|r| r.is_nan()));
+    }
+
+    /// The trend is 0 at one place, and the seasonal part of that place comes from another period.
+    #[test]
+    fn a_zero_trend_gives_a_nan_residual_not_infinity() {
+        let data = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+        let result = decompose(&data, 2, DecomposeModel::Multiplicative);
+        assert_eq!(result.trend[4], 0.0);
+        assert!(result.seasonal[4] > 0.0);
+        assert!(result.residual[4].is_nan());
     }
 
     #[test]

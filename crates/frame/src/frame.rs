@@ -21,9 +21,9 @@
 //! - Join matches a null key with a null key, as `pandas.merge`.
 //! - CSV: `read_csv` reads an empty unquoted field as `Null`. A quoted empty
 //!   field (`""`) is an empty string in a column of text, and `Null` in a
-//!   column of numbers or booleans. It reads an unquoted `NaN` (any case, any
-//!   sign) as `Null` in every column, as pandas does. A quoted `"NaN"` stays
-//!   the text `NaN`.
+//!   column of numbers or booleans. It reads an unquoted `NaN`, `nan`,
+//!   `-NaN` or `-nan` as `Null` in every column, as pandas does. A quoted `"NaN"`
+//!   stays the text `NaN`, and another case, such as the name `Nan`, is text.
 //! - A `Value::Float(NaN)` that code puts into a column is a number, not
 //!   missing. `isna` and `dropna` do not see it, and `mean`, `sum`, `min`, `max`,
 //!   `median` and `quantile` give NaN for a column that holds it, also in `describe`, a group

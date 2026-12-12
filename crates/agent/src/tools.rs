@@ -4,6 +4,7 @@
 
 mod analysis;
 mod bash;
+mod charset;
 mod estimate_tokens;
 mod file;
 mod list_folder_summary;

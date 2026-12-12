@@ -41,3 +41,26 @@ fn unquoted_nan_in_a_text_column_is_null() {
     );
     assert_eq!(c.isna(), vec![false, true, false, true]);
 }
+
+/// `Nan` is a name, for example of a province. pandas 2.2 gives
+/// `['Nan', 'NAN', nan]` and `['1', 'Nan']` for these columns (#1688).
+#[test]
+fn another_case_of_nan_is_text() {
+    let path = std::env::temp_dir().join(format!("kit_csv_nan_case_{}.tmp", std::process::id()));
+    std::fs::write(&path, "c,n\nNan,1\nNAN,Nan\nnan,2\n").unwrap();
+    let df = read_csv(&path).unwrap();
+    df.to_csv(&path).unwrap();
+    let again = read_csv(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let text = |s: &str| Value::String(s.into());
+    for df in [df, again] {
+        assert_eq!(
+            df.get("c").unwrap().values(),
+            [text("Nan"), text("NAN"), Value::Null]
+        );
+        assert_eq!(
+            df.get("n").unwrap().values(),
+            [text("1"), text("Nan"), text("2")]
+        );
+    }
+}

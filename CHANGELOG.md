@@ -4,6 +4,26 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-tools: `McpClient` gives the result of a call during which the server sends more than 100 log or progress messages. Before, it gave an error (#1688).
+- agent: `ClaudeProvider` sends no text of only white space. Claude can write one before a tool call, and then refused the next request (#1688).
+- agent: `GeminiProvider` gives the message of an error event in a stream (#1688). Before, the error said only that the stream ended.
+- agent: `parse_clarification_response` never loses a selected option. Before, an option could be lost when someone removed the line above the options (#1688). The docs give its rules, and a random test compares it with a model.
+- agent: `web_fetch` reads pages in Big5, Shift_JIS, Latin-1 and the other encodings of the web. Before, it gave an error for a page that is not UTF-8 (#1688).
+- agent: an error of a GitHub, GitLab, Jira, Confluence or Google Docs call shows a reply that is not UTF-8. Before, the text was empty (#1688).
+- agent, agent-graph: a cancelled save or delete of `FileStorage` or `FileCheckpoint` leaves no temporary file and cannot undo a later save. Their file work does not block the runtime (#1688).
+- agent: `FileStorage::list_sessions` gives each id one time (#1688).
+- agent-derive: `AgentSchema` supports fields of the types `char`, `i128` and `u128` (#1688).
+- docs: the file tools do not read `.gitignore`, and a hard link is not seen as a link (#1688).
+- kit-core: `sanitize_error` removes the user info of a URL also when the password holds a `/` (#1688).
+- agent: `SecurityPolicy::check_command` reads the subcommand of the runtimes `deno` and `bun` (#1688).
+- frame: `read_csv` and the workbook reader keep a text such as the name `Nan`. Only `NaN`, `nan`, `-NaN` and `-nan` are `Null`, as in pandas (#1688).
+- frame: `pivot_table` keeps text and exact integers for `Min`, `Max`, `First` and `Last`, and gives an error for the sum or the mean of text (#1688). Before, text was lost, and an integer above 2^53 was rounded.
+- scikit: the methods of `SeriesTimeSeriesExt` read a text as a missing value. Before, it was 0 (#1688).
+- scikit, frame, arraykit: the mean of floats has no rounding error of the sum. The skewness, the t-tests and the z-scores of data far from 0, such as Unix times, are more exact (#1688).
+- scikit: `solve_ivp` with Euler or RK4 gives `success = false` when it needs more than 10 million steps. Before, it took all memory (#1688).
+- scikit: `ArimaModel::fit` with `q > 0` finds the least sum of squares for more series (#1688).
+- docs: the cases where `interp1d`, `interp2d`, `downsample` and `NdArray::clip` differ from NumPy and pandas (#1688).
+- scikit: `seasonal_decompose` gives NaN for a place in the period that has no data. Before, it used 0, and the seasonal part of the other places was wrong (#1688).
 - agent: `parse_clarification_response` gives the selected options of each template in a comment (#1686). Before, it gave only those of the last one. A reply that starts as the line above the options does not hide them.
 - agent: `FileStorage` does not replace a session whose id differs only in case when the two are saved at the same time in one process (#1686). Each id in `list_sessions` can be loaded and deleted.
 - agent-graph: `FileCheckpoint` does not replace the state of a key that differs only in case, on a file system that does not see case. `save` gives an error (#1686).

@@ -195,7 +195,7 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
     let grand_mean = if group_means.iter().all(|m| *m == group_means[0]) {
         group_means[0]
     } else {
-        groups.iter().flat_map(|g| g.iter()).sum::<f64>() / n
+        mean_of(&groups.concat())
     };
 
     // Between-group sum of squares

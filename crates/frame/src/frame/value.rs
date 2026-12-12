@@ -276,10 +276,23 @@ pub(crate) fn sum_f64(vals: &[f64]) -> f64 {
 ///
 /// The mean of equal values is that value. Their sum has a rounding error, so without this rule
 /// a window or a group without variance would get a small one.
+///
+/// The mean of the deviations corrects the rounding error of the sum. Without this, the variance
+/// of values far from 0, such as Unix times, has a large error (#1688).
 pub(crate) fn mean_f64(vals: &[f64]) -> f64 {
+    let n = vals.len() as f64;
     match vals {
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
-        _ => vals.iter().sum::<f64>() / vals.len() as f64,
+        _ => {
+            let mean = vals.iter().sum::<f64>() / n;
+            let better = mean + vals.iter().map(|x| x - mean).sum::<f64>() / n;
+            // The correction of an infinite mean is NaN.
+            if better.is_finite() {
+                better
+            } else {
+                mean
+            }
+        }
     }
 }
 
@@ -419,5 +432,17 @@ mod hash_tests {
     fn float_nan_is_unchanged() {
         assert_eq!(Value::Float(f64::NAN), Value::Float(f64::NAN));
         assert_eq!(h(&Value::Float(f64::NAN)), h(&Value::Float(f64::NAN)));
+    }
+
+    /// The sum of many Unix times has a rounding error, and the mean must not get it (#1688).
+    #[test]
+    fn the_mean_of_large_values_has_no_error_of_the_sum() {
+        let base = 1.7e9;
+        let data: Vec<f64> = (0..20_000).map(|i| base + (i % 7) as f64 * 0.1).collect();
+        let offsets: Vec<f64> = data.iter().map(|x| x - base).collect();
+        let want = base + offsets.iter().sum::<f64>() / 20_000.0;
+        assert!((mean_f64(&data) - want).abs() <= 2.4e-7);
+        // An infinite mean stays infinite.
+        assert_eq!(mean_f64(&[1.0, f64::INFINITY]), f64::INFINITY);
     }
 }

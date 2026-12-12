@@ -623,8 +623,8 @@ impl Series {
             return Ok(0.0);
         }
 
-        let mean_x: f64 = x.iter().sum::<f64>() / n;
-        let mean_y: f64 = y.iter().sum::<f64>() / n;
+        let mean_x = mean_f64(&x);
+        let mean_y = mean_f64(&y);
 
         // Divide the deviations by the largest one. The squares then neither overflow nor
         // become 0, and the correlation does not change.

@@ -306,7 +306,10 @@ impl SecurityPolicy {
     /// - An interpreter (`python`, `perl`, `ruby`, `node`, `php`, ...) is
     ///   refused with an inline script (an option or `eval` as its first
     ///   word), with no script file (its input, for example a pipe, is the
-    ///   script), and with a script under `dev`, `proc` or `fd`.
+    ///   script), and with a script under `dev`, `proc` or `fd`. For `deno` and
+    ///   `bun` a first word without `.` and `/` is a subcommand: only the
+    ///   subcommands and options that the check knows pass, and a script that
+    ///   is a URL or a package is refused.
     /// - `find` is refused with `-exec`, `-execdir`, `-ok` or `-okdir`.
     /// - The `declare` family and `env` are refused with a `$` in a name or
     ///   value, and with an assignment that can change the program that runs
@@ -713,8 +716,9 @@ fn unquote(word: &str) -> String {
 ///   its value (`exec -a ls touch x` runs `touch`).
 /// - The names in `HIDERS`, `SHELLS`, `SCRIPT_TOOLS`, `RESERVED_WORDS` and
 ///   `RUNNERS` are refused.
-/// - An interpreter is refused with an option or `eval` as its first word,
-///   with no script file, and with a script under `dev`, `proc` or `fd`.
+/// - An interpreter is refused with an option, `eval` or `inspect` as its first
+///   word, with no script file, and with a script under `dev`, `proc` or `fd`.
+///   `deno` and `bun` get a check of their subcommand too (see `runtime_script`).
 /// - `find` is refused with `-exec`, `-execdir`, `-ok`, `-okdir` or `$`.
 /// - The `declare` family is refused with `$` or with an assignment that can
 ///   change the program that runs (see `changes_the_program`).
@@ -753,6 +757,9 @@ fn inner_command<'a>(name: &str, args: &'a [&'a str]) -> Result<&'a [&'a str], S
     }
     let inner = if any(&INTERPRETERS) {
         interpreter_script(args)?;
+        if any(&["deno", "bun"]) {
+            runtime_script(args)?;
+        }
         &args[args.len()..]
     } else {
         let args_unquoted: Vec<String> = args.iter().map(|a| unquote(a)).collect();
@@ -1032,11 +1039,91 @@ fn interpreter_script(args: &[&str]) -> Result<(), String> {
     if args.len() == 1 && matches!(first.as_str(), "-V" | "--version" | "-h" | "--help") {
         return Ok(());
     }
-    if first.starts_with('-') || first.contains('$') || first == "eval" {
+    if first.starts_with('-') || first.contains('$') || matches!(first.as_str(), "eval" | "inspect")
+    {
         return Err(format!("the first word {first} can give an inline script"));
     }
-    if first.split('/').any(|c| matches!(c, "dev" | "proc" | "fd")) {
-        return Err(format!("the script {first} can be the input"));
+    script_is_a_file(&first)
+}
+
+/// Refuse a script that is the input (`/dev/stdin`).
+fn script_is_a_file(script: &str) -> Result<(), String> {
+    if script
+        .split('/')
+        .any(|c| matches!(c, "dev" | "proc" | "fd"))
+    {
+        return Err(format!("the script {script} can be the input"));
+    }
+    Ok(())
+}
+
+/// Subcommands of `deno` and `bun` that run the one script after them.
+const RUNTIME_RUN: [&str; 2] = ["run", "serve"];
+
+/// Subcommands of `deno` and `bun` that work on the files of the project.
+const RUNTIME_FILES: [&str; 10] = [
+    "test", "bench", "check", "fmt", "lint", "info", "doc", "build", "compile", "task",
+];
+
+/// Subcommands of `deno` and `bun` that take packages.
+const RUNTIME_PACKAGES: [&str; 5] = ["add", "install", "remove", "outdated", "update"];
+
+/// Options of `deno` and `bun` that give no script and do not take the next word as a value.
+const RUNTIME_OPTIONS: [&str; 10] = [
+    "-A", "-q", "--quiet", "--silent", "--watch", "--hot", "--smol", "--check", "--frozen", "--dev",
+];
+
+/// Refuse a call of `deno` or `bun` whose script the check cannot see. `interpreter_script`
+/// has checked the first word. It is a script when it has a `.` or a `/`, and a subcommand
+/// otherwise. A subcommand and an option must be known, and a script must be a file, not a URL
+/// or a package.
+fn runtime_script(args: &[&str]) -> Result<(), String> {
+    let file = |word: &str| {
+        let lower = word.to_ascii_lowercase();
+        let other = [
+            "data:", "blob:", "file:", "http:", "https:", "npm:", "jsr:", "node:",
+        ];
+        if other.iter().any(|scheme| lower.starts_with(scheme)) {
+            return Err(format!("the script {word} is not a file"));
+        }
+        if word.contains('$') {
+            return Err(format!("the check does not know the script {word}"));
+        }
+        script_is_a_file(word)
+    };
+    let words: Vec<String> = args.iter().map(|a| unquote(a)).collect();
+    let first = words[0].as_str();
+    // `--version` or `--help` alone: `interpreter_script` refuses each other option.
+    if first.starts_with('-') {
+        return Ok(());
+    }
+    if first.contains(['.', '/', ':']) {
+        return file(first);
+    }
+    let runs = RUNTIME_RUN.contains(&first);
+    let packages = RUNTIME_PACKAGES.contains(&first);
+    if !runs && !packages && !RUNTIME_FILES.contains(&first) {
+        return Err(format!("the check does not know the subcommand {first}"));
+    }
+    for word in &words[1..] {
+        if word.starts_with('-') {
+            let name = word.split('=').next().unwrap_or_default();
+            let groups = ["--allow-", "--deny-", "--no-"];
+            if !RUNTIME_OPTIONS.contains(&name) && !groups.iter().any(|g| name.starts_with(g)) {
+                return Err(format!("the check does not know the option {word}"));
+            }
+            continue;
+        }
+        if !packages {
+            file(word)?;
+        }
+        if runs {
+            // The other words are for the script.
+            return Ok(());
+        }
+    }
+    if runs {
+        return Err(format!("{first} has no script file"));
     }
     Ok(())
 }
@@ -2286,6 +2373,53 @@ mod tests {
             "perl -h",
             "node --help",
             "ruby tools/x.rb",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// A subcommand of a runtime does not hide its script (#1688).
+    #[test]
+    fn check_command_reads_the_subcommand_of_a_runtime() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(["deno", "bun", "node"].map(String::from).to_vec())
+            .build();
+        for command in [
+            "deno run -",
+            "deno run -A -",
+            "deno run",
+            "deno run --ext ts -",
+            "deno run /dev/stdin",
+            "deno run $SCRIPT",
+            "deno run DATA:text/javascript,x",
+            "deno https://example.com/x.ts",
+            "deno data:text/javascript,x",
+            "deno test data:text/javascript,x",
+            "deno repl",
+            "deno task --eval x",
+            "bun run -e x",
+            "bun exec x",
+            "bun x pkg",
+            "bun add --global pkg",
+            "node inspect -e x",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.contains("' is not allowed: ")),
+                "{command:?}: {err:?}"
+            );
+        }
+        for command in [
+            "deno --version",
+            "deno main.ts - x",
+            "deno run --allow-read=. --no-prompt -A main.ts - data:x",
+            "deno test --allow-read tests/a.ts tests/b.ts",
+            "deno fmt",
+            "deno add npm:chalk",
+            "bun ./main.ts",
+            "bun run build:prod",
+            "bun install",
+            "bun test --watch",
         ] {
             assert!(policy.check_command(command).is_ok(), "{command}");
         }

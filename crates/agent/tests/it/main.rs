@@ -5,6 +5,7 @@ mod agent_tool_system;
 mod approval_enforced;
 mod bash_differential;
 mod bash_unsure_words;
+mod clarification_model;
 mod closed_port;
 mod config_builders;
 mod coverage_agent_eval;

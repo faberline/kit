@@ -2,8 +2,9 @@
 
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
+use crate::frame::ops::groupby::{first_non_null, last_non_null, numeric_values};
 use crate::frame::series::Series;
-use crate::frame::value::{cmp_f64, mean_f64, min_f64, Value};
+use crate::frame::value::{mean_f64, min_value, sum_f64, Value};
 use std::collections::HashMap;
 
 /// Aggregation function type for pivot_table.
@@ -31,6 +32,13 @@ pub enum AggFunc {
 /// Groups by (index, columns) and aggregates values. A Null value is skipped. A
 /// pair with no row, or with only Null values, is Null for each function. pandas
 /// gives 0 for the sum and the count of a pair with only missing values.
+///
+/// The sum, the mean and the count are floats. The other functions give a value of the column
+/// as it is, so they also work for text.
+///
+/// # Errors
+///
+/// Returns [`FrameError::TypeMismatch`] for the sum or the mean of a text, as `groupby` does.
 pub fn pivot_table(
     df: &DataFrame,
     values: &str,
@@ -63,8 +71,8 @@ pub fn pivot_table(
         .map(|(i, v)| (v.clone(), i))
         .collect();
 
-    // Collect values into groups: (row_idx, col_idx) -> Vec<f64>
-    let mut groups: HashMap<(usize, usize), Vec<f64>> = HashMap::new();
+    // The rows of each group with a value: (row_idx, col_idx) -> rows of `df`
+    let mut groups: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
 
     for i in 0..df.nrows() {
         let idx_val = idx_col.iloc(i)?;
@@ -77,8 +85,8 @@ pub fn pivot_table(
         }
         let ri = idx_map[idx_val];
         let ci = col_map[col_val];
-        if let Some(f) = val.as_float() {
-            groups.entry((ri, ci)).or_default().push(f);
+        if !val.is_null() {
+            groups.entry((ri, ci)).or_default().push(i);
         }
     }
 
@@ -86,17 +94,17 @@ pub fn pivot_table(
     let mut result_data: Vec<Vec<Value>> =
         vec![vec![Value::Null; unique_idx.len()]; unique_cols.len()];
 
-    for (&(ri, ci), vals) in &groups {
-        let agg_val = match aggfunc {
-            AggFunc::Sum => vals.iter().sum::<f64>(),
-            AggFunc::Mean => mean_f64(vals),
-            AggFunc::Count => vals.len() as f64,
-            AggFunc::Min => min_f64(vals).unwrap_or(f64::NAN),
-            AggFunc::Max => vals.iter().copied().max_by(cmp_f64).unwrap_or(f64::NAN),
-            AggFunc::First => *vals.first().unwrap_or(&f64::NAN),
-            AggFunc::Last => *vals.last().unwrap_or(&f64::NAN),
+    for (&(ri, ci), rows) in &groups {
+        let vals = || rows.iter().map(|&i| &val_col.values()[i]);
+        result_data[ci][ri] = match aggfunc {
+            AggFunc::Sum => Value::Float(sum_f64(&numeric_values(val_col, rows)?)),
+            AggFunc::Mean => Value::Float(mean_f64(&numeric_values(val_col, rows)?)),
+            AggFunc::Count => Value::Float(rows.len() as f64),
+            AggFunc::Min => min_value(vals()).cloned().unwrap_or(Value::Null),
+            AggFunc::Max => vals().max().cloned().unwrap_or(Value::Null),
+            AggFunc::First => first_non_null(val_col, rows),
+            AggFunc::Last => last_non_null(val_col, rows),
         };
-        result_data[ci][ri] = Value::Float(agg_val);
     }
 
     // Build result DataFrame. The names live in `names` until from_columns has copied them.
@@ -249,8 +257,7 @@ pub fn wide_to_long(
 /// A pair with no row is 0. A row with a null index or column value is not counted.
 /// A value that is only in such rows keeps its row or column, with counts of 0. pandas drops it.
 pub fn cross_tab(df: &DataFrame, index: &str, columns: &str) -> Result<DataFrame> {
-    // Count the rows directly. pivot_table is not used: it sums only numbers, so it gives
-    // null for text values such as the names in `columns`.
+    // Count the rows directly. pivot_table is not used: it gives Null for a pair with no row.
     let idx_col = df.get(index)?;
     let col_col = df.get(columns)?;
 
@@ -383,6 +390,37 @@ mod tests {
             result.get("a").unwrap().iloc(1).unwrap(),
             &Value::Float(30.0)
         );
+    }
+
+    /// Text and large integers are not lost (#1688).
+    #[test]
+    fn pivot_table_keeps_text_and_exact_integers() {
+        let big = (1i64 << 53) + 1;
+        let df = DataFrame::from_columns(vec![
+            ("g", Series::new(vec!["a", "a", "a"])),
+            ("c", Series::new(vec!["x", "x", "x"])),
+            ("text", Series::new(vec!["q", "p", "r"])),
+            ("int", Series::new(vec![big, 1, big + 1])),
+        ])
+        .unwrap();
+        let cell = |values: &str, func| {
+            let table = df.pivot_table(values, "g", "c", func)?;
+            Ok::<_, FrameError>(table.get("x")?.values()[0].clone())
+        };
+        for (func, text, int) in [
+            (AggFunc::First, "q", big),
+            (AggFunc::Last, "r", big + 1),
+            (AggFunc::Min, "p", 1),
+            (AggFunc::Max, "r", big + 1),
+        ] {
+            assert_eq!(cell("text", func).unwrap(), Value::from(text), "{func:?}");
+            assert_eq!(cell("int", func).unwrap(), Value::Int(int), "{func:?}");
+        }
+        assert_eq!(cell("text", AggFunc::Count).unwrap(), Value::Float(3.0));
+        for func in [AggFunc::Sum, AggFunc::Mean] {
+            let error = cell("text", func).unwrap_err();
+            assert!(matches!(error, FrameError::TypeMismatch(_)), "{error:?}");
+        }
     }
 
     #[test]

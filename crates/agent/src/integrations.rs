@@ -518,28 +518,37 @@ pub(crate) fn one_line(text: &str) -> String {
     lines.collect::<Vec<_>>().join(" ")
 }
 
-/// The text of the title that [`format_clarification_comment`] writes.
-const TEMPLATE_TITLE: &str = "🤖 需要您的輸入";
+/// The title that [`format_clarification_comment`] writes.
+const TITLE: &str = "## 🤖 需要您的輸入";
+/// The start of the question.
+const QUESTION: &str = "**問題**";
+/// The line above the options when one of them can be selected.
+const SINGLE: &str = "請勾選（單選）:";
+/// The line above the options when more than one of them can be selected.
+const MULTI: &str = "請勾選（可多選）:";
+/// The line below the options.
+const RULE: &str = "---";
+/// The last line.
+const FOOTER: &str = "*如果以上都不適合，請直接回覆說明。*";
 
 /// Format a clarification question as a markdown comment.
 ///
 /// Creates a comment with checkboxes that users can select. A line break in a label becomes a
 /// space, because a checkbox has one line.
+///
+/// A line of the question that looks like a checkbox or like another line of this template gets a
+/// backslash, for example `\- [x] a`. Markdown shows it as plain text, so nobody can select it, and
+/// [`parse_clarification_response`] does not take it for an option.
 pub fn format_clarification_comment(
     question: &str,
     options: &[ClarificationQuestionOption],
     multi_select: bool,
 ) -> String {
-    let mut comment = String::new();
-    comment.push_str(&format!("## {TEMPLATE_TITLE}\n\n"));
-    comment.push_str(&format!("**問題**: {}\n\n", question));
+    let mut comment = format!("{TITLE}\n\n{QUESTION}: {}\n\n", plain_lines(question));
 
     if !options.is_empty() {
-        if multi_select {
-            comment.push_str("請勾選（可多選）:\n");
-        } else {
-            comment.push_str("請勾選（單選）:\n");
-        }
+        comment.push_str(if multi_select { MULTI } else { SINGLE });
+        comment.push('\n');
 
         for opt in options {
             let label = one_line(&opt.label);
@@ -552,61 +561,95 @@ pub fn format_clarification_comment(
         comment.push('\n');
     }
 
-    comment.push_str("---\n");
-    comment.push_str("*如果以上都不適合，請直接回覆說明。*\n");
+    comment.push_str(&format!("{RULE}\n{FOOTER}\n"));
 
     comment
 }
 
+/// The question with a backslash in each line that looks like a line of the template. The first
+/// line is safe, because it is behind [`QUESTION`].
+fn plain_lines(question: &str) -> String {
+    let mut lines = question.split('\n');
+    let mut text = lines.next().unwrap_or_default().to_string();
+    for line in lines {
+        text.push('\n');
+        let trimmed = line.trim();
+        if trimmed.starts_with(QUESTION) {
+            text.push_str(&line.replacen("**", "\\*\\*", 2));
+        } else if is_header(trimmed) {
+            text.push_str(&line.replacen(':', "\\:", 1));
+        } else if is_option(trimmed) || [TITLE, RULE, FOOTER].contains(&trimmed) {
+            let start = line.len() - line.trim_start().len();
+            text.push_str(&line[..start]);
+            text.push('\\');
+            text.push_str(&line[start..]);
+        } else {
+            text.push_str(line);
+        }
+    }
+    text
+}
+
 /// Parse a markdown comment to extract selected checkboxes and reply text.
 ///
-/// Handles both edited checkbox selections (`[x]`) and reply comments.
+/// Handles both edited checkbox selections (`[x]`) and reply comments. A comment can hold more
+/// than one template of [`format_clarification_comment`], and text of a person in each place.
 ///
-/// In a comment made by [`format_clarification_comment`], the question and the other lines of
-/// the template are not reply text, and a checkbox in the question is not an option. All other
-/// lines below the question are reply text. A text between the question and the line above the
-/// checkboxes counts as a part of the question. A comment can hold more than one template: the
-/// result has the selected options of all of them, in their order.
+/// # Selected options
 ///
-/// After a checkbox, and before the last line of the template, a list item (`- `) is
-/// not reply text. The reply text has no blank lines and no spaces around a line, so the
-/// indentation of a list or of code is lost. Read the comment itself when you need it.
+/// Each line that starts with `- [x]` or `- [X]` and has a label is a selected option. The result
+/// has all of them, in their order. It does not matter where the line is, or which lines of the
+/// template someone removed, so a selection is never lost. This has two effects:
+///
+/// - The result does not say which template an option belongs to. When two templates have an equal
+///   label, parse their comments one by one.
+/// - A selected checkbox that a person wrote in the question or in the reply counts too. One in
+///   the `question` of [`format_clarification_comment`] does not, because it has a backslash.
+///
+/// # Reply text
+///
+/// The reply text has all other lines without these:
+///
+/// - The lines of the template: the title, the line above the options, the rule below them and
+///   the last line.
+/// - The question: from its line to the next line of the template or to the next checkbox. A text
+///   that a person writes there counts as a part of the question.
+/// - A list item (`- `) between a checkbox and the rule below the options.
+///
+/// A line that starts as a question does is a reply when the comment has another question and no
+/// title is above this one and no options are below it. The heading above a question counts as
+/// its title.
+///
+/// The reply text has no blank lines and no spaces around a line, so the indentation of a list or
+/// of code is lost. Read the comment itself when you need it.
 pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationResponse {
     let mut response = ParsedClarificationResponse::default();
 
-    let lines: Vec<&str> = comment_body.lines().map(str::trim).collect();
-    let template = template_lines(&lines);
+    // A blank line has no meaning.
+    let lines = comment_body.lines().map(str::trim);
+    let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+    let is_template = template_lines(&lines);
     let mut in_checkbox_section = false;
     let mut reply_lines = Vec::new();
 
-    for (index, &line) in lines.iter().enumerate() {
-        match template[index] {
-            TemplateLine::No => {}
-            TemplateLine::Inside => continue,
-            TemplateLine::Edge => {
-                in_checkbox_section = false;
-                continue;
-            }
-        }
-
-        // Check for checked checkbox: - [x] or - [X]
-        if line.starts_with("- [x]") || line.starts_with("- [X]") {
+    for (&line, is_template) in lines.iter().zip(is_template) {
+        if is_option(line) {
             in_checkbox_section = true;
-            // Extract the label (remove checkbox, recommended marker, and trim)
-            let label = line[5..]
-                .trim()
-                .trim_end_matches("⭐ 推薦")
-                .trim_end_matches("⭐ Recommended")
-                .trim_end_matches("(Recommended)")
-                .trim_end_matches("(推薦)")
-                .trim();
-            if !label.is_empty() {
+            let label = line[5..].trim();
+            if !line.starts_with("- [ ]") && !label.is_empty() {
+                // Extract the label (remove the recommended marker, and trim)
+                let plain = label
+                    .trim_end_matches("⭐ 推薦")
+                    .trim_end_matches("⭐ Recommended")
+                    .trim_end_matches("(Recommended)")
+                    .trim_end_matches("(推薦)")
+                    .trim();
+                let label = if plain.is_empty() { label } else { plain };
                 response.selected_options.push(label.to_string());
             }
-        } else if line.starts_with("- [ ]") {
-            // Unchecked checkbox, just mark we're in checkbox section
-            in_checkbox_section = true;
-        } else if !line.is_empty() && !(in_checkbox_section && line.starts_with("- ")) {
+        } else if is_template {
+            in_checkbox_section = false;
+        } else if !in_checkbox_section || !line.starts_with("- ") || line.starts_with("- [") {
             reply_lines.push(line);
         }
     }
@@ -618,74 +661,39 @@ pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationRe
     response
 }
 
-/// What a line of a comment is for [`format_clarification_comment`].
-#[derive(Clone, Copy, PartialEq)]
-enum TemplateLine {
-    /// Not a line of a template: an option or a text of the person.
-    No,
-    /// The question, the line above the options, or the rule below them.
-    Inside,
-    /// The title or the last line.
-    Edge,
-}
+/// Says for each line whether it is a line of a template. An option is not.
+fn template_lines(lines: &[&str]) -> Vec<bool> {
+    let is_part = |line: &str| is_header(line) || line == TITLE || line == FOOTER;
+    let mut marks: Vec<bool> = lines.iter().map(|line| is_part(line)).collect();
+    let is_question = |&i: &usize| lines[i].starts_with(QUESTION);
+    let questions: Vec<usize> = (0..lines.len()).filter(is_question).collect();
 
-/// Says for each line whether a template has it. The options are not marked.
-fn template_lines(lines: &[&str]) -> Vec<TemplateLine> {
-    let mut marks = vec![TemplateLine::No; lines.len()];
-    let mut above = 0;
-    for template in find_templates(lines) {
-        let std::ops::Range { start, end } = template;
-        let last = |range: std::ops::Range<usize>, test: &dyn Fn(usize) -> bool| {
-            range.rev().find(|&index| test(index))
-        };
-        if let Some(title) = last(above..start, &|i| lines[i].starts_with("##")) {
-            marks[title] = TemplateLine::Edge;
+    for (n, &start) in questions.iter().enumerate() {
+        let next = questions.get(n + 1).copied().unwrap_or(lines.len());
+        let is_end = |line: &str| is_part(line) || is_option(line) || line == RULE;
+        let end = (start + 1..next).find(|&i| is_end(lines[i]));
+        let end = end.unwrap_or(next);
+        let has_options = end < next && (is_header(lines[end]) || is_option(lines[end]));
+        let has_title = start > 0 && lines[start - 1] == TITLE;
+        if has_title || has_options || questions.len() == 1 {
+            marks[start..end].fill(true);
+            if start > 0 && lines[start - 1].starts_with("##") {
+                marks[start - 1] = true;
+            }
         }
-        // Someone can remove the last line.
-        let footer = Some(end - 1).filter(|&i| is_footer(lines[i]));
-        let end = footer.unwrap_or(end);
-        let is_text = |i: &usize| !lines[*i].is_empty();
-        let rule = match last(start..end, &|i| is_option(lines[i])) {
-            // A reply can be below it.
-            Some(option) if footer.is_none() => (option + 1..end).find(is_text),
-            _ => (start..end).rev().find(is_text),
-        };
-        let rule = rule.filter(|&i| lines[i] == "---");
-        // The question can have each line of the template in its text, so the last one counts. A
-        // reply can start as the line above the options does, but it has no options.
-        let first_option = |header: usize| {
-            let below = (header + 1..end).find(|&i| is_header(lines[i]) || is_option(lines[i]));
-            below.is_some_and(|i| is_option(lines[i]))
-        };
-        let mut headers = (start..end).rev().filter(|&i| is_header(lines[i]));
-        let header = headers.clone().find(|&i| first_option(i));
-        let question_end = match header.or_else(|| headers.next()) {
-            Some(header) => header + 1,
-            None if footer.is_some() => rule.unwrap_or(end),
-            None => (start..end)
-                .find(|&i| lines[i].starts_with("- [") || lines[i] == "---")
-                .unwrap_or(end),
-        };
-        marks[start..question_end].fill(TemplateLine::Inside);
-        if let Some(rule) = rule {
-            marks[rule] = TemplateLine::Inside;
-        }
-        if let Some(footer) = footer {
-            marks[footer] = TemplateLine::Edge;
-        }
-        above = template.end;
+    }
+    // The rule is above the last line. Someone can remove that line: then the rule is directly
+    // below the options or the question.
+    for i in (0..lines.len()).filter(|&i| lines[i] == RULE) {
+        let is_below = i > 0 && (marks[i - 1] || is_option(lines[i - 1])) && lines[i - 1] != FOOTER;
+        marks[i] = is_below || lines.get(i + 1) == Some(&FOOTER);
     }
     marks
 }
 
 /// The line above the options.
 fn is_header(line: &str) -> bool {
-    line.starts_with("請勾選（")
-}
-
-/// The last line of a template.
-fn is_footer(line: &str) -> bool {
-    line.starts_with("*如果以上都不適合")
+    line == SINGLE || line == MULTI
 }
 
 /// An option, selected or not.
@@ -693,89 +701,6 @@ fn is_option(line: &str) -> bool {
     ["- [ ]", "- [x]", "- [X]"]
         .iter()
         .any(|mark| line.starts_with(mark))
-}
-
-/// The lines of each template, from its question to its last line. A template inside the
-/// question of another one is a part of that question.
-fn find_templates(lines: &[&str]) -> Vec<std::ops::Range<usize>> {
-    /// A template without its end.
-    struct Open {
-        start: usize,
-        /// False for a line without the title above it, below another template. It can be a
-        /// reply, so it is a template only when it has options.
-        is_sure: bool,
-        has_header: bool,
-        has_options: bool,
-        /// The templates in the question, or after a line that only looks like a question.
-        inner: Vec<std::ops::Range<usize>>,
-    }
-    impl Open {
-        /// The templates when the last line is not there.
-        fn cut(self, end: usize) -> Vec<std::ops::Range<usize>> {
-            if self.has_options || (self.is_sure && self.inner.is_empty()) {
-                return std::iter::once(self.start..end).collect();
-            }
-            self.inner
-        }
-    }
-
-    let mut found: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut stack: Vec<Open> = Vec::new();
-    let mut title = None;
-    for (index, &line) in lines.iter().enumerate() {
-        if line.starts_with("**問題**") {
-            let is_first = stack.is_empty() && found.is_empty();
-            if stack.is_empty() || title.is_some() {
-                // The options of the template above are there, so this is not in its question.
-                if let Some(above) = stack.pop_if(|open| open.has_options) {
-                    let closed = above.cut(title.unwrap_or(index));
-                    stack
-                        .last_mut()
-                        .map_or(&mut found, |open| &mut open.inner)
-                        .extend(closed);
-                }
-                stack.push(Open {
-                    start: index,
-                    is_sure: is_first || title.is_some(),
-                    has_header: false,
-                    has_options: false,
-                    inner: Vec::new(),
-                });
-            }
-        } else if is_footer(line) {
-            match stack.pop() {
-                Some(open) if open.is_sure || open.has_options => {
-                    let closed = open.start..index + 1;
-                    let above = stack.last_mut().map_or(&mut found, |open| &mut open.inner);
-                    above.push(closed);
-                }
-                open => {
-                    found.extend(open.into_iter().flat_map(|open| open.inner));
-                    // The question of the template above had this line too.
-                    if let Some(above) = found.last_mut() {
-                        above.end = index + 1;
-                    }
-                }
-            }
-        } else if let Some(open) = stack.last_mut() {
-            open.has_header |= is_header(line);
-            open.has_options |= open.has_header && is_option(line);
-        }
-        // The question can start with the title of another template.
-        if line.ends_with(TEMPLATE_TITLE) {
-            title = Some(index);
-        } else if !line.is_empty() {
-            title = None;
-        }
-    }
-    while let Some(open) = stack.pop() {
-        let closed = open.cut(lines.len());
-        stack
-            .last_mut()
-            .map_or(&mut found, |open| &mut open.inner)
-            .extend(closed);
-    }
-    found
 }
 
 /// Trait for platform integrations.
