@@ -1171,7 +1171,22 @@ mod tests {
         for (a, b, want) in [(3.0, 0.5, inf), (3.0, 1.0, 3.0), (900.0, 900.0, 0.0)] {
             assert_eq!(Beta::new(a, b).pdf(1.0), want);
         }
-        assert!(Uniform::new(0.0, 1.0).pdf(f64::NAN).is_nan());
+        let d = Uniform::new(0.0, 2.0);
+        assert!(d.pdf(f64::NAN).is_nan());
+        assert_eq!(
+            [d.pdf(-1.0), d.pdf(0.0), d.pdf(2.0), d.pdf(3.0)],
+            [0.0, 0.5, 0.5, 0.0]
+        );
+    }
+
+    #[test]
+    fn the_binomial_pmf_for_each_kind_of_probability() {
+        let pmf = |p: f64| [0, 1, 2, 3].map(|k| Binomial::new(2, p).pmf(k));
+        assert_eq!(pmf(0.0), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(pmf(1.0), [0.0, 0.0, 1.0, 0.0]);
+        for (got, want) in pmf(0.25).iter().zip([0.5625, 0.375, 0.0625, 0.0]) {
+            assert!((got - want).abs() < 1e-15, "{got} {want}");
+        }
     }
 
     /// A density of a huge parameter is near the one of the normal limit (#1649).
