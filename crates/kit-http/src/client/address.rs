@@ -13,9 +13,10 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 /// (`fec0::/10`), shared (RFC 6598), IETF protocol assignments
 /// (`192.0.0.0/24`), benchmarking (`198.18.0.0/15`), reserved (`240.0.0.0/4`),
 /// broadcast or multicast. An IPv4-mapped or IPv4-compatible IPv6 address, a
-/// NAT64 address in `64:ff9b::/96` and a 6to4 address in `2002::/16` are
-/// checked as the IPv4 address that they embed. The local-use NAT64 prefix
-/// `64:ff9b:1::/48` is always blocked.
+/// NAT64 address in `64:ff9b::/96`, a Teredo address in `2001::/32` and a 6to4
+/// address in `2002::/16` are checked as the IPv4 address that they embed. The
+/// local-use NAT64 prefix `64:ff9b:1::/48`, the IETF protocol assignments in
+/// `2001::/23` and the documentation prefix `2001:db8::/32` are always blocked.
 ///
 /// # Examples
 ///
@@ -61,14 +62,19 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
         // `::1` to 0.0.0.1, which is blocked as "this network".
         return is_blocked_v4(v4);
     }
-    if let Some(v4) = embedded_ipv4(ip) {
-        return is_blocked_v4(v4);
+    if embedded_ipv4(ip).is_some_and(is_blocked_v4) {
+        return true;
     }
     let [first, second, third, ..] = ip.segments();
     ip.is_multicast()
         // 64:ff9b:1::/48: local-use NAT64 (RFC 8215). The IPv4 address can
         // be at several offsets, so the whole prefix is blocked.
         || (first == 0x64 && second == 0xff9b && third == 1)
+        // 2001::/23: IETF protocol assignments (RFC 2928). It holds Teredo (2001::/32),
+        // ORCHID and similar prefixes. It is the IPv6 analogue of 192.0.0.0/24.
+        || (first == 0x2001 && second < 0x200)
+        // 2001:db8::/32: documentation (RFC 3849).
+        || (first == 0x2001 && second == 0xdb8)
         // fc00::/7: unique local.
         || (first & 0xfe00) == 0xfc00
         // fe80::/10: link-local.
@@ -78,13 +84,15 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// The IPv4 address in a NAT64 address of `64:ff9b::/96` (the last 32 bits,
-/// RFC 6052) or a 6to4 address of `2002::/16` (bits 16 to 48, RFC 3056). A
+/// RFC 6052), a Teredo address of `2001::/32` (the NOT of the last 32 bits) or a 6to4 address of `2002::/16` (bits 16 to 48, RFC 3056). A
 /// translator or relay sends traffic for such an address to that IPv4 address.
 fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let o = ip.octets();
     match ip.segments() {
         [0x64, 0xff9b, 0, 0, 0, 0, ..] => Some(Ipv4Addr::new(o[12], o[13], o[14], o[15])),
         [0x2002, ..] => Some(Ipv4Addr::new(o[2], o[3], o[4], o[5])),
+        // Teredo (2001::/32, RFC 4380): the client IPv4 address is the NOT of the last 32 bits.
+        [0x2001, 0, ..] => Some(Ipv4Addr::new(!o[12], !o[13], !o[14], !o[15])),
         _ => None,
     }
 }
@@ -204,6 +212,16 @@ mod tests {
             "2002:7f00:1::",
             "2002:a9fe:a9fe::1",
             "2002:a00:1:1::1",
+            // Teredo (RFC 4380) of 127.0.0.1, 10.0.0.1 and 169.254.169.254.
+            "2001:0:0:0:0:0:80ff:fffe",
+            "2001:0:0:0:0:0:f5ff:fffe",
+            "2001:0:0:0:0:0:5601:5601",
+            // Teredo of a public IPv4 address, IETF protocol assignments (2001::/23)
+            // and documentation (2001:db8::/32).
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:1::1",
+            "2001:1ff::1",
+            "2001:db8::1",
             // Local-use NAT64 (RFC 8215).
             "64:ff9b:1::808:808",
             "64:ff9b:1:ffff::1",
@@ -223,6 +241,8 @@ mod tests {
     fn public_ipv6_addresses_are_allowed() {
         for ip in [
             "2001:4860:4860::8888",
+            "2001:200::1",
+            "2001:db9::1",
             "2606:4700::1111",
             "::ffff:8.8.8.8",
             // NAT64 and 6to4 of the public 8.8.8.8.
