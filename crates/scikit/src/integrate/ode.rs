@@ -41,7 +41,9 @@ pub enum OdeSolver {
 /// `success` is `false` (with the initial point as the only result) when
 /// `max_step` is not finite and positive, when `t_final < t0`, or when a time
 /// is not finite. Euler and RK4 also give `success = false` when the step is
-/// below the spacing of `t`.
+/// below the spacing of `t`. Every solver gives `success = false` (with the
+/// points computed so far) when `f` returns a vector whose length is not
+/// `y0.len()`.
 ///
 /// # Example
 ///
@@ -85,19 +87,36 @@ where
             nfev: 0,
         };
     }
+    // A derivative of the wrong length sets `bad`. The wrapper returns zeros
+    // so that the step functions do not panic; each solver then stops.
+    let bad = std::cell::Cell::new(false);
+    let checked = |t: f64, y: &[f64]| {
+        let dy = f(t, y);
+        if dy.len() == y.len() {
+            dy
+        } else {
+            bad.set(true);
+            vec![0.0; y.len()]
+        }
+    };
     match solver {
-        OdeSolver::Euler => euler_solve(&f, t_span, y0, max_step),
-        OdeSolver::RK4 => rk4_solve(&f, t_span, y0, max_step),
-        OdeSolver::RK45 => rk45_solve(&f, t_span, y0, max_step, rtol),
+        OdeSolver::Euler => euler_solve(&checked, t_span, y0, max_step, &bad),
+        OdeSolver::RK4 => rk4_solve(&checked, t_span, y0, max_step, &bad),
+        OdeSolver::RK45 => rk45_solve(&checked, t_span, y0, max_step, rtol, &bad),
     }
 }
 
 /// Forward Euler method.
+///
+/// # Panics
+///
+/// Panics when `f` returns a vector whose length is not `y.len()`.
 pub fn euler<F>(f: &F, t: f64, y: &[f64], dt: f64) -> Vec<f64>
 where
     F: Fn(f64, &[f64]) -> Vec<f64>,
 {
     let dy = f(t, y);
+    assert_eq!(dy.len(), y.len(), "f must return y.len() values");
     y.iter()
         .zip(dy.iter())
         .map(|(&yi, &dyi)| yi + dt * dyi)
@@ -105,28 +124,42 @@ where
 }
 
 /// Classic Runge-Kutta (RK4) step.
+///
+/// # Panics
+///
+/// Panics when `f` returns a vector whose length is not `y.len()`.
 pub fn rk4<F>(f: &F, t: f64, y: &[f64], dt: f64) -> Vec<f64>
 where
     F: Fn(f64, &[f64]) -> Vec<f64>,
 {
     let n = y.len();
     let k1 = f(t, y);
+    assert_eq!(k1.len(), n, "f must return y.len() values");
 
     let y2: Vec<f64> = (0..n).map(|i| y[i] + 0.5 * dt * k1[i]).collect();
     let k2 = f(t + 0.5 * dt, &y2);
+    assert_eq!(k2.len(), n, "f must return y.len() values");
 
     let y3: Vec<f64> = (0..n).map(|i| y[i] + 0.5 * dt * k2[i]).collect();
     let k3 = f(t + 0.5 * dt, &y3);
+    assert_eq!(k3.len(), n, "f must return y.len() values");
 
     let y4: Vec<f64> = (0..n).map(|i| y[i] + dt * k3[i]).collect();
     let k4 = f(t + dt, &y4);
+    assert_eq!(k4.len(), n, "f must return y.len() values");
 
     (0..n)
         .map(|i| y[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]))
         .collect()
 }
 
-fn euler_solve<F>(f: &F, t_span: (f64, f64), y0: &[f64], dt: f64) -> OdeResult
+fn euler_solve<F>(
+    f: &F,
+    t_span: (f64, f64),
+    y0: &[f64],
+    dt: f64,
+    bad: &std::cell::Cell<bool>,
+) -> OdeResult
 where
     F: Fn(f64, &[f64]) -> Vec<f64>,
 {
@@ -145,8 +178,14 @@ where
             success = false;
             break;
         }
-        y = euler(f, t, &y, step);
+        let y_next = euler(f, t, &y, step);
         nfev += 1;
+        if bad.get() {
+            // `f` returned a vector of the wrong length.
+            success = false;
+            break;
+        }
+        y = y_next;
         t += step;
         t_vals.push(t);
         y_vals.push(y.clone());
@@ -160,7 +199,13 @@ where
     }
 }
 
-fn rk4_solve<F>(f: &F, t_span: (f64, f64), y0: &[f64], dt: f64) -> OdeResult
+fn rk4_solve<F>(
+    f: &F,
+    t_span: (f64, f64),
+    y0: &[f64],
+    dt: f64,
+    bad: &std::cell::Cell<bool>,
+) -> OdeResult
 where
     F: Fn(f64, &[f64]) -> Vec<f64>,
 {
@@ -179,8 +224,14 @@ where
             success = false;
             break;
         }
-        y = rk4(f, t, &y, step);
+        let y_next = rk4(f, t, &y, step);
         nfev += 4;
+        if bad.get() {
+            // `f` returned a vector of the wrong length.
+            success = false;
+            break;
+        }
+        y = y_next;
         t += step;
         t_vals.push(t);
         y_vals.push(y.clone());
@@ -194,7 +245,14 @@ where
     }
 }
 
-fn rk45_solve<F>(f: &F, t_span: (f64, f64), y0: &[f64], max_step: f64, rtol: f64) -> OdeResult
+fn rk45_solve<F>(
+    f: &F,
+    t_span: (f64, f64),
+    y0: &[f64],
+    max_step: f64,
+    rtol: f64,
+    bad: &std::cell::Cell<bool>,
+) -> OdeResult
 where
     F: Fn(f64, &[f64]) -> Vec<f64>,
 {
@@ -280,6 +338,10 @@ where
         // Seventh stage at the new point; needed by the error estimate.
         let k7 = f(t + dt, &y_new);
         nfev += 1;
+        if bad.get() {
+            // `f` returned a vector of the wrong length.
+            break;
+        }
 
         // 4th order solution for error estimation
         let y_err: Vec<f64> = (0..n)
@@ -340,6 +402,36 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn solve_ivp_with_a_short_derivative_gives_failure_for_every_solver() {
+        for solver in [OdeSolver::Euler, OdeSolver::RK4, OdeSolver::RK45] {
+            let r = solve_ivp(
+                |_t, _y| vec![0.0],
+                (0.0, 1.0),
+                &[1.0, 2.0],
+                solver,
+                0.1,
+                1e-6,
+            );
+            assert!(!r.success);
+            assert_eq!(r.t, vec![0.0]);
+            assert_eq!(r.y, vec![vec![1.0, 2.0]]);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "f must return y.len() values")]
+    fn euler_with_a_short_derivative_panics() {
+        euler(&|_t: f64, _y: &[f64]| vec![0.0], 0.0, &[1.0, 2.0], 0.1);
+    }
+
+    #[test]
+    #[should_panic(expected = "f must return y.len() values")]
+    fn rk4_with_a_short_derivative_panics() {
+        rk4(&|_t: f64, _y: &[f64]| vec![], 0.0, &[1.0], 0.1);
+    }
     #[test]
     fn rk45_short_time_span_integrates_to_the_end() {
         let f = |_: f64, y: &[f64]| vec![-1e14 * y[0]];
@@ -431,8 +523,6 @@ mod tests {
             assert_eq!(r.t, vec![1.0]);
         }
     }
-
-    use super::*;
 
     #[test]
     fn test_euler_exponential_decay() {
