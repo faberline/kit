@@ -206,3 +206,12 @@ fn near_constant_data_gives_nan_as_scipy() {
     assert!(kurtosis(&[1.0, 2.0, 3.0, 10.0, 4.0]).is_finite());
     assert!(zscore(&[1.0, 2.0, 3.0]).iter().all(|v| v.is_finite()));
 }
+
+#[test]
+fn geometric_and_harmonic_mean_propagate_nan_before_zero() {
+    // scipy.stats.gmean([nan, 0, 2]) and hmean give nan.
+    assert!(geometric_mean(&[f64::NAN, 0.0, 2.0]).is_nan());
+    assert!(harmonic_mean(&[f64::NAN, 0.0, 2.0]).is_nan());
+    assert_eq!(geometric_mean(&[0.0, 2.0]), 0.0);
+    assert_eq!(harmonic_mean(&[0.0, 2.0]), 0.0);
+}

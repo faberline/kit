@@ -214,8 +214,8 @@ pub fn geometric_mean(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    // A negative value gives NaN. A zero gives 0, as SciPy.
-    if data.iter().any(|&x| x < 0.0) {
+    // A negative value or a NaN gives NaN. A zero gives 0, as SciPy.
+    if data.iter().any(|&x| x < 0.0 || x.is_nan()) {
         return f64::NAN;
     }
     if data.contains(&0.0) {
@@ -232,8 +232,8 @@ pub fn harmonic_mean(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    // A negative value gives NaN. A zero gives 0, as SciPy.
-    if data.iter().any(|&x| x < 0.0) {
+    // A negative value or a NaN gives NaN. A zero gives 0, as SciPy.
+    if data.iter().any(|&x| x < 0.0 || x.is_nan()) {
         return f64::NAN;
     }
     if data.contains(&0.0) {
