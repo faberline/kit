@@ -190,7 +190,7 @@ async fn context_summarization_replaces_old_messages() {
     // Three oldest messages become one summary (9 tokens), four remain (52).
     assert_eq!(ctx.message_count(), 5);
     let messages = ctx.get_messages();
-    assert_eq!(messages[0].role, Role::System);
+    assert_eq!(messages[0].role, Role::User);
     assert_eq!(messages[0].content, "[Context Summary]: S");
     assert_eq!(ctx.current_token_count(), 61);
 
@@ -367,4 +367,21 @@ async fn context_summarization_with_only_tool_results_falls_back_to_fifo() {
     assert_eq!(ctx.message_count(), 4);
     assert_eq!(ctx.current_token_count(), 52);
     assert!(mock.take().is_empty());
+}
+
+/// The summary gets the name and the arguments of each old tool call (#1684).
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_sends_the_tool_calls() {
+    let mock = Mock::with(Ok("S"));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    let call = ToolCall::new("c1", "read", json!({"path": "a.txt"}));
+    ctx.add_message(agent::Message::assistant("look").with_tool_calls(vec![call]));
+    ctx.add_tool_result("c1", "y".repeat(36));
+    fill(&mut ctx, 5);
+
+    let requests = mock.take();
+    assert_eq!(requests.len(), 1);
+    let expected = "[Assistant]: look\n[Tool call]: read {\"path\":\"a.txt\"}\n[Tool]: yyy";
+    assert!(requests[0].messages[0].content.contains(expected));
 }

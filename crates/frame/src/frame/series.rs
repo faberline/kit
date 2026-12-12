@@ -6,7 +6,8 @@ use super::column::Column;
 use super::error::{FrameError, Result};
 use super::index::Index;
 use super::value::{
-    add_values, cmp_nulls_last, mean_f64, median_f64, sort_f64, sub_values, var_f64, Value,
+    add_values, cmp_nulls_last, mean_f64, median_f64, min_value, sort_f64, sub_values, var_f64,
+    Value,
 };
 
 mod null_ops;
@@ -60,6 +61,11 @@ impl Series {
             values: OnceLock::new(),
             index,
         }
+    }
+
+    /// A series of `data`, one value for each row of this one, with its name and its labels.
+    pub(crate) fn with_same_labels(&self, data: Vec<Value>) -> Series {
+        Series::from_parts(self.name.clone(), data, self.index.clone())
     }
 
     /// Create a new Series from values.
@@ -239,17 +245,14 @@ impl Series {
         Ok(mean_f64(&vals))
     }
 
-    /// Minimum value.
+    /// Minimum value. A float NaN in the data gives NaN, as for the mean.
     pub fn min(&self) -> Result<Value> {
-        self.values()
-            .iter()
-            .filter(|v| !v.is_null())
-            .min()
+        min_value(self.values().iter())
             .cloned()
             .ok_or_else(|| FrameError::InvalidOperation("min of empty series".into()))
     }
 
-    /// Maximum value.
+    /// Maximum value. A float NaN in the data gives NaN, as for the mean.
     pub fn max(&self) -> Result<Value> {
         self.values()
             .iter()
@@ -299,7 +302,7 @@ impl Series {
         self.index = Index::Range(self.len());
     }
 
-    /// Sort values.
+    /// Sort values. A float NaN is after the other values in both directions, and a Null is last.
     pub fn sort(&self, ascending: bool) -> Series {
         let mut indexed: Vec<(usize, &Value)> = self.values().iter().enumerate().collect();
         indexed.sort_by(|a, b| cmp_nulls_last(a.1, b.1, ascending));
@@ -357,6 +360,7 @@ impl Series {
     }
 
     /// Get the n largest values. A Null is never in the result, so it can be shorter than `n`.
+    /// A float NaN comes after the other values.
     pub fn nlargest(&self, n: usize) -> Series {
         let sorted = self.dropna().sort(false);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
@@ -364,6 +368,7 @@ impl Series {
     }
 
     /// Get the n smallest values. A Null is never in the result, so it can be shorter than `n`.
+    /// A float NaN comes after the other values.
     pub fn nsmallest(&self, n: usize) -> Series {
         let sorted = self.dropna().sort(true);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
@@ -572,6 +577,7 @@ impl Series {
     /// Correlation with another series.
     ///
     /// The result is 0 when the values of one series are all equal. pandas gives NaN there.
+    /// The rows are paired by position. The row labels have no effect.
     pub fn corr(&self, other: &Series) -> Result<f64> {
         if self.len() != other.len() {
             return Err(FrameError::ShapeMismatch {
@@ -645,8 +651,11 @@ impl Series {
     /// the type, such as the text `"a"` as an int, becomes Null; [`to_i64`](Self::to_i64)
     /// and [`to_f64`](Self::to_f64) give an error for it.
     ///
-    /// A NaN is missing in a cast: a Float NaN and the text `NaN` (any case, any sign) become
-    /// Null in each type. Only a Float NaN as a float does not change.
+    /// The text `true` and `1` is true as a bool, and `false` and `0` is false, in any case. Other
+    /// text becomes Null. pandas gives true for each text that is not empty.
+    ///
+    /// A Float NaN becomes Null in each type except `"float"`. The text `NaN` (any case, any sign)
+    /// becomes Null in each type except `"str"`, where it stays text.
     ///
     /// # Errors
     ///
@@ -692,6 +701,11 @@ impl Series {
                 .map(|v| match v {
                     Value::Float(f) if f.is_nan() => Value::Null,
                     Value::Float(f) => Value::Bool(*f != 0.0),
+                    Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                        "true" | "1" => Value::Bool(true),
+                        "false" | "0" => Value::Bool(false),
+                        _ => Value::Null,
+                    },
                     _ => v.as_bool().map(Value::Bool).unwrap_or(Value::Null),
                 })
                 .collect(),
@@ -802,6 +816,8 @@ impl Series {
 }
 
 // Arithmetic operations for numeric Series
+/// `a + b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
 impl std::ops::Add for &Series {
     type Output = Result<Series>;
 
@@ -828,6 +844,8 @@ impl std::ops::Add for &Series {
     }
 }
 
+/// `a - b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
 impl std::ops::Sub for &Series {
     type Output = Result<Series>;
 
@@ -854,6 +872,8 @@ impl std::ops::Sub for &Series {
     }
 }
 
+/// `a * b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
 impl std::ops::Mul for &Series {
     type Output = Result<Series>;
 
@@ -883,6 +903,9 @@ impl std::ops::Mul for &Series {
     }
 }
 
+/// `a / b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
+/// A division by zero gives Null. pandas gives an infinity or NaN.
 impl std::ops::Div for &Series {
     type Output = Result<Series>;
 

@@ -56,6 +56,9 @@ async fn write_then_rename(
 ///
 /// Each session is stored as a separate JSON file in the specified directory.
 /// The file name is `{session_id}.json`.
+///
+/// Some file systems, such as those of macOS and Windows, do not see the case of a file name. There,
+/// a save gives `InvalidArguments` when the id of a stored session differs only in case.
 #[derive(Debug, Clone)]
 pub struct FileStorage {
     directory: PathBuf,
@@ -95,6 +98,20 @@ impl FileStorage {
         Ok(self.directory.join(format!("{}.json", id)))
     }
 
+    /// True when the file at `path` belongs to an id that differs only in case.
+    async fn is_other_case(path: &Path) -> bool {
+        let Ok(real) = fs::canonicalize(path).await else {
+            return false;
+        };
+        let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
+        real.file_name() != path.file_name() && lower(&real) == lower(path)
+    }
+
+    /// True when the session of `path` is stored.
+    async fn is_stored(path: &Path) -> bool {
+        path.exists() && !Self::is_other_case(path).await
+    }
+
     /// Ensure the storage directory exists.
     async fn ensure_directory(&self) -> AgentResult<()> {
         if !self.directory.exists() {
@@ -111,6 +128,12 @@ impl Storage for FileStorage {
         self.ensure_directory().await?;
 
         let path = self.session_path(&state.id)?;
+        if Self::is_other_case(&path).await {
+            return Err(AgentError::InvalidArguments(format!(
+                "session id {:?} differs only in case from the id of a stored session",
+                state.id
+            )));
+        }
         let json = serde_json::to_string_pretty(state)?;
 
         // Each save has its own temporary file, so two saves of one session
@@ -129,7 +152,7 @@ impl Storage for FileStorage {
     async fn load_session(&self, id: &str) -> AgentResult<Option<SessionState>> {
         let path = self.session_path(id)?;
 
-        if !path.exists() {
+        if !Self::is_stored(&path).await {
             return Ok(None);
         }
 
@@ -187,7 +210,7 @@ impl Storage for FileStorage {
     async fn delete_session(&self, id: &str) -> AgentResult<()> {
         let path = self.session_path(id)?;
 
-        if path.exists() {
+        if Self::is_stored(&path).await {
             fs::remove_file(&path).await?;
             debug!("Deleted session {} from {:?}", id, path);
         }
@@ -196,7 +219,7 @@ impl Storage for FileStorage {
     }
 
     async fn session_exists(&self, id: &str) -> AgentResult<bool> {
-        Ok(self.session_path(id)?.exists())
+        Ok(Self::is_stored(&self.session_path(id)?).await)
     }
 }
 
@@ -472,5 +495,28 @@ mod tests {
                 "unexpected file {name:?}"
             );
         }
+    }
+
+    /// Two ids that differ only in case never share a file (#1684).
+    #[tokio::test]
+    async fn an_id_that_differs_only_in_case_does_not_replace_a_session() {
+        let (storage, temp) = create_temp_storage().await;
+        let first = SessionState::with_title("Ab", "first");
+        storage.save_session(&first).await.unwrap();
+        // On a file system that sees the case, a link makes the same state.
+        #[cfg(unix)]
+        let _ =
+            std::os::unix::fs::symlink(temp.path().join("Ab.json"), temp.path().join("aB.json"));
+
+        let second = storage.save_session(&SessionState::new("aB")).await;
+        assert!(matches!(second, Err(AgentError::InvalidArguments(_))));
+        assert!(storage.load_session("aB").await.unwrap().is_none());
+        assert!(!storage.session_exists("aB").await.unwrap());
+        storage.delete_session("aB").await.unwrap();
+        assert_eq!(
+            storage.load_session("Ab").await.unwrap().unwrap().title,
+            "first"
+        );
+        storage.save_session(&first).await.unwrap();
     }
 }

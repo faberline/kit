@@ -3,7 +3,7 @@
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
-use crate::frame::value::{mean_f64, median_f64, var_f64, Value};
+use crate::frame::value::{mean_f64, median_f64, min_value, var_f64, Value};
 use std::collections::HashMap;
 
 /// GroupBy object for aggregation operations.
@@ -97,11 +97,7 @@ impl<'a> GroupBy<'a> {
     /// Min aggregation.
     pub fn min(&self) -> Result<DataFrame> {
         self.aggregate(|series, indices| {
-            indices
-                .iter()
-                .filter_map(|&i| series.iloc(i).ok())
-                .filter(|v| !v.is_null())
-                .min()
+            min_value(indices.iter().filter_map(|&i| series.iloc(i).ok()))
                 .cloned()
                 .unwrap_or(Value::Null)
         })
@@ -193,6 +189,8 @@ impl<'a> GroupBy<'a> {
     /// Transform: apply a function and return result aligned with original DataFrame.
     ///
     /// Unlike aggregate, transform returns a value for each row in the original DataFrame.
+    /// `transform_fn` gives one value for each of its row positions. A row without a value, also
+    /// when the vector is too short, is Null, and more values than rows have no effect.
     ///
     /// # Example
     /// ```
@@ -337,6 +335,8 @@ impl<'a> GroupBy<'a> {
     /// output column is named `<column>_<aggregation>`, for example `v_sum`.
     /// If two output columns still get the same name, the result is
     /// `FrameError::InvalidOperation`.
+    ///
+    /// An empty `aggs` gives only the group-by columns, one row for each group.
     pub fn agg(&self, aggs: &[(&str, &str)]) -> Result<DataFrame> {
         // Validate every aggregation name before any work is done.
         const KNOWN: [&str; 9] = [
@@ -398,13 +398,11 @@ impl<'a> GroupBy<'a> {
                             .count();
                         Ok(Value::Int(count as i64))
                     }
-                    "min" => Ok(indices
-                        .iter()
-                        .filter_map(|&i| series.iloc(i).ok())
-                        .filter(|v| !v.is_null())
-                        .min()
-                        .cloned()
-                        .unwrap_or(Value::Null)),
+                    "min" => Ok(
+                        min_value(indices.iter().filter_map(|&i| series.iloc(i).ok()))
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                    ),
                     "max" => Ok(indices
                         .iter()
                         .filter_map(|&i| series.iloc(i).ok())

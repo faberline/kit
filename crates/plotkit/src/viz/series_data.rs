@@ -306,7 +306,8 @@ impl DataSeries {
     ///
     /// `x` has length `n_cols`, `y` has length `n_rows`, and `z` is `n_rows x n_cols`.
     /// The drawing uses only the number of the coordinates: it puts the columns and the rows at
-    /// equal distances, in the order of `z`.
+    /// equal distances, in the order of `z`. It leaves out each cell that has a corner with a
+    /// `z` that is NaN, infinite or missing. A surface with no complete cell is empty.
     pub fn surface_3d(x: Vec<f64>, y: Vec<f64>, z: Vec<Vec<f64>>) -> Self {
         DataSeries::Surface3D { x, y, z }
     }

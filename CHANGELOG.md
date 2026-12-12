@@ -4,6 +4,22 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `solve_ivp` has the argument `atol`. Before, `rtol` was an absolute error for a state below 1, so a small state, such as a concentration of 1e-9, gave a wrong result with `success = true` (#1684).
+- frame: `min` gives NaN for data with a Float NaN, as `max` and `mean` do, also in a group, `describe` and `pivot_table`. Before, it gave a number (#1684).
+- frame: a Float NaN is after the numbers in a descending sort too. Before, it was first (#1684).
+- frame: `Series::astype("bool")` reads the texts `true`, `1`, `false` and `0`. Before, each text became Null (#1684).
+- scikit: `ln_gamma` is exactly 0 at 1 and 2, so `lower_incomplete_gamma(1, inf)` is 1 (#1684).
+- agent: the Jira integration keeps the text of each node of a description: tasks, decisions, dates, titles, image texts and link addresses. Before, some of it was lost or was on one line (#1684).
+- agent: `parse_clarification_response` ignores a checkbox in the question, and keeps each heading and rule of a reply. Before, a question could select an option (#1684).
+- agent: `ClaudeProvider` joins the text blocks of a reply without a line break, as in a stream. Before, a line break could be in the middle of a sentence (#1684).
+- agent: an acceptance criterion with a line break is one checkbox in the description of a pushed issue (#1684).
+- agent: `ListFolderSummaryTool` and `EstimateTokensTool` return `AgentError::FileNotFound` for a path that does not exist (#1684).
+- kit-http: the `Debug` output of `Endpoint` and `RouteParameter` hides more (#1684).
+- agent: the history of `ContextManager` starts with a user message after it removed old messages. Before, it could start with a tool call, and Gemini refuses that. The summary is a user message now, not a system message, and the model that writes it sees the names and the arguments of the tool calls (#1684).
+- agent: `FileStorage` does not replace a stored session whose id differs only in case, on a file system that does not see case. `save_session` gives an error (#1684).
+- kit-http: the body check of `App::preflight_request_json` reads `minLength`, `maxLength`, `minItems` and `maxItems` with a zero fraction, for example `2.0`. Before, it ignored them (#1684).
+- frame: the results of `Series::expanding` and of `ewm_span`, `ewm_alpha` and `ewm_halflife` keep the row labels and the name, as `rolling` does. Before, they had new labels from 0, so `loc` gave another row after a sort or a filter (#1684).
+- frame: the docs say that the operators on two series, `Series::corr`, `DataFrame::insert` and `DataFrame::assign` pair the rows by position, not by label as pandas does (#1684).
 - scikit: the mean of `FDistribution` with a `d2` of 2 or less, and its variance with a `d2` of 4 or less, are infinite, as in SciPy. Before, they were NaN (#1682).
 - frame: each NaN is one key in `unique`, `value_counts`, `duplicated`, `groupby` and the joins, and it sorts after the numbers. Before, the sign of a NaN, which depends on the processor, made two keys (#1682).
 - frame: `median`, `quantile` and the percentiles of `describe` give NaN for data with a Float NaN, as `mean` does. Before, they gave a number (#1682).

@@ -66,8 +66,9 @@ impl Route {
 /// Native endpoint metadata shared by HTTP routing, DI, schema validation,
 /// OpenAPI generation, and host dispatch.
 ///
-/// Build it with [`Endpoint::new`] and its `with_*` setters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Build it with [`Endpoint::new`] and its `with_*` setters. `Debug` prints the size of a schema,
+/// not its text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Endpoint {
     /// HTTP method in upper case. [`Endpoint::new`] normalizes it. Preflight and
@@ -93,6 +94,23 @@ pub struct Endpoint {
     pub response_schema: Option<String>,
     /// HTTP status code of a successful response. The default is 200.
     pub status_code: u16,
+}
+
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("handler_name", &self.handler_name)
+            .field("dependency_keys", &self.dependency_keys)
+            .field("parameters", &self.parameters)
+            .field("request_model", &self.request_model)
+            .field("request_schema", &json_size(&self.request_schema))
+            .field("response_model", &self.response_model)
+            .field("response_schema", &json_size(&self.response_schema))
+            .field("status_code", &self.status_code)
+            .finish()
+    }
 }
 
 impl Endpoint {
@@ -229,7 +247,7 @@ impl Endpoint {
 
 /// FastAPI-style non-body route parameter metadata for OpenAPI and preflight.
 ///
-/// `Debug` prints the size of the default value, not the value.
+/// `Debug` prints the size of the default value and of the schema, not their text.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RouteParameter {
@@ -256,7 +274,7 @@ impl std::fmt::Debug for RouteParameter {
             .field("required", &self.required)
             .field("description", &self.description)
             .field("default_json", &json_size(&self.default_json))
-            .field("schema_json", &self.schema_json)
+            .field("schema_json", &json_size(&self.schema_json))
             .finish()
     }
 }

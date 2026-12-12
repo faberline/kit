@@ -214,36 +214,109 @@ impl JiraIntegration {
         text.trim().to_string()
     }
 
+    /// Adds the text of `node` and of the nodes in it. A block ends its line. A node that this
+    /// function does not know is a block, and its text is kept.
     fn extract_text_from_node(node: &serde_json::Value, text: &mut String) {
-        if let Some(node_text) = node.get("text").and_then(|v| v.as_str()) {
+        let kind = node["type"].as_str().unwrap_or("");
+        let attrs = &node["attrs"];
+        let attr = |name: &str| attrs[name].as_str().filter(|value| !value.is_empty());
+        let content = node["content"].as_array();
+
+        if let Some(node_text) = node["text"].as_str() {
             text.push_str(node_text);
-        }
-
-        if let Some(content) = node.get("content").and_then(|v| v.as_array()) {
-            for child in content {
-                Self::extract_text_from_node(child, text);
-            }
-        }
-
-        let node_type = node.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        match node_type {
-            // Add line breaks for block elements
-            "paragraph" | "heading" | "bulletList" | "orderedList" | "codeBlock" | "hardBreak" => {
-                text.push('\n')
-            }
-            // These nodes hold their text in an attribute: a name, a label or an address.
-            "mention" | "emoji" | "status" | "inlineCard" | "blockCard" | "embedCard" => {
-                let attr = |name: &str| node["attrs"][name].as_str();
-                let shown = attr("text")
-                    .or_else(|| attr("url"))
-                    .or_else(|| attr("shortName"));
-                text.push_str(shown.unwrap_or_default());
-                if matches!(node_type, "blockCard" | "embedCard") {
-                    text.push('\n');
+            // The address of a link is only in its mark.
+            let marks = node["marks"].as_array().into_iter().flatten();
+            for href in marks.filter_map(|mark| mark["attrs"]["href"].as_str()) {
+                if href != node_text {
+                    text.push_str(&format!(" ({href})"));
                 }
             }
-            _ => {}
         }
+        match kind {
+            "hardBreak" => text.push('\n'),
+            "date" => text.push_str(&adf_date(&attrs["timestamp"])),
+            _ => {
+                // These nodes hold their text in an attribute: a name, a label, a title or an
+                // address.
+                let shown = ["text", "title", "alt", "url", "shortName"]
+                    .into_iter()
+                    .find_map(attr)
+                    .or_else(|| attrs["data"]["url"].as_str())
+                    .or_else(|| attr("id").filter(|_| kind == "mention"));
+                if let Some(shown) = shown {
+                    text.push_str(shown);
+                    if content.is_some() {
+                        text.push('\n');
+                    }
+                } else if content.is_none() && !ADF_WITHOUT_TEXT.contains(&kind) {
+                    // For example an image without a text: the reader sees that it is there.
+                    text.push_str(&format!("[{kind}]"));
+                }
+            }
+        }
+
+        for child in content.into_iter().flatten() {
+            Self::extract_text_from_node(child, text);
+        }
+
+        let ends_line = [
+            "paragraph",
+            "heading",
+            "bulletList",
+            "orderedList",
+            "codeBlock",
+        ];
+        let open_line = !text.is_empty() && !text.ends_with('\n');
+        if ends_line.contains(&kind) || (open_line && !ADF_INLINE.contains(&kind)) {
+            text.push('\n');
+        }
+    }
+}
+
+/// The nodes of the Atlassian Document Format that are a part of a line.
+const ADF_INLINE: [&str; 11] = [
+    "",
+    "text",
+    "hardBreak",
+    "mention",
+    "emoji",
+    "status",
+    "date",
+    "inlineCard",
+    "placeholder",
+    "mediaInline",
+    "inlineExtension",
+];
+
+/// The nodes that can be empty and then have nothing to show.
+const ADF_WITHOUT_TEXT: [&str; 15] = [
+    "",
+    "text",
+    "paragraph",
+    "heading",
+    "codeBlock",
+    "rule",
+    "status",
+    "placeholder",
+    "taskItem",
+    "decisionItem",
+    "listItem",
+    "tableCell",
+    "tableHeader",
+    "caption",
+    "layoutColumn",
+];
+
+/// The day of a `date` node, such as `2026-01-31`. Its time stamp is in milliseconds, as text. A
+/// value that is not a time stamp stays as it is.
+fn adf_date(timestamp: &serde_json::Value) -> String {
+    let shown = timestamp
+        .as_str()
+        .map_or_else(|| timestamp.to_string(), str::to_string);
+    let day = |ms: i64| OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok();
+    match shown.parse().ok().and_then(day) {
+        Some(day) => day.date().to_string(),
+        None => shown,
     }
 }
 
@@ -738,6 +811,63 @@ mod tests {
         assert_eq!(
             JiraIntegration::extract_text_from_adf(&adf),
             "a\n@Kim see https://example.com/1:ok:\nhttps://example.com/2\nx = 1\nend"
+        );
+    }
+
+    /// Each node of the format keeps its text, and two blocks are not on one line (#1684).
+    #[test]
+    fn adf_keeps_the_text_of_each_node() {
+        let t = |text: &str| serde_json::json!({"type": "text", "text": text});
+        let p = |text: &str| serde_json::json!({"type": "paragraph", "content": [t(text)]});
+        let link = |text: &str| {
+            let href = "https://example.com/3";
+            serde_json::json!({"type": "text", "text": text,
+                "marks": [{"type": "strong"}, {"type": "link", "attrs": {"href": href}}]})
+        };
+        let adf = serde_json::json!({"type": "doc", "content": [
+            {"type": "taskList", "content": [
+                {"type": "taskItem", "attrs": {"state": "TODO"}, "content": [t("crit one")]},
+                {"type": "taskItem", "attrs": {"state": "DONE"}, "content": [t("crit two")]}
+            ]},
+            {"type": "decisionList", "content": [
+                {"type": "decisionItem", "content": [t("d1")]},
+                {"type": "decisionItem", "content": [t("d2")]}
+            ]},
+            {"type": "expand", "attrs": {"title": "More"}, "content": [p("inside")]},
+            {"type": "mediaSingle", "content": [
+                {"type": "media", "attrs": {"id": "7", "alt": "a chart"}},
+                {"type": "caption", "content": [t("figure 1")]}
+            ]},
+            {"type": "mediaGroup", "content": [{"type": "media", "attrs": {"id": "8"}}]},
+            {"type": "paragraph", "content": [
+                {"type": "mention", "attrs": {"id": "u1"}},
+                t(" until "),
+                {"type": "date", "attrs": {"timestamp": "1769817600000"}},
+                t(" "),
+                {"type": "date", "attrs": {"timestamp": 0}},
+                t(" "),
+                {"type": "date", "attrs": {"timestamp": "soon"}},
+                t(" "),
+                link("here"),
+                t(" "),
+                link("https://example.com/3"),
+                t(" "),
+                {"type": "inlineCard", "attrs": {"data": {"url": "https://example.com/4"}}}
+            ]},
+            {"type": "rule"},
+            {"type": "table", "content": [{"type": "tableRow", "content": [
+                {"type": "tableCell", "content": [p("c1")]},
+                {"type": "tableCell", "content": [p("c2")]}
+            ]}]},
+            {"type": "newBlock", "content": [t("n1")]},
+            {"type": "newLeaf"},
+            p("end")
+        ]});
+        assert_eq!(
+            JiraIntegration::extract_text_from_adf(&adf),
+            "crit one\ncrit two\nd1\nd2\nMore\ninside\na chart\nfigure 1\n[media]\n\
+             u1 until 2026-01-31 1970-01-01 soon here (https://example.com/3) https://example.com/3 \
+             https://example.com/4\nc1\nc2\nn1\n[newLeaf]\nend"
         );
     }
 

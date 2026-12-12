@@ -4,7 +4,7 @@
 //! and multiplying by `TOKENS_PER_LINE` (3). An agent can use the result to
 //! keep a group of paths inside a token budget.
 
-use crate::error::AgentResult;
+use crate::error::{AgentError, AgentResult};
 use crate::security::SecurityPolicy;
 use crate::tools::tool::{Tool, ToolParameter};
 use crate::tools::walk::{self, Budget, MAX_DEPTH, MAX_ENTRIES};
@@ -85,10 +85,7 @@ impl Tool for EstimateTokensTool {
         let path = self.policy.checked_path(Path::new(&args.path))?;
 
         if !path.exists() {
-            return Ok(serde_json::json!({
-                "path": args.path,
-                "error": format!("Path does not exist: {}", args.path)
-            }));
+            return Err(AgentError::FileNotFound(args.path));
         }
 
         let policy = Arc::clone(&self.policy);
@@ -118,7 +115,6 @@ impl Tool for EstimateTokensTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::AgentError;
     use std::fs;
     use tempfile::TempDir;
 
@@ -147,9 +143,8 @@ mod tests {
     async fn test_execute_nonexistent_path() {
         let result = tool()
             .execute(serde_json::json!({ "path": "/nonexistent/xyz/abc" }))
-            .await
-            .unwrap();
-        assert!(result["error"].as_str().is_some());
+            .await;
+        assert!(matches!(result, Err(AgentError::FileNotFound(_))));
     }
 
     #[tokio::test]

@@ -693,3 +693,36 @@ fn app_validation_a_large_integer_written_as_a_float_is_exact() {
     // Above 2^127 the numbers compare as f64.
     ok(r#"{"type":"number","minimum":1e40}"#, json!(1e41));
 }
+
+/// JSON Schema 2020-12: a size such as `2.0` is the integer 2 (#1684).
+#[test]
+fn app_validation_reads_a_size_with_a_zero_fraction() {
+    for (schema, good, bad) in [
+        (
+            r#"{"type":"string","minLength":2.0}"#,
+            json!("ab"),
+            json!("a"),
+        ),
+        (
+            r#"{"type":"string","maxLength":2.0}"#,
+            json!("ab"),
+            json!("abc"),
+        ),
+        (
+            r#"{"type":"array","minItems":2.0}"#,
+            json!([1, 2]),
+            json!([1]),
+        ),
+        (
+            r#"{"type":"array","maxItems":2.0}"#,
+            json!([1, 2]),
+            json!([1, 2, 3]),
+        ),
+    ] {
+        ok(schema, good);
+        assert_eq!(errors_for(schema, bad).len(), 1, "{schema}");
+    }
+    // These are not sizes, so they have no effect.
+    ok(r#"{"type":"array","maxItems":-1}"#, json!([1]));
+    ok(r#"{"type":"array","maxItems":0.5}"#, json!([1]));
+}

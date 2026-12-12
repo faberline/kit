@@ -148,13 +148,13 @@ impl<'r> Validator<'r> {
             self.push(format!("{path}: expected array, got {}", json_type(value)));
             return;
         };
-        if let Some(min) = schema.get("minItems").and_then(Value::as_u64) {
-            if (items.len() as u64) < min {
+        if let Some(min) = schema_size(schema, "minItems") {
+            if (items.len() as i128) < min {
                 self.push(format!("{path}: expected at least {min} items"));
             }
         }
-        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
-            if (items.len() as u64) > max {
+        if let Some(max) = schema_size(schema, "maxItems") {
+            if (items.len() as i128) > max {
                 self.push(format!("{path}: expected at most {max} items"));
             }
         }
@@ -185,13 +185,13 @@ impl<'r> Validator<'r> {
             self.push(format!("{path}: expected string, got {}", json_type(value)));
             return;
         };
-        if let Some(min) = schema.get("minLength").and_then(Value::as_u64) {
-            if (text.chars().count() as u64) < min {
+        if let Some(min) = schema_size(schema, "minLength") {
+            if (text.chars().count() as i128) < min {
                 self.push(format!("{path}: expected at least {min} characters"));
             }
         }
-        if let Some(max) = schema.get("maxLength").and_then(Value::as_u64) {
-            if (text.chars().count() as u64) > max {
+        if let Some(max) = schema_size(schema, "maxLength") {
+            if (text.chars().count() as i128) > max {
                 self.push(format!("{path}: expected at most {max} characters"));
             }
         }
@@ -344,6 +344,11 @@ fn write_canonical(value: &Value, out: &mut String) {
 
 fn schema_number<'a>(schema: &'a Value, key: &str) -> Option<&'a Number> {
     schema.get(key).and_then(Value::as_number)
+}
+
+/// A size keyword such as `minLength`. JSON Schema 2020-12: `2.0` is the integer 2.
+fn schema_size(schema: &Value, key: &str) -> Option<i128> {
+    exact_int(schema_number(schema, key)?).filter(|size| *size >= 0)
 }
 
 fn schema_bool(schema: &Value, key: &str) -> bool {

@@ -74,6 +74,10 @@ pub struct CompletionResponse {
     pub tool_calls: Option<Vec<ToolCall>>,
 
     /// Reason the provider gave for the end of the reply, for example `stop`.
+    ///
+    /// `ClaudeProvider` gives `unknown` for a reason that it does not know and for `pause_turn`,
+    /// and the reply has the text up to there. `GeminiProvider` returns an error for a reason that
+    /// it does not know, because Gemini then sends no usable text.
     pub finish_reason: String,
     /// Token counts for this call.
     pub usage: TokenUsage,

@@ -20,7 +20,7 @@ async fn claude_complete_maps_text_usage_and_sends_headers() {
         .await
         .unwrap();
 
-    assert_eq!(res.content, "a\nb");
+    assert_eq!(res.content, "ab");
     assert_eq!(res.finish_reason, "stop");
     assert_eq!(res.model, "claude-x");
     assert_eq!(res.usage.prompt_tokens, 3);

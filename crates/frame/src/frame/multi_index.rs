@@ -21,7 +21,8 @@ pub struct MultiIndex {
 impl MultiIndex {
     /// Create a MultiIndex from level data.
     ///
-    /// Each level is a (name, values) pair. All levels must have the same length.
+    /// Each level is a (name, values) pair. All levels must have the same length. An empty list
+    /// gives an index with no levels and no rows. pandas raises `ValueError`.
     pub fn new(levels: Vec<(&str, Vec<Value>)>) -> Result<Self> {
         if levels.is_empty() {
             return Ok(Self {

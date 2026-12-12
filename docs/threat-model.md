@@ -222,13 +222,14 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `api_error` in `crates/agent/src/llm/openai.rs` replaces the key in the body of a failed OpenAI request. Its test `api_error_redacts_the_key` checks the replacement.
 - `redact_key` in `crates/agent/src/llm/gemini.rs` replaces the key in the transport error and the error body. The Gemini key goes in the `x-goog-api-key` header, not in the URL. The test `crates/agent/tests/it/gemini_key_header.rs` checks the header.
 - `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` do not derive `Debug`. A `{:?}` print of a provider cannot show `api_key`.
-- The log events and span fields of `agent`, `agent-graph` and `kit-http` hold no error text. They hold names, ids, counts and the kind of an error (`AgentError::kind`, `HttpErrorCategory`) (#1680). The tests `crates/agent/tests/log_canary.rs` and `crates/kit-http/tests/log_canary.rs` check it. The error that the caller gets has its full text.
+- The log events and span fields of `agent`, `agent-graph` and `kit-http` hold no error text. They hold names, ids, counts and the kind of an error (`AgentError::kind`, `HttpErrorCategory`) (#1680). The test `tests/log_canary.rs` of `agent`, `agent-graph`, `agent-tools` and `kit-http` checks it. The error that the caller gets has its full text.
 - `ApprovalRequest` and `ApprovalResponse` do not print the tool arguments in `Debug` (#1680). An approver reads the field.
 
 ### Gaps
 
 - The key is a `String`, not a type that clears its memory on drop.
-- The types that carry a conversation print their content in `Debug`: `Message`, `ToolCall`, `ToolResult`, `StreamEvent` and the request and response types of a provider. An event of `EventBus` and `GraphEvent` has the text of an error, and `PrintHandler` prints it to the terminal. kit does not log them. Do not put them in a log that other people read.
+- The types that carry a conversation print their content in `Debug`: `Message`, `ToolCall`, `ToolResult`, `StreamEvent`, `SessionState`, `ContextManager`, the request and response types of a provider, and the field `metadata` of `CompletionResponse` and `TraceRecord`. An event of `EventBus` and `GraphEvent` has the text of an error, and `PrintHandler` prints it to the terminal. kit does not log them. Do not put them in a log that other people read.
+- The log has the names of tools, graph nodes, models and session files. The caller chooses them, and a model can ask for a tool with any name. Do not put a secret in a name.
 - The redaction is a text replace. It works only when the error text holds the key as the same string.
 - The `redact` in `claude.rs` covers the error body. The phase 4 review (#515) checked the other paths. Its findings, a handler error text in `McpServer` (#599) and the URL in kit-http errors and logs (#603), are fixed.
 - The key is sent as a header value, for example `Bearer` in `openai.rs`. A header value is not in a URL. Do not add it to a URL or a log.

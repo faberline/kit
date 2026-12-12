@@ -60,6 +60,11 @@ impl Value {
         }
     }
 
+    /// True for a `Float` that is NaN.
+    pub(crate) fn is_nan(&self) -> bool {
+        matches!(self, Value::Float(f) if f.is_nan())
+    }
+
     /// Try to get as bool.
     pub fn as_bool(&self) -> Option<bool> {
         match self {
@@ -88,11 +93,26 @@ pub(crate) fn cmp_f64(a: &f64, b: &f64) -> Ordering {
     canonical(*a).total_cmp(&canonical(*b))
 }
 
-/// Sorts `vals` for a median or a quantile. Returns `false` when a NaN is in `vals`: the result
-/// is then NaN, as the mean is.
+/// The smallest of `vals`. A NaN in `vals` gives NaN, as for the largest and the mean.
+pub(crate) fn min_f64(vals: &[f64]) -> Option<f64> {
+    let nan_first = |a: &f64, b: &f64| b.is_nan().cmp(&a.is_nan()).then_with(|| cmp_f64(a, b));
+    vals.iter().copied().min_by(nan_first)
+}
+
+/// The smallest of `vals` without the nulls, with the rule of [`min_f64`].
+pub(crate) fn min_value<'a>(vals: impl Iterator<Item = &'a Value>) -> Option<&'a Value> {
+    vals.filter(|v| !v.is_null())
+        .min_by(|a, b| b.is_nan().cmp(&a.is_nan()).then_with(|| a.cmp(b)))
+}
+
+/// Sorts `vals` for a median or a quantile. Returns `false`, and does not sort, when a NaN is in
+/// `vals`: the result is then NaN, as the mean is.
 pub(crate) fn sort_f64(vals: &mut [f64]) -> bool {
-    vals.sort_by(cmp_f64);
-    !vals.last().is_some_and(|v| v.is_nan())
+    if vals.iter().any(|v| v.is_nan()) {
+        return false;
+    }
+    vals.sort_unstable_by(f64::total_cmp);
+    true
 }
 
 /// The median of `vals`, NaN for no values and for a NaN in `vals`.
@@ -272,15 +292,15 @@ pub(crate) fn var_f64(vals: &[f64]) -> f64 {
     vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64
 }
 
-/// Compare two values for sorting; nulls are last in both directions.
-/// Non-null values use `Ord` (ascending) or its reverse (descending).
+/// Compare two values for sorting. In both directions, a Float NaN is after each other value, and
+/// a null is after the NaN. The others use `Ord` (ascending) or its reverse (descending).
 pub(crate) fn cmp_nulls_last(a: &Value, b: &Value, ascending: bool) -> Ordering {
     match (a.is_null(), b.is_null()) {
         (true, true) => Ordering::Equal,
         (true, false) => Ordering::Greater,
         (false, true) => Ordering::Less,
         (false, false) if ascending => a.cmp(b),
-        (false, false) => b.cmp(a),
+        (false, false) => a.is_nan().cmp(&b.is_nan()).then_with(|| b.cmp(a)),
     }
 }
 

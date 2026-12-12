@@ -113,7 +113,7 @@ impl<'a> Expanding<'a> {
                 }
             })
             .collect();
-        Series::new(result)
+        self.series.with_same_labels(result)
     }
 }
 
@@ -134,6 +134,9 @@ fn sample_variance((_, squares): (f64, f64), n: usize) -> f64 {
 }
 
 /// Exponentially Weighted Moving (EWM) window.
+///
+/// A Null gives Null at its place and does not change the weights of the other values, as pandas
+/// does with `ignore_na=True`. The default of pandas is `ignore_na=False`.
 pub struct Ewm<'a> {
     series: &'a Series,
     /// Smoothing factor (0 < alpha <= 1). Higher = more weight on recent values.
@@ -251,7 +254,7 @@ impl<'a> Ewm<'a> {
             });
         }
 
-        Series::new(result)
+        self.series.with_same_labels(result)
     }
 
     /// EWM standard deviation.
@@ -264,12 +267,12 @@ impl<'a> Ewm<'a> {
                 _ => Value::Null,
             })
             .collect();
-        Series::new(data)
+        self.series.with_same_labels(data)
     }
 
     /// EWM variance.
     pub fn var(&self) -> Series {
-        Series::new(self.var_internal())
+        self.series.with_same_labels(self.var_internal())
     }
 
     /// Internal: compute EWM variance values, as pandas does with `bias=False`.
@@ -581,5 +584,32 @@ mod tests {
         let s = Series::new(vec![2.0, 2.0, 5.0, 2.0, 5.0]);
         let want = [2.0, 2.0, 3.0, 2.75, 3.2].map(Value::Float);
         assert_eq!(s.expanding().mean().values(), want);
+    }
+
+    /// The labels and the name stay, as for `rolling`. Without them, `loc` gives another row.
+    #[test]
+    fn expanding_and_ewm_keep_the_labels_and_the_name() {
+        let s = Series::with_name(vec![3.0, 1.0, 2.0], "v").sort(true);
+        let labels = [1, 2, 0].map(Value::Int);
+        assert_eq!(s.index().to_values(), labels);
+        let (e, w) = (s.expanding(), s.ewm_alpha(0.5));
+        let results = [
+            e.sum(),
+            e.mean(),
+            e.min(),
+            e.max(),
+            e.std(),
+            e.var(),
+            w.mean(),
+            w.std(),
+            w.var(),
+            s.rolling(2).sum(),
+            s.cumsum(),
+        ];
+        for r in results {
+            assert_eq!(r.index().to_values(), labels);
+            assert_eq!(r.name(), Some("v"));
+        }
+        assert_eq!(e.max().loc(&Value::Int(0)).unwrap(), &Value::Float(3.0));
     }
 }

@@ -73,6 +73,8 @@ fn detect_type(values: &[Value]) -> u8 {
 }
 
 /// Write a DataFrame in columnar format.
+///
+/// The row labels are not written. The reader gives the labels 0, 1, 2 and so on.
 pub fn write_columnar<W: Write>(df: &DataFrame, writer: &mut W) -> Result<()> {
     let nrows = fit(df.nrows(), MAX_ROWS, "row count")?;
     let ncols = df.ncols();

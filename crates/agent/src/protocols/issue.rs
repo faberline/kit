@@ -3,6 +3,7 @@
 //! Consolidates `Issue`, `IssueState`, and `IssueSummary` from
 //! `integrations/mod.rs` into a single, agent-facing type.
 
+use crate::integrations::one_line;
 use crate::integrations::{Issue, IssueState, IssueSummary};
 use serde::{Deserialize, Serialize};
 
@@ -79,17 +80,23 @@ pub struct IssueProtocol {
 
 impl IssueProtocol {
     /// The description, and the acceptance criteria as a list of checkboxes after it. The
-    /// platforms have no field for the criteria.
+    /// platforms have no field for the criteria. Each one has one line: a line break in it becomes
+    /// a space. One that is a checkbox already keeps its state, and a blank one is left out.
     pub(crate) fn body_text(&self) -> String {
         let mut body = self.description.clone();
-        if !self.acceptance_criteria.is_empty() {
+        let items = self.acceptance_criteria.iter().map(|item| one_line(item));
+        let items: Vec<String> = items.filter(|item| !item.is_empty()).collect();
+        if !items.is_empty() {
             if !body.is_empty() {
                 body.push_str("\n\n");
             }
             body.push_str("## Acceptance criteria\n");
-            for item in &self.acceptance_criteria {
-                body.push_str("\n- [ ] ");
-                body.push_str(item);
+            for item in items {
+                let is_checkbox = ["- [ ] ", "- [x] ", "- [X] "]
+                    .iter()
+                    .any(|mark| item.starts_with(mark));
+                body.push_str(if is_checkbox { "\n" } else { "\n- [ ] " });
+                body.push_str(&item);
             }
         }
         body
@@ -233,6 +240,14 @@ mod tests {
         assert_eq!(issue.body_text(), list);
         issue.description = "D".to_string();
         assert_eq!(issue.body_text(), format!("D\n\n{list}"));
+        // One line for each criterion (#1684).
+        issue.acceptance_criteria = ["a\n- [ ] more", " ", "- [x] done", "- [ ] open"]
+            .map(String::from)
+            .to_vec();
+        let list = "## Acceptance criteria\n\n- [ ] a - [ ] more\n- [x] done\n- [ ] open";
+        assert_eq!(issue.body_text(), format!("D\n\n{list}"));
+        issue.acceptance_criteria = vec![" \n".to_string()];
+        assert_eq!(issue.body_text(), "D");
     }
 
     #[test]

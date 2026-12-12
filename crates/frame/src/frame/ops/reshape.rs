@@ -3,7 +3,7 @@
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
-use crate::frame::value::{cmp_f64, mean_f64, Value};
+use crate::frame::value::{cmp_f64, mean_f64, min_f64, Value};
 use std::collections::HashMap;
 
 /// Aggregation function type for pivot_table.
@@ -91,7 +91,7 @@ pub fn pivot_table(
             AggFunc::Sum => vals.iter().sum::<f64>(),
             AggFunc::Mean => mean_f64(vals),
             AggFunc::Count => vals.len() as f64,
-            AggFunc::Min => vals.iter().copied().min_by(cmp_f64).unwrap_or(f64::NAN),
+            AggFunc::Min => min_f64(vals).unwrap_or(f64::NAN),
             AggFunc::Max => vals.iter().copied().max_by(cmp_f64).unwrap_or(f64::NAN),
             AggFunc::First => *vals.first().unwrap_or(&f64::NAN),
             AggFunc::Last => *vals.last().unwrap_or(&f64::NAN),

@@ -793,6 +793,10 @@ pub fn ln_gamma(x: f64) -> f64 {
     if x == f64::INFINITY || (x <= 0.0 && x == x.floor()) {
         return f64::INFINITY;
     }
+    if x == 1.0 || x == 2.0 {
+        // Exact: the approximation has a rounding error near these zeros.
+        return 0.0;
+    }
 
     // Reflection: Γ(x) Γ(1 - x) = π / sin(π x)
     if x < 0.5 {
