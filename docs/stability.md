@@ -46,6 +46,9 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `GitLabIntegration::post_comment` with a numeric project ID gives another URL, which opens (#1686).
 - agent: `ContextManager` puts its note about removed messages after the system messages at the start (#1686).
 - agent: the result of `grep` has the new field `skipped_files` (#1686).
+- agent: `edit_file` takes a `\n` in `old_string` and `new_string` as `\r\n` in a file that has only this line break (#1690). Before, it did not find a text of more than one line there.
+- agent: `read_file` and `grep` leave out the byte order mark at the start of a file (#1690).
+- frame: `read_json` and `read_json_str` accept a byte order mark at the start (#1690). Before, they gave an error.
 - agent-tools: `McpClient` skips up to 100,000 notifications while it waits for one response (#1688). Before, 100 of them were an error.
 - agent: `ClaudeProvider` leaves out an assistant text that is only white space (#1688), because Claude refuses it.
 - agent-tools: an `McpServer` handler gets `{}` for `"arguments": null` (#1688), as for a call without arguments. Before, it got `null`.

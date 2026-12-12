@@ -143,6 +143,8 @@ pub fn read_json<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 /// a list of records or an object of columns, and for a record in which a nested name and
 /// a name with a dot are the same, as in `{"a.b": 1, "a": {"b": 2}}`.
 pub fn read_json_str(json: &str) -> Result<DataFrame> {
+    // Editors on Windows write a byte order mark at the start of a file.
+    let json = json.strip_prefix('\u{FEFF}').unwrap_or(json);
     let parsed: serde_json::Value =
         serde_json::from_str(json).map_err(|e| FrameError::InvalidOperation(e.to_string()))?;
 
@@ -323,6 +325,12 @@ impl DataFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_order_mark_is_not_a_part_of_the_json() {
+        let df = read_json_str("\u{FEFF}[{\"a\": 1}]").unwrap();
+        assert_eq!(df.get("a").unwrap().values(), &[Value::Int(1)]);
+    }
 
     /// The text of a float reads back as the same float (#1655).
     #[test]

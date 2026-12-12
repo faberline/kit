@@ -56,7 +56,21 @@ pub(crate) async fn within<T>(
         .map_err(|_| AgentError::Timeout(crate::cancellation_timeout::timeout_secs(timeout)))?
 }
 
+/// The text without a byte order mark, which editors on Windows write at the start of a file.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// `text` with the line break `\r\n` in place of each `\n`.
+fn with_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 /// Tool for reading file contents
+///
+/// The result has no byte order mark and no `\r` at the end of a line. The file must be UTF-8. The
+/// tool gives an error for another encoding, because an edit of text with replacement characters
+/// would destroy the file.
 pub struct ReadFileTool {
     max_file_size: usize,
     default_line_limit: usize,
@@ -95,7 +109,7 @@ impl ReadFileTool {
         let limit = self.max_file_size.min(self.policy.max_file_bytes);
         let content =
             read_regular_file(&path, limit, self.policy.file_timeout, "File too large").await?;
-        let lines: Vec<&str> = content.lines().collect();
+        let lines: Vec<&str> = without_bom(&content).lines().collect();
 
         let offset = args.offset.unwrap_or(0);
         let limit = args.limit.unwrap_or(self.default_line_limit);
@@ -291,6 +305,11 @@ impl Tool for WriteFileTool {
 }
 
 /// Tool for editing files with precise text replacement
+///
+/// The line breaks of the file stay. `read_file` does not show the `\r` of the line break `\r\n`,
+/// so a `\n` in `old_string` and in `new_string` means `\r\n` when the file has only this line
+/// break. In a file with both line breaks, this holds when the file does not have `old_string` as
+/// it is.
 pub struct EditFileTool {
     policy: Arc<SecurityPolicy>,
 }
@@ -329,6 +348,13 @@ impl EditFileTool {
             "Content too large",
         )
         .await?;
+        let breaks = content.matches('\n').count();
+        let crlf_breaks = content.matches("\r\n").count();
+        let mut args = args;
+        if crlf_breaks > 0 && (crlf_breaks == breaks || !content.contains(&args.old_string)) {
+            args.old_string = with_crlf(&args.old_string);
+            args.new_string = with_crlf(&args.new_string);
+        }
         let occurrences = content.matches(&args.old_string).count();
 
         if occurrences == 0 {
@@ -694,7 +720,7 @@ impl GrepTool {
                 let content = std::fs::read_to_string(path);
                 skipped += usize::from(content.is_err());
                 if let Ok(content) = content {
-                    let lines: Vec<&str> = content.lines().collect();
+                    let lines: Vec<&str> = without_bom(&content).lines().collect();
 
                     for (i, line) in lines.iter().enumerate() {
                         if regex.is_match(line) {
@@ -1128,6 +1154,50 @@ mod tests {
     // The integration tests in `tests/it` also reach these errors. The
     // coverage job takes each function from one test binary, so the unit
     // tests reach every branch of `edit_file_impl` too.
+    /// `read_file` shows no `\r`, so an edit must find the lines that it shows.
+    #[tokio::test]
+    async fn an_edit_keeps_the_line_breaks_of_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let policy = Arc::new(SecurityPolicy::permissive());
+        let tool = EditFileTool::new().with_policy(policy);
+        for (before, old, new, after) in [
+            ("a\r\nb\r\nc", "a\nb", "x\ny\nz", "x\r\ny\r\nz\r\nc"),
+            ("a\r\nb\r\nc", "a\r\nb", "x\r\ny", "x\r\ny\r\nc"),
+            ("a\r\nb\r\n", "b", "x\ny", "a\r\nx\r\ny\r\n"),
+            // Both line breaks: the text as it is counts first.
+            ("a\nb\r\nc\r\n", "a\nb", "x\ny", "x\ny\r\nc\r\n"),
+            ("a\nb\r\nc\r\n", "b\nc", "x\ny", "a\nx\r\ny\r\n"),
+            ("a\nb\n", "a\nb", "x\ny", "x\ny\n"),
+        ] {
+            std::fs::write(&path, before).unwrap();
+            let args = serde_json::json!({
+                "file_path": path, "old_string": old, "new_string": new
+            });
+            tool.execute(args).await.unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after, "{before:?}");
+        }
+    }
+
+    /// A byte order mark is not a part of the first line.
+    #[tokio::test]
+    async fn read_and_grep_skip_the_byte_order_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.cs");
+        std::fs::write(&path, "\u{feff}using System;\r\nclass A {}\r\n").unwrap();
+        let policy = Arc::new(SecurityPolicy::permissive());
+        let read = ReadFileTool::new().with_policy(policy.clone());
+        let read = read.execute(serde_json::json!({"file_path": path})).await;
+        assert_eq!(
+            read.unwrap()["content"],
+            "     1\tusing System;\n     2\tclass A {}"
+        );
+        let grep = GrepTool::new().with_policy(policy);
+        let args = serde_json::json!({"pattern": "^using", "path": dir.path()});
+        let found = grep.execute(args).await.unwrap();
+        assert_eq!(found["matches"][0]["content"], "using System;");
+    }
+
     #[tokio::test]
     async fn edit_errors_for_a_missing_file_a_missing_text_and_a_repeated_text() {
         let dir = tempdir().unwrap();

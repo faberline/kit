@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `edit_file` works in files with the line breaks of Windows, and keeps them (#1690).
+- agent, frame: `read_file`, `grep` and `read_json` leave out the byte order mark that editors on Windows write (#1690).
 - agent-tools: `McpClient` gives the result of a call during which the server sends more than 100 log or progress messages. Before, it gave an error (#1688).
 - agent: `ClaudeProvider` sends no text of only white space. Claude can write one before a tool call, and then refused the next request (#1688).
 - agent: `GeminiProvider` gives the message of an error event in a stream (#1688). Before, the error said only that the stream ended.
