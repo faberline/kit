@@ -4,6 +4,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `eigh` gives a result for a large matrix. Before, a symmetric matrix of about 400 x 400 or more could give the error `eigh did not converge` (#1665).
+- arraykit: `eig` accepts a matrix of low rank with real eigenvalues, such as a singular covariance matrix. Before, the rounding error near 0 gave the error `matrix has complex eigenvalues` for most of them from 8 x 8 (#1665).
+- arraykit: `eig` gives the right vectors when the eigenvalues have very different sizes. Before, the vectors of the small eigenvalues were a mixture of each other when the largest eigenvalue was about 1e8 times larger (#1665).
+- arraykit: `eig` gives the right values for a matrix with rows and columns in very different units. Before, small entries could count as zero, and the result was wrong without an error (#1665).
+- arraykit: `eig` takes 15 ms for a 200 x 200 matrix. Before, it took some seconds. The basis that it gives for a repeated eigenvalue can be a different one (#1665).
+- arraykit: `svd` and `lstsq` of a tall matrix take less time, and so does `LinearRegression`: 1.3 s in place of 12 s for 100 000 x 50. The result is the same within the rounding error (#1665).
 - agent: `ConfluenceSyncAdapter::push_spec` uses the Confluence REST API v2. Version 1 has no endpoint for a new page now. Each line of the spec is a paragraph, and the URL of the result is the one that Confluence returns (#1663).
 - agent: `JiraSyncAdapter::push_issue` puts `_` in place of a space in a label, because Jira refuses an issue with such a label (#1663).
 - agent: `GDocsSyncAdapter::push_spec` accepts a spec without content. Before, it created the doc and then gave an error (#1663).

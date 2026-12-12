@@ -101,6 +101,20 @@ fn rolling_all_functions() {
     );
 }
 
+/// A limit in docs/limits.md: each window is computed from its own values.
+#[test]
+fn rolling_has_no_error_after_a_large_value() {
+    let s = Series::new(vec![1e17, 1.0, 2.0, 3.0]);
+    assert_eq!(
+        s.rolling(3).sum().values()[3],
+        frame::frame::Value::Float(6.0)
+    );
+    assert_eq!(
+        s.rolling(3).var().values()[3],
+        frame::frame::Value::Float(1.0)
+    );
+}
+
 #[test]
 fn rolling_window_one_std_var_is_nan() {
     let s = Series::new(vec![3.0, 5.0]);
