@@ -5,6 +5,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 - scikit: `linprog` finds the optimum when the rows or the columns of the constraints are in very different units, or far from 1. Before, it could return a wrong point with `success` set to true (#1643).
+- scikit: `curve_fit` fits parameters in very different units, for example an amplitude near 1e6 with a rate near 1e-6. Before, it could return wrong parameters with `success` set to true. `bfgs` follows the units of `x` and `f`, and returns the last good point when no step lowers `f` (#1645).
 - kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` redact the values of `private_key`, `access_key`, `credential`, `cookie`, `session_id` and `passphrase` keys and PEM private key blocks. Each rule now reads the same text, so every secret in a text with more than one key is redacted. `docs/threat-model.md` has the closed list of key names (#1640).
 - agent: `WebSearchTool` returns an `HttpError` when the search site answers with a status other than 200. Before, it reported zero results. A title with inline tags is kept, and a result URL is the target page and not the redirect of the search site (#1637).
 - **Breaking**, agent: the default models are `claude-sonnet-5-5`, `gpt-6-luna` and `gemini-3.8-flash`, and `claude-haiku-5-5` for a context summary. The old ones are retired or end in January 2027. `supported_models` and `estimate_cost` list the current models (#1636).

@@ -79,14 +79,44 @@ where
         // residual = ydata - model, so J[i][j] = -d(model)/d(params_j)
         let mut jacobian_cols: Vec<Vec<f64>> = Vec::with_capacity(p);
         for j in 0..p {
-            // Relative step, made exact in floating point.
-            let mut params_h = params.clone();
-            params_h[j] = params[j] + f64::EPSILON.sqrt() * params[j].abs().max(1.0);
-            let eps = params_h[j] - params[j];
-            let col: Vec<f64> = (0..n)
-                .map(|i| -(model(xdata[i], &params_h) - model(xdata[i], &params)) / eps)
-                .collect();
+            let column = |step: f64| -> Vec<f64> {
+                // The step is made exact in floating point.
+                let mut params_h = params.clone();
+                params_h[j] = params[j] + step;
+                let eps = params_h[j] - params[j];
+                (0..n)
+                    .map(|i| -(model(xdata[i], &params_h) - model(xdata[i], &params)) / eps)
+                    .collect()
+            };
+            // The step follows the size of the parameter, so it does not depend on its unit.
+            let small = f64::EPSILON.sqrt() * params[j].abs();
+            let mut col = if small >= f64::MIN_POSITIVE {
+                column(small)
+            } else {
+                Vec::new()
+            };
+            // At a value near 0 that step can be too small to change the model.
+            if col.iter().all(|d| *d == 0.0) {
+                col = column(f64::EPSILON.sqrt() * params[j].abs().max(1.0));
+            }
             jacobian_cols.push(col);
+        }
+
+        // Bring each column to length 1. Parameters in different units then have the same
+        // weight in the linear solve. A zero column stays.
+        let col_scale: Vec<f64> = jacobian_cols
+            .iter()
+            .map(|col| {
+                let norm = col.iter().map(|v| v * v).sum::<f64>().sqrt();
+                if norm > 0.0 && norm.is_finite() {
+                    1.0 / norm
+                } else {
+                    1.0
+                }
+            })
+            .collect();
+        for (col, s) in jacobian_cols.iter_mut().zip(&col_scale) {
+            col.iter_mut().for_each(|v| *v *= s);
         }
 
         // Form J^T * J and J^T * r
@@ -115,7 +145,10 @@ where
 
         // Damped step: (J^T J + lambda diag(J^T J)) * delta = -J^T r
         let neg_jt_r: Vec<f64> = jt_r.iter().map(|v| -v).collect();
-        let delta = solve_linear(p, &jt_j, &neg_jt_r);
+        let mut delta = solve_linear(p, &jt_j, &neg_jt_r);
+        for (d, s) in delta.iter_mut().zip(&col_scale) {
+            *d *= s;
+        }
 
         // Take the step only when it lowers the cost.
         let trial: Vec<f64> = (0..p).map(|i| params[i] + delta[i]).collect();
@@ -222,6 +255,42 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    /// The unit of the time and of the amplitude does not change the fit (#1645).
+    #[test]
+    fn the_units_of_the_data_do_not_change_the_fit() {
+        let model = |x: f64, p: &[f64]| p[0] * (-p[1] * x).exp() + p[2];
+        for time in [1.0, 1e-9, 1e-6, 1e6, 1e9] {
+            for unit in [1.0, 1e-12, 1e-6, 1e6, 1e12] {
+                let want = [2.0 * unit, 0.5 / time, unit];
+                let x: Vec<f64> = (0..40).map(|i| f64::from(i) * 0.25 * time).collect();
+                let y: Vec<f64> = x.iter().map(|&v| model(v, &want)).collect();
+                let p0 = [unit, 0.2 / time, 0.3 * unit];
+                let r = curve_fit(model, &x, &y, &p0, 100, 0.0).unwrap();
+                for (got, want) in r.params.iter().zip(want) {
+                    assert!(
+                        (got / want - 1.0).abs() < 1e-9,
+                        "{time:e} {unit:e}: {:?}",
+                        r.params
+                    );
+                }
+            }
+        }
+    }
+
+    /// The difference step of a start value near 0 changes the model (#1645).
+    #[test]
+    fn a_start_value_near_zero_still_moves() {
+        for p0 in [0.0, 1e-300, 1e-20, 1e-8] {
+            let model = |x: f64, p: &[f64]| p[0] * x + 1.0;
+            let r =
+                curve_fit(model, &[1.0, 2.0, 3.0], &[3.0, 5.0, 7.0], &[p0], 100, 1e-12).unwrap();
+            assert!(
+                r.success && (r.params[0] - 2.0).abs() < 1e-9,
+                "{p0:e}: {r:?}"
+            );
+        }
+    }
+
     #[test]
     fn small_scale_jacobian_converges() {
         // x of 1e-8 gives J^T J near 1e-15, below the old absolute pivot limit.
