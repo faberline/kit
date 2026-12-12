@@ -112,6 +112,52 @@ async fn claude_complete_converts_every_role() {
     );
 }
 
+/// An empty message is not sent, and parallel tool results share one message
+/// (#1636).
+#[tokio::test]
+async fn claude_complete_leaves_out_an_empty_message() {
+    let (port, log) = serve_text_reply();
+    let request = CompletionRequest::new(
+        vec![
+            Message::user("u"),
+            Message::assistant(""),
+            Message::tool("t1", "1"),
+            Message::tool("t2", "2"),
+        ],
+        "claude-x",
+    );
+    claude(port).complete(request).await.unwrap();
+
+    assert_eq!(
+        sent_body(&log)["messages"],
+        json!([
+            {"role": "user", "content": [{"type": "text", "text": "u"}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "1"},
+                {"type": "tool_result", "tool_use_id": "t2", "content": "2"}
+            ]}
+        ])
+    );
+}
+
+/// A refusal has no useful text, so it is an error (#1636).
+#[tokio::test]
+async fn claude_complete_refusal_is_an_error() {
+    let (port, _log) = serve(
+        200,
+        "application/json",
+        &msg_json(Some("refusal"), json!([])),
+    );
+    let err = claude(port)
+        .complete(CompletionRequest::new(vec![Message::user("u")], "claude-x"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AgentError::ApiError(m) if m.contains("refusal")),
+        "{err:?}"
+    );
+}
+
 #[tokio::test]
 async fn claude_complete_skips_an_unknown_block() {
     let reply = msg_json(
