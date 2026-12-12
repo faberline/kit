@@ -41,11 +41,18 @@ fn connection_string_regex() -> &'static Regex {
 
 /// Regex for matching the user info of a URL (`user:password@`, `token@`). The user info runs to
 /// the last '@' before '/' or white space. A password can hold an unencoded '?' or '#', so these
-/// do not end the user info (#1586). There is no `\b` before the scheme. A Unicode `\b` is false
-/// between a CJK character or `_` and a letter (#1428).
+/// do not end the user info (#1586). It can hold an unencoded '/' too, so after `name:` the user
+/// info runs to the last '@' before white space or '"' (#1688).
+/// There is no `\b` before the scheme. A Unicode `\b` is false between a CJK character or `_`
+/// and a letter (#1428).
 fn url_user_info_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s]*@").expect("valid regex"))
+    REGEX.get_or_init(|| {
+        // `name:password@`, where the password can hold a '/'.
+        let named = r#"[^/\s:\["']*:[^\s"]*@"#;
+        let pattern = format!(r"(?i)([a-z][a-z0-9+.-]*://)(?:{named}[^/\s]*@|{named}|[^/\s]*@)");
+        Regex::new(&pattern).expect("valid regex")
+    })
 }
 
 /// Regex for matching IP addresses
@@ -585,8 +592,9 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 /// Removes:
 /// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
 /// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The user info
-///   runs to the last '@' before '/' or white space. The scheme stays. The rest of a URL without
-///   user info stays.
+///   runs to the last '@' before '/' or white space. After `name:` a '/' does not end it, because
+///   a password can hold one, so a URL with a port and an '@' in its path loses its host. The
+///   scheme stays. The rest of a URL without user info stays.
 /// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). An IPv4 address
 ///   is found next to a letter, `_` or CJK text too. A bare IPv6 address is found after
 ///   `word:` and next to CJK text. It has no port, as `fe80::1:80` is one address.
@@ -970,7 +978,28 @@ mod tests {
         assert_eq!(sanitized, "x postgres://[REDACTED]@db.example/app");
         let sanitized = sanitize_error("x https://u:hunter2@prod-key-9@host/p", false);
         assert_eq!(sanitized, "x https://[REDACTED]@host/p");
+        // A password can hold a '/' that is not encoded (#1688).
+        for (input, expected) in [
+            (
+                "x postgres://admin:p/ss@db/app",
+                "x postgres://[REDACTED]@db/app",
+            ),
+            ("x redis://:a/b@h:6379/0", "x redis://[REDACTED]@h:6379/0"),
+            ("x https://u:p@a/b@h/x", "x https://[REDACTED]@h/x"),
+            ("x https://u:p@a\"b@h/x", "x https://[REDACTED]@h/x"),
+            ("x https://u:p/a@b\"c@h/x", "x https://[REDACTED]@h/x"),
+            (
+                r#"{"url":"https://h:1/x","to":"a@b"}"#,
+                r#"{"url":"https://h:1/x","to":"a@b"}"#,
+            ),
+            ("get https://h/@scope/pkg", "get https://h/@scope/pkg"),
+        ] {
+            assert_eq!(sanitize_error(input, false), expected);
+            assert_eq!(sanitize_error_for_kit_http(input), expected);
+        }
         // An '@' after the host part is not user info.
+        let sanitized = sanitize_error("x https://[::1]:80/p@q", false);
+        assert_eq!(sanitized, "x https://[IP_REDACTED]/p@q");
         let sanitized = sanitize_error("see https://host/p?mail=a@b.c", false);
         assert_eq!(sanitized, "see https://host/p?mail=a@b.c");
     }

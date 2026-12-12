@@ -436,7 +436,7 @@ impl<'a> GroupBy<'a> {
 
 /// The non-null values of the rows as `f64`. A non-null cell that is not
 /// numeric (a String) is `FrameError::TypeMismatch`.
-fn numeric_values(series: &Series, indices: &[usize]) -> Result<Vec<f64>> {
+pub(super) fn numeric_values(series: &Series, indices: &[usize]) -> Result<Vec<f64>> {
     indices
         .iter()
         .filter_map(|&i| series.iloc(i).ok())
@@ -458,7 +458,7 @@ fn std_of(series: &Series, indices: &[usize]) -> Result<Value> {
 }
 
 /// First non-null value of the group; `Null` when there is none.
-fn first_non_null(series: &Series, indices: &[usize]) -> Value {
+pub(super) fn first_non_null(series: &Series, indices: &[usize]) -> Value {
     indices
         .iter()
         .filter_map(|&i| series.iloc(i).ok())
@@ -468,7 +468,7 @@ fn first_non_null(series: &Series, indices: &[usize]) -> Value {
 }
 
 /// Last non-null value of the group; `Null` when there is none.
-fn last_non_null(series: &Series, indices: &[usize]) -> Value {
+pub(super) fn last_non_null(series: &Series, indices: &[usize]) -> Value {
     indices
         .iter()
         .rev()

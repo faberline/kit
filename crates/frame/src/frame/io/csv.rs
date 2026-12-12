@@ -421,7 +421,7 @@ fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
 /// Give one column its values. The column has one type: it is numeric or
 /// boolean only if every non-null cell parses as such. Otherwise each cell
 /// keeps its text. A quoted cell is always text. An empty unquoted cell and an
-/// unquoted `NaN` cell are null.
+/// unquoted `NaN`, `nan`, `-NaN` or `-nan` cell are null.
 pub(super) fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
     let parsed: Vec<Value> = cells
         .iter()
@@ -464,7 +464,8 @@ pub(super) fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
 
 /// Parse a string value into a Value.
 pub(super) fn parse_value(s: &str) -> Value {
-    if s.is_empty() {
+    // The texts that pandas reads as missing. Another case, such as the name `Nan`, is text.
+    if matches!(s, "" | "NaN" | "nan" | "-NaN" | "-nan") {
         return Value::Null;
     }
 
@@ -474,13 +475,8 @@ pub(super) fn parse_value(s: &str) -> Value {
     }
 
     // Try to parse as float
-    // The text `NaN` (any case, any sign) is missing, as pandas reads it.
-    if let Ok(f) = s.parse::<f64>() {
-        return if f.is_nan() {
-            Value::Null
-        } else {
-            Value::Float(f)
-        };
+    if let Some(f) = s.parse::<f64>().ok().filter(|f| !f.is_nan()) {
+        return Value::Float(f);
     }
 
     // Try to parse as boolean

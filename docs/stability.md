@@ -38,6 +38,12 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- kit-core: `sanitize_error` removes the user info of a URL also when the password holds a `/` (#1688). A URL with a port and an `@` in its path loses its host.
+- agent: for the runtimes `deno` and `bun`, `SecurityPolicy::check_command` reads the subcommand (#1688). It refuses each one that is not in a short list, and `inspect` as the first word of an interpreter.
+- frame: `read_csv` and the workbook reader read only `NaN`, `nan`, `-NaN` and `-nan` as `Null`, as pandas does (#1688). Another case, such as the name `Nan`, is text.
+- frame: `pivot_table` gives `FrameError::TypeMismatch` for the sum or the mean of text (#1688). `Min`, `Max`, `First` and `Last` give the value as it is, so a text stays text and an integer stays an integer. Before, text was lost and an integer became a float.
+- scikit: the methods of `SeriesTimeSeriesExt` read a text as a missing value (#1688). Before, it was 0.
+- scikit: `seasonal_decompose` gives NaN for the seasonal part of a place in the period that has no data (#1688). Before, it was 0 and the other places moved.
 - agent: `FileStorage::list_sessions` leaves out a file whose name is not the id in it (#1686), for example a copy. `load_session` cannot find the id of such a file.
 - agent: `FileStorage::load_session`, `session_exists` and `delete_session` treat an id that differs only in case from the stored one as not stored (#1684).
 - agent-graph: on a file system that does not see case, `FileCheckpoint::save` returns `AgentError::InvalidArguments` when a stored key differs only in case, and `load` gives `None` for such a key (#1686). Before, the two keys had one file.
@@ -194,7 +200,7 @@ These changes are in the tag `v1.0.0-rc.3`. [CHANGELOG.md](../CHANGELOG.md) list
 
 ## Breaking changes in 1.0.0-rc.2
 
-- frame: `read_csv` reads the text `NaN` (any case, any sign) as `Null` (#897). Before, it gave `Value::Float(NaN)`, which `isna` and `dropna` did not see.
+- frame: `read_csv` reads the text `NaN` as `Null` (#897; #1688 for the case). Before, it gave `Value::Float(NaN)`, which `isna` and `dropna` did not see.
 - frame: `Series::ewm_span`, `ewm_alpha`, `ewm_halflife` and `Ewm::with_span`, `with_alpha`, `with_halflife` panic for a value pandas refuses: span below 1, alpha outside (0, 1], halflife not above 0, or a non-finite span or halflife (#890). Before, they gave inf or NaN, or clamped alpha to 1.
 - frame: `Series::rolling(0)` panics with the message `rolling window must be at least 1` (#874). Before, it panicked with a subtract overflow in a debug build and gave an expanding window in a release build.
 - frame: `SeriesRolling::min_periods` panics with the message `min_periods N must be <= window M` when `min_periods` is above the window (#1442). Before, every rolling result was `Null`, because a window never holds more values than its size.

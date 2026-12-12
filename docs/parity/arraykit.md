@@ -97,7 +97,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `det` | `numpy.linalg.det` | partial; `f64` only | crates/arraykit/src/array/linalg.rs |
 | `inv` | `numpy.linalg.inv` | partial; `f64` only | crates/arraykit/src/array/linalg.rs |
 | `solve` | `numpy.linalg.solve` | partial; `f64` only | crates/arraykit/src/array/linalg.rs |
-| `norm` | `numpy.linalg.norm` | partial; `f64` only | crates/arraykit/src/array/linalg.rs |
+| `norm` | `numpy.linalg.norm` | partial; `f64` only; the vector norm of all elements, also for a 2-D array (NumPy gives a matrix norm for an order other than `None`) | crates/arraykit/src/array/linalg.rs |
 | `qr` | `numpy.linalg.qr` | partial; `f64` only | crates/arraykit/src/array/linalg_decomp.rs |
 | `cholesky` | `numpy.linalg.cholesky` | partial; `f64` only | crates/arraykit/src/array/linalg_decomp.rs |
 | `eig` | `numpy.linalg.eig` | partial; `f64` only; complex eigenvalues return an error | crates/arraykit/src/array/linalg_decomp.rs |

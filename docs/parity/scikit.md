@@ -237,7 +237,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | ts::arima::ArimaModel::forecast | ARIMA.forecast | partial | crates/scikit/src/ts/arima.rs; the errors before the start are 0, not the Kalman filter; no intervals; fixed in issue 57 (d=2 forecast) |
 | ts::arima::ArimaModel::aic | ARIMA.aic | partial | crates/scikit/src/ts/arima.rs; from the conditional sum of squares, not the exact likelihood |
 | ts::arima::difference | numpy.diff (n times) | has | crates/scikit/src/ts/arima.rs |
-| ts::decompose::seasonal_decompose | statsmodels.tsa.seasonal.seasonal_decompose | partial | crates/scikit/src/ts/decompose.rs; a NaN is a missing value: the trend and the residual are NaN there, and the seasonal part uses the other values, where statsmodels raises an error |
+| ts::decompose::seasonal_decompose | statsmodels.tsa.seasonal.seasonal_decompose | partial | crates/scikit/src/ts/decompose.rs; a NaN is a missing value: the trend and the residual are NaN there, and the seasonal part uses the other values; it is NaN for a place in the period that has no data; statsmodels raises an error |
 | ts::decompose::DecomposeModel | statsmodels model argument | has | crates/scikit/src/ts/decompose.rs |
 | ts::decompose::DecomposeResult | statsmodels DecomposeResult | has | crates/scikit/src/ts/decompose.rs |
 | ts::decompose::DecomposeResult::trend_strength | none (kit helper) | has | crates/scikit/src/ts/decompose.rs |
@@ -253,7 +253,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | ts::ops::expanding_max | pandas.Series.expanding().max | has | crates/scikit/src/ts/ops.rs |
 | ts::ops::lag | pandas.Series.shift | has | crates/scikit/src/ts/ops.rs |
 | ts::ops::lead | pandas.Series.shift(-n) | has | crates/scikit/src/ts/ops.rs |
-| ts::ops::SeriesTimeSeriesExt | none (kit trait) | has | crates/scikit/src/ts/ops.rs |
+| ts::ops::SeriesTimeSeriesExt | none (kit trait) | has | crates/scikit/src/ts/ops.rs; a text is a missing value |
 | ts::resample::AggMethod | none (agg argument) | has | crates/scikit/src/ts/resample.rs |
 | ts::resample::InterpMethod | none (method argument) | has | crates/scikit/src/ts/resample.rs |
 | ts::resample::downsample | pandas.Series.resample().agg | has | crates/scikit/src/ts/resample.rs |

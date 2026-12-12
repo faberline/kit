@@ -223,18 +223,11 @@ pub fn lead(series: &Series, periods: usize) -> Series {
 // Series extension trait
 // ============================================================================
 
-/// Extract f64 values from a Series. A Null becomes NaN (a missing value).
-/// Another non-numeric value becomes 0.0.
+/// Extract f64 values from a Series. A Null and a text become NaN (a missing value).
 fn series_to_f64(s: &Series) -> Vec<f64> {
     s.values()
         .iter()
-        .map(|v| {
-            if v.is_null() {
-                f64::NAN
-            } else {
-                v.as_float().unwrap_or(0.0)
-            }
-        })
+        .map(|v| v.as_float().unwrap_or(f64::NAN))
         .collect()
 }
 
@@ -250,6 +243,8 @@ fn f64_to_series(src: &Series, data: Vec<f64>) -> Series {
 }
 
 /// Extension trait for time-series operations on `Series`.
+///
+/// A Null, a NaN and a value that is not a number are missing values, as in `Series::expanding`.
 pub trait SeriesTimeSeriesExt {
     /// Exponentially weighted moving average.
     ///
@@ -502,10 +497,12 @@ mod tests {
     }
 
     #[test]
-    fn series_ewm_of_non_numeric_values_uses_zeros() {
-        // A string Series does not convert to f64, so each value counts as 0.0
-        let s = Series::new(vec!["a", "b", "c"]);
-        assert_eq!(series_values(s.ewm(0.5)), vec![0.0, 0.0, 0.0]);
+    fn a_text_in_a_series_is_a_missing_value() {
+        // One text makes the whole series text, for example in a column of a CSV file.
+        let s = Series::new(vec![Value::Int(4), Value::from("n/a"), Value::Int(8)]);
+        for out in [s.ewm(0.5), s.expanding_mean(), s.expanding_min()] {
+            assert!(series_values(out).iter().all(|x| x.is_nan()));
+        }
     }
 
     fn assert_same(got: &[f64], want: &[f64]) {

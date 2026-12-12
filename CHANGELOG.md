@@ -4,6 +4,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-core: `sanitize_error` removes the user info of a URL also when the password holds a `/` (#1688).
+- agent: `SecurityPolicy::check_command` reads the subcommand of the runtimes `deno` and `bun` (#1688).
+- frame: `read_csv` and the workbook reader keep a text such as the name `Nan`. Only `NaN`, `nan`, `-NaN` and `-nan` are `Null`, as in pandas (#1688).
+- frame: `pivot_table` keeps text and exact integers for `Min`, `Max`, `First` and `Last`, and gives an error for the sum or the mean of text (#1688). Before, text was lost, and an integer above 2^53 was rounded.
+- scikit: the methods of `SeriesTimeSeriesExt` read a text as a missing value. Before, it was 0 (#1688).
+- scikit: `seasonal_decompose` gives NaN for a place in the period that has no data. Before, it used 0, and the seasonal part of the other places was wrong (#1688).
 - agent: `parse_clarification_response` gives the selected options of each template in a comment (#1686). Before, it gave only those of the last one. A reply that starts as the line above the options does not hide them.
 - agent: `FileStorage` does not replace a session whose id differs only in case when the two are saved at the same time in one process (#1686). Each id in `list_sessions` can be loaded and deleted.
 - agent-graph: `FileCheckpoint` does not replace the state of a key that differs only in case, on a file system that does not see case. `save` gives an error (#1686).
