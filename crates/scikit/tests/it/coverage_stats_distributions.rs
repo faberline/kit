@@ -38,8 +38,9 @@ fn student_t_moments_small_df() {
 
 #[test]
 fn f_distribution_moments_small_d2() {
-    assert!(FDistribution::new(3.0, 2.0).mean().is_nan());
-    assert!(FDistribution::new(3.0, 4.0).variance().is_nan());
+    // SciPy: `f(3, 2).mean()` and `f(3, 4).var()` are infinite.
+    assert_eq!(FDistribution::new(3.0, 2.0).mean(), f64::INFINITY);
+    assert_eq!(FDistribution::new(3.0, 4.0).variance(), f64::INFINITY);
 }
 
 #[test]

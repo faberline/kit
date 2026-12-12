@@ -5,7 +5,9 @@ use std::sync::OnceLock;
 use super::column::Column;
 use super::error::{FrameError, Result};
 use super::index::Index;
-use super::value::{add_values, cmp_nulls_last, mean_f64, sub_values, var_f64, Value};
+use super::value::{
+    add_values, cmp_nulls_last, mean_f64, median_f64, sort_f64, sub_values, var_f64, Value,
+};
 
 mod null_ops;
 mod window_ops;
@@ -413,21 +415,15 @@ impl Series {
         Ok(var_f64(&vals))
     }
 
-    /// Median value.
+    /// Median value. A float NaN in the data gives NaN, as for the mean.
     pub fn median(&self) -> Result<f64> {
-        let mut vals = self.non_null_f64()?;
+        let vals = self.non_null_f64()?;
         if vals.is_empty() {
             return Err(FrameError::InvalidOperation(
                 "median of empty series".into(),
             ));
         }
-        vals.sort_by(|a, b| a.total_cmp(b));
-        let mid = vals.len() / 2;
-        if vals.len() % 2 == 0 {
-            Ok((vals[mid - 1] + vals[mid]) / 2.0)
-        } else {
-            Ok(vals[mid])
-        }
+        Ok(median_f64(vals))
     }
 
     // === Advanced operations ===
@@ -543,7 +539,7 @@ impl Series {
         result
     }
 
-    /// Quantile (q between 0 and 1).
+    /// Quantile (q between 0 and 1). A float NaN in the data gives NaN, as for the mean.
     pub fn quantile(&self, q: f64) -> Result<f64> {
         if !(0.0..=1.0).contains(&q) {
             return Err(FrameError::InvalidOperation(
@@ -558,7 +554,9 @@ impl Series {
             ));
         }
 
-        vals.sort_by(|a, b| a.total_cmp(b));
+        if !sort_f64(&mut vals) {
+            return Ok(f64::NAN);
+        }
         let idx = q * (vals.len() - 1) as f64;
         let lower = idx.floor() as usize;
         let upper = idx.ceil() as usize;

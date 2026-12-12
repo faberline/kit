@@ -70,19 +70,47 @@ impl Value {
     }
 }
 
-/// `-0.0` as `0.0`; every other value is unchanged. `-0.0 == 0.0` in IEEE 754
-/// and in pandas, so both must be one key.
-fn zero_unsigned(f: f64) -> f64 {
+/// `-0.0` as `0.0` and each NaN as one NaN; every other value is unchanged. `-0.0 == 0.0` in
+/// IEEE 754 and in pandas, so both must be one key. A NaN has a sign that no one sees: `0.0 / 0.0`
+/// gives a negative one on x86. pandas has one key for each NaN too.
+fn canonical(f: f64) -> f64 {
     if f == 0.0 {
         0.0
+    } else if f.is_nan() {
+        f64::NAN
     } else {
         f
     }
 }
 
-/// Bits of `f` for equality and hashing, with one bit pattern for both zeros.
+/// The order of two numbers. Both zeros are equal, and a NaN is above each number.
+pub(crate) fn cmp_f64(a: &f64, b: &f64) -> Ordering {
+    canonical(*a).total_cmp(&canonical(*b))
+}
+
+/// Sorts `vals` for a median or a quantile. Returns `false` when a NaN is in `vals`: the result
+/// is then NaN, as the mean is.
+pub(crate) fn sort_f64(vals: &mut [f64]) -> bool {
+    vals.sort_by(cmp_f64);
+    !vals.last().is_some_and(|v| v.is_nan())
+}
+
+/// The median of `vals`, NaN for no values and for a NaN in `vals`.
+pub(crate) fn median_f64(mut vals: Vec<f64>) -> f64 {
+    if vals.is_empty() || !sort_f64(&mut vals) {
+        return f64::NAN;
+    }
+    let mid = vals.len() / 2;
+    if vals.len().is_multiple_of(2) {
+        (vals[mid - 1] + vals[mid]) / 2.0
+    } else {
+        vals[mid]
+    }
+}
+
+/// Bits of `f` for equality and hashing, with one bit pattern for both zeros and one for NaN.
 fn key_bits(f: f64) -> u64 {
-    zero_unsigned(f).to_bits()
+    canonical(f).to_bits()
 }
 
 /// The `i64` that equals `f` exactly, when there is one: `f` is whole and in
@@ -96,16 +124,11 @@ fn float_as_int(f: f64) -> Option<i64> {
     }
 }
 
-/// Exact order of `a` against `b`. `Float` uses `total_cmp` order at the ends:
-/// a negative NaN is below every number and a positive NaN is above.
+/// Exact order of `a` against `b`. A NaN is above every number.
 fn cmp_int_float(a: i64, b: f64) -> Ordering {
-    let b = zero_unsigned(b);
+    let b = canonical(b);
     if b.is_nan() {
-        return if b.is_sign_negative() {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        };
+        return Ordering::Less;
     }
     if b >= 9223372036854775808.0 {
         return Ordering::Less;
@@ -186,7 +209,7 @@ impl Ord for Value {
             (_, Value::Null) => Ordering::Greater,
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
-            (Value::Float(a), Value::Float(b)) => zero_unsigned(*a).total_cmp(&zero_unsigned(*b)),
+            (Value::Float(a), Value::Float(b)) => cmp_f64(a, b),
             (Value::String(a), Value::String(b)) => a.cmp(b),
             (Value::Int(a), Value::Float(b)) => cmp_int_float(*a, *b),
             (Value::Float(a), Value::Int(b)) => cmp_int_float(*b, *a).reverse(),

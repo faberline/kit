@@ -399,7 +399,10 @@ impl DataFrame {
                     if let Ok(std) = col.std() {
                         stats.insert("std".to_string(), std);
                     }
-                    if let Some(&min) = vals.iter().min_by(|a, b| a.total_cmp(b)) {
+                    if let Some(&min) = vals
+                        .iter()
+                        .min_by(|a, b| crate::frame::value::cmp_f64(a, b))
+                    {
                         stats.insert("min".to_string(), min);
                     }
                     for (key, q) in [("25%", 0.25), ("50%", 0.5), ("75%", 0.75)] {
@@ -407,7 +410,10 @@ impl DataFrame {
                             stats.insert(key.to_string(), value);
                         }
                     }
-                    if let Some(&max) = vals.iter().max_by(|a, b| a.total_cmp(b)) {
+                    if let Some(&max) = vals
+                        .iter()
+                        .max_by(|a, b| crate::frame::value::cmp_f64(a, b))
+                    {
                         stats.insert("max".to_string(), max);
                     }
                 }

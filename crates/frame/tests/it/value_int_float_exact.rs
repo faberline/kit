@@ -84,10 +84,14 @@ fn order_of_int_and_float_is_exact_and_total() {
 }
 
 #[test]
-fn negative_nan_sorts_below_every_int() {
-    let nan = Value::Float(-f64::NAN);
-    assert_eq!(Value::Int(i64::MIN).cmp(&nan), Ordering::Greater);
-    assert_eq!(nan.cmp(&Value::Int(i64::MIN)), Ordering::Less);
+fn the_sign_of_a_nan_does_not_change_its_order() {
+    for nan in [f64::NAN, -f64::NAN].map(Value::Float) {
+        for number in [Value::Int(i64::MAX), Value::Float(f64::INFINITY)] {
+            assert_eq!(number.cmp(&nan), Ordering::Less);
+            assert_eq!(nan.cmp(&number), Ordering::Greater);
+        }
+        assert_eq!(nan, Value::Float(f64::NAN));
+    }
 }
 
 #[test]

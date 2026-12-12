@@ -3,7 +3,7 @@
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
-use crate::frame::value::{mean_f64, var_f64, Value};
+use crate::frame::value::{mean_f64, median_f64, var_f64, Value};
 use std::collections::HashMap;
 
 /// GroupBy object for aggregation operations.
@@ -482,17 +482,11 @@ fn last_non_null(series: &Series, indices: &[usize]) -> Value {
 
 /// Median of the non-null values; `Null` when there are none.
 fn median_of(series: &Series, indices: &[usize]) -> Result<Value> {
-    let mut vals = numeric_values(series, indices)?;
+    let vals = numeric_values(series, indices)?;
     if vals.is_empty() {
         return Ok(Value::Null);
     }
-    vals.sort_by(|a, b| a.total_cmp(b));
-    let mid = vals.len() / 2;
-    if vals.len().is_multiple_of(2) {
-        Ok(Value::Float((vals[mid - 1] + vals[mid]) / 2.0))
-    } else {
-        Ok(Value::Float(vals[mid]))
-    }
+    Ok(Value::Float(median_f64(vals)))
 }
 
 // Extension trait for DataFrame
