@@ -97,6 +97,15 @@ Test: `crates/arraykit/tests/coverage_indexing.rs::advanced_index_takes_the_oute
 
 Test: `crates/scikit/src/integrate/ode.rs::a_backward_span_gives_failure`
 
+### scikit quad misses a feature between its samples
+
+- Item: `quad` (`crates/scikit/src/integrate/quad.rs`).
+- Input: an integrand with a peak or a period that is narrower than about 1/50 of the interval.
+- Behaviour: all samples can miss the feature. The value and the error are then both near 0.
+- Reason: the integrand is known only at the samples. Split the interval at the feature.
+
+Test: `crates/scikit/src/integrate/quad.rs::a_peak_between_the_samples_is_not_seen`
+
 ### AgentSchema self-reference through crate:: or super::
 
 - Item: `#[derive(AgentSchema)]` (`crates/agent-derive/src/lib.rs`).

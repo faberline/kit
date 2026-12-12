@@ -98,21 +98,22 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
 
     // Filter by distance (keep highest peaks first)
     if let Some(min_dist) = options.distance {
-        peaks.sort_by(|a, b| crate::cmp_nan_last(b.height, a.height).then(b.index.cmp(&a.index)));
+        let mut order: Vec<usize> = (0..peaks.len()).collect();
+        order.sort_by(|&a, &b| {
+            crate::cmp_nan_last(peaks[b].height, peaks[a].height).then(b.cmp(&a))
+        });
         let mut keep = vec![true; peaks.len()];
-        for i in 0..peaks.len() {
+        // The peaks are in index order, so only the neighbours can be too near. A kept peak
+        // removes only lower ones: a higher one that is near has removed it before.
+        for i in order {
             if !keep[i] {
                 continue;
             }
-            for j in i + 1..peaks.len() {
-                if !keep[j] {
-                    continue;
-                }
-                let dist = peaks[i].index.abs_diff(peaks[j].index);
-                if dist < min_dist {
-                    keep[j] = false;
-                }
-            }
+            let near = |j: &usize| peaks[i].index.abs_diff(peaks[*j].index) < min_dist;
+            (0..i).rev().take_while(near).for_each(|j| keep[j] = false);
+            (i + 1..peaks.len())
+                .take_while(near)
+                .for_each(|j| keep[j] = false);
         }
         let filtered: Vec<Peak> = peaks
             .into_iter()
@@ -160,6 +161,38 @@ fn compute_prominence(data: &[f64], peak_idx: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The distance filter looks only at the neighbours. It keeps the same peaks as a
+    /// comparison of all pairs, from the highest peak to the lowest (#1647).
+    #[test]
+    fn the_distance_filter_keeps_the_peaks_of_the_full_comparison() {
+        let mut seed = 7u64;
+        for distance in [0, 1, 2, 3, 7, 50, 1000] {
+            let data: Vec<f64> = (0..400)
+                .map(|_| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    (seed >> 60) as f64
+                })
+                .collect();
+            let mut all: Vec<(usize, f64)> = find_peaks(&data, &PeakOptions::new())
+                .iter()
+                .map(|p| (p.index, p.height))
+                .collect();
+            all.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
+            let mut want: Vec<usize> = Vec::new();
+            for (index, _) in all {
+                if want.iter().all(|w| w.abs_diff(index) >= distance) {
+                    want.push(index);
+                }
+            }
+            want.sort_unstable();
+            let got = find_peaks(&data, &PeakOptions::new().with_distance(distance));
+            let got: Vec<usize> = got.iter().map(|p| p.index).collect();
+            assert_eq!(got, want, "distance {distance}");
+        }
+    }
 
     #[test]
     fn distance_filter_keeps_rightmost_of_equal_peaks() {

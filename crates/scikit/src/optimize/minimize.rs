@@ -155,7 +155,10 @@ where
 
 /// BFGS quasi-Newton minimization.
 ///
-/// Requires both the objective function and its gradient.
+/// Requires both the objective function and its gradient. The search stops with
+/// `success = true` when the length of the gradient is below `tol`. It stops with
+/// `success = false` after `max_iter` iterations, or when no step along the search
+/// direction lowers `f`.
 pub fn bfgs<F, G>(f: F, grad: G, x0: &[f64], max_iter: usize, tol: f64) -> Result<MinimizeResult>
 where
     F: Fn(&[f64]) -> f64,
@@ -203,23 +206,30 @@ where
         let f_x = f(&x);
         let slope: f64 = g.iter().zip(p.iter()).map(|(&gi, &pi)| gi * pi).sum();
 
-        for _ in 0..50 {
+        let x_new = loop {
             let x_new: Vec<f64> = x
                 .iter()
                 .zip(p.iter())
                 .map(|(&xi, &pi)| xi + alpha * pi)
                 .collect();
             if f(&x_new) <= f_x + c1 * alpha * slope {
-                break;
+                break x_new;
             }
             alpha *= 0.5;
-        }
+            if alpha == 0.0 || x_new == x {
+                // No step along `p` lowers `f`: the gradient is wrong or not finite.
+                return Ok(MinimizeResult {
+                    x,
+                    fun: f_x,
+                    nit: iter,
+                    success: false,
+                });
+            }
+        };
 
         // Update x
         let s: Vec<f64> = p.iter().map(|&pi| alpha * pi).collect();
-        for i in 0..n {
-            x[i] += s[i];
-        }
+        x = x_new;
 
         // Update gradient
         let g_new = grad(&x);
@@ -231,7 +241,14 @@ where
 
         // BFGS update of inverse Hessian
         let sy: f64 = s.iter().zip(y.iter()).map(|(&si, &yi)| si * yi).sum();
-        if sy > 1e-14 {
+        let length = |v: &[f64]| v.iter().map(|e| e * e).sum::<f64>().sqrt();
+        if sy > 1e-14 * length(&s) * length(&y) {
+            if iter == 0 {
+                // The identity has no unit. Give the start matrix the scale of the problem.
+                let yy: f64 = y.iter().map(|e| e * e).sum();
+                let start = (sy / yy).clamp(f64::MIN_POSITIVE, f64::MAX);
+                (0..n).for_each(|i| h_inv[i][i] = start);
+            }
             // H_inv update via Sherman-Morrison
             let hy: Vec<f64> = (0..n)
                 .map(|i| {
@@ -266,6 +283,77 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type Value<'a> = &'a dyn Fn(&[f64]) -> f64;
+    type Gradient<'a> = &'a dyn Fn(&[f64]) -> Vec<f64>;
+
+    /// The units of `x` and `f` do not change the minimum (#1645).
+    #[test]
+    fn test_bfgs_finds_the_minimum_in_any_unit() {
+        for uf in [1.0, 1e-6, 1e6, 1e12] {
+            for ux in [1.0, 1e-9, 1e-6, 1e6] {
+                let f = |p: &[f64]| {
+                    let (a, b) = (p[0] / ux, p[1] / ux);
+                    uf * ((1.0 - a).powi(2) + 100.0 * (b - a * a).powi(2))
+                };
+                let grad = |p: &[f64]| {
+                    let (a, b) = (p[0] / ux, p[1] / ux);
+                    let d = 200.0 * (b - a * a);
+                    vec![uf / ux * (-2.0 * (1.0 - a) - 2.0 * a * d), uf / ux * d]
+                };
+                let r = bfgs(
+                    &f as Value,
+                    &grad as Gradient,
+                    &[-1.2 * ux, ux],
+                    200,
+                    1e-6 * uf / ux,
+                )
+                .unwrap();
+                assert!(r.success, "{uf:e} {ux:e}: {r:?}");
+                assert!((r.x[0] / ux - 1.0).abs() < 1e-5, "{uf:e} {ux:e}: {r:?}");
+            }
+        }
+    }
+
+    /// A gradient that points the wrong way, or is NaN, ends the search at the last good
+    /// point. Before, the result could hold NaN (#1645).
+    #[test]
+    fn test_bfgs_stops_when_no_step_lowers_the_value() {
+        let f = |p: &[f64]| p[0] * p[0];
+        for bad in [-2.0, f64::NAN] {
+            let grad = |p: &[f64]| vec![bad * p[0]];
+            let r = bfgs(&f as Value, &grad as Gradient, &[3.0], 100, 1e-9).unwrap();
+            assert!(!r.success);
+            assert_eq!((r.x[0], r.fun), (3.0, 9.0));
+        }
+    }
+
+    /// A start at the minimum, and a search that has too few iterations. On a line the
+    /// curvature is 0.
+    #[test]
+    fn test_bfgs_ends_at_the_minimum_or_at_the_iteration_limit() {
+        let grad = |p: &[f64]| vec![2.0 * p[0]];
+        let r = bfgs(
+            &(|p: &[f64]| p[0] * p[0]) as Value,
+            &grad as Gradient,
+            &[0.0],
+            9,
+            1e-9,
+        );
+        let r = r.unwrap();
+        assert!(r.success && r.nit == 0);
+        let line = |p: &[f64]| p[0];
+        let r = bfgs(
+            &line as Value,
+            &(|_: &[f64]| vec![1.0]) as Gradient,
+            &[0.0],
+            3,
+            1e-9,
+        )
+        .unwrap();
+        assert!(!r.success && r.nit == 3 && r.x == [-3.0], "{r:?}");
+        assert!(bfgs(&line as Value, &grad as Gradient, &[], 3, 1e-9).is_err());
+    }
 
     #[test]
     fn test_nelder_mead_does_not_stop_when_the_start_simplex_has_equal_values() {

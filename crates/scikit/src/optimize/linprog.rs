@@ -77,11 +77,27 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
         }
     }
 
+    // Rows or columns in very different units make a real entry look like a
+    // rounding error. So the solver works on a scaled copy, where
+    // `x = col_factor * scaled x`.
+    let (row_factor, col_factor) = equilibrate(a_ub, m, n);
+    let scaled_c: Vec<f64> = c.iter().zip(&col_factor).map(|(v, f)| v * f).collect();
+    let solution = |tableau: &[f64], basis: &[usize]| {
+        let mut x = vec![0.0; n];
+        for (i, &b_var) in basis.iter().enumerate() {
+            if b_var < n {
+                x[b_var] = tableau[i * (n + m + 1) + n + m] * col_factor[b_var];
+            }
+        }
+        let fun: f64 = c.iter().zip(x.iter()).map(|(&ci, &xi)| ci * xi).sum();
+        (x, fun)
+    };
+
     // The pivot thresholds are relative to the scale of the data: the
     // largest objective coefficient for the entering column, and the largest
     // entry of the column for the ratio test. An absolute threshold made a
     // problem with small coefficients look optimal or unbounded.
-    let c_scale = scale_of(c);
+    let c_scale = scale_of(&scaled_c);
 
     // Build initial simplex tableau with slack variables.
     // Variables: x_0..x_{n-1} (decision), s_0..s_{m-1} (slack)
@@ -97,17 +113,17 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
     // Fill constraint rows
     for i in 0..m {
         for j in 0..n {
-            tableau[idx(i, j)] = a_ub[i * n + j];
+            tableau[idx(i, j)] = a_ub[i * n + j] * row_factor[i] * col_factor[j];
         }
         // Slack variable
         tableau[idx(i, n + i)] = 1.0;
         // RHS
-        tableau[idx(i, total_vars)] = b_ub[i];
+        tableau[idx(i, total_vars)] = b_ub[i] * row_factor[i];
     }
 
     // Objective row: minimize c^T x => last row is c coefficients
     for j in 0..n {
-        tableau[idx(m, j)] = c[j];
+        tableau[idx(m, j)] = scaled_c[j];
     }
 
     // Basis tracking
@@ -138,13 +154,7 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
             Some(col) => col,
             None => {
                 // Optimal: no negative coefficients
-                let mut x = vec![0.0; n];
-                for (i, &b_var) in basis.iter().enumerate() {
-                    if b_var < n {
-                        x[b_var] = tableau[idx(i, total_vars)];
-                    }
-                }
-                let fun = c.iter().zip(x.iter()).map(|(&ci, &xi)| ci * xi).sum();
+                let (x, fun) = solution(&tableau, &basis);
                 return Ok(LinprogResult {
                     x,
                     fun,
@@ -223,13 +233,7 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
     }
 
     // Did not converge
-    let mut x = vec![0.0; n];
-    for (i, &b_var) in basis.iter().enumerate() {
-        if b_var < n {
-            x[b_var] = tableau[idx(i, total_vars)];
-        }
-    }
-    let fun = c.iter().zip(x.iter()).map(|(&ci, &xi)| ci * xi).sum();
+    let (x, fun) = solution(&tableau, &basis);
     Ok(LinprogResult {
         x,
         fun,
@@ -237,6 +241,47 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
         success: false,
         message: "Iteration limit reached.".into(),
     })
+}
+
+/// Row and column factors that bring the entries of the `m` x `n` matrix `a` near 1.
+///
+/// All factors are 1 when the entries are within a factor of 1e6 of each other and of the
+/// 1 of a slack variable. Each factor is a power of two, so it makes no rounding error.
+fn equilibrate(a: &[f64], m: usize, n: usize) -> (Vec<f64>, Vec<f64>) {
+    // The nonzero entries as (row, column, log2 of the absolute value).
+    let entries: Vec<(usize, usize, f64)> = (0..m * n)
+        .filter(|&k| a[k] != 0.0)
+        .map(|k| (k / n, k % n, a[k].abs().log2()))
+        .collect();
+    let (mut rows, mut cols) = (vec![0.0; m], vec![0.0; n]);
+    let low = entries.iter().fold(0.0_f64, |acc, e| acc.min(e.2));
+    let high = entries.iter().fold(0.0_f64, |acc, e| acc.max(e.2));
+    if high - low > 1e6_f64.log2() {
+        // Each step moves the middle of the exponents of each row, and then of each column, to 0.
+        for _ in 0..10 {
+            rows = middle_exponents(m, entries.iter().map(|e| (e.0, e.2 + cols[e.1])));
+            cols = middle_exponents(n, entries.iter().map(|e| (e.1, e.2 + rows[e.0])));
+        }
+    }
+    let power = |v: Vec<f64>| v.iter().map(|e| e.clamp(-1000.0, 1000.0).exp2()).collect();
+    (power(rows), power(cols))
+}
+
+/// For each of `len` lines, minus the middle of its smallest and largest exponent, as an
+/// integer. A line without an exponent gives 0.
+fn middle_exponents(len: usize, exponents: impl Iterator<Item = (usize, f64)>) -> Vec<f64> {
+    let mut range = vec![(f64::INFINITY, f64::NEG_INFINITY); len];
+    for (line, e) in exponents {
+        range[line] = (range[line].0.min(e), range[line].1.max(e));
+    }
+    let middle = |(low, high): (f64, f64)| {
+        if low <= high {
+            (-(low + high) / 2.0).round()
+        } else {
+            0.0
+        }
+    };
+    range.into_iter().map(middle).collect()
 }
 
 /// Largest absolute value of `v`, or 1.0 when `v` has no finite positive value.
@@ -422,6 +467,57 @@ mod tests {
         let a_ub = vec![1.0]; // wrong size
         let b_ub = vec![5.0];
         assert!(linprog(&c, &a_ub, &b_ub).is_err());
+    }
+
+    /// Rows and columns in very different units give the same optimum (#1643).
+    #[test]
+    fn the_units_of_the_rows_and_the_columns_do_not_change_the_optimum() {
+        // The optimum is x = (1, 5/3, 16/3) with fun = -49/3.
+        let c = [-2.0, 1.0, -3.0];
+        let a = [1.0, 0.0, 0.0, 1.0, -1.0, 2.0, 1.0, 1.0, 1.0];
+        let b = [1.0, 10.0, 8.0];
+        let units = [1.0, 1e-12, 1e12, 1e-150, 1e150];
+        for k in 0..125 {
+            let rows = [units[k % 5], units[k / 5 % 5], units[k / 25]];
+            for cols in [[1.0; 3], [1e-11, 1.0, 1e11], [1e12, 1e-9, 1e3], [1e100; 3]] {
+                let scaled_a: Vec<f64> = (0..9).map(|i| a[i] * rows[i / 3] * cols[i % 3]).collect();
+                let scaled_b: Vec<f64> = (0..3).map(|i| b[i] * rows[i]).collect();
+                let scaled_c: Vec<f64> = (0..3).map(|j| c[j] * cols[j]).collect();
+                let r = linprog(&scaled_c, &scaled_a, &scaled_b).unwrap();
+                assert!(r.success, "{rows:?} {cols:?}");
+                assert!(
+                    (r.fun + 49.0 / 3.0).abs() < 1e-9,
+                    "{rows:?} {cols:?}: {}",
+                    r.fun
+                );
+                assert!((r.x[0] * cols[0] - 1.0).abs() < 1e-9, "{rows:?} {cols:?}");
+                assert!(
+                    (r.x[1] * cols[1] - 5.0 / 3.0).abs() < 1e-9,
+                    "{rows:?} {cols:?}"
+                );
+                assert!(
+                    (r.x[2] * cols[2] - 16.0 / 3.0).abs() < 1e-9,
+                    "{rows:?} {cols:?}"
+                );
+            }
+        }
+    }
+
+    /// A row and a column of zeros next to entries in different units.
+    #[test]
+    fn a_zero_row_and_a_zero_column_keep_their_unit() {
+        let a = [1e9, 0.0, 0.0, 0.0, 1e-9, 0.0];
+        let r = linprog(&[-1.0, 1.0], &a, &[3e9, 1.0, 2e-9]).unwrap();
+        assert!(r.success);
+        assert!((r.x[0] - 2.0).abs() < 1e-12 && r.x[1] == 0.0, "{:?}", r.x);
+    }
+
+    /// A small entry in a column with a large one is still a constraint (#1643).
+    #[test]
+    fn a_small_entry_next_to_a_large_one_still_limits_the_solution() {
+        let r = linprog(&[-1.0], &[1e11, 1.0], &[1e13, 1.0]).unwrap();
+        assert!(r.success);
+        assert!((r.x[0] - 1.0).abs() < 1e-12, "{:?}", r.x);
     }
 
     /// The bounds in another unit give the same solution in that unit (#1628).

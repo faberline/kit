@@ -19,13 +19,23 @@ fn opposite_sign(x: f64, y: f64) -> bool {
     (x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0)
 }
 
+/// An error when the value `fx` at `x` is NaN. A NaN has no sign, so the search cannot tell on
+/// which side the root is.
+fn check_value(x: f64, fx: f64) -> Result<()> {
+    if fx.is_nan() {
+        return Err(OptimizeError::InvalidInput(format!("f(x) is NaN at x={x}")));
+    }
+    Ok(())
+}
+
 /// Find a root of `f` in the interval `[a, b]` using Brent's method.
 ///
 /// Requires `f(a)` and `f(b)` to have opposite signs.
 ///
 /// `tol` is the tolerance on `x`, not on `f(x)`: the search stops when the
 /// bracket is narrower than `tol + 4 * eps * |x|`, or when `f(x)` is exactly
-/// zero. The result is within that width of a root.
+/// zero. The result is within that width of a root. A value that is NaN is an
+/// [`OptimizeError::InvalidInput`], as in SciPy.
 pub fn brentq<F>(f: F, a: f64, b: f64, tol: f64, max_iter: usize) -> Result<f64>
 where
     F: Fn(f64) -> f64,
@@ -39,6 +49,11 @@ where
         return Err(OptimizeError::InvalidBounds(
             "f(a) and f(b) must have opposite signs".into(),
         ));
+    }
+    // An end that is an exact root needs no bracket.
+    if fa != 0.0 && fb != 0.0 {
+        check_value(a, fa)?;
+        check_value(b, fb)?;
     }
 
     if fa.abs() < fb.abs() {
@@ -92,6 +107,7 @@ where
         };
 
         let fs = f(s);
+        check_value(s, fs)?;
         d = c;
         c = b;
         fc = fb;
@@ -153,7 +169,8 @@ where
 ///
 /// `tol` is the tolerance on `x`: the search stops when half the bracket is
 /// narrower than `tol + 4 * eps * |x|`, or when `f(x)` is exactly zero. An end point where
-/// `f` is exactly zero is returned at once.
+/// `f` is exactly zero is returned at once. A value that is NaN is an
+/// [`OptimizeError::InvalidInput`], as in SciPy.
 ///
 /// When `max_iter` halvings do not reach `tol`, `bisect` returns
 /// `OptimizeError::ConvergenceFailed(max_iter)`, as `brentq` and `newton` do
@@ -173,6 +190,11 @@ where
             "f(a) and f(b) must have opposite signs".into(),
         ));
     }
+    // An end that is an exact root needs no bracket.
+    if fa != 0.0 && fb != 0.0 {
+        check_value(a, fa)?;
+        check_value(b, fb)?;
+    }
     if fa == 0.0 {
         return Ok(a);
     }
@@ -183,6 +205,7 @@ where
     for _ in 0..max_iter {
         let mid = (a + b) / 2.0;
         let fmid = f(mid);
+        check_value(mid, fmid)?;
 
         if fmid == 0.0 || ((b - a) / 2.0).abs() < tol + XRTOL * mid.abs() {
             return Ok(mid);
@@ -202,6 +225,31 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A NaN at an end or inside the bracket is an error, not a root (#1647).
+    #[test]
+    fn a_nan_value_is_an_error_for_both_bracket_methods() {
+        let inside = |x: f64| {
+            if (0.4..0.6).contains(&x) {
+                f64::NAN
+            } else {
+                x - 0.5
+            }
+        };
+        type Method<'a> = &'a dyn Fn(&dyn Fn(f64) -> f64, f64, f64) -> Result<f64>;
+        let methods: [Method; 2] = [&|f, a, b| brentq(f, a, b, 1e-9, 100), &|f, a, b| {
+            bisect(f, a, b, 1e-9, 100)
+        }];
+        for solve in methods {
+            for (a, b) in [(-1.0, 5.0), (5.0, -1.0)] {
+                let err = solve(&f64::ln, a, b).unwrap_err().to_string();
+                assert!(err.contains("NaN at x=-1"), "{err}");
+            }
+            let err = solve(&inside, 0.0, 1.0).unwrap_err().to_string();
+            assert!(err.contains("NaN at x=0.5"), "{err}");
+            assert!((solve(&f64::ln, 0.5, 5.0).unwrap() - 1.0).abs() < 1e-8);
+        }
+    }
 
     #[test]
     fn tiny_function_values_do_not_underflow_the_sign_test() {

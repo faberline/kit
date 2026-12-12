@@ -396,7 +396,10 @@ where
 
         // Adjust step size
         let safety = 0.9;
-        let factor = if err > 1e-15 {
+        let factor = if err.is_nan() {
+            // The step left the domain of `f`. A smaller step can stay inside.
+            0.2
+        } else if err > 1e-15 {
             safety * (1.0 / err).powf(0.2)
         } else {
             2.0
@@ -418,6 +421,27 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first step is too large: it leaves the domain of the square root (#1646).
+    #[test]
+    fn rk45_makes_a_step_smaller_when_the_derivative_is_nan() {
+        let f = |_t: f64, y: &[f64]| vec![-50.0 * y[0].sqrt()];
+        let r = solve_ivp(f, (0.0, 0.03), &[1.0], OdeSolver::RK45, 1.0, 1e-8);
+        assert!(r.success);
+        // The solution is (1 - 25 t)^2.
+        let end = r.y[r.y.len() - 1][0];
+        assert!((end - 0.0625).abs() < 1e-6, "{end}");
+        // A derivative that is always NaN ends at once.
+        let r = solve_ivp(
+            |_t, _y| vec![f64::NAN],
+            (0.0, 1.0),
+            &[1.0],
+            OdeSolver::RK45,
+            0.1,
+            1e-8,
+        );
+        assert!(!r.success && r.nfev < 1000, "{}", r.nfev);
+    }
 
     #[test]
     fn solve_ivp_with_a_short_derivative_gives_failure_for_every_solver() {
