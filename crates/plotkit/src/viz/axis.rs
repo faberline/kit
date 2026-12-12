@@ -302,6 +302,8 @@ mod tests {
                 vec![0.0, 1.0],
                 vec![y.clone(), y.clone()],
             ),
+            // A flat surface has no height range.
+            D::surface_3d(vec![0.0, 1.0], vec![0.0, 1.0], vec![vec![1.0; 2]; 2]),
         ] {
             let svg = crate::viz::Chart::new().add_series(s).to_svg().unwrap();
             assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
