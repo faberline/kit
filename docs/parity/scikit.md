@@ -64,7 +64,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | optimize::MinimizeResult | scipy.optimize.OptimizeResult | has | crates/scikit/src/optimize/minimize.rs |
 | optimize::brentq | scipy.optimize.brentq | has | crates/scikit/src/optimize/root.rs |
 | optimize::newton | scipy.optimize.newton | has | crates/scikit/src/optimize/root.rs |
-| optimize::bisect | scipy.optimize.bisect | has | crates/scikit/src/optimize/root.rs; returns Ok(midpoint) when max_iter is used up, where SciPy raises RuntimeError |
+| optimize::bisect | scipy.optimize.bisect | has | crates/scikit/src/optimize/root.rs; returns ConvergenceFailed when max_iter is used up, as SciPy raises RuntimeError |
 
 ## signal
 

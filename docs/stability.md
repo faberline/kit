@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- scikit: `optimize::bisect` returns `OptimizeError::ConvergenceFailed(max_iter)` when `max_iter` halvings do not reach `tol` (#1618). Before, it returned `Ok` with the midpoint of the last bracket. This matches `brentq` and `newton`.
 - agent: `JiraIntegration::list_issues` returns `AgentError::NotSupported` for the filter states `Resolved` and `Wontfix` (#1613). Before, it sent no state clause and returned issues of every state.
 - agent: `GitHubIntegration::list_issues` and `GitLabIntegration::list_issues` return `AgentError::NotSupported` for the filter states `InProgress`, `Resolved` and `Wontfix` (#1613). Before, they sent `state=all` and returned issues of every state. The tool value `all` still lists every state.
 - agent: the tool `jira_list_issues` returns `AgentError::InvalidArguments` for a `status` that is not `todo`, `open`, `inprogress`, `in_progress`, `done` or `closed` (#1612). Before, it listed the To Do issues.
