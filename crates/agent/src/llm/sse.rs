@@ -98,6 +98,11 @@ pub(super) trait EventParser {
 
     fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>>;
 
+    /// The chunks that are still open when the server ends the stream.
+    fn at_end(&mut self) -> Vec<AgentResult<StreamChunk>> {
+        Vec::new()
+    }
+
     /// Append `bytes` and return every chunk or error from the events that are now complete.
     fn push(&mut self, bytes: &[u8]) -> Vec<AgentResult<StreamChunk>> {
         let mut out = Vec::new();
@@ -118,6 +123,9 @@ pub(super) trait EventParser {
 /// When no byte arrives for `idle`, the stream ends with one error. Each byte
 /// counts, also a comment or a `ping` event that gives no chunk: a server sends
 /// them while a model thinks.
+///
+/// When the server ends the stream with no final chunk and no error, the reply
+/// is cut, so the stream ends with one error. The last event needs no separator.
 pub(super) fn parse_sse_stream<P, F>(
     byte_stream: ByteStream,
     parser: P,
@@ -129,28 +137,47 @@ where
     F: Fn(HttpError) -> AgentError + Send + 'static,
 {
     futures::stream::unfold(
-        (byte_stream, parser, map_err, false),
-        move |(mut byte_stream, mut parser, map_err, ended)| async move {
+        (byte_stream, parser, map_err, false, false),
+        move |(mut byte_stream, mut parser, map_err, ended, complete)| async move {
             if ended || parser.framer().overflowed() {
                 return None;
             }
             let (chunks, ended) = match tokio::time::timeout(idle, byte_stream.next()).await {
-                Ok(next) => match next? {
-                    Ok(bytes) => (parser.push(&bytes), false),
-                    Err(e) => (vec![Err(map_err(e))], false),
-                },
+                Ok(Some(Ok(bytes))) => (parser.push(&bytes), false),
+                Ok(Some(Err(e))) => (vec![Err(map_err(e))], false),
+                Ok(None) if complete => return None,
+                Ok(None) => {
+                    let mut chunks = match parser.framer().buf.is_empty() {
+                        true => Vec::new(),
+                        false => parser.push(b"\n\n"),
+                    };
+                    chunks.extend(parser.at_end());
+                    if !ends_reply(&chunks) {
+                        let text = "the stream ended before the reply was complete";
+                        chunks.push(Err(AgentError::StreamingError(text.to_string())));
+                    }
+                    (chunks, true)
+                }
                 Err(_) => {
                     let text = format!("stream idle for {idle:?}");
                     (vec![Err(AgentError::StreamingError(text))], true)
                 }
             };
+            let complete = complete || ends_reply(&chunks);
             Some((
                 futures::stream::iter(chunks),
-                (byte_stream, parser, map_err, ended),
+                (byte_stream, parser, map_err, ended, complete),
             ))
         },
     )
     .flatten()
+}
+
+/// True when `chunks` has the final chunk of the reply or an error.
+fn ends_reply(chunks: &[AgentResult<StreamChunk>]) -> bool {
+    chunks
+        .iter()
+        .any(|chunk| chunk.as_ref().map_or(true, |c| c.is_final))
 }
 
 /// The earliest event separator in `buf` that starts at or after `from`:
@@ -364,8 +391,35 @@ mod tests {
         let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), IDLE, mapped)
             .collect()
             .await;
-        assert_eq!(out.len(), 1);
+        assert_eq!(out.len(), 2);
         assert_eq!(out[0].as_ref().unwrap().content, "..........a");
+        // `Echo` sends no final chunk, so the reply is cut.
+        assert_eq!(out[1].as_ref().unwrap_err().to_string(), CUT);
+    }
+
+    const CUT: &str = "Streaming error: the stream ended before the reply was complete";
+
+    /// The last event needs no separator. A reply with no final chunk is an error (#1655).
+    #[tokio::test]
+    async fn a_stream_that_ends_early_is_an_error() {
+        let cases = [
+            ("a\n\nb", vec!["a", "b"]),
+            ("a\n\n", vec!["a"]),
+            ("", vec![]),
+        ];
+        for (text, want) in cases {
+            let items: ByteStream = Box::pin(futures::stream::iter(vec![Ok(text.into())]));
+            let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), IDLE, mapped)
+                .collect()
+                .await;
+            let (last, chunks) = out.split_last().unwrap();
+            let got: Vec<_> = chunks
+                .iter()
+                .map(|c| &c.as_ref().unwrap().content)
+                .collect();
+            assert_eq!(got, want, "{text:?}");
+            assert_eq!(last.as_ref().unwrap_err().to_string(), CUT, "{text:?}");
+        }
     }
 
     #[tokio::test]
