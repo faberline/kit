@@ -35,6 +35,10 @@ pub struct CurveFitResult {
 /// damping falls by a factor of 10. A step that does not is dropped and the
 /// damping rises by a factor of 10. The fit stops with `success = true` when
 /// the largest parameter change of a step is below `tol`.
+///
+/// Returns `OptimizeError::InvalidInput` when a residual is not finite (NaN or
+/// infinite) at the current parameters, for example at `p0`. A step is taken only
+/// when it lowers the cost, so a step that gives a NaN residual is dropped.
 pub fn curve_fit<F>(
     model: F,
     xdata: &[f64],
@@ -65,6 +69,11 @@ where
         let residuals: Vec<f64> = (0..n)
             .map(|i| ydata[i] - model(xdata[i], &params))
             .collect();
+        if residuals.iter().any(|r| !r.is_finite()) {
+            return Err(OptimizeError::InvalidInput(
+                "a residual is not finite at the current parameters".into(),
+            ));
+        }
 
         // Compute Jacobian columns: J[i][j] = d(residual_i)/d(params_j)
         // residual = ydata - model, so J[i][j] = -d(model)/d(params_j)
@@ -230,6 +239,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn non_finite_residual_is_an_error() {
+        // One model closure for all calls: the error path and the normal path
+        // then run in the same copy of `curve_fit`.
+        let model = |x: f64, p: &[f64]| (p[0] * x).ln();
+        let x = [1.0, 2.0, 3.0];
+        // A finite start gives a fit: ln(p x) = ln(x) + ln(p), so p = 1.
+        let ok = curve_fit(
+            model,
+            &x,
+            &[0.0, 2.0_f64.ln(), 3.0_f64.ln()],
+            &[2.0],
+            200,
+            1e-10,
+        );
+        assert!((ok.unwrap().params[0] - 1.0).abs() < 1e-6);
+        // A NaN in ydata.
+        let r = curve_fit(model, &x, &[0.0, f64::NAN, 1.1], &[1.0], 100, 1e-8);
+        assert!(r.unwrap_err().to_string().contains("not finite"));
+        // The model is NaN at p0.
+        let r = curve_fit(model, &x, &[0.0, 0.7, 1.1], &[-1.0], 100, 1e-8);
+        assert!(r.unwrap_err().to_string().contains("not finite"));
+    }
 
     #[test]
     fn small_jacobian_converges() {

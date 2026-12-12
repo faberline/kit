@@ -125,6 +125,12 @@ mod optimize {
         let fit = curve_fit(line, &x, &y, &[0.0, 0.0], 1, 1e-10).unwrap();
         assert!(!fit.success);
         assert_eq!(fit.nit, 1);
+
+        // A residual that is not finite at the start point is an error.
+        let mut y_nan = y;
+        y_nan[1] = f64::NAN;
+        let r = curve_fit(line, &x, &y_nan, &[0.0, 0.0], 100, 1e-10);
+        assert!(r.unwrap_err().to_string().contains("not finite"));
     }
 
     #[test]
