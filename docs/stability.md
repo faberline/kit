@@ -38,6 +38,9 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- scikit: `FDistribution::mean` is infinite for a `d2` of 2 or less, and `variance` for a `d2` of 4 or less (#1682). Before, they were NaN.
+- frame: each Float NaN is equal to each other NaN as a `Value`, and is above each number (#1682). Before, a NaN with a negative sign was a different value, below each number.
+- frame: `Series::median`, `Series::quantile`, the percentiles of `DataFrame::describe` and the median of a group are NaN when the data holds a Float NaN (#1682). `pivot_table` with `AggFunc::Max` gives NaN for such a group. Before, they gave a number.
 - agent: a log event or a span field holds the kind of an error, not its text (#1680). This applies to `ToolExecutor`, `FileStorage` and the field `outcome` of the span `agent.run`. The `Debug` output of `ApprovalRequest` and `ApprovalResponse` does not show the arguments.
 - kit-http: the field `error` of the event of `LoggingMiddleware` is the `HttpErrorCategory`, and a field `status` has the status (#1680). The `Debug` output of `App`, `Middleware`, `RouteParameter` and `BackgroundTask` shows names and sizes in place of values.
 - frame: `Series::astype("str")` gives Null for a Float NaN, `astype("float")` gives Null for the text `NaN`, and a Float NaN in a column that also has text or booleans is Null (#1680), as a missing value in pandas. Before, the results were the text `NaN` and a Float NaN.

@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: the mean of `FDistribution` with a `d2` of 2 or less, and its variance with a `d2` of 4 or less, are infinite, as in SciPy. Before, they were NaN (#1682).
+- frame: each NaN is one key in `unique`, `value_counts`, `duplicated`, `groupby` and the joins, and it sorts after the numbers. Before, the sign of a NaN, which depends on the processor, made two keys (#1682).
+- frame: `median`, `quantile` and the percentiles of `describe` give NaN for data with a Float NaN, as `mean` does. Before, they gave a number (#1682).
+- frame: `pivot_table` with `AggFunc::Min` or `AggFunc::Max` orders a NaN as `groupby` does. Before, a group of NaN only gave an infinity (#1682).
 - agent, kit-http: Security fix. The log and `Debug` output hides more. A log event of a failed tool, run, session file or request holds the kind of the error, not its text. The caller still gets the text. `AgentError::kind` gives the name for such a log (#1680).
 - frame: a Float NaN becomes Null in `Series::astype("str")` and in a column that mixes it with text or booleans, and the text `NaN` becomes Null in `astype("float")`. Before, the first two gave the text `NaN` (#1680).
 - frame: the joins, `groupby`, `stack`, and `duplicated` and `drop_duplicates` with a subset, give an error for an empty list of columns. Before, a join paired each left row with each right row, and `drop_duplicates` kept one row (#1680).

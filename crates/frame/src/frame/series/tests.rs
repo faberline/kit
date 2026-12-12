@@ -1292,3 +1292,42 @@ fn corr_is_never_above_one() {
         assert!(r <= 1.0 && r > 1.0 - 1e-12, "{n}: {r}");
     }
 }
+
+/// pandas has one key for each NaN. The sign of a NaN depends on the processor.
+#[test]
+fn the_sign_of_a_nan_does_not_make_two_keys() {
+    use crate::frame::DataFrame;
+    let keys = Series::new(vec![-f64::NAN, 1.0, f64::NAN]);
+    assert_eq!(keys.unique().len(), 2);
+    assert_eq!(keys.value_counts()[&Value::Float(f64::NAN)], 2);
+    assert_eq!(keys.duplicated("first").unwrap(), [false, false, true]);
+    assert_eq!(keys.sort(true).iloc(0).unwrap(), &Value::Float(1.0));
+    let df = DataFrame::from_columns(vec![("k", keys), ("v", Series::new(vec![1.0, 2.0, 4.0]))]);
+    let sums = df.unwrap().groupby(&["k"]).unwrap().sum().unwrap();
+    assert_eq!(sums.nrows(), 2);
+}
+
+/// NumPy gives NaN for the median and a quantile of data with a NaN, as for the mean. The order
+/// of the values has a NaN last, so `min` is a number and `max` is NaN.
+#[test]
+fn a_nan_in_the_data_gives_a_nan_median_and_quantile() {
+    use crate::frame::{AggFunc, DataFrame};
+    for nan in [f64::NAN, -f64::NAN] {
+        let s = Series::new(vec![nan, 1.0, 2.0]);
+        assert!(s.median().unwrap().is_nan());
+        assert!(s.quantile(0.5).unwrap().is_nan());
+        let g = Series::new(vec!["a"; 3]);
+        let df = DataFrame::from_columns(vec![("g", g.clone()), ("c", g), ("v", s)]).unwrap();
+        let stats = &df.describe()["v"];
+        assert!(stats["50%"].is_nan() && stats["max"].is_nan());
+        assert_eq!(stats["min"], 1.0);
+        let values = df.select(&["g", "v"]).unwrap();
+        let median = values.groupby(&["g"]).unwrap().median().unwrap();
+        let cell = |df: &DataFrame, name: &str| df.get(name).unwrap().iloc(0).unwrap().clone();
+        assert_eq!(cell(&median, "v"), Value::Float(f64::NAN));
+        for (func, want) in [(AggFunc::Min, 1.0), (AggFunc::Max, f64::NAN)] {
+            let table = df.pivot_table("v", "g", "c", func).unwrap();
+            assert_eq!(cell(&table, "a"), Value::Float(want));
+        }
+    }
+}

@@ -456,21 +456,23 @@ impl ContinuousDistribution for FDistribution {
         incomplete_beta_xy(d1 / 2.0, d2 / 2.0, d1 * x / sum, d2 / sum)
     }
 
+    /// Infinite for a `d2` of 2 or less, as in SciPy.
     fn mean(&self) -> f64 {
         if self.d2 > 2.0 {
             self.d2 / (self.d2 - 2.0)
         } else {
-            f64::NAN
+            f64::INFINITY
         }
     }
 
+    /// Infinite for a `d2` of 4 or less, as in SciPy.
     fn variance(&self) -> f64 {
         if self.d2 > 4.0 {
             let d1 = self.d1;
             let d2 = self.d2;
             (2.0 * d2 * d2 * (d1 + d2 - 2.0)) / (d1 * (d2 - 2.0).powi(2) * (d2 - 4.0))
         } else {
-            f64::NAN
+            f64::INFINITY
         }
     }
 }
