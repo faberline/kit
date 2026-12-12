@@ -12,7 +12,10 @@ pub struct QuadResult {
     pub neval: usize,
 }
 
-/// Maximum number of function evaluations of one [`quad`] call.
+/// Number of function evaluations after which the recursion of one
+/// [`quad`] call stops. The subintervals that wait on the stack (at most
+/// 50) use two more evaluations each, so a call uses at most
+/// `MAX_EVALS + 101` evaluations.
 ///
 /// The recursion stops when it reaches this budget, so a tolerance that
 /// rounding error cannot meet (for example `0.0`) ends in bounded time.
@@ -26,8 +29,10 @@ const MAX_EVALS: usize = 200_000;
 /// rounding error, so `tol = 0.0` ends.
 ///
 /// `error` is the sum of the local estimates `|S2 - S1| / 15` of the
-/// accepted subintervals. The call uses at most 200 000 evaluations of
-/// `f`. When it reaches that limit, or when `f` returns NaN or infinity,
+/// accepted subintervals. The call stops the recursion after 200 000
+/// evaluations of `f`. The subintervals that still wait on the recursion
+/// stack use two more evaluations each, so a call uses at most 200 101
+/// evaluations. When it reaches the limit, or when `f` returns NaN or infinity,
 /// the recursion stops and `error` is larger than `tol` (NaN for a NaN
 /// integrand).
 ///
@@ -276,7 +281,7 @@ mod tests {
         // A hard integrand that hits the budget reports a larger error.
         let hard = quad(|x| (1.0 / (x + 1e-9)).sin(), 0.0, 1.0, 1e-14);
         assert!(hard.error > 1e-14, "error {}", hard.error);
-        assert!(hard.neval < 400_000);
+        assert!(hard.neval <= 200_101, "neval {}", hard.neval);
     }
 
     #[test]
