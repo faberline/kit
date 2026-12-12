@@ -180,10 +180,16 @@ impl BashTool {
         // more output comes: a background process of the command can keep
         // the pipes open (#635). After the limit, the output is read and
         // discarded, so the child does not block on a full pipe.
+        // True when the drain deadline ended the loop: a process of the
+        // command still holds a pipe open.
+        let mut drained = false;
         let run = async {
             let mut stdout_done = false;
             let mut stderr_done = false;
             let mut exited = false;
+            // One deadline, set when the shell exits: new output must not
+            // reset it, or a background writer keeps the call open.
+            let mut drain_end = tokio::time::Instant::now();
             while !(stdout_done && stderr_done) {
                 tokio::select! {
                     read = stdout_pipe.read(&mut out_chunk), if !stdout_done => match read {
@@ -194,8 +200,14 @@ impl BashTool {
                         Ok(n) if n > 0 => keep_bounded(&mut stderr_bytes, &err_chunk[..n], keep),
                         _ => stderr_done = true,
                     },
-                    _ = child.wait(), if !exited => exited = true,
-                    _ = tokio::time::sleep(EXIT_DRAIN), if exited => break,
+                    _ = child.wait(), if !exited => {
+                        exited = true;
+                        drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
+                    }
+                    _ = tokio::time::sleep_until(drain_end), if exited => {
+                        drained = true;
+                        break;
+                    }
                 }
             }
             // `wait` gives the same status again after the shell exits.
@@ -203,6 +215,10 @@ impl BashTool {
         };
 
         let outcome = timeout(timeout_duration, run).await;
+        if drained {
+            // End the background processes that kept the pipes open.
+            kill_group(pid);
+        }
         guard.disarm();
         let status = match outcome {
             Ok(status) => status,
@@ -495,10 +511,16 @@ impl StreamingBashTool {
         // with no new line. A background process of the command, or a process
         // that inherited a pipe, can hold the write end open after the shell
         // exits, so EOF alone is not enough (#623).
+        // True when the drain deadline ended the loop: a process of the
+        // command still holds a pipe open.
+        let mut drained = false;
         let run = async {
             let mut stdout_done = false;
             let mut stderr_done = false;
             let mut exited = false;
+            // One deadline, set when the shell exits: new output must not
+            // reset it, or a background writer keeps the call open.
+            let mut drain_end = tokio::time::Instant::now();
             while !(stdout_done && stderr_done) {
                 tokio::select! {
                     result = stdout_reader.next_line(), if !stdout_done => {
@@ -514,8 +536,14 @@ impl StreamingBashTool {
                             Ok(None) | Err(_) => stderr_done = true,
                         }
                     }
-                    _ = child.wait(), if !exited => exited = true,
-                    _ = tokio::time::sleep(EXIT_DRAIN), if exited => break,
+                    _ = child.wait(), if !exited => {
+                        exited = true;
+                        drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
+                    }
+                    _ = tokio::time::sleep_until(drain_end), if exited => {
+                        drained = true;
+                        break;
+                    }
                 }
             }
             // `wait` gives the same status again after the shell exits.
@@ -523,6 +551,10 @@ impl StreamingBashTool {
         };
 
         let outcome = timeout(timeout_duration, run).await;
+        if drained {
+            // End the background processes that kept the pipes open.
+            kill_group(pid);
+        }
         guard.disarm();
         let status = match outcome {
             Ok(status) => status,
@@ -909,6 +941,34 @@ mod tests {
     #[cfg(unix)]
     fn marker_command(marker: &std::path::Path) -> String {
         format!("(sleep 1; touch {}) & wait", marker.display())
+    }
+
+    /// A background writer does not keep the call open after the shell exits.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_writer_does_not_hold_the_call_open() {
+        let tool = BashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let start = std::time::Instant::now();
+        let out = tool
+            .execute(serde_json::json!({ "command": "yes &" }))
+            .await
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(out["exit_code"], 0);
+    }
+
+    /// The same for the streaming tool.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_writer_does_not_hold_the_streaming_call_open() {
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let start = std::time::Instant::now();
+        let code = tool
+            .execute_streaming("yes &", None, ignore_output)
+            .await
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(code, 0);
     }
 
     /// Dropping the call future kills the process group, not only the shell.
