@@ -4,7 +4,7 @@
 //! [`MAX_DEPTH`] levels and does not visit more than [`MAX_ENTRIES`] entries.
 //! A walk that stops at a limit sets [`Budget::truncated`].
 
-use std::io::{BufRead as _, Read as _};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AgentError, AgentResult};
@@ -128,8 +128,28 @@ pub(crate) fn count_lines(path: &Path, max_bytes: usize, budget: &mut Budget) ->
         budget.truncated = true;
         return 0;
     }
-    let limited = file.take(max_bytes as u64);
-    std::io::BufReader::new(limited).lines().count() as u64
+    newlines(&mut file.take(max_bytes as u64))
+}
+
+/// Count the lines of `reader`. A last line without a newline counts too. A
+/// read error ends the count, so a file that always fails cannot hold the walk.
+fn newlines(reader: &mut dyn Read) -> u64 {
+    let mut buffer = [0u8; 16 * 1024];
+    let mut lines = 0;
+    let mut open_line = false;
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => {
+                let part = &buffer[..n];
+                lines += part.iter().filter(|b| **b == b'\n').count() as u64;
+                open_line = part[n - 1] != b'\n';
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    lines + u64::from(open_line)
 }
 
 /// The entries below `root`, in walk order, that `policy.check_path` accepts.
@@ -209,6 +229,29 @@ mod tests {
         let mut budget = Budget::new(10);
         assert_eq!(count(dir.path(), &policy, MAX_DEPTH, &mut budget), (2, 1));
         assert!(budget.truncated);
+    }
+
+    /// Gives each result in turn, then the last kind of error without end.
+    struct Script(Vec<std::io::Result<&'static [u8]>>);
+
+    impl Read for Script {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop() {
+                Some(part) => part?.read(out),
+                None => Err(std::io::Error::other("the disk is gone")),
+            }
+        }
+    }
+
+    /// A read error ends the count (#1661).
+    #[test]
+    fn newlines_end_at_a_read_error() {
+        let interrupted = Err(std::io::ErrorKind::Interrupted.into());
+        let script = vec![Ok(&b"b\nc"[..]), interrupted, Ok(&b"a\n"[..])];
+        assert_eq!(newlines(&mut Script(script)), 3);
+        for (text, count) in [("", 0), ("a", 1), ("a\n", 1), ("a\n\n", 2), ("\na", 2)] {
+            assert_eq!(newlines(&mut text.as_bytes()), count, "{text:?}");
+        }
     }
 
     #[test]

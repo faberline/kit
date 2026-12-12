@@ -134,8 +134,6 @@ impl KdTree {
             self.query_recursive(0, point, k, &mut best);
         }
 
-        best.sort_by(|a, b| crate::cmp_nan_last(a.distance, b.distance));
-        best.truncate(k);
         best
     }
 
@@ -145,25 +143,17 @@ impl KdTree {
 
         let dist = squared_dist(point, node_point).sqrt();
 
-        // Insert this node if it could be among k-best
-        let worst_dist = if best.len() < k {
-            f64::INFINITY
-        } else {
-            best.iter()
-                .map(|n| n.distance)
-                .fold(f64::NEG_INFINITY, f64::max)
-        };
-
-        if dist < worst_dist || best.len() < k {
-            best.push(Neighbor {
-                index: node.point_idx,
-                distance: dist,
-            });
-            // Keep sorted and trim to k
-            if best.len() > k {
-                best.sort_by(|a, b| crate::cmp_nan_last(a.distance, b.distance));
-                best.truncate(k);
-            }
+        // `best` stays sorted, so its last item is the worst one.
+        if best.len() < k || dist < best[k - 1].distance {
+            let at = best.partition_point(|n| n.distance <= dist);
+            best.insert(
+                at,
+                Neighbor {
+                    index: node.point_idx,
+                    distance: dist,
+                },
+            );
+            best.truncate(k);
         }
 
         let split_dim = node.split_dim;
@@ -179,18 +169,9 @@ impl KdTree {
             self.query_recursive(child, point, k, best);
         }
 
-        // Check if we need to explore the other side
-        let worst_dist = if best.len() < k {
-            f64::INFINITY
-        } else {
-            best.iter()
-                .map(|n| n.distance)
-                .fold(f64::NEG_INFINITY, f64::max)
-        };
-
         // While fewer than k neighbors are found, every subtree can still hold one.
         // An infinite `diff` must not skip the subtree then (`inf < inf` is false).
-        if best.len() < k || diff.abs() < worst_dist {
+        if best.len() < k || diff.abs() < best[k - 1].distance {
             if let Some(child) = second {
                 self.query_recursive(child, point, k, best);
             }
@@ -283,6 +264,31 @@ mod tests {
 
     fn tree_2d() -> KdTree {
         KdTree::new(&[vec![0.0, 0.0], vec![1.0, 1.0]])
+    }
+
+    #[test]
+    fn query_gives_the_k_nearest_of_a_full_sort() {
+        let mut seed = 3u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 40) % 50) as f64
+        };
+        let points: Vec<Vec<f64>> = (0..300).map(|_| vec![next(), next()]).collect();
+        let t = KdTree::new(&points);
+        for k in [1, 2, 7, 150, 299, 300, 400] {
+            let q = [next() + 0.25, next()];
+            let mut all: Vec<f64> = points.iter().map(|p| squared_dist(&q, p).sqrt()).collect();
+            all.sort_by(f64::total_cmp);
+            all.truncate(k);
+            let got = t.query(&q, k);
+            for n in &got {
+                assert_eq!(n.distance, squared_dist(&q, &points[n.index]).sqrt());
+            }
+            let got: Vec<f64> = got.iter().map(|n| n.distance).collect();
+            assert_eq!(got, all, "k = {k}");
+        }
     }
 
     #[test]

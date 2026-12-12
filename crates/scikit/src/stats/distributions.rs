@@ -480,6 +480,8 @@ impl ContinuousDistribution for FDistribution {
 // ============================================================================
 
 /// Binomial distribution.
+///
+/// The cdf is approximate for `n` above 2^53, because an `f64` cannot hold every `n`.
 #[derive(Debug, Clone, Copy)]
 pub struct Binomial {
     /// Number of trials.
@@ -523,6 +525,13 @@ impl DiscreteDistribution for Binomial {
             return 0.0;
         }
         let (n, p, q) = (self.n as f64, self.p, 1.0 - self.p);
+        if n * p * q >= LARGE_VARIANCE {
+            // The result is the beta probability I_q(a, b).
+            let (a, b, r) = ((self.n - k) as f64, k as f64 + 1.0, n + 1.0);
+            let sd = (a * (b / r)).sqrt();
+            let half_square = bd0(a, r * q) + bd0(b, r * p);
+            return saddle_point_cdf(half_square, (r * q - a) / sd, (b - a) / (3.0 * r * sd));
+        }
         let start = binomial_raw(k as f64, (self.n - k) as f64, p, q);
         let mut term = start;
         if k as f64 <= n * p {
@@ -559,6 +568,8 @@ impl DiscreteDistribution for Binomial {
 }
 
 /// Poisson distribution.
+///
+/// The cdf is approximate for a count above 2^53, because an `f64` cannot hold every count.
 #[derive(Debug, Clone, Copy)]
 pub struct Poisson {
     /// Rate parameter (λ).
@@ -586,6 +597,12 @@ impl DiscreteDistribution for Poisson {
         let lambda = self.lambda;
         if !(lambda > 0.0 && lambda.is_finite()) {
             return f64::NAN;
+        }
+        if lambda >= LARGE_VARIANCE {
+            // The result is the upper gamma probability Q(a, lambda).
+            let a = k as f64 + 1.0;
+            let sd = a.sqrt();
+            return saddle_point_cdf(bd0(a, lambda), (a - lambda) / sd, -1.0 / (3.0 * sd));
         }
         let start = poisson_raw(k as f64, lambda);
         let mut term = start;
@@ -1094,6 +1111,26 @@ fn binomial_raw(x: f64, y: f64, p: f64, q: f64) -> f64 {
     let ln =
         stirling_error(n) - stirling_error(x) - stirling_error(y) - bd0(x, n * p) - bd0(y, n * q);
     ln.exp() * (n / x / y / (2.0 * PI)).sqrt()
+}
+
+/// From this variance on, the cdf of a discrete distribution has a closed form.
+///
+/// A sum of terms needs about 9 standard deviations of steps.
+const LARGE_VARIANCE: f64 = 1.0e12;
+
+/// The uniform expansion of Temme for an incomplete gamma or beta function.
+///
+/// `half_square` is half the square of the normal score, `u` the distance from the mean in
+/// standard deviations, and `at_mean` the correction for `u` near 0. The relative error is
+/// about 1 / variance.
+fn saddle_point_cdf(half_square: f64, u: f64, at_mean: f64) -> f64 {
+    let z = half_square.sqrt().copysign(u);
+    let correction = if u.abs() < 1e-3 {
+        at_mean
+    } else {
+        1.0 / (z * std::f64::consts::SQRT_2) - 1.0 / u
+    };
+    0.5 * erfc(-z) + (-half_square).exp() / (2.0 * PI).sqrt() * correction
 }
 
 /// `lambda^k e^-lambda / Gamma(k + 1)` for a real `k >= 0`, by the saddle-point form.
@@ -1739,6 +1776,63 @@ mod tests {
         assert_eq!(Binomial::new(10, 1.0).cdf(3), 0.0);
         assert_eq!(Binomial::new(10, 0.0).cdf(0), 1.0);
         assert!(start.elapsed().as_secs() < 20);
+    }
+
+    /// Above 2^53 a step of 1 does not change an `f64`, so a sum of terms did not end (#1661).
+    /// The expected values are from `scipy.special.gammaincc(k + 1, lambda)`.
+    #[test]
+    fn poisson_cdf_of_a_very_large_lambda_matches_scipy() {
+        for (lambda, k, want) in [
+            (1e12, 999_997_500_000, 0.006_209_658_752_656_031),
+            (1e12, 1_000_001_000_000, 0.841_344_867_053_844_6),
+            (1e18, 999_999_999_000_000_000, 0.158_655_253_810_471_7),
+            (1e18, 1_000_000_002_500_000_000, 0.993_790_334_650_122_5),
+        ] {
+            let got = Poisson::new(lambda).cdf(k);
+            assert!((got / want - 1.0).abs() < 1e-13, "{lambda} {k}: {got}");
+        }
+        let p = Poisson::new(1e300);
+        assert_eq!((p.cdf(0), p.cdf(u64::MAX)), (0.0, 0.0));
+        assert_eq!(Poisson::new(1e12).cdf(u64::MAX), 1.0);
+    }
+
+    #[test]
+    fn binomial_cdf_of_a_very_large_variance_is_exact_near_the_limit() {
+        // Just below the limit the cdf is a sum of terms. The closed form has the same value.
+        for (n, p, sd) in [
+            (30_000_000_000_000_u64, 0.03, 934_345.0),
+            (3_900_000_000_000, 0.5, 987_420.0),
+        ] {
+            for z in [-6.0, -2.0, -0.3, 0.0, 0.3, 2.0] {
+                let k = (n as f64 * p + z * sd) as u64;
+                let sum = Binomial::new(n, p).cdf(k);
+                let (a, b, r) = ((n - k) as f64, k as f64 + 1.0, n as f64 + 1.0);
+                let s = (a * (b / r)).sqrt();
+                let closed = saddle_point_cdf(
+                    bd0(a, r * (1.0 - p)) + bd0(b, r * p),
+                    (r * (1.0 - p) - a) / s,
+                    (b - a) / (3.0 * r * s),
+                );
+                assert!(
+                    (closed / sum - 1.0).abs() < 1e-7,
+                    "{n} {p} {z}: {closed} {sum}"
+                );
+            }
+        }
+        // cdf(n / 2) = 1/2 + pmf(n / 2) / 2.
+        let b = Binomial::new(1 << 52, 0.5);
+        let half = 1 << 51;
+        assert!((b.cdf(half) - 0.5 - b.pmf(half) / 2.0).abs() < 1e-15);
+        assert_eq!((b.cdf(0), b.cdf((1 << 52) - 1)), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_cdf_of_a_count_above_2_pow_53_is_approximate() {
+        // The exact values are 1/2 + 1.9e-10 and 1/2 + 1.2e-10.
+        let b = Binomial::new(1 << 62, 0.5).cdf(1 << 61);
+        assert!((b - 0.5).abs() < 1e-6, "{b}");
+        let p = Poisson::new((1u64 << 62) as f64).cdf(1 << 62);
+        assert!((p - 0.5).abs() < 1e-6, "{p}");
     }
 
     #[test]

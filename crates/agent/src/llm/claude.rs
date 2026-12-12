@@ -447,7 +447,7 @@ fn map_response(
 
     let finish_reason = match claude_response.stop_reason.as_deref() {
         Some("end_turn") => "stop",
-        Some("max_tokens") => "length",
+        Some("max_tokens" | "model_context_window_exceeded") => "length",
         Some("tool_use") => "tool_calls",
         Some("stop_sequence") => "stop",
         _ => "unknown",
@@ -620,7 +620,7 @@ impl SseParser {
                         return vec![Err(AgentError::ApiError(REFUSAL.to_string()))];
                     }
                     Some("end_turn") | Some("stop_sequence") => "stop",
-                    Some("max_tokens") => "length",
+                    Some("max_tokens" | "model_context_window_exceeded") => "length",
                     Some("tool_use") => "tool_calls",
                     _ => "unknown",
                 };
@@ -1167,6 +1167,26 @@ mod tests {
         out.extend(parser.push(b"event: message_stop\ndata: {}\n\n"));
         assert_eq!(out.len(), 1);
         assert!(matches!(&out[0], Err(AgentError::ApiError(m)) if m == REFUSAL));
+    }
+
+    /// A full context window cuts the reply as `max_tokens` does, so a tool call
+    /// in it can be half of a call (#1661).
+    #[test]
+    fn a_reply_cut_by_a_limit_has_the_length_reason_in_both_calls() {
+        for reason in ["max_tokens", "model_context_window_exceeded"] {
+            let raw = format!(
+                r#"{{"id":"m","type":"message","role":"assistant","model":"x","content":[],"stop_reason":"{reason}","usage":{{"input_tokens":1,"output_tokens":2}}}}"#
+            );
+            let out = map_response(serde_json::from_str(&raw).unwrap(), false).unwrap();
+            assert_eq!(out.finish_reason, "length");
+
+            let mut parser = SseParser::new();
+            let delta = format!(r#"{{"delta":{{"stop_reason":"{reason}"}}}}"#);
+            let mut out = parser.push(&ev("message_delta", &delta));
+            out.extend(parser.push(&ev("message_stop", "{}")));
+            let last = out.pop().unwrap().unwrap();
+            assert_eq!(last.finish_reason.as_deref(), Some("length"));
+        }
     }
 
     #[test]

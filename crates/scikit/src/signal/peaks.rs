@@ -83,16 +83,15 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
         candidates.retain(|&(_, h)| h >= min_h);
     }
 
-    // Compute prominence for each candidate
+    // The prominence is the height above the higher of the two bases.
+    let left = lowest_before_higher(data.iter());
+    let right = lowest_before_higher(data.iter().rev());
     let mut peaks: Vec<Peak> = candidates
         .iter()
-        .map(|&(idx, h)| {
-            let prom = compute_prominence(data, idx);
-            Peak {
-                index: idx,
-                height: h,
-                prominence: prom,
-            }
+        .map(|&(idx, h)| Peak {
+            index: idx,
+            height: h,
+            prominence: h - left[idx].max(right[last - idx]),
         })
         .collect();
 
@@ -134,33 +133,79 @@ pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
     peaks
 }
 
-fn compute_prominence(data: &[f64], peak_idx: usize) -> f64 {
-    let peak_val = data[peak_idx];
-
-    // Search left for the lowest point before a higher peak
-    let mut left_min = peak_val;
-    for i in (0..peak_idx).rev() {
-        left_min = left_min.min(data[i]);
-        if data[i] > peak_val {
-            break;
+/// For each sample, the lowest value from that sample back to the first one that is higher.
+///
+/// The stack holds the samples that no later one has passed, so the cost is linear. A scan for
+/// each peak is quadratic when many peaks have the same height (#1661). A NaN is skipped.
+fn lowest_before_higher<'a>(data: impl Iterator<Item = &'a f64>) -> Vec<f64> {
+    let mut stack: Vec<(f64, f64)> = Vec::new();
+    data.map(|&v| {
+        let mut low = v;
+        while let Some(&(_, below)) = stack.last().filter(|top| top.0 <= v) {
+            low = low.min(below);
+            stack.pop();
         }
-    }
-
-    // Search right
-    let mut right_min = peak_val;
-    for &v in &data[peak_idx + 1..] {
-        right_min = right_min.min(v);
-        if v > peak_val {
-            break;
+        if !v.is_nan() {
+            stack.push((v, low));
         }
-    }
-
-    peak_val - left_min.max(right_min)
+        low
+    })
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The prominence of a scan from the peak to each side.
+    fn scanned_prominence(data: &[f64], at: usize) -> f64 {
+        let side = |values: &mut dyn Iterator<Item = &f64>| {
+            let mut low = data[at];
+            for &v in values {
+                low = low.min(v);
+                if v > data[at] {
+                    break;
+                }
+            }
+            low
+        };
+        let left = side(&mut data[..at].iter().rev());
+        let right = side(&mut data[at + 1..].iter());
+        data[at] - left.max(right)
+    }
+
+    #[test]
+    fn the_prominence_equals_the_one_of_a_full_scan() {
+        let mut seed = 11u64;
+        for levels in [2, 5, 1000] {
+            let data: Vec<f64> = (0..600)
+                .map(|i| {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    if i % 97 == 5 {
+                        f64::NAN
+                    } else {
+                        ((seed >> 33) % levels) as f64
+                    }
+                })
+                .collect();
+            let peaks = find_peaks(&data, &PeakOptions::new());
+            assert!(peaks.len() > 50);
+            for p in peaks {
+                assert_eq!(p.prominence, scanned_prominence(&data, p.index), "{p:?}");
+            }
+        }
+    }
+
+    /// A scan for each peak needs about 1e11 steps here (#1661).
+    #[test]
+    fn many_peaks_of_the_same_height_have_a_linear_cost() {
+        let data: Vec<f64> = (0..600_001).map(|i| f64::from(i % 2)).collect();
+        let peaks = find_peaks(&data, &PeakOptions::new());
+        assert_eq!(peaks.len(), 300_000);
+        assert!(peaks.iter().all(|p| p.prominence == 1.0));
+    }
 
     /// The distance filter looks only at the neighbours. It keeps the same peaks as a
     /// comparison of all pairs, from the highest peak to the lowest (#1647).

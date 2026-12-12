@@ -145,9 +145,14 @@ where
         }
     }
 
+    // The last step can put a better vertex at any place. Without a step the start point stays.
+    let last = if max_iter == 0 { 0 } else { n };
+    let best = (0..=last)
+        .min_by(|&a, &b| crate::cmp_nan_last(values[a], values[b]))
+        .unwrap_or(0);
     Ok(MinimizeResult {
-        x: simplex[0].clone(),
-        fun: values[0],
+        x: simplex[best].clone(),
+        fun: values[best],
         nit: max_iter,
         success: false,
     })
@@ -286,6 +291,19 @@ mod tests {
 
     type Value<'a> = &'a dyn Fn(&[f64]) -> f64;
     type Gradient<'a> = &'a dyn Fn(&[f64]) -> Vec<f64>;
+
+    /// The expected values are from `scipy.optimize.minimize(method="Nelder-Mead")`. SciPy
+    /// counts the start as one iteration (#1661).
+    #[test]
+    fn nelder_mead_gives_the_best_vertex_at_the_iteration_limit() {
+        let f = |p: &[f64]| (p[0] - 3.0).powi(2);
+        for (max_iter, x) in [(0, 1.0), (1, 1.15), (2, 1.35), (4, 2.55)] {
+            let r = nelder_mead(f, &[1.0], max_iter, 1e-10).unwrap();
+            assert!((r.x[0] - x).abs() < 1e-12, "{max_iter}: {r:?}");
+            assert_eq!(r.fun, f(&r.x));
+            assert!(!r.success);
+        }
+    }
 
     /// The units of `x` and `f` do not change the minimum (#1645).
     #[test]
