@@ -16,6 +16,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - A column holds one of four types: bool, i64, f64 or string (`crates/frame/src/frame/column.rs`).
 - The binary table format is for kit only. It is not Parquet.
 - JSON I/O needs the feature `io-extra`.
+- A JSON integer outside the `i64` range reads as `f64`, so digits after about the 16th can change. Write such a number as a JSON string to keep it (`crates/frame/src/frame/io/json.rs`; test `an_integer_outside_i64_reads_as_a_float`).
 
 ## scikit
 
@@ -35,6 +36,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The current Claude models refuse `temperature` and `top_p`. `ClaudeProvider` sends them when the request sets them, and returns the error of the API (`crates/agent/src/llm/claude.rs`).
 - `OpenAIProvider` uses the chat completions endpoint. With tools it turns the reasoning of gpt-6 models off, because that endpoint needs it. A model that has tools only on the responses endpoint does not work with tools (`crates/agent/src/llm/openai.rs`).
 - `Agent::run` returns a text reply that the token limit cut as it is. `LLMProvider::complete` gives the reason in `finish_reason` (`crates/agent/src/agent.rs`).
+- `WriteFileTool` and `EditFileTool` write the file in place, so its mode and its links stay. When the write fails in the middle, for example on a full disk or at the file timeout, the tool returns an error and the file can hold only a part of the new text (`crates/agent/src/tools/file.rs`; test `write_and_edit_keep_the_mode_and_the_hard_links`).
 - The web fetch tool follows at most 3 redirects, and checks each one against the policy (`crates/agent/src/tools/analysis.rs`).
 - `GDocsSyncAdapter` does not use its `folder_id` argument: it is not used yet. A created doc is made in the Drive root (`crates/agent/src/sync_adapter/gdocs.rs`).
 - `SyncAdapter::push_issue` and `SyncAdapter::push_spec` always create a new resource. They do not use `IssueProtocol::id` or `SpecProtocol::id` to find an existing one, and they return only `SyncAction::Created`. A second push of the same issue makes a duplicate (`crates/agent/src/sync_adapter/`).
