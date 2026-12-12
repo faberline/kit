@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `solve_ivp` returns `success = false` with the points so far when `f` returns a derivative whose length is not `y0.len()`, for every solver. `euler` and `rk4` panic with `f must return y.len() values` in this case, and their docs have a `# Panics` section. Before, `rk4` and RK45 panicked with an index out of bounds, and Euler dropped state values and returned `success = true`. (#1571)
+
 - kit-http: Security fix. `is_blocked_address` now decodes the client IPv4 address of a Teredo address (`2001::/32`, the NOT of the last 32 bits) and blocks it when that address is not public. It also blocks the IPv6 IETF protocol assignments `2001::/23` and the documentation prefix `2001:db8::/32`. Before, `2001::80ff:fffe` (Teredo of 127.0.0.1) was allowed with `block_private_addresses`. (#1568)
 - agent: `BashTool` and `StreamingBashTool` return soon after the shell exits when a background process keeps writing. Each tool sets one drain deadline when the shell exits and kills the process group after the drain. Before, new output reset the `EXIT_DRAIN` timer on each read, so `yes &` ran until the shell time limit and returned `CommandTimeout`. (#1566)
 - kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` now remove a whole Debug struct value after a secret key (`password: Password { value: "x" }`, `token: Some(Secret { .. })`). Text after the closing brace stays. Before, the quoted secret in the struct stayed in the message. (#1564)
