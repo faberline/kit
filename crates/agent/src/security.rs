@@ -2538,13 +2538,9 @@ mod tests {
             "shopt -s unknown_name",
             "shopt -x nullglob",
         ] {
-            assert!(
-                matches!(
-                    policy.check_command(command),
-                    Err(AgentError::CommandNotAllowed(_))
-                ),
-                "{command}"
-            );
+            let result = policy.check_command(command);
+            let refused = matches!(result, Err(AgentError::CommandNotAllowed(_)));
+            assert!(refused, "{command}");
         }
         for command in [
             "set -e",
