@@ -758,8 +758,8 @@ impl NdArray<f64> {
             return f64::NAN;
         }
 
-        // A negative value gives NaN. A zero gives 0, as SciPy.
-        if self.data.iter().any(|&x| x < 0.0) {
+        // A negative value or a NaN gives NaN. A zero gives 0, as SciPy.
+        if self.data.iter().any(|&x| x < 0.0 || x.is_nan()) {
             return f64::NAN;
         }
         if self.data.contains(&0.0) {
@@ -776,8 +776,8 @@ impl NdArray<f64> {
             return f64::NAN;
         }
 
-        // A negative value gives NaN. A zero gives 0, as SciPy.
-        if self.data.iter().any(|&x| x < 0.0) {
+        // A negative value or a NaN gives NaN. A zero gives 0, as SciPy.
+        if self.data.iter().any(|&x| x < 0.0 || x.is_nan()) {
             return f64::NAN;
         }
         if self.data.contains(&0.0) {

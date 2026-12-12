@@ -339,3 +339,12 @@ fn abs_int_of_min_wraps_in_every_build() {
     let b = NdArray::new(vec![i64::MIN, -1, 0], vec![3]).unwrap();
     assert_eq!(b.abs_int().data(), &[i64::MIN, 1, 0]);
 }
+
+#[test]
+fn geometric_and_harmonic_mean_propagate_nan_before_zero() {
+    // scipy.stats.gmean([nan, 0, 2]) and hmean give nan.
+    assert!(v(&[f64::NAN, 0.0, 2.0]).geometric_mean().is_nan());
+    assert!(v(&[f64::NAN, 0.0, 2.0]).harmonic_mean().is_nan());
+    assert_eq!(v(&[0.0, 2.0]).geometric_mean(), 0.0);
+    assert_eq!(v(&[0.0, 2.0]).harmonic_mean(), 0.0);
+}
