@@ -4,6 +4,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- docs: the parity row for `integrate::simps` names the Cartwright correction for an odd interval count. Before, it said the trapezoid rule. (#1535)
+- scikit: `newton` accepts a small but nonzero derivative. It refuses only an exact zero derivative or a non-finite step. Before, it refused any derivative with an absolute value below 1e-14. (#1533)
+- frame: wide_to_long returns FrameError::InvalidOperation when stub_names holds a name twice. Before, it panicked. (#1531)
+- agent: GitLabIntegration::new and GitLabSyncAdapter::new decode project_id once, so "group/project" and "group%2Fproject" both reach the same API URL. GitLabSyncAdapter::push_issue returns the web_url that GitLab sends for the created issue. Before, an encoded path was encoded a second time and GitLab answered 404, and the issue URL was wrong for a numeric project ID. (#1529)
+- arraykit: `Shape::offset` returns `ArrayError::IndexOutOfBounds` when the offset does not fit in `usize`. Before, a shape with saturated strides, such as `[3, usize::MAX / 2 + 1]` with the index `[2, 0]`, panicked in a debug build and returned the offset of `[0, 0]` in a release build. (#1527)
+- frame: read_csv returns an error for a quoted field that is not closed at the end of the file, as pandas does. Before, the rest of the file went into one cell and the rows were lost without an error. (#1525)
+- scikit: `Exponential::cdf` and `Geometric::cdf` keep a tiny lower tail. They use `exp_m1` and `ln_1p`. Before, `Exponential::new(1.0).cdf(1e-20)` returned 0 and `Geometric::new(1e-17).cdf(1)` returned 0. (#1523)
+
 - frame: Series::cumsum and cumprod skip a Float NaN as pandas does. The output is NaN at the NaN position and later values continue from the running value. Before, every value after one NaN was NaN. Visible change: cumsum([1, NaN, 2]) is now [1, NaN, 3] (#1520)
 - kit-core, kit-http: `sanitize_error` and `sanitize_error_message` redact every argument of a wrapped secret, such as `password=f("a","hunter2")` or `token=Key("id","sk-live")`. Before, the wrapper branch added in #1502 stopped after the first quoted string and left the later arguments in the output. The wrapper form now needs its closing parenthesis. It accepts nested wrappers, spaces inside the parentheses, several quoted arguments and text glued after the parenthesis. (#1517)
 - agent: ToolRegistry::register accepts exactly one of two concurrent registrations of the same tool name. Before, both calls could return Ok and the second tool replaced the first. (#1515)
