@@ -12,6 +12,10 @@ pub enum ConvolveMode {
 }
 
 /// 1D convolution of `a` and `b`.
+///
+/// The sum is direct, as `numpy.convolve` does it, so the time grows with
+/// `a.len() * b.len()`. For two long signals, multiply the results of
+/// [`crate::fft::fft`] instead.
 pub fn convolve(a: &[f64], b: &[f64], mode: ConvolveMode) -> Vec<f64> {
     if a.is_empty() || b.is_empty() {
         return vec![];
@@ -95,6 +99,15 @@ mod tests {
         // Auto-correlation peak at center
         let max_val = result.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         assert!((max_val - result[2]).abs() < 1e-10);
+    }
+
+    /// A limit in docs/limits.md: the sum is direct, so it has no FFT error.
+    #[test]
+    fn a_direct_convolution_of_integers_is_exact() {
+        let a: Vec<f64> = (0..500).map(f64::from).collect();
+        let result = convolve(&a, &vec![1e9; 500], ConvolveMode::Full);
+        assert_eq!(result[499], 124_750.0 * 1e9);
+        assert_eq!(result[998], 499.0 * 1e9);
     }
 
     #[test]

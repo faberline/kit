@@ -213,6 +213,9 @@ impl Series {
 }
 
 /// Rolling window for Series.
+///
+/// Each window is computed from its own values, so a large value has no effect
+/// after it leaves the window. The time grows with the length times the window.
 pub struct SeriesRolling<'a> {
     series: &'a Series,
     window: usize,

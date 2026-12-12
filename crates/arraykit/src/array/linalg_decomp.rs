@@ -184,7 +184,7 @@ impl NdArray<f64> {
     }
 
     /// Eigenvalue decomposition: shifted QR iteration for the eigenvalues,
-    /// inverse iteration for the eigenvectors.
+    /// back substitution in the triangular Schur form for the eigenvectors.
     ///
     /// Works on square matrices with finite entries. Returns real eigenvalues
     /// in ascending order and the eigenvectors as columns. Real eigenvalues
@@ -226,45 +226,35 @@ impl NdArray<f64> {
             });
         }
 
-        // A zero matrix has a zero shift, so the inverse iteration would always
-        // meet a singular matrix. Its eigenvectors are the unit vectors.
-        if self.data.iter().all(|x| *x == 0.0) {
-            let mut identity = vec![0.0; n * n];
-            for k in 0..n {
-                identity[k * n + k] = 1.0;
-            }
-            return Ok(EigResult {
-                values: vec![0.0; n],
-                vectors: NdArray::new(identity, vec![n, n])?,
-            });
-        }
-
-        // Eigenvalues: reduce a copy of A to Hessenberg form, then shifted QR
-        // on its unreduced blocks. V is not accumulated.
+        // Reduce a copy of A to Hessenberg form, then to the triangular Schur
+        // form `t` with shifted QR steps. `q` holds the product of all steps.
         let factor = unit_factor(&self.data);
-        let work: Vec<f64> = self.data.iter().map(|x| x * factor).collect();
-        let norm_a = work.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-        let mut a = work.clone();
-        hessenberg(&mut a, n);
-        let mut values = hessenberg_eigenvalues(&mut a, n)?;
-        values.sort_by(f64::total_cmp);
+        let mut t: Vec<f64> = self.data.iter().map(|x| x * factor).collect();
+        let (order, scale, noise) = balance(&mut t, n);
+        let mut q = hessenberg(&mut t, n);
+        triangular_schur(&mut t, &mut q, n, noise)?;
+        let mut ranks: Vec<usize> = (0..n).collect();
+        ranks.sort_by(|&i, &j| t[i * n + i].total_cmp(&t[j * n + j]));
+        let mut values: Vec<f64> = ranks.iter().map(|&i| t[i * n + i]).collect();
 
-        // Eigenvectors by inverse iteration, one per eigenvalue (the columns of V).
         let mut v_data = vec![0.0; n * n];
-        let mut found: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n);
-        for (k, &lambda) in values.iter().enumerate() {
-            let tol = 1e-8 * lambda.abs().max(norm_a);
-            // Vectors already found for the same (repeated) eigenvalue
-            let cluster: Vec<Vec<f64>> = found
-                .iter()
-                .filter(|(mu, _)| (mu - lambda).abs() <= tol)
-                .map(|(_, v)| v.clone())
-                .collect();
-            let v = eigenvector_by_inverse_iteration(&work, n, lambda, &cluster)?;
-            for (row, &x) in v.iter().enumerate() {
-                v_data[row * n + k] = x;
+        for (column, &k) in ranks.iter().enumerate() {
+            // `v` is a vector of `t`, `q v` one of the balanced matrix, and
+            // `d q v` in the old order one of the matrix.
+            let v = triangular_eigenvector(&t, n, k, noise);
+            let mut col = vec![0.0; n];
+            for (row, &i) in order.iter().enumerate() {
+                let x: f64 = q[row * n..][..=k].iter().zip(&v).map(|(a, b)| a * b).sum();
+                col[i] = x * scale[row];
             }
-            found.push((lambda, v));
+            let max = col.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            col.iter_mut().for_each(|x| *x /= max);
+            let norm = col.iter().map(|x| x * x).sum::<f64>().sqrt();
+            col.iter_mut().for_each(|x| *x /= norm);
+            first_entry_positive(&mut col);
+            for (row, &x) in col.iter().enumerate() {
+                v_data[row * n + column] = x;
+            }
         }
         for value in &mut values {
             *value /= factor;
@@ -352,15 +342,14 @@ impl NdArray<f64> {
         };
 
         let mut converged = false;
-        let settled = |a: &[f64]| {
-            let off = off_sq(a);
-            off == 0.0 || off < 1e-30 * total
-        };
+        let mut before = f64::INFINITY;
         for _sweep in 0..100 {
-            if settled(&a) {
+            let off = off_sq(&a);
+            if jacobi_settled(off, before, total) {
                 converged = true;
                 break;
             }
+            before = off;
             for p in 0..n {
                 for q in (p + 1)..n {
                     let apq = a[p * n + q];
@@ -394,7 +383,7 @@ impl NdArray<f64> {
                 }
             }
         }
-        if !(converged || settled(&a)) {
+        if !(converged || jacobi_settled(off_sq(&a), before, total)) {
             return Err(ArrayError::InvalidOperation("eigh did not converge".into()));
         }
 
@@ -615,10 +604,108 @@ impl NdArray<f64> {
     }
 }
 
+/// Balances the n x n row-major matrix `a`, as LAPACK `gebal` does. Rows and
+/// columns in very different units then have the same weight.
+///
+/// The matrix becomes `D^-1 P^T a P D`. The permutation `P` moves each row or
+/// column that holds an eigenvalue on its own to the end or to the start, so
+/// only a block in the middle needs the QR iteration. The diagonal `D` holds
+/// powers of two. It brings the sum of each row of the block near the sum of its
+/// column, and makes the entries outside the block not larger than the rest.
+///
+/// Returns the old index of each row, the diagonal of `D`, and the rounding
+/// error of the block.
+fn balance(a: &mut [f64], n: usize) -> (Vec<usize>, Vec<f64>, f64) {
+    let mut order: Vec<usize> = (0..n).collect();
+    let (mut lo, mut hi) = (0, n);
+    let zero = |order: &[usize], i: usize, row: bool| {
+        order.iter().filter(|&&j| j != i).all(|&j| {
+            let k = if row { i * n + j } else { j * n + i };
+            a[k] == 0.0
+        })
+    };
+    loop {
+        let block = &order[lo..hi];
+        if let Some(k) = block.iter().rposition(|&i| zero(block, i, true)) {
+            hi -= 1;
+            order[lo + k..=hi].rotate_left(1);
+        } else if let Some(k) = block.iter().position(|&i| zero(block, i, false)) {
+            order[lo..=lo + k].rotate_right(1);
+            lo += 1;
+        } else {
+            break;
+        }
+    }
+    let old = a.to_vec();
+    for i in 0..n {
+        for j in 0..n {
+            a[i * n + j] = old[order[i] * n + order[j]];
+        }
+    }
+
+    let mut d = vec![1.0_f64; n];
+    let allowed = 1e-150..1e150;
+    // Each step brings the sums nearer. The limit of 100 is only for safety.
+    for _ in 0..100 {
+        let mut changed = false;
+        for i in lo..hi {
+            let others = (lo..hi).filter(|&j| j != i);
+            let col: f64 = others.clone().map(|j| a[j * n + i].abs()).sum();
+            let row: f64 = others.map(|j| a[i * n + j].abs()).sum();
+            let f = ((row / col).log2() / 2.0).round().exp2();
+            if col * f + row / f < 0.95 * (col + row) && allowed.contains(&(d[i] * f)) {
+                scale_index(a, n, i, f);
+                d[i] *= f;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let block = (lo..hi).flat_map(|i| (lo..hi).map(move |j| i * n + j));
+    let block_max = block.fold(0.0_f64, |m, k| m.max(a[k].abs()));
+    let largest = (0..n).fold(block_max, |m, i| m.max(a[i * n + i].abs()));
+
+    // Make each entry above the diagonal, outside the block, at most `largest`.
+    // The rows of the block keep their balance, so they get one common factor.
+    let mut start = 0;
+    while start < n && largest > 0.0 {
+        let end = if start == lo {
+            hi.max(lo + 1)
+        } else {
+            start + 1
+        };
+        let above = (0..start).flat_map(|i| (start..end).map(move |j| i * n + j));
+        let max = above.fold(0.0_f64, |m, k| m.max(a[k].abs()));
+        let f = (largest / max).log2().floor().exp2();
+        if max > largest && (start..end).all(|i| allowed.contains(&(d[i] * f))) {
+            for (i, d) in d.iter_mut().enumerate().take(end).skip(start) {
+                scale_index(a, n, i, f);
+                *d *= f;
+            }
+        }
+        start = end;
+    }
+    (order, d, f64::EPSILON * block_max)
+}
+
+/// Multiplies the column `i` of the n x n matrix `a` by `f` and divides the row `i` by it.
+fn scale_index(a: &mut [f64], n: usize, i: usize, f: f64) {
+    for j in (0..n).filter(|&j| j != i) {
+        a[j * n + i] *= f;
+        a[i * n + j] /= f;
+    }
+}
+
 /// Reduces the n x n row-major matrix `a` to upper Hessenberg form with
 /// Householder reflections. A reflection is a similarity transform, so the
 /// eigenvalues do not change.
-fn hessenberg(a: &mut [f64], n: usize) {
+fn hessenberg(a: &mut [f64], n: usize) -> Vec<f64> {
+    let mut q = vec![0.0; n * n];
+    for i in 0..n {
+        q[i * n + i] = 1.0;
+    }
     for k in 0..n.saturating_sub(2) {
         let norm = (k + 1..n).map(|i| a[i * n + k].powi(2)).sum::<f64>().sqrt();
         if norm == 0.0 {
@@ -646,85 +733,160 @@ fn hessenberg(a: &mut [f64], n: usize) {
             }
         }
         // A = A H: the columns k+1.. of every row
-        for i in 0..n {
-            let s: f64 = (k + 1..n).map(|j| a[i * n + j] * v[j]).sum();
-            let f = 2.0 * s / vv;
-            for (j, vj) in v.iter().enumerate().skip(k + 1) {
-                a[i * n + j] -= f * vj;
+        for m in [&mut *a, &mut q] {
+            for row in m.chunks_exact_mut(n) {
+                let s: f64 = (k + 1..n).map(|j| row[j] * v[j]).sum();
+                let f = 2.0 * s / vv;
+                for (j, vj) in v.iter().enumerate().skip(k + 1) {
+                    row[j] -= f * vj;
+                }
             }
         }
         for i in k + 2..n {
             a[i * n + k] = 0.0;
         }
     }
+    q
 }
 
 /// True when the sub-diagonal entry `a[i][i-1]` (i >= 1) of the n x n row-major
-/// matrix `a` is negligible.
-fn negligible_sub(a: &[f64], n: usize, i: usize) -> bool {
+/// matrix `a` is negligible: small next to its neighbours, or not above `noise`,
+/// the rounding error of the matrix.
+fn negligible_sub(a: &[f64], n: usize, i: usize, noise: f64) -> bool {
     let sub = a[i * n + i - 1].abs();
-    sub == 0.0 || sub <= 1e-12 * (a[i * n + i].abs() + a[(i - 1) * n + i - 1].abs())
+    sub <= noise || sub <= f64::EPSILON * (a[i * n + i].abs() + a[(i - 1) * n + i - 1].abs())
 }
 
-/// Eigenvalues of the n x n row-major upper Hessenberg matrix `a` by shifted QR
-/// iteration. The matrix is split at negligible sub-diagonal entries, and each
-/// unreduced block is iterated until it is 1x1 or 2x2. A 1x1 block gives a real
-/// eigenvalue, a 2x2 block gives two real roots, and a complex 2x2 block is an error.
-fn hessenberg_eigenvalues(a: &mut [f64], n: usize) -> Result<Vec<f64>> {
+/// Reduces the n x n row-major upper Hessenberg matrix `a` to upper triangular
+/// form by shifted QR iteration, and multiplies `q` by each step. The diagonal
+/// then holds the eigenvalues. The matrix is split at negligible sub-diagonal
+/// entries, and each unreduced block is iterated until it is 1x1 or 2x2. A 2x2
+/// block with two real roots is rotated to triangular form, and a complex 2x2
+/// block is an error. A block that is complex only by the rounding error gives
+/// two equal roots. A matrix of low rank has many such blocks near 0.
+fn triangular_schur(a: &mut [f64], q: &mut [f64], n: usize, noise: f64) -> Result<()> {
     let max_iter = 50 * n;
-    let mut values = Vec::with_capacity(n);
     let mut hi = n - 1;
     let mut iter = 0;
     loop {
         // The unreduced block [lo..=hi]: the entry above its first row is negligible
         let mut lo = hi;
-        while lo > 0 && !negligible_sub(a, n, lo) {
+        while lo > 0 && !negligible_sub(a, n, lo, noise) {
             lo -= 1;
         }
         if lo > 0 {
             a[lo * n + lo - 1] = 0.0;
         }
-        if lo == hi {
-            values.push(a[hi * n + hi]);
-        } else if lo + 1 == hi {
-            let (p, q, r, s) = (
+        if lo + 1 == hi {
+            let (p, u, r, s) = (
                 a[lo * n + lo],
                 a[lo * n + hi],
                 a[hi * n + lo],
                 a[hi * n + hi],
             );
-            let disc = ((p - s) / 2.0).powi(2) + q * r;
-            if disc < 0.0 {
+            let disc = ((p - s) / 2.0).powi(2) + u * r;
+            // A change of `r` or `u` by `-disc / max(|u|, |r|)` makes the roots real.
+            if disc < -(n as f64 * noise * u.abs().max(r.abs())) {
                 return Err(ArrayError::InvalidOperation(
                     "matrix has complex eigenvalues".into(),
                 ));
             }
-            let mid = (p + s) / 2.0;
-            values.push(mid - disc.sqrt());
-            values.push(mid + disc.sqrt());
-        } else {
+            // `(half + distance, r)` is a vector of the root that is farther from `s`.
+            let half = (p - s) / 2.0;
+            let distance = disc.max(0.0).sqrt().copysign(half);
+            rotate_pair(a, q, n, lo, (half + distance, r));
+            a[hi * n + lo] = 0.0;
+            a[lo * n + lo] = s + half + distance;
+            a[hi * n + hi] = s + half - distance;
+        } else if lo < hi {
             if iter == max_iter {
                 return Err(ArrayError::InvalidOperation("eig did not converge".into()));
             }
             iter += 1;
-            qr_step(a, n, lo, hi, iter)?;
+            qr_step(a, q, n, lo, hi, iter);
             continue;
         }
         if lo == 0 {
-            return Ok(values);
+            return Ok(());
         }
         hi = lo - 1;
         iter = 0;
     }
 }
 
+/// Applies the rotation that turns the vector `(x, y)` to `(1, 0)` to the rows and
+/// the columns `k` and `k + 1` of the n x n matrix `a`, and to the columns of `q`.
+fn rotate_pair(a: &mut [f64], q: &mut [f64], n: usize, k: usize, (x, y): (f64, f64)) {
+    let (c, s) = unit_rotation(x, y);
+    rotate_rows(a, n, k, k, (c, s));
+    for m in [a, q] {
+        m.chunks_exact_mut(n)
+            .for_each(|row| rotate_row_entries(row, k, (c, s)));
+    }
+}
+
+/// The cosine and the sine of the rotation that turns `(x, y)` to `(norm, 0)`.
+/// `y` is an entry that is not negligible, so it is not 0.
+fn unit_rotation(x: f64, y: f64) -> (f64, f64) {
+    let norm = x.hypot(y);
+    (x / norm, y / norm)
+}
+
+/// Rotates the rows `k` and `k + 1` of the n x n matrix `a` from the column `first` on.
+fn rotate_rows(a: &mut [f64], n: usize, k: usize, first: usize, (c, s): (f64, f64)) {
+    let (up, down) = a[k * n..(k + 2) * n].split_at_mut(n);
+    for (u, w) in up[first..].iter_mut().zip(&mut down[first..]) {
+        (*u, *w) = (c * *u + s * *w, c * *w - s * *u);
+    }
+}
+
+/// Rotates the entries `k` and `k + 1` of one row.
+fn rotate_row_entries(row: &mut [f64], k: usize, (c, s): (f64, f64)) {
+    let (u, w) = (row[k], row[k + 1]);
+    row[k] = c * u + s * w;
+    row[k + 1] = c * w - s * u;
+}
+
+/// Eigenvector of the n x n upper triangular matrix `t` for its diagonal entry `k`,
+/// by back substitution. Returns the first `k + 1` entries; the others are 0.
+///
+/// For a repeated eigenvalue a pivot is 0 or only `noise`, the rounding error of
+/// the matrix. A pivot of that size takes the place of it. So a defective matrix
+/// gives a vector near the one that it has, and any other matrix gives
+/// independent vectors.
+fn triangular_eigenvector(t: &[f64], n: usize, k: usize, noise: f64) -> Vec<f64> {
+    let lambda = t[k * n + k];
+    let largest = t.iter().fold(f64::MIN_POSITIVE, |m, x| m.max(x.abs()));
+    let mut v = vec![0.0; k + 1];
+    v[k] = 1.0;
+    for i in (0..k).rev() {
+        let row = &t[i * n..][..=k];
+        let sum: f64 = row[i + 1..]
+            .iter()
+            .zip(&v[i + 1..])
+            .map(|(a, b)| a * b)
+            .sum();
+        let local = f64::EPSILON * row[i].abs().max(lambda.abs());
+        let small = match local.max(n as f64 * noise) {
+            0.0 => f64::EPSILON * largest,
+            x => x,
+        };
+        let pivot = row[i] - lambda;
+        v[i] = -sum / if pivot.abs() < small { small } else { pivot };
+        if v[i].abs() > 1e100 {
+            let f = 1.0 / v[i].abs();
+            v[i..].iter_mut().for_each(|x| *x *= f);
+        }
+    }
+    v
+}
+
 /// One shifted QR step on the unreduced block [lo..=hi] of the Hessenberg matrix
-/// `a`, written back in place. The shift is the Wilkinson shift of the bottom 2x2
+/// `a`, written back in place, with the product in `q`. The shift is the Wilkinson shift of the bottom 2x2
 /// of the block, or its corner entry when that 2x2 is complex. Every tenth step
 /// of a block uses an exceptional shift, so a stall ends.
-fn qr_step(a: &mut [f64], n: usize, lo: usize, hi: usize, iter: usize) -> Result<()> {
-    let m = hi - lo + 1;
-    let (p, q, r, s) = (
+fn qr_step(a: &mut [f64], q: &mut [f64], n: usize, lo: usize, hi: usize, iter: usize) {
+    let (p, u, r, s) = (
         a[(hi - 1) * n + hi - 1],
         a[(hi - 1) * n + hi],
         a[hi * n + hi - 1],
@@ -732,157 +894,51 @@ fn qr_step(a: &mut [f64], n: usize, lo: usize, hi: usize, iter: usize) -> Result
     );
     let shift = if iter.is_multiple_of(10) {
         s + r.abs()
-    } else if ((p - s) / 2.0).powi(2) + q * r < 0.0 {
+    } else if ((p - s) / 2.0).powi(2) + u * r < 0.0 {
         s
     } else {
-        wilkinson_shift(p, q, r, s)
+        wilkinson_shift(p, u, r, s)
     };
-    let mut block = vec![0.0; m * m];
-    for i in 0..m {
-        for j in 0..m {
-            block[i * m + j] = a[(lo + i) * n + lo + j];
-        }
-        block[i * m + i] -= shift;
+    for i in lo..=hi {
+        a[i * n + i] -= shift;
     }
-    let qr = NdArray::new(block, vec![m, m])?.qr()?;
-    let rq = qr.r.matmul(&qr.q)?;
-    for i in 0..m {
-        for j in 0..m {
-            a[(lo + i) * n + lo + j] = rq.data[i * m + j];
-        }
-        a[(lo + i) * n + lo + i] += shift;
+    // One rotation for each entry below the diagonal gives the triangle `r`.
+    let mut rotations = Vec::with_capacity(hi - lo);
+    for k in lo..hi {
+        let turn = unit_rotation(a[k * n + k], a[(k + 1) * n + k]);
+        rotate_rows(a, n, k, k, turn);
+        rotations.push(turn);
     }
-    Ok(())
+    // The next matrix is `r` times the same rotations.
+    for (k, turn) in (lo..hi).zip(rotations) {
+        for row in a.chunks_exact_mut(n).take(k + 2) {
+            rotate_row_entries(row, k, turn);
+        }
+        for row in q.chunks_exact_mut(n) {
+            rotate_row_entries(row, k, turn);
+        }
+    }
+    for i in lo..=hi {
+        a[i * n + i] += shift;
+    }
 }
 
-/// Solves `m * x = b` for an n x n row-major matrix `m` by Gaussian elimination
-/// with partial pivoting. Returns None for a singular or non-finite result.
-fn solve_linear(m: &[f64], b: &[f64], n: usize) -> Option<Vec<f64>> {
-    let mut a = m.to_vec();
-    let mut x = b.to_vec();
-    for col in 0..n {
-        let mut piv = col;
-        for row in col + 1..n {
-            if a[row * n + col].abs() > a[piv * n + col].abs() {
-                piv = row;
-            }
-        }
-        if a[piv * n + col].abs() <= 1e-300 {
-            return None;
-        }
-        if piv != col {
-            for k in 0..n {
-                a.swap(col * n + k, piv * n + k);
-            }
-            x.swap(col, piv);
-        }
-        for row in col + 1..n {
-            let factor = a[row * n + col] / a[col * n + col];
-            for k in col..n {
-                a[row * n + k] -= factor * a[col * n + k];
-            }
-            x[row] -= factor * x[col];
-        }
-    }
-    for row in (0..n).rev() {
-        let mut sum = x[row];
-        for k in row + 1..n {
-            sum -= a[row * n + k] * x[k];
-        }
-        x[row] = sum / a[row * n + row];
-    }
-    x.iter().all(|v| v.is_finite()).then_some(x)
-}
-
-/// Eigenvector of the real eigenvalue `lambda` of the n x n row-major matrix `a`,
-/// by inverse iteration. `cluster` holds the vectors already found for the same
-/// eigenvalue; the new vector is made orthogonal to them. A vector is accepted
-/// only when its residual `|A v - lambda v|` is small. Otherwise the next start
-/// vector is tried.
-fn eigenvector_by_inverse_iteration(
-    a: &[f64],
-    n: usize,
-    lambda: f64,
-    cluster: &[Vec<f64>],
-) -> Result<Vec<f64>> {
-    let norm_a = a.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let scale = 1e-10 * lambda.abs().max(norm_a);
-    let tol = 1e-9 * norm_a;
-    // The ones vector first, then the unit vectors
-    let mut starts: Vec<Vec<f64>> = vec![vec![1.0; n]];
-    for k in 0..n {
-        let mut e = vec![0.0; n];
-        e[k] = 1.0;
-        starts.push(e);
-    }
-    for start in &starts {
-        // Up to four tries with the shift perturbed by a factor 10 each time
-        let mut delta = scale;
-        for _ in 0..4 {
-            let mut m = a.to_vec();
-            for i in 0..n {
-                m[i * n + i] -= lambda + delta;
-            }
-            if let Some(v) = inverse_iterate(&m, n, start.clone(), cluster) {
-                if residual(a, n, lambda, &v) <= tol {
-                    return Ok(v);
-                }
-            }
-            delta *= 10.0;
-        }
-    }
-    if !cluster.is_empty() {
-        // A defective repeated eigenvalue has fewer independent eigenvectors than
-        // its multiplicity. Then the vector without the orthogonality step is
-        // returned: the columns are equal, and each one is still an eigenvector.
-        return eigenvector_by_inverse_iteration(a, n, lambda, &[]);
-    }
-    Err(ArrayError::InvalidOperation(
-        "eigenvector did not converge".into(),
-    ))
-}
-
-/// Largest `|(A v)_i - lambda v_i|` over the rows of the n x n matrix `a`.
-fn residual(a: &[f64], n: usize, lambda: f64, v: &[f64]) -> f64 {
-    (0..n)
-        .map(|i| {
-            let av: f64 = (0..n).map(|j| a[i * n + j] * v[j]).sum();
-            (av - lambda * v[i]).abs()
-        })
-        .fold(0.0, f64::max)
-}
-
-/// Up to ten steps of inverse iteration with the matrix `m`, starting from `v`.
-/// After each step the vector is made orthogonal to `cluster` and normalized.
-/// Returns None when a solve fails or the vector lies in the span of `cluster`.
-fn inverse_iterate(m: &[f64], n: usize, mut v: Vec<f64>, cluster: &[Vec<f64>]) -> Option<Vec<f64>> {
-    for _ in 0..10 {
-        v = solve_linear(m, &v, n)?;
-        let before = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        for c in cluster {
-            let dot: f64 = v.iter().zip(c).map(|(x, y)| x * y).sum();
-            for (x, y) in v.iter_mut().zip(c) {
-                *x -= dot * y;
-            }
-        }
-        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        // A vector that lies (almost) in the span of `cluster` leaves only rounding
-        // noise after the projection, so it is rejected
-        if !(norm.is_finite() && norm > 0.0 && norm > 1e-8 * before) {
-            return None;
-        }
-        for x in v.iter_mut() {
-            *x /= norm;
-        }
-    }
-    // Fix the sign: the first non-zero entry is positive
-    let flip = v.iter().find(|x| x.abs() > 1e-12).is_some_and(|x| *x < 0.0);
-    if flip {
+/// Change the sign of `v` when its first entry that is not zero is negative.
+fn first_entry_positive(v: &mut [f64]) {
+    let negative = v.iter().find(|x| x.abs() > 1e-12).is_some_and(|x| *x < 0.0);
+    if negative {
         for x in v.iter_mut() {
             *x = -*x;
         }
     }
-    Some(v)
+}
+
+/// True when the Jacobi sweeps of `eigh` are complete. `off` and `before` are
+/// the sums of the squares off the diagonal now and one sweep before, and
+/// `total` is the sum of all squares. The sums get small quickly until only the
+/// rounding error is left. For a large matrix that is more than the first limit.
+fn jacobi_settled(off: f64, before: f64, total: f64) -> bool {
+    off == 0.0 || off < 1e-30 * total || (off < 1e-24 * total && off > 0.25 * before)
 }
 
 /// A power of two that brings the largest entry of `data` near 1 when it is
@@ -913,6 +969,14 @@ fn wilkinson_shift(a: f64, b: f64, c: f64, d: f64) -> f64 {
 /// Maximum number of Jacobi sweeps that `svd` runs before it gives up.
 const SVD_MAX_SWEEPS: usize = 60;
 
+/// Rotate the columns `p < q` of `cols`. Each column is `len` values in a row.
+fn rotate_columns(cols: &mut [f64], len: usize, (p, q): (usize, usize), (c, s): (f64, f64)) {
+    let (left, right) = cols.split_at_mut(q * len);
+    for (x, y) in left[p * len..][..len].iter_mut().zip(&mut right[..len]) {
+        (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
+    }
+}
+
 /// One-sided (Hestenes) Jacobi SVD for `rows >= cols`.
 ///
 /// `data` is `rows × cols`, row-major. Returns `(u, s, v)`:
@@ -932,13 +996,19 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
     } else {
         1.0
     };
-    let mut w: Vec<f64> = data.iter().map(|x| x / scale).collect();
+    // One column after the other: each step below reads two whole columns.
+    let mut w: Vec<f64> = Vec::with_capacity(data.len());
+    for j in 0..n {
+        w.extend((0..m).map(|i| data[i * n + j] / scale));
+    }
     let mut v = vec![0.0; n * n];
     for i in 0..n {
         v[i * n + i] = 1.0;
     }
     let frob2: f64 = w.iter().map(|x| x * x).sum();
 
+    // The rounding error of the product of two columns grows with their length.
+    let tol = (f64::EPSILON * (m as f64).sqrt()).max(1e-15);
     let mut converged = false;
     for _ in 0..SVD_MAX_SWEEPS {
         let mut rotated = false;
@@ -947,9 +1017,7 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
                 let mut alpha = 0.0;
                 let mut beta = 0.0;
                 let mut gamma = 0.0;
-                for i in 0..m {
-                    let wp = w[i * n + p];
-                    let wq = w[i * n + q];
+                for (&wp, &wq) in w[p * m..][..m].iter().zip(&w[q * m..][..m]) {
                     alpha += wp * wp;
                     beta += wq * wq;
                     gamma += wp * wq;
@@ -958,7 +1026,7 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
                 // that is zero within rounding: its norm is below
                 // 1e-15 * ||A||_F, so a relative test alone never settles it.
                 if gamma == 0.0
-                    || gamma.abs() <= 1e-15 * (alpha * beta).sqrt()
+                    || gamma.abs() <= tol * (alpha * beta).sqrt()
                     || alpha.min(beta) <= 1e-30 * frob2
                 {
                     continue;
@@ -972,18 +1040,8 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
                 };
                 let c = 1.0 / (1.0 + t * t).sqrt();
                 let s = c * t;
-                for i in 0..m {
-                    let wp = w[i * n + p];
-                    let wq = w[i * n + q];
-                    w[i * n + p] = c * wp - s * wq;
-                    w[i * n + q] = s * wp + c * wq;
-                }
-                for i in 0..n {
-                    let vp = v[i * n + p];
-                    let vq = v[i * n + q];
-                    v[i * n + p] = c * vp - s * vq;
-                    v[i * n + q] = s * vp + c * vq;
-                }
+                rotate_columns(&mut w, m, (p, q), (c, s));
+                rotate_columns(&mut v, n, (p, q), (c, s));
             }
         }
         if !rotated {
@@ -1000,7 +1058,7 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
     let norms: Vec<f64> = (0..n)
         .map(|j| {
             (0..m)
-                .map(|i| w[i * n + j] * w[i * n + j])
+                .map(|i| w[j * m + i] * w[j * m + i])
                 .sum::<f64>()
                 .sqrt()
         })
@@ -1015,11 +1073,11 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
         let sj = norms[old_j];
         if s0 > 0.0 && sj > 1e-14 * s0 {
             for i in 0..m {
-                u[i * n + new_j] = w[i * n + old_j] / sj;
+                u[i * n + new_j] = w[old_j * m + i] / sj;
             }
         }
         for i in 0..n {
-            v_sorted[i * n + new_j] = v[i * n + old_j];
+            v_sorted[i * n + new_j] = v[old_j * n + i];
         }
     }
     let s: Vec<f64> = order.iter().map(|&j| norms[j] * scale).collect();
@@ -1086,6 +1144,138 @@ fn to_row_major(cols: &[Vec<f64>], d: usize) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rounding error of a large matrix stays above the first limit (#1665).
+    #[test]
+    fn jacobi_sweeps_end_at_the_rounding_error() {
+        use super::jacobi_settled;
+        assert!(jacobi_settled(0.0, f64::INFINITY, 0.0));
+        assert!(jacobi_settled(1e-31, 1e-9, 1.0));
+        // The sum does not get smaller, so a next sweep has no effect.
+        assert!(jacobi_settled(3e-30, 4e-30, 1.0));
+        // It still gets smaller, or it is too large for a rounding error.
+        assert!(!jacobi_settled(3e-30, 1e-20, 1.0));
+        assert!(!jacobi_settled(1e-3, 1e-3, 1.0));
+    }
+
+    /// The eigenvalues near 0 of a matrix of low rank are real. The rounding
+    /// error must not make them a complex pair (#1665).
+    #[test]
+    fn eig_accepts_a_matrix_of_low_rank() {
+        let n = 40;
+        let a: Vec<f64> = (0..n * n)
+            .map(|k| ((k / n) * (k % n)) as f64 + 1.0)
+            .collect();
+        let eig = NdArray::new(a, vec![n, n]).unwrap().eig().unwrap();
+        // The sum of the two eigenvalues is the trace, 40 + the sum of i^2.
+        let trace = 20_580.0;
+        assert!((eig.values[n - 1] + eig.values[n - 2] - trace).abs() < 1e-7);
+        assert!(eig.values[..n - 2].iter().all(|x| x.abs() < 1e-7));
+        // A complex pair stays an error.
+        let turn = NdArray::new(vec![0.0, -1.0, 1.0, 0.0], vec![2, 2]).unwrap();
+        assert!(turn.eig().is_err());
+    }
+
+    /// The units of the rows and columns do not change the eigenvalues (#1665).
+    #[test]
+    fn eig_in_different_units_gives_the_same_values() {
+        for unit in [1e3, 1e10, 1e17, 1e100, 1e-10, 1e-100] {
+            let a = [1.0, unit, 1.0 / unit, 2.0];
+            let eig = NdArray::new(a.to_vec(), vec![2, 2]).unwrap().eig().unwrap();
+            let half = 1.25_f64.sqrt();
+            for (k, value) in [1.5 - half, 1.5 + half].into_iter().enumerate() {
+                assert!((eig.values[k] - value).abs() < 1e-12, "{unit:e}");
+                // The second entry is `(value - 1) / unit` times the first one.
+                let (x, y) = (eig.vectors.data()[k], eig.vectors.data()[2 + k]);
+                assert!((x.hypot(y) - 1.0).abs() < 1e-12);
+                assert!((y * unit - (value - 1.0) * x).abs() < 1e-9 * (y * unit).abs());
+            }
+            let complex = NdArray::new(vec![1.0, unit, -1.0 / unit, 1.0], vec![2, 2]).unwrap();
+            assert!(complex.eig().is_err(), "{unit:e}");
+        }
+    }
+
+    /// A repeated eigenvalue gives independent vectors (#1665).
+    #[test]
+    fn eig_of_the_identity_gives_an_orthogonal_basis() {
+        let n = 30;
+        let eye: Vec<f64> = (0..n * n).map(|k| f64::from(k / n == k % n)).collect();
+        let eig = NdArray::new(eye.clone(), vec![n, n])
+            .unwrap()
+            .eig()
+            .unwrap();
+        assert!(eig.values.iter().all(|x| *x == 1.0));
+        let gram = eig.vectors.transpose().matmul(&eig.vectors).unwrap();
+        for (x, y) in gram.data().iter().zip(&eye) {
+            assert!((x - y).abs() < 1e-12, "{x} {y}");
+        }
+    }
+
+    /// A row or a column with only a diagonal entry holds an eigenvalue. The
+    /// large entries next to it have no effect on the others (#1665).
+    #[test]
+    fn eig_separates_the_eigenvalues_that_stand_alone() {
+        let a = vec![
+            -0.5, 0.0, 0.0, 0.0, //
+            4e12, 0.0, 1e3, -5e14, //
+            3e8, 1e-3, 0.0, 5e11, //
+            0.0, 0.0, 0.0, 1e10,
+        ];
+        let eig = NdArray::new(a.clone(), vec![4, 4]).unwrap().eig().unwrap();
+        for (got, want) in eig.values.iter().zip([-1.0, -0.5, 1.0, 1e10]) {
+            assert!((got - want).abs() < 1e-12 * want.abs(), "{got} {want}");
+        }
+        for k in 0..4 {
+            let v: Vec<f64> = (0..4).map(|i| eig.vectors.data()[i * 4 + k]).collect();
+            for row in a.chunks(4).enumerate() {
+                let terms: Vec<f64> = row.1.iter().zip(&v).map(|(x, y)| x * y).collect();
+                let size = terms.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                let error = terms.iter().sum::<f64>() - eig.values[k] * v[row.0];
+                assert!(
+                    error.abs() <= 1e-8 * size + 1e-300,
+                    "value {k} row {}",
+                    row.0
+                );
+            }
+        }
+        // Here only the first column stands alone.
+        let a = vec![5.0, 1e9, 1e9, 0.0, 2.0, 1.0, 0.0, 1.0, 2.0];
+        let eig = NdArray::new(a, vec![3, 3]).unwrap().eig().unwrap();
+        for (got, want) in eig.values.iter().zip([1.0, 3.0, 5.0]) {
+            assert!((got - want).abs() < 1e-12, "{got} {want}");
+        }
+        // The vectors are (0, 1, -1), (-1e9, 1, 1) and (1, 0, 0).
+        let v = eig.vectors.data();
+        assert!((v[3] - 0.5_f64.sqrt()).abs() < 1e-12 && (v[3] + v[6]).abs() < 1e-12);
+        assert!((v[4] / v[1] + 1e-9).abs() < 1e-20 && (v[7] / v[1] + 1e-9).abs() < 1e-20);
+        assert_eq!([v[2], v[5], v[8]], [1.0, 0.0, 0.0]);
+        // Next to a large value, a complex pair stays an error.
+        let turn = vec![1e20, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0];
+        assert!(NdArray::new(turn, vec![3, 3]).unwrap().eig().is_err());
+    }
+
+    /// `eig` takes each vector from the Hessenberg form back to the matrix (#1665).
+    #[test]
+    fn eig_vectors_of_a_dense_matrix_belong_to_it() {
+        let n = 30;
+        // D^-1 S D has real eigenvalues, because S is symmetric.
+        let a: Vec<f64> = (0..n * n)
+            .map(|k| {
+                let (i, j) = ((k / n) as f64, (k % n) as f64);
+                (i * j + i + j).sin() * (1.0 + j) / (1.0 + i)
+            })
+            .collect();
+        let eig = NdArray::new(a.clone(), vec![n, n]).unwrap().eig().unwrap();
+        let v = eig.vectors.data();
+        for (k, value) in eig.values.iter().enumerate() {
+            let first = (0..n).map(|i| v[i * n + k]).find(|x| x.abs() > 1e-12);
+            assert!(first.unwrap() > 0.0);
+            for i in 0..n {
+                let av: f64 = (0..n).map(|j| a[i * n + j] * v[j * n + k]).sum();
+                assert!((av - value * v[i * n + k]).abs() < 1e-7, "value {k}");
+            }
+        }
+    }
 
     #[test]
     fn test_qr_identity() {
@@ -1230,26 +1420,10 @@ mod tests {
     }
 
     #[test]
-    fn solve_linear_singular_is_none() {
-        assert!(solve_linear(&[0.0; 4], &[1.0, 1.0], 2).is_none());
-    }
-
-    #[test]
     fn svd_basis_incomplete_names_the_cause() {
         assert_eq!(
             svd_basis_incomplete(),
             ArrayError::InvalidOperation("svd basis is incomplete".into())
-        );
-    }
-
-    #[test]
-    fn eigenvector_for_a_wrong_eigenvalue_is_error() {
-        // 100 is not an eigenvalue of diag(1, 2): no start vector passes the residual test
-        let err =
-            eigenvector_by_inverse_iteration(&[1.0, 0.0, 0.0, 2.0], 2, 100.0, &[]).unwrap_err();
-        assert_eq!(
-            err,
-            ArrayError::InvalidOperation("eigenvector did not converge".into())
         );
     }
 
@@ -1302,6 +1476,51 @@ mod tests {
                 got: vec![3],
             }
         );
+    }
+
+    /// Largest `|(A v)_i - lambda v_i|` over the rows of the n x n matrix `a`.
+    fn residual(a: &[f64], n: usize, lambda: f64, v: &[f64]) -> f64 {
+        let row = |i: usize| a[i * n..][..n].iter().zip(v).map(|(x, y)| x * y);
+        (0..n).fold(0.0, |m, i| {
+            m.max((row(i).sum::<f64>() - lambda * v[i]).abs())
+        })
+    }
+
+    /// A large eigenvalue has no effect on the vectors of the small ones (#1665).
+    #[test]
+    fn eig_vectors_of_small_eigenvalues_stay_exact_next_to_a_large_one() {
+        // The columns (1, 1, 1), (1, 2, 0) and (0, 1, 3) with the values 1e10, 1 and 2.
+        let p = NdArray::new(
+            vec![1.0, 1.0, 0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 3.0],
+            vec![3, 3],
+        )
+        .unwrap();
+        let mut d = NdArray::new(vec![0.0; 9], vec![3, 3]).unwrap();
+        for (k, value) in [1e10, 1.0, 2.0].into_iter().enumerate() {
+            d.data[k * 4] = value;
+        }
+        let a = p.matmul(&d).unwrap().matmul(&p.inv().unwrap()).unwrap();
+        let v = a.eig().unwrap().vectors;
+        for (k, want) in [[1.0, 2.0, 0.0], [0.0, 1.0, 3.0]].iter().enumerate() {
+            let norm = want.iter().map(|x| x * x).sum::<f64>().sqrt();
+            for (i, w) in want.iter().enumerate() {
+                assert!((v.data[i * 3 + k] - w / norm).abs() < 1e-4, "{k} {i}");
+            }
+        }
+    }
+
+    /// Each pivot of a Jordan block is 0, so the substitution grows at each row.
+    #[test]
+    fn eig_of_a_long_jordan_block_stays_finite() {
+        let n = 40;
+        let a: Vec<f64> = (0..n * n)
+            .map(|k| f64::from(k / n == k % n || k / n + 1 == k % n))
+            .collect();
+        let eig = NdArray::new(a, vec![n, n]).unwrap().eig().unwrap();
+        for k in 0..n {
+            assert_eq!(eig.values[k], 1.0);
+            assert!((eig.vectors.data[k] - 1.0).abs() < 1e-12);
+        }
     }
 
     #[test]

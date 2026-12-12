@@ -180,6 +180,24 @@ Test: `crates/arraykit/tests/int_wrap.rs::sum_wraps`
 
 Test: `crates/agent/src/events.rs::subscriber_lag_surfaces_typed_error`
 
+### Rolling windows cost the length times the window
+
+- Item: `Series::rolling` (`crates/frame/src/frame/series/window_ops.rs`) and `NdArray::rolling` (`crates/arraykit/src/array/window.rs`).
+- Input: a long series with a window of some thousand values.
+- Behaviour: the time grows with the length times the window. A window of 5000 over 200 000 values takes about 2 seconds.
+- Reason: each window is computed from its own values, so no rounding error stays after a large value leaves the window.
+
+Test: `crates/frame/tests/it/coverage_window.rs::rolling_has_no_error_after_a_large_value`
+
+### scikit convolve and correlate are direct
+
+- Item: `convolve` and `correlate` (`crates/scikit/src/signal/convolve.rs`).
+- Input: two long signals.
+- Behaviour: the time grows with the product of the two lengths, as for `numpy.convolve`. `scipy.signal.convolve` changes to an FFT.
+- Reason: the direct sum is exact for small integers. Use `fft` and `ifft` for two long signals.
+
+Test: `crates/scikit/src/signal/convolve.rs::a_direct_convolution_of_integers_is_exact`
+
 ## Checks
 
 - Tests reach each line with all features, except the lines in [coverage.md](coverage.md).
