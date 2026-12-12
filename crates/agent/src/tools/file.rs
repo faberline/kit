@@ -57,7 +57,7 @@ pub(crate) async fn within<T>(
 }
 
 /// The text without a byte order mark, which editors on Windows write at the start of a file.
-fn without_bom(text: &str) -> &str {
+pub(crate) fn without_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
@@ -484,7 +484,81 @@ fn shown_path(base: &str, root: &Path, entry: &Path) -> PathBuf {
     }
 }
 
+/// Most patterns that the braces of one glob pattern can give.
+const MAX_GLOB_PATTERNS: usize = 100;
+
+/// The patterns that `pattern` means: one for each choice in braces, such as `*.{ts,tsx}`. A brace
+/// without a comma or without its other half is a normal character, as in a shell. So is each
+/// character in `[...]`.
+fn expand_braces(pattern: &str) -> AgentResult<Vec<String>> {
+    let mut done = Vec::new();
+    let mut open = vec![pattern.to_string()];
+    while let Some(text) = open.pop() {
+        match first_choice(&text) {
+            None => done.push(text),
+            Some((braces, commas)) => {
+                // Before the loop: each choice makes a copy of the whole text.
+                if done.len() + open.len() + commas.len() >= MAX_GLOB_PATTERNS {
+                    return Err(AgentError::PatternError(format!(
+                        "the braces give more than {MAX_GLOB_PATTERNS} patterns"
+                    )));
+                }
+                let ends = commas.iter().copied().chain([braces.end]);
+                let mut start = braces.start + 1;
+                for end in ends {
+                    let (before, after) = (&text[..braces.start], &text[braces.end + 1..]);
+                    open.push(format!("{before}{}{after}", &text[start..end]));
+                    start = end + 1;
+                }
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// The place of the first braces with a choice (the `{` and the `}`), and of their commas.
+fn first_choice(text: &str) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
+    // For each open brace: its place and its commas.
+    let mut open: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut found: Option<(std::ops::Range<usize>, Vec<usize>)> = None;
+    let mut class_end = 0;
+    for (i, c) in text.char_indices() {
+        if i < class_end {
+            continue;
+        }
+        match c {
+            '[' => {
+                // `]` as the first character, also behind `!`, is a normal character.
+                let first = i + 1 + usize::from(text[i + 1..].starts_with('!'));
+                let skip = first + usize::from(text[first..].starts_with(']'));
+                class_end = text[skip..].find(']').map_or(0, |n| skip + n + 1);
+            }
+            '{' => open.push((i, Vec::new())),
+            ',' => {
+                if let Some((_, commas)) = open.last_mut() {
+                    commas.push(i);
+                }
+            }
+            '}' => {
+                let choice = open.pop().filter(|(_, commas)| !commas.is_empty());
+                let choice = choice.map(|(start, commas)| (start..i, commas));
+                // An outer brace closes after the braces in it, and replaces them.
+                let is_first = |new: &(std::ops::Range<usize>, Vec<usize>)| {
+                    found.as_ref().is_none_or(|old| new.0.start < old.0.start)
+                };
+                found = choice.filter(is_first).or(found);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Tool for finding files matching a glob pattern.
+///
+/// `*` and `?` do not match a `/`, `**` matches directories of any depth, and `{a,b}` matches `a`
+/// or `b`. A pattern without a `/` matches the name of a file at any depth. Another pattern matches
+/// the path below the search root, or the path with the root in front.
 ///
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
@@ -524,8 +598,21 @@ impl GlobTool {
         let base_path = args.path.as_deref().unwrap_or(".");
         let pattern = &args.pattern;
 
-        let glob_pattern =
-            glob::Pattern::new(pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
+        // The root has the same meaning as `./` at the start.
+        let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
+        if Path::new(pattern).is_absolute() && !Path::new(base_path).is_absolute() {
+            return Err(AgentError::InvalidArguments(
+                "an absolute pattern needs an absolute path argument".to_string(),
+            ));
+        }
+        let patterns = expand_braces(pattern)?
+            .iter()
+            .map(|p| glob::Pattern::new(p).map_err(|e| AgentError::PatternError(e.to_string())))
+            .collect::<AgentResult<Vec<_>>>()?;
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..Default::default()
+        };
 
         let root = self.policy.checked_path(Path::new(base_path))?;
         if !root.exists() {
@@ -545,10 +632,11 @@ impl GlobTool {
                 if let Some(path_str) = path.to_str() {
                     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                     let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
-                    if glob_pattern.matches(file_name)
-                        || glob_pattern.matches(path_str)
-                        || glob_pattern.matches_path(relative)
-                    {
+                    if patterns.iter().any(|pattern| {
+                        pattern.matches_with(file_name, options)
+                            || pattern.matches_with(path_str, options)
+                            || pattern.matches_path_with(relative, options)
+                    }) {
                         // One more match than the limit: the result is cut.
                         if matches.len() >= max_results {
                             truncated = true;
@@ -606,7 +694,9 @@ impl Tool for GlobTool {
         vec![
             ToolParameter {
                 name: "pattern".to_string(),
-                description: "The glob pattern to match files against".to_string(),
+                description:
+                    "The glob pattern to match files against, e.g. '*.rs', 'src/**/*.{ts,tsx}'"
+                        .to_string(),
                 required: true,
                 parameter_type: "string".to_string(),
             },
@@ -776,18 +866,36 @@ impl GrepTool {
     }
 }
 
-/// Whether the extension `ext` belongs to the file type `filter`.
+/// The names of file types and their extensions. Another name is an extension.
+const FILE_TYPES: [(&[&str], &[&str]); 14] = [
+    (&["rust"], &["rs"]),
+    (&["ts", "typescript"], &["ts", "tsx", "mts", "cts"]),
+    (&["js", "javascript"], &["js", "jsx", "mjs", "cjs"]),
+    (&["py", "python"], &["py", "pyi"]),
+    (
+        &["c", "cpp", "c++"],
+        &["c", "h", "cpp", "hpp", "cc", "hh", "cxx", "hxx"],
+    ),
+    (&["cs", "csharp", "c#"], &["cs"]),
+    (&["golang"], &["go"]),
+    (&["rb", "ruby"], &["rb"]),
+    (&["kt", "kotlin"], &["kt", "kts"]),
+    (&["sh", "shell", "bash"], &["sh", "bash", "zsh"]),
+    (&["md", "markdown"], &["md", "markdown", "mdx"]),
+    (&["yaml", "yml"], &["yaml", "yml"]),
+    (&["html", "htm"], &["html", "htm"]),
+    (&["text"], &["txt"]),
+];
+
+/// Whether the extension `ext` belongs to the file type `filter`, such as `rs`, `.rs` or `rust`.
 fn matches_file_type(ext: &str, filter: &str) -> bool {
-    match filter {
-        "rs" | "rust" => ext == "rs",
-        "ts" | "typescript" => ext == "ts" || ext == "tsx",
-        "js" | "javascript" => ext == "js" || ext == "jsx",
-        "py" | "python" => ext == "py",
-        "go" => ext == "go",
-        "java" => ext == "java",
-        "c" | "cpp" => ext == "c" || ext == "cpp" || ext == "h" || ext == "hpp",
-        _ => ext == filter,
-    }
+    let (ext, filter) = (ext.to_lowercase(), filter.to_lowercase());
+    let filter = filter.trim_start_matches(['*', '.']);
+    let known = FILE_TYPES
+        .iter()
+        .find(|(names, _)| names.contains(&filter))
+        .map(|(_, extensions)| extensions.contains(&ext.as_str()));
+    known.unwrap_or(ext == filter)
 }
 
 impl Default for GrepTool {
@@ -1151,9 +1259,83 @@ mod tests {
         assert_eq!(content, "Hello, Rust!");
     }
 
-    // The integration tests in `tests/it` also reach these errors. The
-    // coverage job takes each function from one test binary, so the unit
-    // tests reach every branch of `edit_file_impl` too.
+    /// Braces, `./` and `*` mean the same as in a shell.
+    #[tokio::test]
+    async fn glob_reads_braces_and_keeps_a_star_in_one_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
+        for name in [
+            "a.ts",
+            "src/b.tsx",
+            "src/c.rs",
+            "src/deep/d.ts",
+            "src/{id}.rs",
+        ] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let tool = GlobTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let root = dir.path().to_str().unwrap();
+        for (pattern, want) in [
+            ("*.{ts,tsx}", &["a.ts", "src/b.tsx", "src/deep/d.ts"][..]),
+            (
+                "**/*.{t{s,sx},rs}",
+                &[
+                    "a.ts",
+                    "src/b.tsx",
+                    "src/c.rs",
+                    "src/deep/d.ts",
+                    "src/{id}.rs",
+                ],
+            ),
+            ("src/*.{ts,tsx}", &["src/b.tsx"]),
+            ("./src/*.rs", &["src/c.rs", "src/{id}.rs"]),
+            ("src/**/*.ts", &["src/deep/d.ts"]),
+            ("{id}.rs", &["src/{id}.rs"]),
+            ("[{,]id}.rs", &["src/{id}.rs"]),
+            ("[!],{a]id}.{rs,ts}", &[]),
+            ("{a,c.rs", &[]),
+        ] {
+            let args = serde_json::json!({"pattern": pattern, "path": root});
+            let found = tool.execute(args).await.unwrap();
+            let want: Vec<String> = want.iter().map(|name| format!("{root}/{name}")).collect();
+            assert_eq!(found["matches"], serde_json::json!(want), "{pattern}");
+        }
+        // The pattern with the root in front works too.
+        let args = serde_json::json!({"pattern": format!("{root}/src/*.tsx"), "path": root});
+        assert_eq!(tool.execute(args).await.unwrap()["count"], 1);
+
+        let args = serde_json::json!({"pattern": "/tmp/*.rs"});
+        let error = tool.execute(args).await.unwrap_err().to_string();
+        assert!(error.contains("absolute"), "{error}");
+        // One hundred choices are fine. The limit counts before the copies, so many commas in a
+        // long pattern take no memory.
+        let args =
+            serde_json::json!({"pattern": format!("{{{}}}zz", ",".repeat(99)), "path": root});
+        assert_eq!(tool.execute(args).await.unwrap()["count"], 0);
+        for pattern in ["{a,b}".repeat(20), format!("{{{}}}", ",".repeat(1_000_000))] {
+            let args = serde_json::json!({"pattern": pattern, "path": root});
+            let error = tool.execute(args).await.unwrap_err().to_string();
+            assert!(error.contains("more than 100 patterns"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_file_type_is_a_name_or_an_extension() {
+        for (ext, filter) in [
+            ("rs", "rust"),
+            ("rs", ".rs"),
+            ("RS", "*.rs"),
+            ("md", "Markdown"),
+            ("yml", "yaml"),
+            ("cc", "cpp"),
+            ("toml", "toml"),
+        ] {
+            assert!(matches_file_type(ext, filter), "{ext} {filter}");
+        }
+        assert!(!matches_file_type("rs", "ts"));
+        assert!(!matches_file_type("", "rs"));
+    }
+
     /// `read_file` shows no `\r`, so an edit must find the lines that it shows.
     #[tokio::test]
     async fn an_edit_keeps_the_line_breaks_of_windows() {
@@ -1198,6 +1380,9 @@ mod tests {
         assert_eq!(found["matches"][0]["content"], "using System;");
     }
 
+    // The integration tests in `tests/it` also reach these errors. The
+    // coverage job takes each function from one test binary, so the unit
+    // tests reach every branch of `edit_file_impl` too.
     #[tokio::test]
     async fn edit_errors_for_a_missing_file_a_missing_text_and_a_repeated_text() {
         let dir = tempdir().unwrap();

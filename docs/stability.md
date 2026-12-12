@@ -48,6 +48,9 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: the result of `grep` has the new field `skipped_files` (#1686).
 - agent: `edit_file` takes a `\n` in `old_string` and `new_string` as `\r\n` in a file that has only this line break (#1690). Before, it did not find a text of more than one line there.
 - agent: `read_file` and `grep` leave out the byte order mark at the start of a file (#1690).
+- agent: in a pattern of `glob`, `*` and `?` do not match a `/`, and `{a,b}` matches `a` or `b` (#1690). Before, `src/*.rs` also gave the files in the directories below `src`, and a pattern with braces gave an empty result. An absolute pattern without an absolute `path` is an error, not an empty result.
+- agent: `file_type` of `grep` knows more names, such as `markdown`, `csharp` and `yaml`, and accepts `.rs` and `*.rs` (#1690).
+- agent: `read_manifest` reads a `package.json` with a byte order mark (#1690).
 - frame: `read_json` and `read_json_str` accept a byte order mark at the start (#1690). Before, they gave an error.
 - agent-tools: `McpClient` skips up to 100,000 notifications while it waits for one response (#1688). Before, 100 of them were an error.
 - agent: `ClaudeProvider` leaves out an assistant text that is only white space (#1688), because Claude refuses it.
