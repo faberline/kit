@@ -181,3 +181,23 @@ fn ridge_penalty_changes_the_result() {
         .any(|(a, b)| (a - b).abs() > 1e-4);
     assert!(moved, "alpha = 100 must move at least one coefficient");
 }
+
+#[test]
+fn linear_regression_fits_20000_rows_with_thin_memory() {
+    let rows = 20_000;
+    let mut x = Vec::with_capacity(rows * 2);
+    let mut y = Vec::with_capacity(rows);
+    for i in 0..rows {
+        let t = i as f64 / rows as f64;
+        let u = (t * 11.0).sin();
+        x.extend([t, u]);
+        y.push(4.0 * t - 2.0 * u + 1.5);
+    }
+    let x = NdArray::new(x, vec![rows, 2]).unwrap();
+    let y = NdArray::new(y, vec![rows]).unwrap();
+    let mut model = LinearRegression::new();
+    model.fit(&x, &y).unwrap();
+    assert!((model.coef()[0] - 4.0).abs() < 1e-8);
+    assert!((model.coef()[1] + 2.0).abs() < 1e-8);
+    assert!((model.intercept() - 1.5).abs() < 1e-8);
+}
