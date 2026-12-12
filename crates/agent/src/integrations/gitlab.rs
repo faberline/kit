@@ -1,8 +1,9 @@
 //! GitLab integration for issue tracking.
 
 use super::{
-    CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest, Issue, IssueComment, IssueFilter,
-    IssueState, IssueSummary, PlatformIntegration, PostedComment, PullRequestParams,
+    too_many_comments, CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest, Issue,
+    IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
+    PullRequestParams, MAX_COMMENT_PAGES,
 };
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
@@ -263,18 +264,29 @@ impl PlatformIntegration for GitLabIntegration {
             "issues/{}/notes",
             url_path::issue_number(issue_id)?
         ));
-        let notes: Vec<GitLabNote> = self.get(&url).await?;
-
-        Ok(notes
-            .into_iter()
-            .filter(|n| !n.system) // Filter out system notes
-            .map(|n| IssueComment {
-                id: n.id.to_string(),
-                author: n.author.username,
-                body: n.body,
-                created_at: n.created_at,
-            })
-            .collect())
+        let mut comments = Vec::new();
+        for page in 1..=MAX_COMMENT_PAGES {
+            let notes: Vec<GitLabNote> = self
+                .get(&format!("{url}?sort=asc&per_page=100&page={page}"))
+                .await?;
+            let last = notes.len() < 100;
+            // Filter out system notes
+            comments.extend(
+                notes
+                    .into_iter()
+                    .filter(|n| !n.system)
+                    .map(|n| IssueComment {
+                        id: n.id.to_string(),
+                        author: n.author.username,
+                        body: n.body,
+                        created_at: n.created_at,
+                    }),
+            );
+            if last {
+                return Ok(comments);
+            }
+        }
+        Err(too_many_comments())
     }
 
     async fn post_comment(&self, issue_id: &str, body: &str) -> AgentResult<PostedComment> {

@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `JiraIntegration` works with Jira Cloud: it reads the dates that Jira sends, and it uses the current search endpoint. Before, `get_issue`, `list_issues` and `get_comments` returned an error. The issue state does not depend on the language of the account (#1652).
+- agent: `get_comments` and `get_issue` of the GitHub, GitLab and Jira integrations read every page of comments, oldest first. Before, they read only the first page (#1652).
+- agent: the token count and `truncate` for OpenAI models take linear time. Before, a long text without spaces, such as Chinese text, could take minutes, and a very long run of spaces was a panic. The count of a word of more than 1000 characters can differ by a few tokens (#1652).
+- agent: a run that a timeout or a cancel stops emits `RunFailed` and records its outcome in the span. Before, it had no final event (#1652).
 - scikit: `pdf` and `pmf` keep their digits for a huge parameter. Before, `Poisson::pmf` with a rate of 1e15 was wrong by a factor of 9. `Gamma`, `ChiSquared` and `FDistribution` give the limit of the density at 0, and 0 at infinity, as SciPy does; `Beta::pdf` does not give NaN at 0 and 1. A NaN argument gives NaN in `Uniform` and `Exponential`. `kstest_normal` gives NaN for equal values (#1649).
 - scikit, arraykit, frame: values that are all equal have no variance, also when their sum has a rounding error. Before, `ttest_ind` of two samples of 0.1 gave a p-value of 0.04, and `pearsonr` gave 1. This applies to the t-tests, `f_oneway`, `pearsonr`, `skew`, `kurtosis`, `zscore`, `corrcoef` and `Series::corr`. `chi2_contingency` gives NaN for a negative count (#1648).
 - scikit: `LinearRegression` gives the correct coefficients when the units of the columns are far apart. Before, it could set the coefficient of the smaller column to 0 (#1648).

@@ -1,7 +1,8 @@
 //! Jira integration for issue tracking.
 
 use super::{
-    Issue, IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
+    too_many_comments, Issue, IssueComment, IssueFilter, IssueState, IssueSummary,
+    PlatformIntegration, PostedComment, MAX_COMMENT_PAGES,
 };
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
@@ -97,7 +98,8 @@ impl JiraIntegration {
         }
 
         Ok(if jql_parts.is_empty() {
-            "ORDER BY created DESC".to_string()
+            // Jira refuses a query without a restriction.
+            "created >= \"1970-01-01\" ORDER BY created DESC".to_string()
         } else {
             format!("{} ORDER BY created DESC", jql_parts.join(" AND "))
         })
@@ -193,7 +195,7 @@ impl JiraIntegration {
     fn parse_state(status_category: &str) -> IssueState {
         match status_category.to_lowercase().as_str() {
             "to do" | "new" => IssueState::Open,
-            "in progress" => IssueState::InProgress,
+            "in progress" | "indeterminate" => IssueState::InProgress,
             "done" => IssueState::Closed,
             _ => IssueState::Open,
         }
@@ -261,7 +263,7 @@ impl PlatformIntegration for JiraIntegration {
             id: jira_issue.key.clone(),
             title: jira_issue.fields.summary,
             body,
-            state: Self::parse_state(&jira_issue.fields.status.status_category.name),
+            state: jira_issue.fields.status.status_category.state(),
             author: jira_issue
                 .fields
                 .reporter
@@ -294,8 +296,8 @@ impl PlatformIntegration for JiraIntegration {
 
         let max_results = filter.limit.unwrap_or(50).min(100);
         let url = format!(
-            "{}?jql={}&maxResults={}",
-            self.api_url("search"),
+            "{}?jql={}&maxResults={}&fields=summary,status,labels,created",
+            self.api_url("search/jql"),
             urlencoding::encode(&jql),
             max_results
         );
@@ -310,7 +312,7 @@ impl PlatformIntegration for JiraIntegration {
                 IssueSummary {
                     id: i.key,
                     title: i.fields.summary,
-                    state: Self::parse_state(&i.fields.status.status_category.name),
+                    state: i.fields.status.status_category.state(),
                     labels: i.fields.labels,
                     created_at: i.fields.created,
                     url: format!("{}/browse/{}", self.base_url, key),
@@ -324,21 +326,26 @@ impl PlatformIntegration for JiraIntegration {
             "issue/{}/comment",
             url_path::jira_issue(issue_id)?
         ));
-        let response: JiraCommentResponse = self.get(&url).await?;
-
-        Ok(response
-            .comments
-            .into_iter()
-            .map(|c| {
-                let body = Self::extract_text_from_adf(&c.body);
-                IssueComment {
-                    id: c.id,
-                    author: c.author.display_name,
-                    body,
-                    created_at: c.created,
-                }
-            })
-            .collect())
+        let mut comments = Vec::new();
+        for _ in 0..MAX_COMMENT_PAGES {
+            let page: JiraCommentResponse = self
+                .get(&format!(
+                    "{url}?startAt={}&maxResults=100&orderBy=created",
+                    comments.len()
+                ))
+                .await?;
+            let last = page.comments.is_empty();
+            comments.extend(page.comments.into_iter().map(|c| IssueComment {
+                id: c.id,
+                author: c.author.map(|a| a.display_name).unwrap_or_default(),
+                body: Self::extract_text_from_adf(&c.body),
+                created_at: c.created,
+            }));
+            if last || comments.len() >= page.total {
+                return Ok(comments);
+            }
+        }
+        Err(too_many_comments())
     }
 
     async fn post_comment(&self, issue_id: &str, body: &str) -> AgentResult<PostedComment> {
@@ -407,16 +414,24 @@ struct JiraFields {
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 struct JiraStatus {
-    name: String,
     #[serde(rename = "statusCategory")]
     status_category: JiraStatusCategory,
 }
 
 #[derive(Debug, Deserialize)]
 struct JiraStatusCategory {
+    /// The same in each language, for example `done`.
+    #[serde(default)]
+    key: Option<String>,
+    /// In the language of the account.
     name: String,
+}
+
+impl JiraStatusCategory {
+    fn state(&self) -> IssueState {
+        JiraIntegration::parse_state(self.key.as_ref().unwrap_or(&self.name))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -441,15 +456,32 @@ struct JiraUser {
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(dead_code)]
 struct JiraSearchResponse {
-    issues: Vec<JiraIssue>,
-    total: u32,
+    issues: Vec<JiraSearchIssue>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JiraSearchIssue {
+    key: String,
+    fields: JiraSearchFields,
+}
+
+/// The fields that the search asks for.
+#[derive(Debug, Deserialize)]
+struct JiraSearchFields {
+    summary: String,
+    status: JiraStatus,
+    labels: Vec<String>,
+    #[serde(with = "crate::timestamp")]
+    created: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
 struct JiraCommentResponse {
     comments: Vec<JiraComment>,
+    /// Number of comments on all pages.
+    #[serde(default)]
+    total: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -460,7 +492,8 @@ struct JiraCommentPostResponse {
 #[derive(Debug, Deserialize)]
 struct JiraComment {
     id: String,
-    author: JiraUser,
+    #[serde(default)]
+    author: Option<JiraUser>,
     body: serde_json::Value,
     #[serde(with = "crate::timestamp")]
     created: OffsetDateTime,
@@ -697,7 +730,7 @@ mod tests {
     }
 
     #[test]
-    fn jql_without_filters_only_orders() {
+    fn jql_without_filters_has_a_restriction() {
         let integration = JiraIntegration::new(
             "https://company.atlassian.net",
             "user@example.com",
@@ -707,7 +740,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             integration.build_jql(&IssueFilter::new()).unwrap(),
-            "ORDER BY created DESC"
+            "created >= \"1970-01-01\" ORDER BY created DESC"
         );
     }
 

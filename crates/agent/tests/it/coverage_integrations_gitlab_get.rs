@@ -157,7 +157,7 @@ async fn get_issue_maps_all_fields() {
     assert_eq!(requests[0], "GET /api/v4/projects/42/issues/7 HTTP/1.1");
     assert_eq!(
         requests[1],
-        "GET /api/v4/projects/42/issues/7/notes HTTP/1.1"
+        "GET /api/v4/projects/42/issues/7/notes?sort=asc&per_page=100&page=1 HTTP/1.1"
     );
     let raw = log.lock().unwrap()[0].to_lowercase();
     assert!(raw.contains("private-token: tok"));
@@ -273,7 +273,7 @@ async fn get_comments_filters_system_notes() {
     assert_eq!(bodies, vec!["Hi", "Bye"]);
     assert_eq!(
         decoded(&log)[0],
-        "GET /api/v4/projects/42/issues/7/notes HTTP/1.1"
+        "GET /api/v4/projects/42/issues/7/notes?sort=asc&per_page=100&page=1 HTTP/1.1"
     );
 }
 
@@ -311,7 +311,38 @@ async fn project_path_is_url_encoded() {
     assert!(comments.is_empty());
     let raw_first = log.lock().unwrap()[0].lines().next().unwrap().to_string();
     assert!(
-        raw_first.starts_with("GET /api/v4/projects/grp%2Fproj/issues/7/notes "),
+        raw_first.starts_with("GET /api/v4/projects/grp%2Fproj/issues/7/notes?"),
         "got: {raw_first}"
     );
+}
+
+/// Before, only the first page was read (#1652).
+#[tokio::test]
+async fn get_comments_reads_each_page() {
+    let page = |count: usize| {
+        let note = json!({
+            "id": 1,
+            "author": {"username": "cy"},
+            "body": "Hi",
+            "system": false,
+            "created_at": "2024-02-01T00:00:00Z"
+        });
+        json!(vec![note; count]).to_string()
+    };
+    let (port, log) = serve(vec![
+        ("&page=1 ", 200, page(100)),
+        ("&page=2 ", 200, page(5)),
+    ]);
+    let comments = gl(port).get_comments("7").await.unwrap();
+    assert_eq!(comments.len(), 105);
+    assert_eq!(decoded(&log).len(), 2);
+
+    let (port, log) = serve(vec![("/notes", 200, page(100))]);
+    match gl(port).get_comments("7").await {
+        Err(AgentError::ApiError(m)) => {
+            assert_eq!(m, "the issue has more than 10000 comments");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+    assert_eq!(decoded(&log).len(), 100);
 }
