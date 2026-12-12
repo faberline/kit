@@ -156,7 +156,8 @@ impl HttpClientConfig {
         self
     }
 
-    /// Set idle connection timeout
+    /// Set idle connection timeout. A value above one year counts as one year,
+    /// so `Duration::MAX` keeps idle connections for as long as the pool allows.
     pub fn pool_idle_timeout(mut self, timeout: Duration) -> Self {
         self.pool_idle_timeout = timeout;
         self

@@ -50,6 +50,10 @@ fn same_origin_redirects(max: usize) -> reqwest::redirect::Policy {
     })
 }
 
+/// The longest idle time the pool uses. A longer value would overflow an
+/// `Instant` inside the pool and panic a runtime task.
+const MAX_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60 * 24 * 365);
+
 impl HttpClient {
     /// Creates a client from `config`.
     ///
@@ -74,7 +78,7 @@ impl HttpClient {
             .timeout(config.timeout)
             .connect_timeout(config.connect_timeout)
             .pool_max_idle_per_host(config.pool_max_idle_per_host)
-            .pool_idle_timeout(config.pool_idle_timeout)
+            .pool_idle_timeout(config.pool_idle_timeout.min(MAX_POOL_IDLE_TIMEOUT))
             .user_agent(&config.user_agent);
 
         if config.follow_redirects {
