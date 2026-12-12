@@ -177,17 +177,27 @@ fn redact_bracket_values(text: &str) -> String {
         let mut depth = 0usize;
         let mut end = text.len();
         let mut quote: Option<char> = None;
-        let mut escaped = false;
+        let mut backslashes = 0usize;
+        // In escaped JSON (`\"a]\"`) the quote is `\"`. Else a backslash escapes one character.
+        let escaped_json = whole.as_str().contains("\\\"");
         for (i, c) in text[open..].char_indices() {
-            if escaped {
-                escaped = false;
+            if c == '\\' {
+                backslashes += 1;
                 continue;
             }
+            // Backslashes pair up. In escaped JSON a quote delimits when 1 (mod 4) backslashes
+            // come before it. Three are an escaped quote in the value.
+            let n = std::mem::take(&mut backslashes);
+            let is_quote = (c == '"' || c == '\'')
+                && if escaped_json {
+                    n % 4 == 1
+                } else {
+                    n.is_multiple_of(2)
+                };
             match (quote, c) {
-                (_, '\\') => escaped = true,
-                (Some(q), _) if c == q => quote = None,
+                (Some(q), _) if is_quote && c == q => quote = None,
                 (Some(_), _) => {}
-                (None, '"' | '\'') => quote = Some(c),
+                (None, '"' | '\'') if is_quote => quote = Some(c),
                 (None, '[' | '{') => depth += 1,
                 (None, ']' | '}') => {
                     depth -= 1;
@@ -260,7 +270,7 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // An `Authorization:` header with any scheme (`Basic`, `Bearer`, ...).
     let authorization_re = AUTHORIZATION_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#,
         )
         .expect("valid regex")
     });
@@ -269,14 +279,14 @@ pub fn sanitize_error_message(msg: &str) -> String {
     // form and with escaped quotes in the value. Same pattern as kit-core.
     let secret_value_re = SECRET_VALUE_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
     // Bearer tokens, `api_key` and `token` values, also with a quoted value.
     let auth_header_re = AUTH_HEADER_RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)(?:\\?["'])?\s*[:=]?\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+)"#,
         )
         .expect("valid regex")
     });
@@ -547,6 +557,30 @@ mod tests {
             sanitize_error_message("connect to 127.0.0.1:8080 failed"),
             "connect to [INTERNAL_IP]:8080 failed"
         );
+    }
+
+    #[test]
+    fn sanitize_removes_escaped_json_value_with_escaped_quote() {
+        for key in ["password", "secret", "token", "api_key", "authorization"] {
+            let input = format!(r#"x {{\"{key}\":\"ab\\\"cd ef\"}} y"#);
+            let out = sanitize_error_message(&input);
+            assert!(!out.contains("cd ef"), "{key}: {out}");
+            assert!(!out.contains("ab"), "{key}: {out}");
+            // The value may end in an escaped backslash. Then `\"` closes it.
+            let input = format!(r#"x {{\"{key}\":\"ab\\\\\"}} keep"#);
+            let out = sanitize_error_message(&input);
+            assert!(!out.contains("ab"), "{key}: {out}");
+            assert!(out.contains("keep"), "{key}: {out}");
+        }
+    }
+
+    #[test]
+    fn sanitize_removes_escaped_json_bracket_value_with_escaped_quote() {
+        for key in ["password", "secret", "token", "api_key", "authorization"] {
+            let input = format!(r#"{{\"{key}\": [\"a\\\"]\", \"s3cr3t\"]}}"#);
+            let out = sanitize_error_message(&input);
+            assert!(!out.contains("s3cr3t"), "{key}: {out}");
+        }
     }
 
     #[test]
