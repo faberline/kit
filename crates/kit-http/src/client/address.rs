@@ -9,7 +9,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 /// True when `ip` is not a public unicast address: unspecified, loopback,
-/// private (RFC 1918, IPv6 unique local), link-local, shared (RFC 6598),
+/// private (RFC 1918, IPv6 unique local), link-local, deprecated site-local
+/// (`fec0::/10`), shared (RFC 6598), IETF protocol assignments
+/// (`192.0.0.0/24`), benchmarking (`198.18.0.0/15`), reserved (`240.0.0.0/4`),
 /// broadcast or multicast. An IPv4-mapped or IPv4-compatible IPv6 address, a
 /// NAT64 address in `64:ff9b::/96` and a 6to4 address in `2002::/16` are
 /// checked as the IPv4 address that they embed. The local-use NAT64 prefix
@@ -33,7 +35,7 @@ pub fn is_blocked_address(ip: IpAddr) -> bool {
 }
 
 fn is_blocked_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_private()
@@ -44,6 +46,13 @@ fn is_blocked_v4(ip: Ipv4Addr) -> bool {
         || a == 0
         // 100.64.0.0/10: shared address space (RFC 6598).
         || (a == 100 && (b & 0xc0) == 64)
+        // 192.0.0.0/24: IETF protocol assignments (RFC 6890). It holds 192.0.0.192, a
+        // legacy cloud metadata address.
+        || (a == 192 && b == 0 && c == 0)
+        // 198.18.0.0/15: benchmarking (RFC 2544).
+        || (a == 198 && (b & 0xfe) == 18)
+        // 240.0.0.0/4: reserved (class E). It holds 255.255.255.255.
+        || a >= 240
 }
 
 fn is_blocked_v6(ip: Ipv6Addr) -> bool {
@@ -64,6 +73,8 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
         || (first & 0xfe00) == 0xfc00
         // fe80::/10: link-local.
         || (first & 0xffc0) == 0xfe80
+        // fec0::/10: deprecated site-local (RFC 3879). It can still be routed inside a site.
+        || (first & 0xffc0) == 0xfec0
 }
 
 /// The IPv4 address in a NAT64 address of `64:ff9b::/96` (the last 32 bits,
@@ -140,6 +151,16 @@ mod tests {
             "100.127.255.255",
             "255.255.255.255",
             "224.0.0.1",
+            // 192.0.0.0/24, 198.18.0.0/15 and 240.0.0.0/4, at each edge.
+            "192.0.0.0",
+            "192.0.0.1",
+            "192.0.0.192",
+            "192.0.0.255",
+            "198.18.0.1",
+            "198.19.255.255",
+            "240.0.0.0",
+            "240.0.0.1",
+            "254.255.255.255",
         ] {
             assert!(blocked(ip), "{ip}");
         }
@@ -153,6 +174,10 @@ mod tests {
             "172.32.0.1",
             "100.128.0.1",
             "1.1.1.1",
+            // Next to the blocked ranges.
+            "192.0.1.1",
+            "198.17.255.255",
+            "198.20.0.0",
         ] {
             assert!(!blocked(ip), "{ip}");
         }
@@ -182,6 +207,13 @@ mod tests {
             // Local-use NAT64 (RFC 8215).
             "64:ff9b:1::808:808",
             "64:ff9b:1:ffff::1",
+            // fec0::/10 (deprecated site-local).
+            "fec0::1",
+            "feff::1",
+            // Embedded IPv4 in 192.0.0.0/24 (mapped, 6to4 and NAT64).
+            "::ffff:192.0.0.192",
+            "2002:c000:00c0::",
+            "64:ff9b::c000:c0",
         ] {
             assert!(blocked(ip), "{ip}");
         }
