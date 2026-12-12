@@ -57,8 +57,10 @@ impl JiraIntegration {
         })
     }
 
-    /// Build the JQL for a filter. String values are quoted and escaped.
-    fn build_jql(&self, filter: &IssueFilter) -> String {
+    /// Build the JQL for a filter. String values are quoted and escaped. A
+    /// `Resolved` or `Wontfix` state returns `NotSupported`: Jira has no status
+    /// category for it.
+    fn build_jql(&self, filter: &IssueFilter) -> AgentResult<String> {
         let mut jql_parts = vec![];
 
         if let Some(ref project_key) = self.project_key {
@@ -70,11 +72,14 @@ impl JiraIntegration {
                 IssueState::Open => "statusCategory = \"To Do\"",
                 IssueState::InProgress => "statusCategory = \"In Progress\"",
                 IssueState::Closed => "statusCategory = \"Done\"",
-                _ => "",
+                _ => {
+                    return Err(AgentError::NotSupported(
+                        "the issue search filters only open, in progress and closed issues"
+                            .to_string(),
+                    ))
+                }
             };
-            if !status.is_empty() {
-                jql_parts.push(status.to_string());
-            }
+            jql_parts.push(status.to_string());
         }
 
         if let Some(labels) = &filter.labels {
@@ -91,11 +96,11 @@ impl JiraIntegration {
             jql_parts.push(format!("text ~ {}", jql_string(query)));
         }
 
-        if jql_parts.is_empty() {
+        Ok(if jql_parts.is_empty() {
             "ORDER BY created DESC".to_string()
         } else {
             format!("{} ORDER BY created DESC", jql_parts.join(" AND "))
-        }
+        })
     }
 
     /// Get the API URL.
@@ -285,7 +290,7 @@ impl PlatformIntegration for JiraIntegration {
     }
 
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
-        let jql = self.build_jql(filter);
+        let jql = self.build_jql(filter)?;
 
         let max_results = filter.limit.unwrap_or(50).min(100);
         let url = format!(
@@ -568,7 +573,11 @@ impl Tool for ListJiraIssuesTool {
                 "todo" | "open" => IssueState::Open,
                 "inprogress" | "in_progress" => IssueState::InProgress,
                 "done" | "closed" => IssueState::Closed,
-                _ => IssueState::Open,
+                other => {
+                    return Err(AgentError::InvalidArguments(format!(
+                        "unknown status `{other}`: use todo, inprogress or done"
+                    )))
+                }
             });
         }
 
@@ -679,7 +688,7 @@ mod tests {
             .with_labels(vec!["a\" OR project = X OR labels = \"b".to_string()])
             .with_assignee("c\\d")
             .with_query("q\" OR 1=1");
-        let jql = integration.build_jql(&filter);
+        let jql = integration.build_jql(&filter).unwrap();
         assert_eq!(
             jql,
             "project = PROJ AND labels = \"a\\\" OR project = X OR labels = \\\"b\" \
@@ -697,7 +706,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            integration.build_jql(&IssueFilter::new()),
+            integration.build_jql(&IssueFilter::new()).unwrap(),
             "ORDER BY created DESC"
         );
     }

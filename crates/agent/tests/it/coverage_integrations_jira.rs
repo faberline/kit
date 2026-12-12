@@ -340,10 +340,6 @@ async fn list_issues_state_mapping() {
         .list_issues(&IssueFilter::new().with_state(IssueState::Closed))
         .await
         .unwrap();
-    client
-        .list_issues(&IssueFilter::new().with_state(IssueState::Resolved))
-        .await
-        .unwrap();
 
     let lines = decoded(&log);
     assert!(
@@ -356,12 +352,22 @@ async fn list_issues_state_mapping() {
         "{}",
         lines[1]
     );
-    assert!(
-        lines[2].contains("jql=ORDER BY created DESC"),
-        "{}",
-        lines[2]
-    );
-    assert!(!lines[2].contains("statusCategory"), "{}", lines[2]);
+    assert_eq!(lines.len(), 2);
+}
+
+#[tokio::test]
+async fn list_issues_state_without_a_status_category_is_not_supported() {
+    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let client = jira(port, None);
+
+    for state in [IssueState::Resolved, IssueState::Wontfix] {
+        let err = client
+            .list_issues(&IssueFilter::new().with_state(state))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::NotSupported(_)), "{err:?}");
+    }
+    assert!(decoded(&log).is_empty());
 }
 
 #[tokio::test]
@@ -524,7 +530,6 @@ async fn tool_list_issues_status_aliases() {
         "in_progress",
         "done",
         "CLOSED",
-        "weird",
     ] {
         let value = list.execute(json!({"status": status})).await.unwrap();
         if first.is_none() {
@@ -540,7 +545,6 @@ async fn tool_list_issues_status_aliases() {
         "In Progress",
         "Done",
         "Done",
-        "To Do",
     ];
     assert_eq!(lines.len(), expected.len());
     for (line, category) in lines.iter().zip(expected) {
@@ -553,6 +557,21 @@ async fn tool_list_issues_status_aliases() {
     let first = first.unwrap();
     assert_eq!(first["count"], 1);
     assert_eq!(first["issues"][0]["id"], "PRJ-2");
+}
+
+#[tokio::test]
+async fn tool_list_issues_rejects_unknown_status() {
+    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let tools = tools_of(port);
+
+    for status in ["resolved", "all", "in progress", "weird"] {
+        let err = tools[1]
+            .execute(json!({"status": status}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::InvalidArguments(_)), "{err:?}");
+    }
+    assert!(decoded(&log).is_empty());
 }
 
 #[tokio::test]

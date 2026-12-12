@@ -13,18 +13,27 @@ use serde::Deserialize;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
-/// Map the `state` tool argument to a filter state.
-///
-/// `all` maps to `InProgress`: `list_url` sends `state=all` for every state
-/// other than open and closed.
-fn parse_state_arg(state: &str) -> AgentResult<IssueState> {
+/// Map the `state` tool argument to the `state` query value.
+fn parse_state_arg(state: &str) -> AgentResult<&'static str> {
     match state {
-        "opened" | "open" => Ok(IssueState::Open),
-        "closed" => Ok(IssueState::Closed),
-        "all" => Ok(IssueState::InProgress),
+        "opened" | "open" => Ok("opened"),
+        "closed" => Ok("closed"),
+        "all" => Ok("all"),
         other => Err(AgentError::InvalidArguments(format!(
             "unknown state `{other}`: use opened, closed or all"
         ))),
+    }
+}
+
+/// Map a filter state to the `state` query value. The issue list has no query
+/// value for the other states.
+fn state_query(state: &IssueState) -> AgentResult<&'static str> {
+    match state {
+        IssueState::Open => Ok("opened"),
+        IssueState::Closed => Ok("closed"),
+        _ => Err(AgentError::NotSupported(
+            "the issue list filters only open and closed issues".to_string(),
+        )),
     }
 }
 
@@ -69,19 +78,12 @@ impl GitLabIntegration {
     }
 
     /// Build the issue list URL for a filter. Filter values are URL-encoded.
-    fn list_url(&self, filter: &IssueFilter) -> String {
+    fn list_url(&self, state: Option<&str>, filter: &IssueFilter) -> String {
         let mut url = self.api_url("issues");
         let mut params = vec![];
 
-        if let Some(state) = &filter.state {
-            params.push(format!(
-                "state={}",
-                match state {
-                    IssueState::Open => "opened",
-                    IssueState::Closed => "closed",
-                    _ => "all",
-                }
-            ));
+        if let Some(state) = state {
+            params.push(format!("state={state}"));
         }
 
         if let Some(labels) = &filter.labels {
@@ -114,6 +116,29 @@ impl GitLabIntegration {
             url = format!("{}?{}", url, params.join("&"));
         }
         url
+    }
+
+    /// List issues with a `state` query value.
+    async fn list_issues_in(
+        &self,
+        state: Option<&str>,
+        filter: &IssueFilter,
+    ) -> AgentResult<Vec<IssueSummary>> {
+        let url = self.list_url(state, filter);
+
+        let issues: Vec<GitLabIssue> = self.get(&url).await?;
+
+        Ok(issues
+            .into_iter()
+            .map(|i| IssueSummary {
+                id: i.iid.to_string(),
+                title: i.title,
+                state: Self::parse_state(&i.state),
+                labels: i.labels,
+                created_at: i.created_at,
+                url: i.web_url,
+            })
+            .collect())
     }
 
     /// Get the API base URL for the project.
@@ -229,21 +254,8 @@ impl PlatformIntegration for GitLabIntegration {
     }
 
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
-        let url = self.list_url(filter);
-
-        let issues: Vec<GitLabIssue> = self.get(&url).await?;
-
-        Ok(issues
-            .into_iter()
-            .map(|i| IssueSummary {
-                id: i.iid.to_string(),
-                title: i.title,
-                state: Self::parse_state(&i.state),
-                labels: i.labels,
-                created_at: i.created_at,
-                url: i.web_url,
-            })
-            .collect())
+        let state = filter.state.as_ref().map(state_query).transpose()?;
+        self.list_issues_in(state, filter).await
     }
 
     async fn get_comments(&self, issue_id: &str) -> AgentResult<Vec<IssueComment>> {
@@ -554,10 +566,7 @@ impl Tool for ListGitLabIssuesTool {
         let args: Args = serde_json::from_value(arguments)?;
 
         let mut filter = IssueFilter::new();
-
-        if let Some(state) = args.state {
-            filter = filter.with_state(parse_state_arg(&state)?);
-        }
+        let state = args.state.as_deref().map(parse_state_arg).transpose()?;
 
         if let Some(labels) = args.labels {
             filter = filter.with_labels(labels.split(',').map(|s| s.trim().to_string()).collect());
@@ -575,7 +584,7 @@ impl Tool for ListGitLabIssuesTool {
             filter = filter.with_limit(limit);
         }
 
-        let issues = self.integration.list_issues(&filter).await?;
+        let issues = self.integration.list_issues_in(state, &filter).await?;
 
         Ok(serde_json::json!({
             "issues": issues,
@@ -594,7 +603,7 @@ mod tests {
         let filter = IssueFilter::new()
             .with_labels(vec!["a&b".to_string(), "c d".to_string()])
             .with_assignee("x&per_page=1#");
-        let url = gl.list_url(&filter);
+        let url = gl.list_url(None, &filter);
         assert!(
             url.ends_with("?labels=a%26b,c%20d&assignee_username=x%26per_page%3D1%23"),
             "{url}"
@@ -604,8 +613,7 @@ mod tests {
     #[test]
     fn state_argument_all_lists_every_state() {
         let gl = GitLabIntegration::new("tok", "https://gitlab.example.com", "1").unwrap();
-        let url =
-            |arg: &str| gl.list_url(&IssueFilter::new().with_state(parse_state_arg(arg).unwrap()));
+        let url = |arg: &str| gl.list_url(Some(parse_state_arg(arg).unwrap()), &IssueFilter::new());
         assert!(url("all").ends_with("?state=all"));
         assert!(url("open").ends_with("?state=opened"));
         assert!(url("closed").ends_with("?state=closed"));

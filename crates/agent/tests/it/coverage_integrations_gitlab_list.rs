@@ -182,7 +182,7 @@ async fn list_issues_full_filter_builds_exact_query() {
 }
 
 #[tokio::test]
-async fn list_issues_state_closed_and_other_states() {
+async fn list_issues_state_closed() {
     let (port_closed, log_closed) = serve(vec![("/issues", 200, "[]".to_string())]);
     gl(port_closed)
         .list_issues(
@@ -198,15 +198,23 @@ async fn list_issues_state_closed_and_other_states() {
         query.split(" HTTP/1.1").next().unwrap(),
         "state=closed&per_page=5"
     );
+}
 
-    let (port_other, log_other) = serve(vec![("/issues", 200, "[]".to_string())]);
-    gl(port_other)
-        .list_issues(&IssueFilter::new().with_state(IssueState::InProgress))
-        .await
-        .unwrap();
-    let line = first_line(&log_other);
-    let query = line.split_once('?').unwrap().1;
-    assert_eq!(query.split(" HTTP/1.1").next().unwrap(), "state=all");
+#[tokio::test]
+async fn list_issues_state_without_a_query_value_is_not_supported() {
+    let (port, log) = serve(vec![("/issues", 200, "[]".to_string())]);
+    for state in [
+        IssueState::InProgress,
+        IssueState::Resolved,
+        IssueState::Wontfix,
+    ] {
+        let err = gl(port)
+            .list_issues(&IssueFilter::new().with_state(state))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AgentError::NotSupported(_)), "{err:?}");
+    }
+    assert!(log.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

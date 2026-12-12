@@ -15,18 +15,27 @@ use time::OffsetDateTime;
 
 const USER_AGENT: &str = "kit-agent";
 
-/// Map the `state` tool argument to a filter state.
-///
-/// `all` maps to `InProgress`: `list_issues` sends `state=all` for every state
-/// other than open and closed.
-fn parse_state_arg(state: &str) -> AgentResult<IssueState> {
+/// Map the `state` tool argument to the `state` query value.
+fn parse_state_arg(state: &str) -> AgentResult<&'static str> {
     match state {
-        "open" => Ok(IssueState::Open),
-        "closed" => Ok(IssueState::Closed),
-        "all" => Ok(IssueState::InProgress),
+        "open" => Ok("open"),
+        "closed" => Ok("closed"),
+        "all" => Ok("all"),
         other => Err(AgentError::InvalidArguments(format!(
             "unknown state `{other}`: use open, closed or all"
         ))),
+    }
+}
+
+/// Map a filter state to the `state` query value. The issue list has no query
+/// value for the other states.
+fn state_query(state: &IssueState) -> AgentResult<&'static str> {
+    match state {
+        IssueState::Open => Ok("open"),
+        IssueState::Closed => Ok("closed"),
+        _ => Err(AgentError::NotSupported(
+            "the issue list filters only open and closed issues".to_string(),
+        )),
     }
 }
 
@@ -163,6 +172,69 @@ impl GitHubIntegration {
             .json_as()
             .map_err(|e| AgentError::ApiError(format!("Failed to parse GitHub response: {}", e)))
     }
+
+    /// List issues with a `state` query value. The issue list endpoint has no
+    /// text query, so a filter with a query returns `NotSupported`. Pull
+    /// requests are left out, so a page can hold fewer items than `limit`.
+    async fn list_issues_in(
+        &self,
+        state: Option<&str>,
+        filter: &IssueFilter,
+    ) -> AgentResult<Vec<IssueSummary>> {
+        if filter.query.is_some() {
+            return Err(AgentError::NotSupported(
+                "the issue list does not support a text query".to_string(),
+            ));
+        }
+        let mut url = self.api_url("issues");
+        let mut params = vec![];
+
+        if let Some(state) = state {
+            params.push(format!("state={state}"));
+        }
+
+        if let Some(labels) = &filter.labels {
+            params.push(format!(
+                "labels={}",
+                labels
+                    .iter()
+                    .map(|l| urlencoding::encode(l).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ));
+        }
+
+        if let Some(assignee) = &filter.assignee {
+            params.push(format!("assignee={}", urlencoding::encode(assignee)));
+        }
+
+        if let Some(limit) = filter.limit {
+            params.push(format!("per_page={}", limit.min(100)));
+        }
+
+        if !params.is_empty() {
+            url = format!("{}?{}", url, params.join("&"));
+        }
+
+        let issues: Vec<GitHubIssue> = self.get(&url).await?;
+
+        Ok(issues
+            .into_iter()
+            .filter(|i| i.pull_request.is_none())
+            .map(|i| IssueSummary {
+                id: i.number.to_string(),
+                title: i.title,
+                state: match i.state.as_str() {
+                    "open" => IssueState::Open,
+                    "closed" => IssueState::Closed,
+                    _ => IssueState::Open,
+                },
+                labels: i.labels.into_iter().map(|l| l.name).collect(),
+                created_at: i.created_at,
+                url: i.html_url,
+            })
+            .collect())
+    }
 }
 
 #[async_trait]
@@ -210,70 +282,11 @@ impl PlatformIntegration for GitHubIntegration {
         })
     }
 
-    /// List issues. The issue list endpoint has no text query, so a filter
-    /// with a query returns `NotSupported`. Pull requests are left out, so a
-    /// page can hold fewer items than `limit`.
+    /// List issues. A filter with a query returns `NotSupported`, as does a
+    /// state other than open and closed.
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>> {
-        if filter.query.is_some() {
-            return Err(AgentError::NotSupported(
-                "the issue list does not support a text query".to_string(),
-            ));
-        }
-        let mut url = self.api_url("issues");
-        let mut params = vec![];
-
-        if let Some(state) = &filter.state {
-            params.push(format!(
-                "state={}",
-                match state {
-                    IssueState::Open => "open",
-                    IssueState::Closed => "closed",
-                    _ => "all",
-                }
-            ));
-        }
-
-        if let Some(labels) = &filter.labels {
-            params.push(format!(
-                "labels={}",
-                labels
-                    .iter()
-                    .map(|l| urlencoding::encode(l).into_owned())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ));
-        }
-
-        if let Some(assignee) = &filter.assignee {
-            params.push(format!("assignee={}", urlencoding::encode(assignee)));
-        }
-
-        if let Some(limit) = filter.limit {
-            params.push(format!("per_page={}", limit.min(100)));
-        }
-
-        if !params.is_empty() {
-            url = format!("{}?{}", url, params.join("&"));
-        }
-
-        let issues: Vec<GitHubIssue> = self.get(&url).await?;
-
-        Ok(issues
-            .into_iter()
-            .filter(|i| i.pull_request.is_none())
-            .map(|i| IssueSummary {
-                id: i.number.to_string(),
-                title: i.title,
-                state: match i.state.as_str() {
-                    "open" => IssueState::Open,
-                    "closed" => IssueState::Closed,
-                    _ => IssueState::Open,
-                },
-                labels: i.labels.into_iter().map(|l| l.name).collect(),
-                created_at: i.created_at,
-                url: i.html_url,
-            })
-            .collect())
+        let state = filter.state.as_ref().map(state_query).transpose()?;
+        self.list_issues_in(state, filter).await
     }
 
     async fn get_comments(&self, issue_id: &str) -> AgentResult<Vec<IssueComment>> {
@@ -626,10 +639,7 @@ impl Tool for ListGitHubIssuesTool {
         let args: Args = serde_json::from_value(arguments)?;
 
         let mut filter = IssueFilter::new();
-
-        if let Some(state) = args.state {
-            filter = filter.with_state(parse_state_arg(&state)?);
-        }
+        let state = args.state.as_deref().map(parse_state_arg).transpose()?;
 
         if let Some(labels) = args.labels {
             filter = filter.with_labels(labels.split(',').map(|s| s.trim().to_string()).collect());
@@ -643,7 +653,7 @@ impl Tool for ListGitHubIssuesTool {
             filter = filter.with_limit(limit);
         }
 
-        let issues = self.integration.list_issues(&filter).await?;
+        let issues = self.integration.list_issues_in(state, &filter).await?;
 
         Ok(serde_json::json!({
             "issues": issues,
@@ -987,10 +997,10 @@ mod coverage_tests {
         let (port, log) = serve(vec![("GET /repos/o/r/issues", 200, "[]".to_string())]);
         let client = gh(port);
 
-        let in_progress = client
+        let closed = client
             .list_issues(
                 &IssueFilter::new()
-                    .with_state(IssueState::InProgress)
+                    .with_state(IssueState::Closed)
                     .with_limit(5),
             )
             .await
@@ -1000,12 +1010,13 @@ mod coverage_tests {
             .list_issues(&IssueFilter::new().with_state(IssueState::Open))
             .await
             .unwrap();
-        assert!(in_progress.is_empty());
+        assert!(closed.is_empty());
         assert!(none.is_empty());
         assert!(open.is_empty());
 
         let lines = request_lines(&log);
-        assert!(lines[0].contains("?state=all&per_page=5"), "{}", lines[0]);
+        let first = &lines[0];
+        assert!(first.contains("?state=closed&per_page=5"), "{first}");
         assert_eq!(lines[1], "GET /repos/o/r/issues HTTP/1.1");
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
 
@@ -1162,6 +1173,23 @@ mod coverage_tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AgentError::NotSupported(_)), "{err:?}");
+        assert!(request_lines(&log).is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_issues_state_without_a_query_value_is_not_supported() {
+        let (port, log) = serve(vec![]);
+        for state in [
+            IssueState::InProgress,
+            IssueState::Resolved,
+            IssueState::Wontfix,
+        ] {
+            let err = gh(port)
+                .list_issues(&IssueFilter::new().with_state(state))
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AgentError::NotSupported(_)), "{err:?}");
+        }
         assert!(request_lines(&log).is_empty());
     }
 
