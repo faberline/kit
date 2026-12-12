@@ -224,13 +224,40 @@ fn decode_key(name: &str) -> Option<String> {
 /// process.
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Write `bytes` to the new file `tmp`, then rename `tmp` to `path`.
-async fn write_then_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(tmp)
-        .await?;
+/// Most names that [`create_tmp`] tries before it gives up.
+const TMP_ATTEMPTS: u32 = 1000;
+
+/// Create a new, empty temporary file next to `path`. A name that exists
+/// already (a leftover, or a file of another process) is skipped, never
+/// removed.
+async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+    let mut attempt = 0;
+    loop {
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut name = path.to_path_buf().into_os_string();
+        name.push(format!(".{}.{n}.tmp", std::process::id()));
+        let tmp = PathBuf::from(name);
+        attempt += 1;
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .await
+        {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < TMP_ATTEMPTS => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Write `bytes` to `file`, then rename `tmp` to `path`.
+async fn write_then_rename(
+    mut file: tokio::fs::File,
+    tmp: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
     file.write_all(bytes).await?;
     file.sync_all().await?;
     drop(file);
@@ -254,11 +281,8 @@ where
         let path = self.path_for(key)?;
         // Each save has its own temporary file, so two saves of one key at
         // the same time do not write into the same file (#689).
-        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut tmp_name = path.clone().into_os_string();
-        tmp_name.push(format!(".{}.{n}.tmp", std::process::id()));
-        let tmp_path = PathBuf::from(tmp_name);
-        let result = write_then_rename(&tmp_path, &path, &bytes).await;
+        let (tmp_path, file) = create_tmp(&path).await.map_err(AgentError::IoError)?;
+        let result = write_then_rename(file, &tmp_path, &path, &bytes).await;
         if result.is_err() {
             let _ = tokio::fs::remove_file(&tmp_path).await;
         }
@@ -395,6 +419,38 @@ mod tests {
             cp.load("k").await.unwrap(),
             Some(MaybeScore { score: None })
         );
+    }
+
+    #[tokio::test]
+    async fn file_save_skips_a_temp_name_that_exists_and_keeps_that_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        let start = TMP_COUNTER.load(Ordering::Relaxed);
+        let leftovers: Vec<_> = (start..start + 200)
+            .map(|n| {
+                let name = format!("k.json.{}.{n}.tmp", std::process::id());
+                let p = tmp.path().join(name);
+                std::fs::write(&p, b"other").unwrap();
+                p
+            })
+            .collect();
+        cp.save("k", &state(7)).await.unwrap();
+        assert_eq!(cp.load("k").await.unwrap(), Some(state(7)));
+        for p in leftovers {
+            assert_eq!(std::fs::read(p).unwrap(), b"other");
+        }
+    }
+
+    #[tokio::test]
+    async fn file_save_fails_when_the_root_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("gone");
+        let cp: FileCheckpoint<DemoState> = FileCheckpoint::new(&root).await.unwrap();
+        std::fs::remove_dir(&root).unwrap();
+        assert!(matches!(
+            cp.save("k", &state(1)).await,
+            Err(AgentError::IoError(_))
+        ));
     }
 
     #[tokio::test]
