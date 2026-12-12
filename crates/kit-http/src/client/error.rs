@@ -160,6 +160,10 @@ impl HttpError {
 /// The rules are the rules of kit-core [`kit_core::sanitize_error`] (#1586): the user info of a
 /// URL, the values of secret, password, token and `api_key` keys, bearer tokens and
 /// `Authorization:` headers in plain, quoted, JSON, escaped JSON, wrapper and Debug forms.
+/// A key word with a plural `s` or a camelCase, snake or kebab prefix or suffix is a key too
+/// (`api_keys=X`, `tokenValue=X`, `apiKeyValue: X`, `clientSecret=X`). A value of a plural or
+/// camelCase token key that is only digits stays (`max_tokens: 4096`). A word that only starts
+/// with a key word (`tokenizer=bpe`) stays.
 /// kit-http has these differences:
 /// - Only internal addresses become `[INTERNAL_IP]`: private, loopback and link-local IPv4
 ///   addresses, and link-local, unique local and loopback IPv6 addresses. The port stays.

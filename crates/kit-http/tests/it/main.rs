@@ -30,3 +30,4 @@ mod pool_idle_timeout_test;
 mod record_builders;
 mod request_response_test;
 mod sanitize_parity_test;
+mod sanitize_rc5_differential_test;
