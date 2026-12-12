@@ -4,6 +4,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `stft` returns one frame for a `hop_size` near `usize::MAX`. Before, the frame loop overflowed and panicked. (#1554)
+- scikit: the doc of `quad` states the true bound of 200 101 evaluations. Before, it said at most 200 000, but pending subintervals use up to 101 more. (#1552)
+- kit-http: `is_blocked_address` and `block_private_addresses` block `192.0.0.0/24` (with the legacy cloud metadata address 192.0.0.192), `198.18.0.0/15`, `240.0.0.0/4` and `fec0::/10`. Before, a request to these addresses went out. This is a security fix. (#1550)
+- agent: `list_folder_summary` refuses a path that is not a regular file or a directory, and counts lines of a file within `SecurityPolicy::file_timeout`. Before, a FIFO path blocked a runtime worker for ever. (#1548)
+- scikit: `curve_fit` compares each pivot with the scale of the normal matrix. Before, a small but well-conditioned `J^T J` (for example x near 1e-8) gave a zero step and a false success at the start point. (#1546)
+- kit-core, kit-http: `sanitize_error` and `sanitize_error_message` remove the whole secret value in escaped JSON when the value holds an escaped quote or an escaped backslash. Before, the rest of the value after the inner `\"` stayed in the output, for the keys password, secret, token, api_key and authorization, and for a bracket value. This is a security fix. (#1543)
+- agent: `SseFramer` scans each byte of a chunk about once. Before, each event in a chunk moved the tail of the buffer and searched it again, so a chunk with many events cost quadratic time. (#1541)
+- scikit: `KdTree::query` accepts a `k` larger than the number of points and returns every point, sorted by distance. Before, a `k` of `usize::MAX` or `1 << 60` panicked. (#1539)
+- plotkit: Surface3D render walks only the z cells that exist. The quad loop stops at the shorter of the two z rows it reads. Before, it walked x.len() columns for each row pair, so empty z rows made to_svg() hang. (#1538)
+
 - docs: the parity row for `integrate::simps` names the Cartwright correction for an odd interval count. Before, it said the trapezoid rule. (#1535)
 - scikit: `newton` accepts a small but nonzero derivative. It refuses only an exact zero derivative or a non-finite step. Before, it refused any derivative with an absolute value below 1e-14. (#1533)
 - frame: wide_to_long returns FrameError::InvalidOperation when stub_names holds a name twice. Before, it panicked. (#1531)

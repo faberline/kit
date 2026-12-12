@@ -50,6 +50,8 @@ Change the item, make the public API block again in the same pull request, and a
 - frame: `DataFrame::select` and `DataFrame::get_columns` keep the row index of the source frame (#1503). Before, the new frame had a new range index.
 - frame: `Series::cumsum` and `Series::cumprod` skip a Float NaN as pandas does (#1520). The output is NaN at the NaN position, and later values continue from the running value. Before, every value after one NaN was NaN. For example, `cumsum([1, NaN, 2])` is now `[1, NaN, 3]`.
 - frame: `read_csv` returns an error for a quoted field that is not closed at the end of the file. Before, it put the rest of the file into one cell (#1525).
+- kit-http: `is_blocked_address` and `block_private_addresses` also block `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4` and `fec0::/10` (#1550). A request to these addresses now fails.
+- agent: `list_folder_summary` refuses a path that is not a regular file or a directory, such as a FIFO (#1548).
 
 ## Breaking changes in 1.0.0-rc.4
 
