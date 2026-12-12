@@ -121,9 +121,15 @@ pub trait SyncAdapter: Send + Sync {
     async fn push_spec(&self, spec: &SpecProtocol) -> AgentResult<SyncResult>;
 
     /// Push a change (PR / MR) to the platform.
+    ///
+    /// The adapters in this crate always use `main` as the target branch.
     async fn push_change(&self, change: &ChangeProtocol) -> AgentResult<SyncResult>;
 
     /// Pull a code index entry from the platform for the given module path.
+    ///
+    /// The adapters in this crate read the JSON of a [`CodeIndexProtocol`] from the file at `path`.
+    /// A file with other content gives an entry that has only the path. GitLab reads the branch
+    /// `main`, and GitHub the default branch.
     async fn pull_code_index(&self, path: &str) -> AgentResult<CodeIndexProtocol>;
 }
 

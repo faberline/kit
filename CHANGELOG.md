@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: the tools `glob`, `grep`, `estimate_tokens` and `list_folder_summary` give `truncated: true` when they cannot read a directory (#1686). Before, such a directory looked empty. The result of `grep` has the new field `skipped_files`: the files that are too large, are not UTF-8 text or cannot be read.
+- agent: `GitLabIntegration::post_comment` with a numeric project ID gives a URL that opens (#1686).
 - scikit: `interp1d` with `Linear` gives the value of a data point when the next value is NaN or infinite (#1686), as `numpy.interp` does. Before, it gave NaN.
 - scikit: `solve_ivp` with RK45 estimates its first step. Before, a large `max_step` was the first step, so the solver could step over a feature and report success. An infinite `max_step` is valid for RK45 (#1686).
 - scikit: `ln_gamma` has a small relative error near 1 and 2 (#1686).
