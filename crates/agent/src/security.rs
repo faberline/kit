@@ -305,6 +305,15 @@ impl SecurityPolicy {
     /// - The `declare` family and `env` are refused with a `$` in a name or
     ///   value, and with an assignment that can change the program that runs
     ///   (`PATH`, `BASH_ENV`, `LD_PRELOAD`, `IFS`, ...).
+    /// - The shell changes a word after the check: brace expansion, a glob
+    ///   that matches file names, a tilde, a `$`, a quote or a backslash that
+    ///   joins words over a space or a newline, and a comment that drops the
+    ///   words after it. So the wrappers above, the interpreters, `find` and
+    ///   the `declare` family are refused when one of their own words has
+    ///   `{`, `}`, `*`, `?`, `[`, `~`, `'`, `"`, `\`, `$` or `#` (#1621).
+    ///   A word that is fully inside one pair of single quotes, such as
+    ///   `'*.rs'`, is literal and passes. The words of other commands, for
+    ///   example `ls *.rs`, do not change.
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     /// - Parentheses (`(` and `)`) are refused. They can define a shell
@@ -698,6 +707,10 @@ fn unquote(word: &str) -> String {
 /// - `find` is refused with `-exec`, `-execdir`, `-ok`, `-okdir` or `$`.
 /// - The `declare` family is refused with `$` or with an assignment that can
 ///   change the program that runs (see `changes_the_program`).
+/// - For the wrappers, the interpreters, `find` and the `declare` family, a
+///   word of the name itself is refused when the shell can change it after
+///   the check (see `is_sure`). The words of the command that a wrapper runs
+///   get the check of that command.
 ///
 /// The names are compared without case: a file system without case finds
 /// `/bin/sh` for `SH`.
@@ -723,34 +736,66 @@ fn inner_command<'a>(name: &str, args: &'a [&'a str]) -> Result<&'a [&'a str], S
     if any(&RUNNERS) {
         return Err("it runs another command, and the check does not read its options".to_string());
     }
-    if any(&INTERPRETERS) {
-        return interpreter_script(args).map(|()| &args[args.len()..]);
-    }
-    let args_unquoted: Vec<String> = args.iter().map(|a| unquote(a)).collect();
-    match n {
-        "command" | "builtin" => skip_options(args, &["-p", "-v", "-V"]),
-        "exec" => skip_options(args, &["-c", "-l", "-cl", "-lc"]),
-        "time" => skip_options(args, &["-p"]),
-        "nohup" => skip_options(args, &[]),
-        "env" => env_command(args),
-        "find"
-            if args_unquoted
-                .iter()
-                .any(|a| FIND_RUNS.contains(&a.as_str()) || a.contains('$')) =>
-        {
-            Err("-exec, -execdir, -ok, -okdir or a $ word can run a command".to_string())
-        }
-        n if DECLARE_LIKE.contains(&n) => {
-            for arg in args_unquoted.iter().filter(|a| !a.starts_with(['-', '+'])) {
-                if arg.contains('$') {
-                    return Err("a word with $ can make an assignment at run time".to_string());
+    let inner = if any(&INTERPRETERS) {
+        interpreter_script(args)?;
+        &args[args.len()..]
+    } else {
+        let args_unquoted: Vec<String> = args.iter().map(|a| unquote(a)).collect();
+        match n {
+            "command" | "builtin" => skip_options(args, &["-p", "-v", "-V"])?,
+            "exec" => skip_options(args, &["-c", "-l", "-cl", "-lc"])?,
+            "time" => skip_options(args, &["-p"])?,
+            "nohup" => skip_options(args, &[])?,
+            "env" => env_command(args)?,
+            "find" => {
+                if args_unquoted
+                    .iter()
+                    .any(|a| FIND_RUNS.contains(&a.as_str()) || a.contains('$'))
+                {
+                    return Err(
+                        "-exec, -execdir, -ok, -okdir or a $ word can run a command".to_string()
+                    );
                 }
-                changes_the_program(arg)?;
+                &args[args.len()..]
             }
-            Ok(&args[args.len()..])
+            n if DECLARE_LIKE.contains(&n) => {
+                for arg in args_unquoted.iter().filter(|a| !a.starts_with(['-', '+'])) {
+                    if arg.contains('$') {
+                        return Err("a word with $ can make an assignment at run time".to_string());
+                    }
+                    changes_the_program(arg)?;
+                }
+                &args[args.len()..]
+            }
+            _ => return Ok(&args[args.len()..]),
         }
-        _ => Ok(&args[args.len()..]),
+    };
+    // The words of `name` itself. The command that it runs gets the same
+    // check for its own name.
+    let own = &args[..args.len() - inner.len()];
+    if let Some(word) = own.iter().find(|w| !is_sure(w)) {
+        return Err(format!(
+            "the shell can change the word {word} after the check, and {n} runs or inspects its arguments"
+        ));
     }
+    Ok(inner)
+}
+
+/// Characters that tell the shell to change a word, or to drop it, after
+/// the check (#1621): brace expansion (`{`, `}`), a glob (`*`, `?`, `[`), a
+/// tilde, a quote or a backslash (they can join words that the check split,
+/// also over a newline), a `$`, and a comment (`#`).
+const UNSURE: [char; 11] = ['{', '}', '*', '?', '[', '~', '\'', '"', '\\', '$', '#'];
+
+/// True when the shell gives `word` to the command as the check sees it: the
+/// word has no character in `UNSURE`, or it is fully inside one pair of
+/// single quotes (`'*.rs'`), and the shell gives the text between them.
+fn is_sure(word: &str) -> bool {
+    let quoted = word
+        .strip_prefix('\'')
+        .and_then(|w| w.strip_suffix('\''))
+        .is_some_and(|inside| !inside.contains('\''));
+    quoted || !word.contains(UNSURE)
 }
 
 /// Skip the options of a wrapper and return the command that it runs. An
@@ -2212,5 +2257,116 @@ mod tests {
             matches!(&err, AgentError::CommandNotAllowed(m) if m == "Command 'touch' is not in the allowed list"),
             "{err:?}"
         );
+    }
+
+    /// The shell changes these words after the check, so the words that
+    /// the command gets differ from the words that the check read (#1621).
+    #[test]
+    fn check_command_refuses_a_word_that_the_shell_changes_for_a_command_that_reads_it() {
+        let policy = listed();
+        for (command, name, word) in [
+            // Brace expansion.
+            ("find . {-exec,touch} x {} +", "find", "{-exec,touch}"),
+            ("python3 {-c,x}", "python3", "{-c,x}"),
+            ("perl {-e,x}", "perl", "{-e,x}"),
+            ("env {A=1,touch} ls", "env", "{A=1,touch}"),
+            ("export {QA,PA}TH=.", "export", "{QA,PA}TH=."),
+            ("declare -x {QA,PA}TH=.", "declare", "{QA,PA}TH=."),
+            ("command -\\p ls", "command", "-\\p"),
+            // A lone `{}` of find has no use without `-exec`.
+            ("find . -name x {}", "find", "{}"),
+            ("find . -name x }", "find", "}"),
+            // A quote or a backslash that joins words over a space.
+            ("env A=\" ls \" touch x", "env", "A=\""),
+            ("env A=\\ ls touch x", "env", "A=\\"),
+            ("env A=' ls ' touch x", "env", "A='"),
+            ("export A=\"x\"", "export", "A=\"x\""),
+            ("exec -c\\ ls touch x", "exec", "-c\\"),
+            ("time -p\\ ls touch x", "time", "-p\\"),
+            // A backslash and a newline join two lines into one word.
+            ("env A=\\\nls touch x", "env", "A=\\"),
+            ("find . -name x \\\n-delete", "find", "\\"),
+            // A glob can match a file name that is an option.
+            ("find . -exe? touch x {} +", "find", "-exe?"),
+            ("find . -ex[e]c touch x {} +", "find", "-ex[e]c"),
+            ("find *", "find", "*"),
+            ("python3 ?c x", "python3", "?c"),
+            ("perl script.pl *", "perl", "*"),
+            ("env A=* ls", "env", "A=*"),
+            ("export *=x", "export", "*=x"),
+            // A tilde.
+            ("find ~ -name x", "find", "~"),
+            ("env A=~ ls", "env", "A=~"),
+            // A `$` after the first word of an interpreter.
+            ("python3 script.py $X", "python3", "$X"),
+            // A comment drops the words after it: the interpreter then reads
+            // its script from the input.
+            ("cat f | perl #x", "perl", "#x"),
+            ("python3 #x", "python3", "#x"),
+            ("find . #x", "find", "#x"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            let reason = format!(
+                "the shell can change the word {word} after the check, and {name} runs or inspects its arguments"
+            );
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if *m == format!("Command '{name}' is not allowed: {reason}")),
+                "{command:?}: {err:?}"
+            );
+        }
+        // A wrapper passes the words of the command that it runs to the
+        // check of that command.
+        let err = policy.check_command("env A=1 find . -exe?").unwrap_err();
+        assert!(
+            matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Command 'find' is not allowed: the shell can change the word -exe? ")),
+            "{err:?}"
+        );
+        // ANSI-C quoting and locale quoting are refused before, by the rule
+        // for a `$` that is not a plain variable.
+        for command in ["find . $'-exec'", "python3 $\"-c\" x", "env A=$'x' ls"] {
+            assert!(
+                matches!(policy.check_command(command), Err(AgentError::CommandNotAllowed(m)) if m.starts_with("Shell expansion in ")),
+                "{command}"
+            );
+        }
+    }
+
+    /// A word fully inside one pair of single quotes is literal, and the
+    /// words of a command that does not read its arguments are not checked.
+    #[test]
+    fn check_command_allows_a_literal_word_and_the_words_of_a_plain_command() {
+        let policy = listed();
+        for command in [
+            "find . -name '*.rs'",
+            "find . -name '*.rs' -type f",
+            "find . -name '{a,b}'",
+            "find . -name ''",
+            "python3 script.py 'a*'",
+            "env 'A=1' ls",
+            "export 'A=x'",
+            "env A=1 ls *.rs",
+            "command ls ~/x",
+            "ls *.rs",
+            "ls {a,b}",
+            "cat ~/x",
+            "cat \"a b\"",
+            "echo a\\ b #c",
+            "touch [ab]",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+        let plain = SecurityPolicy::builder().with_read_only_commands().build();
+        for command in [
+            "ls *.rs",
+            "grep 'a b' f",
+            "grep \"a b\" f",
+            "cat ~/x",
+            "head -n 1 f?",
+            "tail [ab]",
+            "wc -l {a,b}",
+            "echo 'x' \"y\" z\\ w",
+        ] {
+            assert!(plain.check_command(command).is_ok(), "{command}");
+        }
     }
 }
