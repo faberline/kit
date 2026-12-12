@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `structured::validate_json` and `complete_structured` resolve a schema with no network access and no file access. A `$ref` to an external schema, for example an `http:`, `https:` or `file:` URL, returns `AgentError::SchemaValidationError` with the text `external schema reference is not allowed`. Before, the validator got the target of the reference. A `$ref` inside the schema (`#/$defs/...`, an `$id` of a subschema) and the JSON Schema meta-schemas of draft 4 to 2020-12 work as before. The `jsonschema` dependency has no default features now, so its HTTP client and its TLS library are not in the build. Breaking for a schema that used an external reference: put the referenced schema in `$defs`. (#1576)
+
 ## 1.0.0-rc.5 - 2026-12-12
 
 - scikit: `solve_ivp` returns `success = false` with the points so far when `f` returns a derivative whose length is not `y0.len()`, for every solver. `euler` and `rk4` panic with `f must return y.len() values` in this case, and their docs have a `# Panics` section. Before, `rk4` and RK45 panicked with an index out of bounds, and Euler dropped state values and returned `success = true`. (#1571)

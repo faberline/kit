@@ -60,8 +60,9 @@ tiktoken-rs = "0.9"
 # TOML parsing (for manifest tool)
 toml = "0.8"
 
-# JSON schema validation (for structured output)
-jsonschema = "0.45"
+# JSON schema validation (for structured output). No default features: the
+# HTTP and file resolvers of external `$ref` targets stay off.
+jsonschema = { version = "0.45", default-features = false }
 
 # Proc-macro derive (companion crate)
 agent-derive = { path = "../agent-derive", version = "1.0.0-rc.5" }

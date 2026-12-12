@@ -3,16 +3,45 @@ use crate::llm::{CompletionRequest, CompletionResponse, LLMProvider, ToolDefinit
 use crate::types::Message;
 use serde_json::Value;
 
-/// Validate a JSON value against a JSON Schema
+/// Validate a JSON value against a JSON Schema.
+///
+/// The schema is resolved with no network access and no file access. A `$ref`
+/// to a place inside the schema (`#/$defs/...`, an `$id` of a subschema) and a
+/// reference to a JSON Schema meta-schema (draft 4 to 2020-12) resolve. A
+/// reference to other external schema, for example an `http:`, `https:` or
+/// `file:` URL, returns [`AgentError::SchemaValidationError`] with the text
+/// `external schema reference`.
 pub fn validate_json(value: &Value, schema: &Value) -> AgentResult<()> {
     validate_message(value, schema).map_err(AgentError::SchemaValidationError)
+}
+
+/// A retriever that gets nothing. `jsonschema` asks it for each schema that is
+/// not in the document and is not a bundled meta-schema.
+///
+/// It is set for each validator, so the result does not depend on the Cargo
+/// features of `jsonschema` (another crate in the build can turn its HTTP and
+/// file resolvers on).
+struct RefuseExternal;
+
+/// The text of each refused reference. It does not hold the target.
+const EXTERNAL_REF: &str = "external schema reference is not allowed";
+
+impl jsonschema::Retrieve for RefuseExternal {
+    fn retrieve(
+        &self,
+        _uri: &jsonschema::Uri<String>,
+    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        Err(EXTERNAL_REF.into())
+    }
 }
 
 /// The check of [`validate_json`], with the bare message: `complete_structured`
 /// sends it back to the model as it is.
 fn validate_message(value: &Value, schema: &Value) -> Result<(), String> {
-    let validator =
-        jsonschema::validator_for(schema).map_err(|e| format!("Invalid schema: {}", e))?;
+    let validator = jsonschema::options()
+        .with_retriever(RefuseExternal)
+        .build(schema)
+        .map_err(|e| format!("Invalid schema: {}", e))?;
     validator.validate(value).map_err(|err| err.to_string())
 }
 
