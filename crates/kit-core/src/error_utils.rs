@@ -199,7 +199,7 @@ fn bracket_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key|authorization))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key|authorization))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{]"#,
         )
         .expect("valid regex")
     })

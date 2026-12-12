@@ -160,7 +160,7 @@ fn bracket_value_regex() -> &'static regex::Regex {
     static REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     REGEX.get_or_init(|| {
         regex::Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*[\[{]"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{]"#,
         )
         .expect("valid regex")
     })
@@ -580,6 +580,22 @@ mod tests {
             let input = format!(r#"{{\"{key}\": [\"a\\\"]\", \"s3cr3t\"]}}"#);
             let out = sanitize_error_message(&input);
             assert!(!out.contains("s3cr3t"), "{key}: {out}");
+        }
+    }
+
+    #[test]
+    fn sanitize_removes_a_debug_struct_value_after_a_secret_key() {
+        let inputs = [
+            r#"config: Credentials { password: Password { value: "hunter2" } } keep"#,
+            r#"x { secret: Secret { inner: "hunter2" } } keep"#,
+            r#"x { token: Token { raw: "hunter2" } } keep"#,
+            r#"x { api_key: ApiKey { raw: "hunter2" } } keep"#,
+            r#"x { password: Some(Secret { value: "hunter2" }) } keep"#,
+        ];
+        for input in inputs {
+            let out = sanitize_error_message(input);
+            assert!(!out.contains("hunter2"), "{input} -> {out}");
+            assert!(out.ends_with(" keep"), "{input} -> {out}");
         }
     }
 
