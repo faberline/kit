@@ -418,20 +418,20 @@ fn map_response(
     let input = claude_response.usage.input_tokens;
     let output = claude_response.usage.output_tokens;
     let mut content = String::new();
+    let mut structured = None;
     let mut tool_calls = Vec::new();
 
     for content_block in claude_response.content {
         match content_block {
             ClaudeContent::Text { text } => {
-                if !content.is_empty() {
-                    content.push('\n');
-                }
+                // The blocks are pieces of one text, as in a stream. Claude puts the line breaks
+                // in the text itself.
                 content.push_str(&text);
             }
             ClaudeContent::ToolUse { id, name, input } => {
                 if is_structured && name == "__structured_output" {
                     // Structured output: serialise the tool input as content
-                    content = serde_json::to_string(&input).unwrap_or_default();
+                    structured = Some(serde_json::to_string(&input).unwrap_or_default());
                 } else {
                     tool_calls.push(ToolCall {
                         id,
@@ -455,7 +455,7 @@ fn map_response(
     .to_string();
 
     Ok(CompletionResponse {
-        content,
+        content: structured.unwrap_or(content),
         finish_reason,
         model: claude_response.model,
         tool_calls: if tool_calls.is_empty() {
@@ -1210,6 +1210,30 @@ mod tests {
             .unwrap();
         assert!(!is_structured);
         assert!(body.get("tool_choice").is_none());
+    }
+
+    /// A reply and its stream give the same text. A text next to a structured output is not a
+    /// part of it (#1684).
+    #[test]
+    fn text_blocks_have_nothing_between_them() {
+        let raw = r#"{"id":"m","type":"message","role":"assistant","model":"x","content":[{"type":"text","text":"a "},{"type":"tool_use","id":"t","name":"__structured_output","input":{"k":1}},{"type":"text","text":"b"}],"stop_reason":"pause_turn","usage":{"input_tokens":1,"output_tokens":2}}"#;
+        let parse = || serde_json::from_str::<ClaudeResponse>(raw).unwrap();
+        let out = map_response(parse(), false).unwrap();
+        assert_eq!(out.content, "a b");
+        assert_eq!(out.finish_reason, "unknown");
+        assert_eq!(map_response(parse(), true).unwrap().content, r#"{"k":1}"#);
+
+        let mut parser = SseParser::new();
+        let mut text = String::new();
+        for (index, piece) in ["a ", "b"].into_iter().enumerate() {
+            let event = format!(
+                "event: content_block_delta\ndata: {{\"index\":{index},\"delta\":{{\"type\":\"text_delta\",\"text\":\"{piece}\"}}}}\n\n"
+            );
+            for chunk in parser.push(event.as_bytes()) {
+                text.push_str(&chunk.unwrap().content);
+            }
+        }
+        assert_eq!(text, "a b");
     }
 
     #[test]

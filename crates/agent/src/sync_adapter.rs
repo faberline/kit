@@ -108,6 +108,9 @@ pub trait SyncAdapter: Send + Sync {
     async fn push_issue(&self, issue: &IssueProtocol) -> AgentResult<SyncResult>;
 
     /// Pull an issue from the platform by its external ID.
+    ///
+    /// The adapters in this crate leave [`IssueProtocol::acceptance_criteria`] empty. The criteria
+    /// that [`push_issue`](Self::push_issue) wrote are a part of the description.
     async fn pull_issue(&self, external_id: &str) -> AgentResult<IssueProtocol>;
 
     /// Push a spec to the platform.

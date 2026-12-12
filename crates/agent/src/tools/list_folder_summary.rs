@@ -105,10 +105,7 @@ impl Tool for ListFolderSummaryTool {
         let base = self.policy.checked_path(Path::new(&args.path))?;
 
         if !base.exists() {
-            return Ok(serde_json::json!({
-                "path": args.path,
-                "error": format!("Path does not exist: {}", args.path)
-            }));
+            return Err(AgentError::FileNotFound(args.path));
         }
 
         if !base.is_dir() {
@@ -351,9 +348,8 @@ mod tests {
     async fn test_execute_nonexistent_path() {
         let result = tool()
             .execute(serde_json::json!({ "path": "/nonexistent/path/xyz" }))
-            .await
-            .unwrap();
-        assert!(result["error"].as_str().is_some());
+            .await;
+        assert!(matches!(result, Err(AgentError::FileNotFound(_))));
     }
 
     #[tokio::test]

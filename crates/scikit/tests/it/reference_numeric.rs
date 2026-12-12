@@ -121,6 +121,7 @@ fn rk45_decay_matches_exact_and_scipy() {
         OdeSolver::RK45,
         0.1,
         1e-6,
+        1e-9,
     );
     assert!(r.success, "RK45 did not succeed");
     let y = r.y.last().expect("at least one output point")[0];

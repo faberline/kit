@@ -28,7 +28,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 ## plotkit
 
-- `DataSeries::surface_3d` draws the columns and rows at equal distances. The values of `x` and `y` do not change the picture.
+- `DataSeries::surface_3d` draws the columns and rows at equal distances. The values of `x` and `y` do not change the picture. A cell with a `z` corner that is NaN, infinite or missing is not drawn, so a surface with no complete cell is empty, without an error.
 - `export_chart_as` writes SVG and HTML only. PNG and PDF return `VizError::InvalidParameter` (`crates/plotkit/src/viz/export.rs`).
 
 ## agent
@@ -148,14 +148,23 @@ Test: `crates/arraykit/tests/coverage_indexing.rs::advanced_index_takes_the_oute
 
 Test: `crates/scikit/src/integrate/ode.rs::a_backward_span_gives_failure`
 
-### scikit solve_ivp with a small state
+### scikit solve_ivp with a large atol
 
 - Item: `solve_ivp` with `OdeSolver::RK45` (`crates/scikit/src/integrate/ode.rs`).
-- Input: a state far below 1, for example a concentration of 1e-9.
-- Behaviour: `rtol` is then the absolute error of a step, so a usual value such as 1e-6 accepts each step.
-- Reason: a relative error has no meaning for a state that goes through 0. SciPy has the same limit in its default `atol`. Give a smaller `rtol`, or scale the state.
+- Input: an `atol` that is not far below the state, for example 1e-6 for a concentration of 1e-9.
+- Behaviour: the solver accepts each step, so the result can be far from the solution, and `success` is true.
+- Reason: `atol` has the unit of the state. SciPy has the same rule, and its default is 1e-6.
 
-Test: `crates/scikit/src/integrate/ode.rs::rtol_is_an_absolute_error_for_a_small_state`
+Test: `crates/scikit/src/integrate/ode.rs::atol_sets_the_error_of_a_small_state`
+
+### frame windows skip a NaN
+
+- Item: `rolling`, `expanding`, `ewm`, `cumsum`, `cumprod`, `cummax` and `cummin` of a `Series`.
+- Input: a `Value::Float(NaN)` that code puts into the data.
+- Behaviour: they skip it, as pandas does. `sum`, `mean`, `min`, `max`, `median` and `quantile` of the whole series give NaN.
+- Reason: one NaN must not remove the results of all later rows. Use `Value::Null` for a missing value.
+
+Test: `crates/frame/src/frame/series/tests.rs::windows_and_cumulative_functions_skip_a_nan`
 
 ### scikit quad misses a feature between its samples
 

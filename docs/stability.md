@@ -38,6 +38,20 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- scikit: `solve_ivp` has a new last argument `atol`, the absolute error of a step in the unit of the state (#1684). The limit of a step is `atol + rtol * |y|`, as in SciPy. Before, it was `rtol` for each state below 1, so a small state gave a wrong result with `success = true`. Give 1e-6 for the default of SciPy, or a value far below the smallest state that matters.
+- frame: `Series::min`, the `min` of a group, the `min` of `describe` and `pivot_table` with `AggFunc::Min` are NaN when the data holds a Float NaN, as `max` and `mean` are (#1684).
+- frame: a sort in descending order puts a Float NaN after the numbers (#1684), as pandas does. Before, it was first. This applies to `Series::sort`, `sort_values`, `sort_values_by` and `nlargest`.
+- frame: `Series::astype("bool")` gives true for the texts `true` and `1`, and false for `false` and `0` (#1684). Before, each text was Null.
+- agent: `ClaudeProvider::complete` joins the text blocks of a reply without a line break (#1684), as its stream does.
+- agent: `parse_clarification_response` does not count a checkbox in the question as an option (#1684). It keeps each line of a reply that starts with bold text, a heading or a rule (#1680, #1684).
+- agent: the text of a Jira description or comment has more content: each block is on its own line, and dates, titles, the text of an image and the address of a link are in it (#1680, #1684). A node without a text shows as its type, for example `[media]`.
+- agent: `ListFolderSummaryTool` and `EstimateTokensTool` return `AgentError::FileNotFound` for a path that does not exist, not a result with the field `error` (#1684).
+- agent: an acceptance criterion in the description of a pushed issue has one line, and one that is a checkbox already keeps its state (#1684).
+- kit-http: the `Debug` output of `Endpoint` and `RouteParameter` shows less (#1684).
+- agent: `GitLabSyncAdapter::pull_code_index` returns an error for a file that is not UTF-8 (#1680).
+- agent: `GeminiProvider` sends no `tools` for an empty list of tools (#1680).
+- agent: a server that keeps the connection open after the last chunk of a stream gives no idle error (#1680).
+- agent: the new function `AgentError::kind` gives the name of the variant (#1680).
 - agent: the summary of `ContextManager` has `Role::User`, not `Role::System` (#1684). After a removal without a summary, a short user message is the first one when an assistant message would be.
 - agent: `FileStorage::save_session` returns `AgentError::InvalidArguments` when a stored session has an id that differs only in case and the file system does not see case (#1684).
 - frame: the results of `Expanding` and `Ewm` have the row labels and the name of their series (#1684). Before, they had the labels 0, 1, 2 and so on, and no name. Call `reset_index` for these labels.

@@ -359,14 +359,22 @@ fn solve_ivp_matches_scipy() {
         (OdeSolver::RK45, 0.1, 1e-6, 1e-5),
     ];
     for (solver, max_step, rtol, tol) in exp_checks {
-        let r = solve_ivp(exp_rhs, (0.0, 1.0), &[1.0], solver, max_step, rtol);
+        let r = solve_ivp(exp_rhs, (0.0, 1.0), &[1.0], solver, max_step, rtol, rtol);
         assert!(r.success, "solve_ivp exp did not succeed");
         assert!((r.t.last().unwrap() - 1.0).abs() < 1e-9, "final t");
         check(r.y.last().unwrap(), "ivp_exp", tol);
     }
 
     for (solver, max_step, rtol, tol) in exp_checks {
-        let r = solve_ivp(oscillator, (0.0, 1.0), &[1.0, 0.0], solver, max_step, rtol);
+        let r = solve_ivp(
+            oscillator,
+            (0.0, 1.0),
+            &[1.0, 0.0],
+            solver,
+            max_step,
+            rtol,
+            rtol,
+        );
         assert!(r.success, "solve_ivp oscillator did not succeed");
         assert!((r.t.last().unwrap() - 1.0).abs() < 1e-9, "final t");
         check(r.y.last().unwrap(), "ivp_osc", tol);

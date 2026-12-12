@@ -25,10 +25,13 @@
 //!   sign) as `Null` in every column, as pandas does. A quoted `"NaN"` stays
 //!   the text `NaN`.
 //! - A `Value::Float(NaN)` that code puts into a column is a number, not
-//!   missing. `isna` and `dropna` do not see it, and `mean`, `sum`, `max`,
-//!   `median` and `quantile` give NaN for a column that holds it. It sorts after the numbers,
-//!   and each NaN is the same key in a group or a join. pandas treats such a NaN as missing,
-//!   so use `Value::Null` for a missing value.
+//!   missing. `isna` and `dropna` do not see it, and `mean`, `sum`, `min`, `max`,
+//!   `median` and `quantile` give NaN for a column that holds it, also in `describe`, a group
+//!   and a pivot table. It sorts after the numbers in both directions, before a Null, and each
+//!   NaN is the same key in a group or a join. pandas treats such a NaN as missing, so use
+//!   `Value::Null` for a missing value.
+//! - The windows (`rolling`, `expanding`, `ewm`) and the cumulative functions (`cumsum`,
+//!   `cumprod`, `cummax`, `cummin`) skip such a NaN, as pandas does.
 //! - When such a NaN changes its type, it becomes `Null`: in [`Series::astype`] to `int`,
 //!   `str` or `bool`, in a column that mixes it with text or booleans, and in a file that has
 //!   no NaN number. `write_csv` writes `NaN`, which `read_csv` reads as `Null`, and JSON gets

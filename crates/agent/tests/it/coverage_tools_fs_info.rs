@@ -407,15 +407,8 @@ async fn list_folder_summary_missing_path_exact_error() {
     let r = ListFolderSummaryTool::new()
         .with_policy(open())
         .execute(json!({ "path": p(&missing) }))
-        .await
-        .unwrap();
-    assert_eq!(
-        r,
-        json!({
-            "path": p(&missing),
-            "error": format!("Path does not exist: {}", p(&missing))
-        })
-    );
+        .await;
+    assert!(matches!(r, Err(agent::AgentError::FileNotFound(path)) if path == p(&missing)));
 }
 
 #[tokio::test]
@@ -484,15 +477,8 @@ async fn estimate_tokens_missing_path_exact_error() {
     let r = EstimateTokensTool::new()
         .with_policy(open())
         .execute(json!({ "path": p(&missing) }))
-        .await
-        .unwrap();
-    assert_eq!(
-        r,
-        json!({
-            "path": p(&missing),
-            "error": format!("Path does not exist: {}", p(&missing))
-        })
-    );
+        .await;
+    assert!(matches!(r, Err(agent::AgentError::FileNotFound(path)) if path == p(&missing)));
 }
 
 #[tokio::test]

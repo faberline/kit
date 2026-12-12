@@ -24,6 +24,10 @@ pub struct MinimizeResult {
 /// no simplex vertex is farther than `tol` from the best vertex in any
 /// coordinate.
 ///
+/// `tol` is an absolute value in the units of `f` and of the parameters. For parameters that are
+/// far below 1, such as 1e-9, scale them first or give a smaller `tol`. Else the search can stop
+/// before it finds the minimum, with `success = true`.
+///
 /// # Errors
 ///
 /// Returns [`OptimizeError::InvalidInput`] if `x0` is empty.
@@ -164,6 +168,9 @@ where
 /// `success = true` when the length of the gradient is below `tol`. It stops with
 /// `success = false` after `max_iter` iterations, or when no step along the search
 /// direction lowers `f`.
+///
+/// `tol` is an absolute value in the unit of the gradient. For an `f` with very small values,
+/// scale it first or give a smaller `tol`. Else the search can stop before it finds the minimum.
 ///
 /// # Errors
 ///

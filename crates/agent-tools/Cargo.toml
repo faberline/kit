@@ -21,6 +21,7 @@ tokio = { workspace = true, features = ["io-util", "io-std", "process", "sync", 
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

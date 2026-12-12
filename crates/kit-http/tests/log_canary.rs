@@ -1,14 +1,18 @@
-//! `LoggingMiddleware` does not log the text of an error, which can hold the reply of the server.
+//! `LoggingMiddleware` and the retries of `HttpClient` do not log the text of an error, which can
+//! hold the reply of the server or the URL.
 //!
 //! This is a standalone test binary with one test, so that no other test of the process can
 //! turn a callsite off before the subscriber is there.
 
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use kit_http::client::config::RetryConfig;
+use kit_http::client::error::HttpErrorCategory;
 use kit_http::client::middleware::{LoggingMiddleware, Middleware, Next};
 use kit_http::client::request::ExtractedRequest;
-use kit_http::client::HttpError;
+use kit_http::client::{HttpClient, HttpClientConfig, HttpError};
 use kit_http::http::Request;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -28,8 +32,9 @@ impl Visit for Capture {
 }
 
 impl Subscriber for Capture {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        // The crates below kit-http have their own events.
+        metadata.target().starts_with("kit_http")
     }
     fn new_span(&self, attrs: &Attributes<'_>) -> Id {
         attrs.record(&mut self.clone());
@@ -47,7 +52,7 @@ impl Subscriber for Capture {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn the_logging_middleware_logs_the_category_and_the_status_of_an_error() {
+async fn the_events_hold_the_category_and_the_status_of_an_error() {
     let capture = Capture::default();
     let _default = tracing::subscriber::set_default(capture.clone());
 
@@ -68,8 +73,31 @@ async fn the_logging_middleware_logs_the_category_and_the_status_of_an_error() {
         assert!(result.unwrap_err().to_string().contains(CANARY));
     }
 
+    // The system accepts the connection, and no one answers, so the client tries two times.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/a?key={CANARY}", silent.local_addr().unwrap());
+    let retry = RetryConfig::new()
+        .with_max_retries(1)
+        .with_initial_delay(Duration::from_millis(1));
+    let config = HttpClientConfig::new()
+        .timeout(Duration::from_millis(100))
+        .retry(retry);
+    let client = HttpClient::new(config).unwrap();
+    let result = client
+        .execute(ExtractedRequest::from(Request::get(url)))
+        .await;
+    let error = result.unwrap_err();
+    assert_eq!(error.category(), HttpErrorCategory::Timeout, "{error:?}");
+
     let lines = capture.0.lock().unwrap().clone();
-    for expected in ["error=Response", "status=503", "error=Timeout"] {
+    for expected in [
+        "error=Response",
+        "status=503",
+        "error=Timeout",
+        "message=retrying request after error",
+        "category=Timeout",
+        "retry=1",
+    ] {
         assert!(lines.iter().any(|line| line == expected), "{lines:#?}");
     }
     assert!(

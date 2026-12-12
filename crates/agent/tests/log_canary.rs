@@ -9,7 +9,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent::security::{ApprovalRequest, ApprovalResponse, Approver};
+use agent::security::{ApprovalRequest, ApprovalResponse, Approver, SecurityPolicy};
 use agent::storage::{FileStorage, Storage};
 use agent::tools::{BashTool, Tool, ToolExecutor, ToolParameter, ToolRegistry};
 use agent::{
@@ -168,6 +168,18 @@ async fn no_event_or_span_field_holds_the_text_of_a_failure() {
     let error = approving.execute("bash", arguments.clone()).await;
     assert!(error.unwrap_err().to_string().contains(CANARY));
 
+    // A command that runs, one that the policy refuses and one that takes too long.
+    let bash = |policy| BashTool::new().with_policy(Arc::new(policy));
+    let echo = json!({"command": format!("echo {CANARY}")});
+    let output = bash(SecurityPolicy::permissive())
+        .execute(echo.clone())
+        .await;
+    assert!(output.unwrap().to_string().contains(CANARY));
+    assert!(bash(SecurityPolicy::new()).execute(echo).await.is_err());
+    let sleep = json!({"command": format!("sleep 20; echo {CANARY}"), "timeout": 50});
+    let slow = bash(SecurityPolicy::permissive()).execute(sleep).await;
+    assert!(slow.is_err(), "{slow:?}");
+
     // A run in which each tool call fails, and a run that ends with the error of the provider.
     let call = ToolCall::new("call_1".to_string(), "deploy".to_string(), arguments);
     let reply = CompletionResponse::new(String::new(), "test-model")
@@ -208,10 +220,13 @@ async fn no_event_or_span_field_holds_the_text_of_a_failure() {
         "Tool bash execution failed: ",
         "outcome=\"MaxTurnsReached\"",
         "outcome=\"LLMError\"",
+        "Executing a command of ",
         "Skipping invalid session file",
         "Failed to read session file",
     ] {
         assert!(has(expected), "no line has {expected:?}: {lines:#?}");
     }
     assert!(!has(CANARY), "{lines:#?}");
+    // The text of an error of the system names the cause, for example `Is a directory`.
+    assert!(!has("os error"), "{lines:#?}");
 }

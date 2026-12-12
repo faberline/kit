@@ -512,9 +512,16 @@ impl ClarificationQuestionOption {
     }
 }
 
+/// The lines of `text` with one space between them. A checkbox of markdown has one line.
+pub(crate) fn one_line(text: &str) -> String {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.collect::<Vec<_>>().join(" ")
+}
+
 /// Format a clarification question as a markdown comment.
 ///
-/// Creates a comment with checkboxes that users can select.
+/// Creates a comment with checkboxes that users can select. A line break in a label becomes a
+/// space, because a checkbox has one line.
 pub fn format_clarification_comment(
     question: &str,
     options: &[ClarificationQuestionOption],
@@ -532,10 +539,11 @@ pub fn format_clarification_comment(
         }
 
         for opt in options {
+            let label = one_line(&opt.label);
             if opt.recommended {
-                comment.push_str(&format!("- [ ] {} ⭐ 推薦\n", opt.label));
+                comment.push_str(&format!("- [ ] {label} ⭐ 推薦\n"));
             } else {
-                comment.push_str(&format!("- [ ] {}\n", opt.label));
+                comment.push_str(&format!("- [ ] {label}\n"));
             }
         }
         comment.push('\n');
@@ -552,46 +560,34 @@ pub fn format_clarification_comment(
 /// Handles both edited checkbox selections (`[x]`) and reply comments.
 ///
 /// In a comment made by [`format_clarification_comment`], the question and the other lines of
-/// the template are not reply text. All text after the last line of the template is. Between
-/// the checkboxes, a line that starts with `-` is not reply text.
+/// the template are not reply text, and a checkbox in the question is not an option. All other
+/// lines below the question are reply text. A text between the question and the line above the
+/// checkboxes counts as a part of the question.
+///
+/// After a checkbox, and before the last line of the template, a list item (`- `) is
+/// not reply text. The reply text has no blank lines and no spaces around a line, so the
+/// indentation of a list or of code is lost. Read the comment itself when you need it.
 pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationResponse {
     let mut response = ParsedClarificationResponse::default();
 
-    let lines: Vec<&str> = comment_body.lines().collect();
-    // Only a comment made from the template has template lines. In another comment a heading
-    // or a bold line is a part of the reply.
-    let is_question = |line: &str| line.starts_with("**問題**");
-    let mut in_template = lines.iter().any(|line| is_question(line.trim()));
-    let mut in_question = false;
+    let lines: Vec<&str> = comment_body.lines().map(str::trim).collect();
+    let template = TemplateLines::find(&lines);
     let mut in_checkbox_section = false;
     let mut reply_lines = Vec::new();
 
-    for line in lines {
-        let trimmed = line.trim();
-
-        if in_template {
-            // The question can have more than one line.
-            in_question = is_question(trimmed)
-                || (in_question
-                    && !["請勾選", "- [", "---"]
-                        .iter()
-                        .any(|s| trimmed.starts_with(s)));
-            if trimmed.starts_with("*如果") {
-                in_template = false;
+    for (index, &line) in lines.iter().enumerate() {
+        if template.contains(index) {
+            if template.footer == Some(index) {
                 in_checkbox_section = false;
-                continue;
             }
-            let starts = ["##", "---", "請勾選"];
-            if in_question || starts.iter().any(|s| trimmed.starts_with(s)) {
-                continue;
-            }
+            continue;
         }
 
         // Check for checked checkbox: - [x] or - [X]
-        if trimmed.starts_with("- [x]") || trimmed.starts_with("- [X]") {
+        if line.starts_with("- [x]") || line.starts_with("- [X]") {
             in_checkbox_section = true;
             // Extract the label (remove checkbox, recommended marker, and trim)
-            let label = trimmed[5..]
+            let label = line[5..]
                 .trim()
                 .trim_end_matches("⭐ 推薦")
                 .trim_end_matches("⭐ Recommended")
@@ -601,14 +597,11 @@ pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationRe
             if !label.is_empty() {
                 response.selected_options.push(label.to_string());
             }
-        } else if trimmed.starts_with("- [ ]") {
+        } else if line.starts_with("- [ ]") {
             // Unchecked checkbox, just mark we're in checkbox section
             in_checkbox_section = true;
-        } else if !trimmed.is_empty() {
-            // This is reply text (not part of the template)
-            if !in_checkbox_section || !trimmed.starts_with('-') {
-                reply_lines.push(trimmed);
-            }
+        } else if !line.is_empty() && !(in_checkbox_section && line.starts_with("- ")) {
+            reply_lines.push(line);
         }
     }
 
@@ -617,6 +610,55 @@ pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationRe
     }
 
     response
+}
+
+/// The indexes of the lines that [`format_clarification_comment`] wrote, without the options.
+/// All are empty for a comment that is not made from the template.
+#[derive(Default)]
+struct TemplateLines {
+    /// The line with the title.
+    title: Option<usize>,
+    /// The question and the line above the options.
+    question: std::ops::Range<usize>,
+    /// The rule above the last line.
+    rule: Option<usize>,
+    /// The last line.
+    footer: Option<usize>,
+}
+
+impl TemplateLines {
+    fn find(lines: &[&str]) -> Self {
+        let Some(start) = lines.iter().position(|line| line.starts_with("**問題**")) else {
+            return Self::default();
+        };
+        let last = |range: std::ops::Range<usize>, test: &dyn Fn(&str) -> bool| {
+            range.rev().find(|&index| test(lines[index]))
+        };
+        // The question can have each line of the template in its text, so the last one counts.
+        let footer = last(start..lines.len(), &|l| l.starts_with("*如果以上都不適合"));
+        let end = footer.unwrap_or(lines.len());
+        let rule = last(start..end, &|line| !line.is_empty()).filter(|&i| lines[i] == "---");
+        let header = last(start..end, &|line| line.starts_with("請勾選（"));
+        let question_end = match header {
+            Some(header) => header + 1,
+            None if footer.is_some() => rule.unwrap_or(end),
+            // Someone removed the last line.
+            None => (start..end)
+                .find(|&i| lines[i].starts_with("- [") || lines[i] == "---")
+                .unwrap_or(end),
+        };
+        Self {
+            title: last(0..start, &|line| line.starts_with("##")),
+            question: start..question_end,
+            rule,
+            footer,
+        }
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        self.question.contains(&index)
+            || [self.title, self.rule, self.footer].contains(&Some(index))
+    }
 }
 
 /// Trait for platform integrations.
@@ -815,6 +857,41 @@ mod tests {
         assert_eq!(parse_clarification_response(&comment).reply_text, None);
         let parsed = parse_clarification_response(&format!("{comment}{reply}"));
         assert_eq!(parsed.reply_text.as_deref(), Some(reply));
+    }
+
+    /// A checkbox in the question is not an option, and no line of the reply is lost (#1684).
+    #[test]
+    fn only_the_options_of_the_template_count() {
+        let parse = parse_clarification_response;
+        let options = [
+            ClarificationQuestionOption::new("A"),
+            ClarificationQuestionOption::new("B\n- [x] fake"),
+        ];
+        let inner = format_clarification_comment("inner\n- [x] fake", &options, false);
+        for question in ["Q\n- [x] fake\n---\n## h", inner.as_str()] {
+            let comment = format_clarification_comment(question, &options, true);
+            let parsed = parse(&comment);
+            assert!(parsed.selected_options.is_empty(), "{parsed:?}");
+            assert_eq!(parsed.reply_text, None);
+
+            // The person selects B, writes below the options and below the last line.
+            let at = comment.rfind("- [ ] B").unwrap();
+            let (above, options) = comment.split_at(at);
+            let options = options.replace("- [ ] B - [x] fake\n", "- [X] B\n## Why\n---\ncost\n");
+            let parsed = parse(&format!("{above}{options}after"));
+            assert_eq!(parsed.selected_options, ["B"]);
+            let reply = parsed.reply_text.unwrap();
+            assert_eq!(reply, "## Why\n---\ncost\nafter");
+        }
+        // No options: the question goes to the rule above the last line.
+        let comment = format_clarification_comment("Q\n- [x] fake", &[], false);
+        assert_eq!(parse(&comment).reply_text, None);
+        assert!(parse(&comment).selected_options.is_empty());
+        // A text above the title is a reply, and someone can remove the last line.
+        let parsed = parse("hi\n## t\n**問題**: Q\nmore\n- [x] A\nyes\n");
+        assert_eq!(parsed.selected_options, ["A"]);
+        assert_eq!(parsed.reply_text.as_deref(), Some("hi\nyes"));
+        assert_eq!(parse("**問題**: Q\nmore").reply_text, None);
     }
 
     #[test]

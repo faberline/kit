@@ -199,6 +199,8 @@ impl DataFrame {
     }
 
     /// Select columns (alias for get_columns, pandas-style).
+    ///
+    /// An empty list gives a frame with no columns and no rows. pandas keeps the rows.
     pub fn select(&self, names: &[&str]) -> Result<DataFrame> {
         self.get_columns(names)
     }
@@ -402,10 +404,7 @@ impl DataFrame {
                     if let Ok(std) = col.std() {
                         stats.insert("std".to_string(), std);
                     }
-                    if let Some(&min) = vals
-                        .iter()
-                        .min_by(|a, b| crate::frame::value::cmp_f64(a, b))
-                    {
+                    if let Some(min) = crate::frame::value::min_f64(&vals) {
                         stats.insert("min".to_string(), min);
                     }
                     for (key, q) in [("25%", 0.25), ("50%", 0.5), ("75%", 0.75)] {
@@ -652,6 +651,8 @@ impl DataFrame {
     }
 
     /// Concatenate DataFrames vertically (axis=0).
+    ///
+    /// An empty list gives an empty frame. pandas raises `ValueError`.
     pub fn concat(dfs: &[&DataFrame]) -> Result<DataFrame> {
         if dfs.is_empty() {
             return Ok(DataFrame::new());

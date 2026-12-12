@@ -84,5 +84,17 @@ fn app_types_hide_option_metadata_and_json_values() {
     let parameter = RouteParameter::query("page").default_json(format!("\"{SECRET}\""));
     let text = format!("{parameter:?}");
     assert!(text.contains("default_json: Some(14 bytes)"), "{text}");
+
+    // A schema can quote a default value or an example (#1684).
+    let schema = format!("{{\"example\":\"{SECRET}\"}}");
+    let endpoint = kit_http::app::Endpoint::new("POST", "/a")
+        .with_request_schema_json(schema.clone())
+        .with_response_schema_json(schema.clone())
+        .with_parameter(RouteParameter::query("page").schema_json(schema));
+    let text = format!("{endpoint:?}");
+    assert!(!text.contains(SECRET), "{text}");
+    for name in ["request_schema", "response_schema", "schema_json"] {
+        assert!(text.contains(&format!("{name}: Some(26 bytes)")), "{text}");
+    }
     assert!(!text.contains(SECRET), "{text}");
 }

@@ -1307,27 +1307,34 @@ fn the_sign_of_a_nan_does_not_make_two_keys() {
     assert_eq!(sums.nrows(), 2);
 }
 
-/// NumPy gives NaN for the median and a quantile of data with a NaN, as for the mean. The order
-/// of the values has a NaN last, so `min` is a number and `max` is NaN.
+/// NumPy gives NaN for each statistic of data with a NaN.
 #[test]
-fn a_nan_in_the_data_gives_a_nan_median_and_quantile() {
+fn a_nan_in_the_data_gives_a_nan_statistic() {
     use crate::frame::{AggFunc, DataFrame};
     for nan in [f64::NAN, -f64::NAN] {
         let s = Series::new(vec![nan, 1.0, 2.0]);
+        for value in [s.min(), s.max(), Series::new(vec![1.0, nan]).min()] {
+            assert_eq!(value.unwrap(), Value::Float(f64::NAN));
+        }
+        assert!(s.quantile(0.0).unwrap().is_nan());
         assert!(s.median().unwrap().is_nan());
         assert!(s.quantile(0.5).unwrap().is_nan());
         let g = Series::new(vec!["a"; 3]);
         let df = DataFrame::from_columns(vec![("g", g.clone()), ("c", g), ("v", s)]).unwrap();
         let stats = &df.describe()["v"];
         assert!(stats["50%"].is_nan() && stats["max"].is_nan());
-        assert_eq!(stats["min"], 1.0);
+        assert!(stats["min"].is_nan());
         let values = df.select(&["g", "v"]).unwrap();
         let median = values.groupby(&["g"]).unwrap().median().unwrap();
         let cell = |df: &DataFrame, name: &str| df.get(name).unwrap().iloc(0).unwrap().clone();
         assert_eq!(cell(&median, "v"), Value::Float(f64::NAN));
-        for (func, want) in [(AggFunc::Min, 1.0), (AggFunc::Max, f64::NAN)] {
+        let groups = values.groupby(&["g"]).unwrap();
+        assert_eq!(cell(&groups.min().unwrap(), "v"), Value::Float(f64::NAN));
+        let agg = groups.agg(&[("v", "min")]).unwrap();
+        assert_eq!(cell(&agg, "v"), Value::Float(f64::NAN));
+        for func in [AggFunc::Min, AggFunc::Max] {
             let table = df.pivot_table("v", "g", "c", func).unwrap();
-            assert_eq!(cell(&table, "a"), Value::Float(want));
+            assert_eq!(cell(&table, "a"), Value::Float(f64::NAN));
         }
     }
 }
@@ -1351,4 +1358,68 @@ fn two_series_pair_their_rows_by_position() {
         df.get("s").unwrap().index().to_values(),
         [0, 1, 2].map(Value::Int)
     );
+}
+
+/// The numbers, then a NaN, then a Null, in both directions. pandas has the numbers first too.
+#[test]
+fn a_nan_sorts_after_the_numbers_in_both_directions() {
+    let (n, nan) = (Value::Float, Value::Float(f64::NAN));
+    let s = Series::new(vec![Value::Null, nan.clone(), n(1.0), n(2.0)]);
+    let up = [n(1.0), n(2.0), nan.clone(), Value::Null];
+    let down = [n(2.0), n(1.0), nan, Value::Null];
+    assert_eq!(s.sort(true).values(), up);
+    assert_eq!(s.sort(false).values(), down);
+    assert_eq!(s.nlargest(1).values(), [n(2.0)]);
+    let df = crate::frame::DataFrame::from_columns(vec![("v", s)]).unwrap();
+    let sorted = df.sort_values("v", false).unwrap();
+    assert_eq!(sorted.get("v").unwrap().values(), down);
+    let sorted = df.sort_values_by(&["v"], &[false]).unwrap();
+    assert_eq!(sorted.get("v").unwrap().values(), down);
+}
+
+/// The windows and the cumulative functions skip a NaN (docs/limits.md).
+#[test]
+fn windows_and_cumulative_functions_skip_a_nan() {
+    let s = Series::new(vec![1.0, f64::NAN, 3.0]);
+    let last = |s: Series| s.iloc(2).unwrap().clone();
+    assert_eq!(last(s.rolling(3).min_periods(1).min()), Value::Float(1.0));
+    assert_eq!(last(s.expanding().max()), Value::Float(3.0));
+    assert_eq!(last(s.cumsum()), Value::Float(4.0));
+    assert_eq!(s.max().unwrap(), Value::Float(f64::NAN));
+}
+
+#[test]
+fn astype_bool_reads_the_usual_texts() {
+    let s = Series::new(vec!["true", "TRUE", " 1 ", "False", "0", "yes", ""]);
+    let (t, f) = (Value::Bool(true), Value::Bool(false));
+    let want = [
+        t.clone(),
+        t.clone(),
+        t,
+        f.clone(),
+        f,
+        Value::Null,
+        Value::Null,
+    ];
+    assert_eq!(s.astype("bool").unwrap().values(), want);
+}
+
+/// What an empty list gives, as the docs say.
+#[test]
+fn an_empty_list_gives_an_empty_result() {
+    use crate::frame::{DataFrame, MultiIndex};
+    let df = DataFrame::from_columns(vec![
+        ("g", Series::new(vec!["a", "a"])),
+        ("v", Series::new(vec![1, 2])),
+    ]);
+    let df = df.unwrap();
+    assert_eq!(df.select(&[]).unwrap().shape(), (0, 0));
+    assert_eq!(DataFrame::concat(&[]).unwrap().shape(), (0, 0));
+    let keys = df.groupby(&["g"]).unwrap().agg(&[]).unwrap();
+    assert_eq!(
+        (keys.shape(), keys.columns()),
+        ((1, 1), &["g".to_string()][..])
+    );
+    let index = MultiIndex::new(vec![]).unwrap();
+    assert_eq!((index.nlevels(), index.len()), (0, 0));
 }

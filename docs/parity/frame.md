@@ -202,7 +202,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::quantile | Series.quantile | partial | crates/frame/src/frame/series.rs; linear interpolation only; error on empty or all-Null input; pandas gives NaN |
 | Series::corr | Series.corr | partial | crates/frame/src/frame/series.rs; returns 0.0 when a series has no variance; pandas gives NaN; by position, pandas aligns the row labels |
 | Series::rolling | Series.rolling | partial | crates/frame/src/frame/series.rs; no center or closed argument |
-| Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int, float, str and bool only; text that is not a number becomes Null, pandas raises ValueError; a NaN becomes Null except as float; another dtype name is an error |
+| Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int, float, str and bool only; text that is not a number becomes Null, pandas raises ValueError; as bool, the texts true, 1, false and 0 have a value and other text is Null, pandas gives True for each text that is not empty; a NaN becomes Null except as float; another dtype name is an error |
 | Series::where_cond | Series.where | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::mask | Series.mask | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::abs | Series.abs | has | crates/frame/src/frame/series.rs |
