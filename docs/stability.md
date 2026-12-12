@@ -36,6 +36,10 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
+## Breaking changes after 1.0.0-rc.5
+
+- agent: `structured::validate_json` and `complete_structured` return `AgentError::SchemaValidationError` for a schema with a `$ref` to an external schema, for example an `http:`, `https:` or `file:` URL (#1576). They resolve a schema with no network access and no file access. Before, the validator got the target of the reference. Put the referenced schema in `$defs` of the schema. References inside the schema and the JSON Schema meta-schemas work as before.
+
 ## Breaking changes in 1.0.0-rc.5
 
 These changes are in the tag `v1.0.0-rc.5`. [CHANGELOG.md](../CHANGELOG.md) lists them under `1.0.0-rc.5`.
