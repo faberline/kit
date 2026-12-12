@@ -27,9 +27,15 @@ pub struct SecurityPolicy {
     pub working_directory: PathBuf,
     /// When true, `check_path` allows every path that is not blocked.
     pub allow_all_paths: bool,
-    /// A command is allowed only when its first word is in this list.
+    /// The allow-list of `check_command`. A command passes only when each
+    /// command word in it is in this list. Some names are refused also when
+    /// they are in the list, because they run a command that the check cannot
+    /// see (see [`SecurityPolicy::check_command`]). The default is empty, so
+    /// the default policy refuses every command. [`SecurityPolicy::READ_ONLY_COMMANDS`]
+    /// is a small preset.
     pub allowed_commands: Vec<String>,
-    /// When true, `check_command` allows every command that is not blocked.
+    /// When true, `check_command` turns the allow-list check off: every
+    /// command that is not blocked runs. Use it only in a sandbox.
     pub allow_all_commands: bool,
     /// Largest file that a file tool reads or writes, in bytes.
     pub max_file_bytes: usize,
@@ -90,6 +96,26 @@ impl Default for SecurityPolicy {
 }
 
 impl SecurityPolicy {
+    /// A small preset for `allowed_commands`: commands that read files or
+    /// print text and cannot run another command. Set it with
+    /// [`SecurityPolicyBuilder::with_read_only_commands`]. The default policy
+    /// does not use it: it allows no command.
+    ///
+    /// - `cat`, `head`, `tail`: print a file or a part of it.
+    /// - `echo`, `pwd`: print text or the working directory.
+    /// - `grep`: find text in files.
+    /// - `ls`: list a directory.
+    /// - `wc`: count lines, words and bytes.
+    ///
+    /// These commands read every file that the host user can read:
+    /// `check_path` does not apply to the bash tools. Build commands such as
+    /// `cargo`, `make`, `npm` and `git` are not in the preset, because they run
+    /// project files (build scripts, tests, hooks, aliases) and a file tool
+    /// can change those files. Add them to the list only when that is
+    /// acceptable.
+    pub const READ_ONLY_COMMANDS: [&'static str; 8] =
+        ["cat", "echo", "grep", "head", "ls", "pwd", "tail", "wc"];
+
     /// Return the default policy. It equals [`Self::default`].
     pub fn new() -> Self {
         Self::default()
@@ -100,7 +126,12 @@ impl SecurityPolicy {
         SecurityPolicyBuilder::default()
     }
 
-    /// Create a permissive policy (for development/testing)
+    /// Create a permissive policy (for development/testing).
+    ///
+    /// It turns the checks off: `allow_all_commands`, `allow_all_paths`,
+    /// `allow_all_hosts` and `allow_private_addresses` are set, and no
+    /// pattern is blocked. So `check_command` allows every command. Use it
+    /// only in a sandbox.
     pub fn permissive() -> Self {
         Self {
             allowed_paths: vec![],
@@ -240,8 +271,11 @@ impl SecurityPolicy {
     /// A blocked pattern refuses the command in every case. The match ignores
     /// case, and each run of whitespace counts as one space.
     ///
-    /// When `allow_all_commands` is set, every other command is allowed.
-    /// Otherwise (deny by default):
+    /// When `allow_all_commands` is set, the check is off and every other
+    /// command is allowed. Otherwise the check is an allow-list: only the
+    /// commands in `allowed_commands` pass, and every command position is
+    /// checked. When the check cannot parse a construct with certainty, it
+    /// refuses it (fail closed):
     ///
     /// - A command that has a character that is not printable ASCII is
     ///   refused. Only space, tab and newline are allowed as other
@@ -251,15 +285,35 @@ impl SecurityPolicy {
     ///   and newline (this covers `&&`, `||` and `|&`). Each part is split
     ///   into words on space and tab only, as the shell does. The first word
     ///   of each part must be a plain command name (only `A-Z`, `a-z`, `0-9`,
-    ///   `.`, `_`, `+` and `-`, so no `/`), and it must be in
+    ///   `.`, `_`, `+` and `-`, so no `/`, quote or `$`), and it must be in
     ///   `allowed_commands`.
+    /// - A listed command that runs another command is checked further
+    ///   (#1587). `command`, `builtin`, `exec`, `env`, `time` and `nohup`
+    ///   are skipped with their known options, and the command that they run
+    ///   must pass the same check. An option that the check does not know is
+    ///   refused. These are refused also when they are listed: `eval`,
+    ///   `source`, `.`, `xargs`, `trap`, `alias`, `hash`, `enable`, `fc`,
+    ///   `compgen`, `complete`, `bind`, `coproc`, `busybox`, the shells
+    ///   (`sh`, `bash`, `zsh`, ...), `awk` and `sed`, the shell reserved
+    ///   words (`if`, `while`, `for`, ...), and programs that run a program
+    ///   from their arguments (`sudo`, `nice`, `timeout`, `ssh`, ...).
+    /// - An interpreter (`python`, `perl`, `ruby`, `node`, `php`, ...) is
+    ///   refused with an inline script (an option or `eval` as its first
+    ///   word), with no script file (its input, for example a pipe, is the
+    ///   script), and with a script under `dev`, `proc` or `fd`.
+    /// - `find` is refused with `-exec`, `-execdir`, `-ok` or `-okdir`.
+    /// - The `declare` family and `env` are refused with a `$` in a name or
+    ///   value, and with an assignment that can change the program that runs
+    ///   (`PATH`, `BASH_ENV`, `LD_PRELOAD`, `IFS`, ...).
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     /// - Parentheses (`(` and `)`) are refused. They can define a shell
     ///   function with the name of an allowed command (`ls () ( cat x ); ls`)
     ///   or start a subshell. A brace group is refused too, because its
     ///   inner command is not an allowed command or its `}` is not a plain
-    ///   command name.
+    ///   command name. Command substitution, process substitution and
+    ///   here-documents are refused by the rules above, so a command inside
+    ///   them never runs.
     ///
     /// The check does not parse quotes. A control character inside quotes
     /// also splits the command, so such a command can be refused although
@@ -332,30 +386,44 @@ impl SecurityPolicy {
             }
         }
 
-        let mut words = command
+        let parts: Vec<Vec<&str>> = command
             .split([';', '&', '|', '\n'])
-            .filter_map(|part| part.split([' ', '\t']).find(|word| !word.is_empty()))
-            .peekable();
-        if words.peek().is_none() {
+            .map(|part| part.split([' ', '\t']).filter(|w| !w.is_empty()).collect())
+            .filter(|words: &Vec<&str>| !words.is_empty())
+            .collect();
+        if parts.is_empty() {
             return Err(AgentError::CommandNotAllowed(
                 "Command '' is not in the allowed list".to_string(),
             ));
         }
-        for word in words {
-            if !is_plain_command_name(word) {
-                return Err(AgentError::CommandNotAllowed(format!(
-                    "Command '{}' is not a plain command name",
-                    word
-                )));
-            }
-            if !self.allowed_commands.iter().any(|c| c == word) {
-                return Err(AgentError::CommandNotAllowed(format!(
-                    "Command '{}' is not in the allowed list",
-                    word
-                )));
-            }
+        for words in &parts {
+            self.check_simple_command(words)?;
         }
         Ok(())
+    }
+
+    /// Check one simple command. Its name must be a plain command name in
+    /// `allowed_commands`, and it must not hide a command (see
+    /// `inner_command`). The command that it runs, if any, must pass this
+    /// check too.
+    fn check_simple_command(&self, words: &[&str]) -> AgentResult<()> {
+        let Some((&name, args)) = words.split_first() else {
+            return Ok(());
+        };
+        if !is_plain_command_name(name) {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Command '{name}' is not a plain command name"
+            )));
+        }
+        if !self.allowed_commands.iter().any(|c| c == name) {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Command '{name}' is not in the allowed list"
+            )));
+        }
+        let inner = inner_command(name, args).map_err(|reason| {
+            AgentError::CommandNotAllowed(format!("Command '{name}' is not allowed: {reason}"))
+        })?;
+        self.check_simple_command(inner)
     }
 
     /// Check if a tool requires approval
@@ -470,9 +538,10 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
     };
     match name {
         "let" => Some("let"),
-        "read" | "mapfile" | "readarray" | "unset" => {
+        "read" | "mapfile" | "readarray" | "unset" | "getopts" => {
             Some("A builtin that sets a variable by name")
         }
+        "wait" => options().any(|a| a.contains('p')).then_some("wait -p"),
         n if DECLARE_LIKE.contains(&n) => options()
             .any(|a| a.starts_with('$') || a.contains(['i', 'a', 'A', 'n']))
             .then_some("declare with -i, -a, -A or -n"),
@@ -498,6 +567,286 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
 fn is_plain_command_name(word: &str) -> bool {
     word.bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+}
+
+/// Commands that `check_command` refuses also when they are in
+/// `allowed_commands`, with the reason. Each one runs a command, or changes
+/// the program that a name runs, and the check cannot see that command (#1587).
+const HIDERS: [(&str, &str); 15] = [
+    ("eval", "it runs its arguments as a command"),
+    ("source", "it runs the commands in a file"),
+    (".", "it runs the commands in a file"),
+    ("xargs", "it runs a command with arguments from its input"),
+    ("trap", "it runs a command when a signal comes"),
+    ("alias", "it changes the program that a command name runs"),
+    ("hash", "it changes the program that a command name runs"),
+    ("enable", "it changes the program that a command name runs"),
+    ("fc", "it runs commands from the history"),
+    ("compgen", "it can run a command from its arguments"),
+    ("complete", "it can run a command from its arguments"),
+    ("bind", "it can run a command from its arguments"),
+    ("coproc", "it runs a command that the check does not parse"),
+    ("busybox", "it runs a shell and other programs by name"),
+    ("toybox", "it runs a shell and other programs by name"),
+];
+
+/// Shells. A shell runs a script from `-c`, from a file or from its input
+/// (a pipe to a shell). The check cannot see that script.
+const SHELLS: [&str; 13] = [
+    "sh", "bash", "zsh", "dash", "ksh", "mksh", "oksh", "pdksh", "yash", "fish", "csh", "tcsh",
+    "rbash",
+];
+
+/// Tools whose script is always given inline and can start a command:
+/// `awk` has `system()`, and GNU `sed` has the `e` command.
+const SCRIPT_TOOLS: [&str; 6] = ["awk", "gawk", "mawk", "nawk", "sed", "gsed"];
+
+/// Shell reserved words. They start or end a compound command, which can
+/// hold a command after the word (`while touch x; do ...`). The check does
+/// not parse compound commands.
+const RESERVED_WORDS: [&str; 15] = [
+    "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "for", "in", "case",
+    "esac", "select", "function",
+];
+
+/// Programs that run another program given in their arguments. The check
+/// does not read their options, so it cannot find that program.
+const RUNNERS: [&str; 28] = [
+    "sudo",
+    "doas",
+    "su",
+    "runuser",
+    "pkexec",
+    "nice",
+    "ionice",
+    "chrt",
+    "taskset",
+    "timeout",
+    "stdbuf",
+    "setsid",
+    "chroot",
+    "flock",
+    "watch",
+    "strace",
+    "ltrace",
+    "script",
+    "ssh",
+    "parallel",
+    "nsenter",
+    "unshare",
+    "caffeinate",
+    "unbuffer",
+    "gdb",
+    "lldb",
+    "valgrind",
+    "systemd-run",
+];
+
+/// Interpreters that take an inline script (`-c`, `-e`, `eval`) or read
+/// their script from the input. A version suffix is allowed
+/// (`python3.12`, `perl5.30`).
+const INTERPRETERS: [&str; 17] = [
+    "python",
+    "pypy",
+    "perl",
+    "ruby",
+    "irb",
+    "node",
+    "nodejs",
+    "deno",
+    "bun",
+    "php",
+    "lua",
+    "luajit",
+    "tclsh",
+    "wish",
+    "expect",
+    "rscript",
+    "osascript",
+];
+
+/// `find` primaries that run a command.
+const FIND_RUNS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
+
+/// True when `name` is `base`, or `base` with a version suffix of digits,
+/// `.` and `-` (`python3.12`).
+fn is_version_of(name: &str, base: &str) -> bool {
+    name.strip_prefix(base).is_some_and(|rest| {
+        rest.bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')
+    })
+}
+
+/// A word as the shell sees it after quote removal. Each quote and each
+/// backslash is removed, so `'-c'` and `-\c` give `-c`.
+fn unquote(word: &str) -> String {
+    word.replace(['\'', '"', '\\'], "")
+}
+
+/// Return the command that the allowed command `name` runs with `args`. It
+/// is empty when `name` runs no other command. Return the reason when `name`
+/// can run a command that the check cannot see (#1587).
+///
+/// - `command`, `builtin`, `exec`, `env`, `time` and `nohup` run the next
+///   word as a command. Their known options are skipped. An option that the
+///   check does not know is refused, because it can take the next word as
+///   its value (`exec -a ls touch x` runs `touch`).
+/// - The names in `HIDERS`, `SHELLS`, `SCRIPT_TOOLS`, `RESERVED_WORDS` and
+///   `RUNNERS` are refused.
+/// - An interpreter is refused with an option or `eval` as its first word,
+///   with no script file, and with a script under `dev`, `proc` or `fd`.
+/// - `find` is refused with `-exec`, `-execdir`, `-ok`, `-okdir` or `$`.
+/// - The `declare` family is refused with `$` or with an assignment that can
+///   change the program that runs (see `changes_the_program`).
+///
+/// The names are compared without case: a file system without case finds
+/// `/bin/sh` for `SH`.
+fn inner_command<'a>(name: &str, args: &'a [&'a str]) -> Result<&'a [&'a str], String> {
+    let name = name.to_ascii_lowercase();
+    let n = name.as_str();
+    let any = |list: &[&str]| list.iter().any(|base| is_version_of(n, base));
+    if let Some((_, reason)) = HIDERS.iter().find(|(hider, _)| *hider == n) {
+        return Err(reason.to_string());
+    }
+    if any(&SHELLS) {
+        return Err("a shell runs a script that the check cannot see".to_string());
+    }
+    if any(&SCRIPT_TOOLS) {
+        return Err("its script can start a command".to_string());
+    }
+    if RESERVED_WORDS.contains(&n) {
+        return Err(
+            "it is a shell reserved word, and the check does not parse compound commands"
+                .to_string(),
+        );
+    }
+    if any(&RUNNERS) {
+        return Err("it runs another command, and the check does not read its options".to_string());
+    }
+    if any(&INTERPRETERS) {
+        return interpreter_script(args).map(|()| &args[args.len()..]);
+    }
+    let args_unquoted: Vec<String> = args.iter().map(|a| unquote(a)).collect();
+    match n {
+        "command" | "builtin" => skip_options(args, &["-p", "-v", "-V"]),
+        "exec" => skip_options(args, &["-c", "-l", "-cl", "-lc"]),
+        "time" => skip_options(args, &["-p"]),
+        "nohup" => skip_options(args, &[]),
+        "env" => env_command(args),
+        "find"
+            if args_unquoted
+                .iter()
+                .any(|a| FIND_RUNS.contains(&a.as_str()) || a.contains('$')) =>
+        {
+            Err("-exec, -execdir, -ok, -okdir or a $ word can run a command".to_string())
+        }
+        n if DECLARE_LIKE.contains(&n) => {
+            for arg in args_unquoted.iter().filter(|a| !a.starts_with(['-', '+'])) {
+                if arg.contains('$') {
+                    return Err("a word with $ can make an assignment at run time".to_string());
+                }
+                changes_the_program(arg)?;
+            }
+            Ok(&args[args.len()..])
+        }
+        _ => Ok(&args[args.len()..]),
+    }
+}
+
+/// Skip the options of a wrapper and return the command that it runs. An
+/// option must be in `known`; `--` ends the options.
+fn skip_options<'a>(args: &'a [&'a str], known: &[&str]) -> Result<&'a [&'a str], String> {
+    for (at, arg) in args.iter().enumerate() {
+        let arg = unquote(arg);
+        if arg == "--" {
+            return Ok(&args[at + 1..]);
+        }
+        if !arg.starts_with('-') {
+            return Ok(&args[at..]);
+        }
+        if !known.contains(&arg.as_str()) {
+            return Err(format!("the check does not know the option {arg}"));
+        }
+    }
+    Ok(&args[args.len()..])
+}
+
+/// Skip the options and assignments of `env` and return the command that it
+/// runs. Only `-i`, `-`, `--ignore-environment` and `--` are known options.
+fn env_command<'a>(args: &'a [&'a str]) -> Result<&'a [&'a str], String> {
+    for (at, arg) in args.iter().enumerate() {
+        let arg = unquote(arg);
+        if arg.contains('$') {
+            return Err(
+                "a word with $ can make an option or an assignment at run time".to_string(),
+            );
+        }
+        if matches!(arg.as_str(), "-i" | "-" | "--ignore-environment" | "--") {
+            continue;
+        }
+        if arg.starts_with('-') {
+            return Err(format!("the check does not know the option {arg}"));
+        }
+        if !arg.contains('=') {
+            return Ok(&args[at..]);
+        }
+        changes_the_program(&arg)?;
+    }
+    Ok(&args[args.len()..])
+}
+
+/// Refuse the assignment `NAME=VALUE` (or a bare `NAME`) when `NAME` can
+/// change the program that runs or the code that it loads. The names are
+/// compared without case:
+///
+/// - `IFS` and `PS4`, and every name that has `PATH`, `ENV`, `OPT`,
+///   `COMMAND`, `PAGER`, `EDITOR`, `SHELL`, `PRELOAD`, `LIBRAR` or
+///   `STARTUP` (`PATH`, `BASH_ENV`, `ENV`, `PERL5OPT`, `GIT_SSH_COMMAND`,
+///   `DYLD_INSERT_LIBRARIES`, `PYTHONSTARTUP`);
+/// - every name that starts with `LD_`, `DYLD_`, `BASH`, `GIT_`, `PROMPT`,
+///   `PYTHON`, `PERL`, `NODE_`, `RUBY` or `LESS`.
+///
+/// This list is not complete. An allowed program can read another variable.
+fn changes_the_program(assignment: &str) -> Result<(), String> {
+    let name = assignment.split(['=', '[']).next().unwrap_or_default();
+    let name = name.trim_end_matches('+');
+    let upper = name.to_ascii_uppercase();
+    let has = [
+        "PATH", "ENV", "OPT", "COMMAND", "PAGER", "EDITOR", "SHELL", "PRELOAD", "LIBRAR", "STARTUP",
+    ];
+    let starts = [
+        "LD_", "DYLD_", "BASH", "GIT_", "PROMPT", "PYTHON", "PERL", "NODE_", "RUBY", "LESS",
+    ];
+    if matches!(upper.as_str(), "IFS" | "PS4")
+        || has.iter().any(|h| upper.contains(h))
+        || starts.iter().any(|s| upper.starts_with(s))
+    {
+        return Err(format!(
+            "the assignment of {name} can change the program that runs"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse an interpreter call whose script the check cannot see: an option
+/// or `eval` as the first word (`-c`, `-e`, `-p`, `--eval`), a `$` in it,
+/// no script file (the script comes from the input, for example a pipe),
+/// or a script under `dev`, `proc` or `fd` (`/dev/stdin`). Only `-V`,
+/// `--version`, `-h` and `--help` alone are allowed as options.
+fn interpreter_script(args: &[&str]) -> Result<(), String> {
+    let Some(first) = args.first().map(|a| unquote(a)) else {
+        return Err("with no script file, it reads its script from the input".to_string());
+    };
+    if args.len() == 1 && matches!(first.as_str(), "-V" | "--version" | "-h" | "--help") {
+        return Ok(());
+    }
+    if first.starts_with('-') || first.contains('$') || first == "eval" {
+        return Err(format!("the first word {first} can give an inline script"));
+    }
+    if first.split('/').any(|c| matches!(c, "dev" | "proc" | "fd")) {
+        return Err(format!("the script {first} can be the input"));
+    }
+    Ok(())
 }
 
 /// Replace each run of whitespace with one space (issue #517).
@@ -556,9 +905,18 @@ impl SecurityPolicyBuilder {
         self
     }
 
-    /// Set the commands that the agent can run. A command is allowed by its first word.
+    /// Set the allow-list of commands that the agent can run. See
+    /// [`SecurityPolicy::allowed_commands`].
     pub fn with_allowed_commands(mut self, commands: Vec<String>) -> Self {
         self.policy.allowed_commands = commands;
+        self
+    }
+
+    /// Set the allow-list to [`SecurityPolicy::READ_ONLY_COMMANDS`].
+    pub fn with_read_only_commands(mut self) -> Self {
+        self.policy.allowed_commands = SecurityPolicy::READ_ONLY_COMMANDS
+            .map(String::from)
+            .to_vec();
         self
     }
 
@@ -624,6 +982,7 @@ impl SecurityPolicyBuilder {
     }
 
     /// Set whether `check_command` allows every command that is not blocked.
+    /// `true` turns the allow-list check off. Use it only in a sandbox.
     pub fn allow_all_commands(mut self, allow: bool) -> Self {
         self.policy.allow_all_commands = allow;
         self
@@ -1458,5 +1817,400 @@ mod tests {
         ] {
             assert!(policy.check_command(command).is_ok(), "{command}");
         }
+    }
+
+    /// Every name that the tests below put in the list. Each one is listed,
+    /// so a refusal comes from the hidden-command rules, not from the list.
+    const LISTED: &[&str] = &[
+        "eval",
+        "source",
+        ".",
+        "xargs",
+        "trap",
+        "alias",
+        "hash",
+        "enable",
+        "fc",
+        "compgen",
+        "complete",
+        "bind",
+        "coproc",
+        "sh",
+        "bash",
+        "zsh",
+        "dash",
+        "busybox",
+        "BASH",
+        "awk",
+        "gawk",
+        "sed",
+        "if",
+        "while",
+        "until",
+        "for",
+        "case",
+        "function",
+        "sudo",
+        "nice",
+        "timeout",
+        "ssh",
+        "python3",
+        "python3.12",
+        "perl",
+        "ruby",
+        "node",
+        "nodejs",
+        "php",
+        "osascript",
+        "deno",
+        "luajit",
+        "find",
+        "command",
+        "builtin",
+        "exec",
+        "env",
+        "time",
+        "nohup",
+        "export",
+        "declare",
+        "local",
+        "readonly",
+        "typeset",
+        "getopts",
+        "wait",
+        "echo",
+        "ls",
+        "cat",
+        "touch",
+        "printf",
+        "true",
+    ];
+
+    fn listed() -> SecurityPolicy {
+        SecurityPolicy::builder()
+            .with_allowed_commands(LISTED.iter().map(|c| c.to_string()).collect())
+            .build()
+    }
+
+    /// Each case passed before #1587 when its words were in the list: an
+    /// allowed word ran a command that the check never saw.
+    #[test]
+    fn check_command_refuses_a_listed_word_that_hides_a_command() {
+        let policy = listed();
+        for (command, word) in [
+            ("eval touch x", "eval"),
+            ("source f", "source"),
+            (". f", "."),
+            ("echo x; . f", "."),
+            ("xargs touch", "xargs"),
+            ("cat f | xargs touch", "xargs"),
+            ("trap 'touch x' EXIT", "trap"),
+            ("alias ls=touch", "alias"),
+            ("hash -p /tmp/x ls", "hash"),
+            ("enable -f x.so ls", "enable"),
+            ("fc -s", "fc"),
+            ("compgen -C touch x", "compgen"),
+            ("complete -C touch ls", "complete"),
+            ("bind -x x", "bind"),
+            ("coproc touch x", "coproc"),
+            ("sh -c 'touch x'", "sh"),
+            ("bash f", "bash"),
+            ("BASH f", "BASH"),
+            ("cat f | sh", "sh"),
+            ("cat f | zsh", "zsh"),
+            ("dash", "dash"),
+            ("busybox sh", "busybox"),
+            ("awk 'BEGIN{system}'", "awk"),
+            ("gawk x", "gawk"),
+            ("sed s/x/y/e f", "sed"),
+            ("if touch x; then echo; fi", "if"),
+            ("while touch x; do echo; done", "while"),
+            ("until touch x; do echo; done", "until"),
+            ("for x in a; do echo; done", "for"),
+            ("case x in a", "case"),
+            ("function ls", "function"),
+            ("sudo touch x", "sudo"),
+            ("nice -n 5 touch x", "nice"),
+            ("timeout 5 touch x", "timeout"),
+            ("ssh host touch x", "ssh"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with(&format!("Command '{word}' is not allowed: "))),
+                "{command:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_command_refuses_an_interpreter_with_an_inline_script() {
+        let policy = listed();
+        for (command, word) in [
+            ("python3 -c x", "python3"),
+            ("python3 '-c' x", "python3"),
+            ("python3 -Ic x", "python3"),
+            ("python3", "python3"),
+            ("cat f | python3", "python3"),
+            ("python3 -", "python3"),
+            ("python3 /dev/stdin", "python3"),
+            ("python3 ../../dev/fd/0", "python3"),
+            ("python3 /proc/self/fd/0", "python3"),
+            ("python3 $X", "python3"),
+            ("python3.12 -c x", "python3.12"),
+            ("python3.12 -V x", "python3.12"),
+            ("perl -e x", "perl"),
+            ("perl -ne x f", "perl"),
+            ("ruby -e x", "ruby"),
+            ("node -e x", "node"),
+            ("node -p x", "node"),
+            ("nodejs --eval x", "nodejs"),
+            ("php -r x", "php"),
+            ("osascript -e x", "osascript"),
+            ("deno eval x", "deno"),
+            ("luajit -e x", "luajit"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with(&format!("Command '{word}' is not allowed: "))),
+                "{command:?}: {err:?}"
+            );
+        }
+        for command in [
+            "python3 script.py -c x",
+            "python3.12 -V",
+            "python3 --version",
+            "perl -h",
+            "node --help",
+            "ruby tools/x.rb",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    #[test]
+    fn check_command_refuses_find_that_runs_a_command() {
+        let policy = listed();
+        for command in [
+            "find . -exec touch {} ;",
+            "find . -name x -execdir touch {} +",
+            "find . -ok touch {} ;",
+            "find . -okdir touch {} ;",
+            "find . '-exec' touch {} ;",
+            "find . -exe\\c touch {} ;",
+            "find . $X",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Command 'find' is not allowed: ")),
+                "{command:?}: {err:?}"
+            );
+        }
+        assert!(policy.check_command("find . -name '*.rs' -type f").is_ok());
+    }
+
+    /// A wrapper runs the next command. That command must be allowed too.
+    #[test]
+    fn check_command_checks_the_command_that_a_wrapper_runs() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(
+                [
+                    "command", "builtin", "exec", "env", "time", "nohup", "echo", "eval",
+                ]
+                .map(String::from)
+                .to_vec(),
+            )
+            .build();
+        for command in [
+            "command touch x",
+            "command -p touch x",
+            "command -- touch x",
+            "builtin touch x",
+            "exec touch x",
+            "exec -c touch x",
+            "env touch x",
+            "env -i A=1 touch x",
+            "env -- touch x",
+            "time touch x",
+            "time -p touch x",
+            "nohup touch x",
+            "command command touch x",
+            "env echo x; nohup touch x",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m == "Command 'touch' is not in the allowed list"),
+                "{command:?}: {err:?}"
+            );
+        }
+        for (command, word, reason) in [
+            (
+                "command eval touch x",
+                "eval",
+                "it runs its arguments as a command",
+            ),
+            (
+                "exec -a ls touch x",
+                "exec",
+                "the check does not know the option -a",
+            ),
+            (
+                "exec '-a' ls touch x",
+                "exec",
+                "the check does not know the option -a",
+            ),
+            (
+                "env -u ls touch x",
+                "env",
+                "the check does not know the option -u",
+            ),
+            (
+                "env -S 'touch x'",
+                "env",
+                "the check does not know the option -S",
+            ),
+            (
+                "env --split-string=x",
+                "env",
+                "the check does not know the option --split-string=x",
+            ),
+            (
+                "env PATH=. echo",
+                "env",
+                "the assignment of PATH can change the program that runs",
+            ),
+            (
+                "env 'LD_PRELOAD=x' echo",
+                "env",
+                "the assignment of LD_PRELOAD can change the program that runs",
+            ),
+            (
+                "env A=$B echo",
+                "env",
+                "a word with $ can make an option or an assignment at run time",
+            ),
+            (
+                "nohup --help",
+                "nohup",
+                "the check does not know the option --help",
+            ),
+            (
+                "time -v echo",
+                "time",
+                "the check does not know the option -v",
+            ),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if *m == format!("Command '{word}' is not allowed: {reason}")),
+                "{command:?}: {err:?}"
+            );
+        }
+        for command in [
+            "command echo x",
+            "command -v echo",
+            "builtin echo x",
+            "exec echo x",
+            "exec -l echo x",
+            "exec",
+            "env",
+            "env -i A=1 B=2 echo x",
+            "env - echo x",
+            "time",
+            "time -p echo x",
+            "nohup echo x",
+            "command",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+        assert!(matches!(
+            policy.check_command("command 'echo' x"),
+            Err(AgentError::CommandNotAllowed(m)) if m == "Command ''echo'' is not a plain command name"
+        ));
+    }
+
+    #[test]
+    fn check_command_refuses_an_assignment_that_changes_the_program() {
+        let policy = listed();
+        for (command, word, name) in [
+            ("export PATH=.", "export", "PATH"),
+            ("export PATH=.; ls", "export", "PATH"),
+            ("export 'PATH'=.", "export", "PATH"),
+            ("export PATH+=:.", "export", "PATH"),
+            ("declare -x BASH_ENV=f", "declare", "BASH_ENV"),
+            ("export ENV=f", "export", "ENV"),
+            ("export IFS=x", "export", "IFS"),
+            ("export PROMPT_COMMAND=x", "export", "PROMPT_COMMAND"),
+            ("export PS4=x", "export", "PS4"),
+            ("export SHELLOPTS=x", "export", "SHELLOPTS"),
+            ("export LD_PRELOAD=x", "export", "LD_PRELOAD"),
+            (
+                "export DYLD_INSERT_LIBRARIES=x",
+                "export",
+                "DYLD_INSERT_LIBRARIES",
+            ),
+            ("export GIT_SSH_COMMAND=x", "export", "GIT_SSH_COMMAND"),
+            ("export PAGER=x", "export", "PAGER"),
+            ("export PYTHONSTARTUP=x", "export", "PYTHONSTARTUP"),
+            ("local PERL5OPT=x", "local", "PERL5OPT"),
+            ("readonly NODE_OPTIONS=x", "readonly", "NODE_OPTIONS"),
+            ("typeset -x path=x", "typeset", "path"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            let reason = format!("the assignment of {name} can change the program that runs");
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if *m == format!("Command '{word}' is not allowed: {reason}")),
+                "{command:?}: {err:?}"
+            );
+        }
+        for command in ["export A=1 $X", "export $X", "declare -x A=$B"] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(_)),
+                "{command:?}: {err:?}"
+            );
+        }
+        for command in [
+            "export A=1",
+            "declare -x y",
+            "export -p",
+            "declare -p",
+            "local a=b",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// `getopts` and `wait -p` set a variable by name, so a subscript in
+    /// the name is evaluated as arithmetic (#1587).
+    #[test]
+    fn check_command_refuses_getopts_and_wait_with_a_variable() {
+        for command in ["getopts a 'a[x]'", "wait -p 'a[x]'", "wait -fp x"] {
+            refused(&["getopts", "wait"], command);
+        }
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["wait".into()])
+            .build();
+        assert!(policy.check_command("wait").is_ok());
+        assert!(policy.check_command("wait -n").is_ok());
+    }
+
+    #[test]
+    fn read_only_commands_are_a_preset_that_the_caller_sets() {
+        assert!(SecurityPolicy::default().allowed_commands.is_empty());
+        let policy = SecurityPolicy::builder().with_read_only_commands().build();
+        assert_eq!(
+            policy.allowed_commands,
+            SecurityPolicy::READ_ONLY_COMMANDS
+                .map(String::from)
+                .to_vec()
+        );
+        for name in SecurityPolicy::READ_ONLY_COMMANDS {
+            assert!(policy.check_command(&format!("{name} x")).is_ok(), "{name}");
+        }
+        let err = policy.check_command("touch x").unwrap_err();
+        assert!(
+            matches!(&err, AgentError::CommandNotAllowed(m) if m == "Command 'touch' is not in the allowed list"),
+            "{err:?}"
+        );
     }
 }
