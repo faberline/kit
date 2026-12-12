@@ -31,6 +31,10 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 - A provider base URL must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `::1` (`crates/agent/src/llm/base_url.rs`).
 - One server-sent event may hold at most 16 MiB. A longer event ends the stream with an error (`crates/agent/src/llm/sse.rs`).
+- `ClaudeProvider` does not keep the thinking blocks of a reply, so a model does not see its earlier reasoning in the next turn of a tool loop. The API accepts such a history (`crates/agent/src/llm/claude.rs`).
+- The current Claude models refuse `temperature` and `top_p`. `ClaudeProvider` sends them when the request sets them, and returns the error of the API (`crates/agent/src/llm/claude.rs`).
+- `OpenAIProvider` uses the chat completions endpoint. With tools it turns the reasoning of gpt-6 models off, because that endpoint needs it. A model that has tools only on the responses endpoint does not work with tools (`crates/agent/src/llm/openai.rs`).
+- `Agent::run` returns a text reply that the token limit cut as it is. `LLMProvider::complete` gives the reason in `finish_reason` (`crates/agent/src/agent.rs`).
 - The web fetch tool follows at most 3 redirects, and checks each one against the policy (`crates/agent/src/tools/analysis.rs`).
 - `GDocsSyncAdapter` does not use its `folder_id` argument: it is not used yet. A created doc is made in the Drive root (`crates/agent/src/sync_adapter/gdocs.rs`).
 - `SyncAdapter::push_issue` and `SyncAdapter::push_spec` always create a new resource. They do not use `IssueProtocol::id` or `SpecProtocol::id` to find an existing one, and they return only `SyncAction::Created`. A second push of the same issue makes a duplicate (`crates/agent/src/sync_adapter/`).

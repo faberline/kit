@@ -339,6 +339,15 @@ impl Tool for WebSearchTool {
             .await
             .map_err(|e| AgentError::HttpError(format!("Search request failed: {}", e)))?;
 
+        // The site answers a refused search with another status, for example
+        // 202. That page has no results, but it does not mean "nothing found".
+        if response.status_code != 200 {
+            return Err(AgentError::HttpError(format!(
+                "Search request failed: the search site answered with status {} and no results",
+                response.status_code
+            )));
+        }
+
         let body = response
             .text()
             .map_err(|e| AgentError::HttpError(format!("Failed to read response: {}", e)))?;
@@ -360,7 +369,7 @@ fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<serde_json::V
 
     // Simple regex-based parsing for result links and snippets
     // DuckDuckGo HTML uses class="result__a" for links and "result__snippet" for descriptions
-    let link_re = regex::Regex::new(r#"class="result__a"[^>]*href="([^"]+)"[^>]*>([^<]+)</a>"#)
+    let link_re = regex::Regex::new(r#"(?s)class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#)
         .expect("Invalid regex");
     let snippet_re =
         regex::Regex::new(r#"(?s)class="result__snippet"[^>]*>(.*?)</a>"#).expect("Invalid regex");
@@ -371,11 +380,14 @@ fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<serde_json::V
     for (i, link_cap) in links.iter().take(max_results).enumerate() {
         let url = link_cap
             .get(1)
-            .map(|m| html_escape::decode_html_entities(m.as_str()).to_string())
+            .map(|m| result_target(&html_escape::decode_html_entities(m.as_str())))
             .unwrap_or_default();
         let title = link_cap
             .get(2)
-            .map(|m| html_escape::decode_html_entities(m.as_str()).to_string())
+            .map(|m| {
+                let text = tag_re.replace_all(m.as_str(), "");
+                html_escape::decode_html_entities(&text).to_string()
+            })
             .unwrap_or_default();
 
         // The snippet belongs to this result only when it lies between this
@@ -404,6 +416,29 @@ fn parse_duckduckgo_results(html: &str, max_results: usize) -> Vec<serde_json::V
     }
 
     results
+}
+
+/// The page that a result link leads to. The search site can link to its own
+/// redirect page, `//duckduckgo.com/l/?uddg=<target>`; any other link stays as
+/// it is.
+fn result_target(link: &str) -> String {
+    let absolute = if link.starts_with("//") {
+        format!("https:{link}")
+    } else {
+        link.to_string()
+    };
+    let Ok(url) = url::Url::parse(&absolute) else {
+        return absolute;
+    };
+    let is_redirect = url.path() == "/l/"
+        && url
+            .host_str()
+            .is_some_and(|h| h == "duckduckgo.com" || h.ends_with(".duckduckgo.com"));
+    let target = url.query_pairs().find(|(k, _)| k == "uddg");
+    match target {
+        Some((_, target)) if is_redirect => target.into_owned(),
+        _ => absolute,
+    }
 }
 
 /// Most redirects that one fetch follows, each checked against the policy.
@@ -1190,6 +1225,71 @@ mod coverage_web_tests {
             .unwrap();
 
         assert_eq!(result["count"], 1);
+    }
+
+    /// A page that is not a result page is an error, not zero results (#1637).
+    #[tokio::test]
+    async fn web_search_other_status_is_an_error() {
+        for status in ["202 Accepted", "403 Forbidden", "500 Internal Server Error"] {
+            let (port, _count) = serve(format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno"
+            ));
+            let mut tool = WebSearchTool::new().unwrap();
+            tool.search_url = format!("http://127.0.0.1:{port}/");
+
+            let result = tool.execute(serde_json::json!({ "query": "q" })).await;
+
+            let code = &status[..3];
+            assert!(
+                matches!(&result, Err(AgentError::HttpError(m)) if m.contains(code)),
+                "{status}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn web_search_result_page_without_results_gives_zero() {
+        let (port, _count) = serve(http_ok("text/html", "<p>No results.</p>"));
+        let mut tool = WebSearchTool::new().unwrap();
+        tool.search_url = format!("http://127.0.0.1:{port}/");
+
+        let result = tool
+            .execute(serde_json::json!({ "query": "q" }))
+            .await
+            .unwrap();
+        assert_eq!(result["count"], 0);
+    }
+
+    #[test]
+    fn parse_title_with_inline_tags_is_kept() {
+        let html = r#"<a class="result__a" href="https://a/1">The <b>Rust</b> &amp; C</a>"#;
+        let results = parse_duckduckgo_results(html, 10);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["title"], "The Rust & C");
+    }
+
+    #[test]
+    fn parse_redirect_link_gives_the_target() {
+        for (link, want) in [
+            (
+                "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fx%3Fb%3D1&amp;rut=ab",
+                "https://a.example/x?b=1",
+            ),
+            (
+                "https://html.duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2F",
+                "https://a.example/",
+            ),
+            ("//duckduckgo.com/l/?q=1", "https://duckduckgo.com/l/?q=1"),
+            (
+                "https://b.example/l/?uddg=https%3A%2F%2Fa.example%2F",
+                "https://b.example/l/?uddg=https%3A%2F%2Fa.example%2F",
+            ),
+            ("/local", "/local"),
+        ] {
+            let html = format!(r#"<a class="result__a" href="{link}">T</a>"#);
+            let results = parse_duckduckgo_results(&html, 10);
+            assert_eq!(results[0]["url"], want);
+        }
     }
 
     #[tokio::test]

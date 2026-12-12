@@ -39,6 +39,9 @@ Change the item, make the public API block again in the same pull request, and a
 ## Breaking changes after 1.0.0-rc.5
 
 - kit-core, kit-http: `sanitize_error` and kit-http `sanitize_error_message` redact more (#1640). The value of a `private_key`, `access_key`, `credential`, `cookie`, `session_id` or `passphrase` key goes, with the same affixes as `token`, when `:` or `=` comes after the key. An unquoted `cookie` or `passphrase` value goes to the end of the line. A PEM private key block goes, also without a key name. Before, these values stayed. When the values of two keys touch, one `[REDACTED]` takes the place of both, and the key name of the second can go. The list of key names is closed; `docs/threat-model.md` has it.
+- agent: the default models of `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider`, the default summary model of `ContextManager` and the lists of `supported_models` are the current ones (#1636). Before, they were models that the providers retired. A default model can change in a minor version when its provider retires it. Set the model in your code to keep one.
+- agent: `ClaudeProvider` and `OpenAIProvider` return `AgentError::ApiError` for a reply that the model refused (#1636). Before, the reply was empty.
+- agent: `Agent::run` returns `AgentError::MalformedLLMResponse` when the token limit cut a reply with a tool call (#1636). Before, it ran the call.
 - frame: `read_csv` keeps a column of integers as text when a value is outside the `i64` range (#1632). Before, the column became float and lost digits.
 - frame: `read_csv` reads a quoted empty field as Null in a column of numbers or booleans (#1632). Before, the whole column became text. In a column of text it is still an empty string.
 - arraykit, plotkit: `NdArray::histogram` and the histogram chart count a value on a bin edge in the bin that starts there (#1630). Before, rounding could put it in the bin before. The last edge is exactly the maximum.

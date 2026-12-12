@@ -35,7 +35,7 @@ async fn claude_complete_stream_yields_chunks_and_sends_stream_body() {
     assert_eq!(body["top_p"], 0.25);
     assert_eq!(body["stop_sequences"], json!(["E"]));
     assert_eq!(body["tools"][0]["name"], "f");
-    assert_eq!(body["model"], "claude-sonnet-4-20250514");
+    assert_eq!(body["model"], "claude-sonnet-5-5");
 }
 
 #[tokio::test]

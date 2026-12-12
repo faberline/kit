@@ -5,6 +5,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 - kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` redact the values of `private_key`, `access_key`, `credential`, `cookie`, `session_id` and `passphrase` keys and PEM private key blocks. Each rule now reads the same text, so every secret in a text with more than one key is redacted. `docs/threat-model.md` has the closed list of key names (#1640).
+- agent: `WebSearchTool` returns an `HttpError` when the search site answers with a status other than 200. Before, it reported zero results. A title with inline tags is kept, and a result URL is the target page and not the redirect of the search site (#1637).
+- **Breaking**, agent: the default models are `claude-sonnet-5-5`, `gpt-6-luna` and `gemini-3.8-flash`, and `claude-haiku-5-5` for a context summary. The old ones are retired or end in January 2027. `supported_models` and `estimate_cost` list the current models (#1636).
+- **Breaking**, agent: a reply that Claude or OpenAI refused is an `AgentError::ApiError`. Before, it was an empty reply (#1636).
+- **Breaking**, agent: the agent loop returns `AgentError::MalformedLLMResponse` for a tool call in a reply that the token limit cut. Before, it ran the call with the arguments that it had (#1636).
+- agent: structured output works on the Claude models that refuse a forced tool (#1636).
+- agent: the idle timeout of a stream counts each byte from the server, so a model can think for longer than the timeout. A request without a stream has a limit of 10 minutes; before, 1 or 2 minutes (#1636).
+- agent: `ClaudeProvider` sends a limit of 16000 tokens when the request has none; before, 4096. It puts the results of parallel tool calls into one message (#1636).
+- agent: `OpenAIProvider` works with gpt-6 models with tools, and with compatible servers that send `"error": null`, an empty tool id or no token counts. `extras["reasoning_effort"]` sets the reasoning effort (#1636).
+- agent, agent-tools: the agent loop and `tools/list` give the tools in name order, so the prompt cache of a provider stays valid (#1636).
+- agent: a context summary that is empty does not replace the old messages. `tokenizer_for_model` uses `o200k_base` for models after gpt-5 (#1636).
 - plotkit: a box plot of few values keeps the box inside the axis. A whisker never ends inside the box, as in Matplotlib (#1634).
 - plotkit: values near the `f64` limit give finite coordinates. An annotation at a position that is not finite is not drawn (#1634).
 - kit-http: the request preflight compares an integer above 2^53 that is written as a float, such as `1e20`, exactly (#1634).

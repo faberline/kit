@@ -139,7 +139,13 @@ impl Tokenizer for EstimateTokenizer {
 pub fn tokenizer_for_model(model: &str) -> Box<dyn Tokenizer> {
     // OpenAI models: use tiktoken
     if model.starts_with("gpt-") || model.starts_with("o1") || model.starts_with("o3") {
-        if let Ok(t) = TiktokenTokenizer::for_model(model) {
+        // tiktoken does not know the names after gpt-5: count those as gpt-5.
+        let name = if crate::llm::gpt_generation(model) >= 5 {
+            "gpt-5"
+        } else {
+            model
+        };
+        if let Ok(t) = TiktokenTokenizer::for_model(name) {
             return Box::new(t);
         }
     }
@@ -186,6 +192,26 @@ pub fn truncate(text: &str, max_tokens: u32, model: &str) -> String {
 /// Model pricing per 1M tokens (input, output) in USD
 fn model_pricing(model: &str) -> Option<(f64, f64)> {
     match model {
+        "claude-fable-5-2" => Some((8.0, 40.0)),
+        "claude-fable-5-1" | "claude-fable-5" => Some((10.0, 50.0)),
+        "claude-opus-5-5" => Some((4.0, 20.0)),
+        "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6" => {
+            Some((5.0, 25.0))
+        }
+        "claude-sonnet-5-5" | "claude-sonnet-5" => Some((2.0, 10.0)),
+        "claude-sonnet-4-6" => Some((3.0, 15.0)),
+        "claude-haiku-5-5" => Some((0.10, 0.50)),
+        "claude-haiku-4-5" => Some((1.0, 5.0)),
+        "gpt-6.3-astra" => Some((8.0, 40.0)),
+        "gpt-6.2-sol" => Some((2.0, 10.0)),
+        "gpt-6.1-terra" => Some((1.0, 5.0)),
+        "gpt-6-luna" => Some((0.10, 0.50)),
+        "gpt-5.6-terra" => Some((2.0, 12.0)),
+        "gemini-3.8-flash" | "gemini-3.6-flash" => Some((1.50, 7.50)),
+        "gemini-3.5-flash-lite" => Some((0.30, 2.50)),
+        "gemini-3.1-flash-lite" => Some((0.25, 1.50)),
+        "gemini-3.1-pro-preview" => Some((2.0, 12.0)),
+        // Models that the providers no longer serve, for old records.
         "claude-sonnet-4-20250514" => Some((3.0, 15.0)),
         "claude-opus-4-20250514" => Some((15.0, 75.0)),
         "claude-3-5-sonnet-20241022" | "claude-3-5-sonnet-20240620" => Some((3.0, 15.0)),
@@ -200,7 +226,12 @@ fn model_pricing(model: &str) -> Option<(f64, f64)> {
     }
 }
 
-/// Estimate cost in USD for a given number of input tokens
+/// Estimate the cost in USD of a request with these token counts.
+///
+/// The prices are the standard list prices of December 2026 for a short prompt.
+/// Some models cost more for a long prompt, and a provider can change a price:
+/// use the bill of the provider for exact amounts. An unknown model counts as
+/// 1 USD per million input tokens and 3 USD per million output tokens.
 pub fn estimate_cost(input_tokens: u32, output_tokens: u32, model: &str) -> f64 {
     let (input_price, output_price) = model_pricing(model).unwrap_or((1.0, 3.0));
     (input_tokens as f64 * input_price + output_tokens as f64 * output_price) / 1_000_000.0

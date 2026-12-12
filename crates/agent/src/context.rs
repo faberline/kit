@@ -9,7 +9,9 @@ use std::sync::Arc;
 const DEFAULT_RESERVED_TOKENS: u32 = 4096;
 const DEFAULT_COMPACT_THRESHOLD: f64 = 0.80;
 const DEFAULT_KEEP_RECENT: usize = 4;
-const DEFAULT_COMPACT_MODEL: &str = "claude-3-haiku-20240307";
+const DEFAULT_COMPACT_MODEL: &str = "claude-haiku-5-5";
+/// Limit for the summary. The tokens that a model thinks with count too.
+const COMPACT_MAX_TOKENS: u32 = 4096;
 
 /// Context manager for conversation history and token budget tracking
 pub struct ContextManager {
@@ -24,8 +26,8 @@ pub struct ContextManager {
     model: String,
     /// Provider for LLM-based summarization during compaction
     compact_provider: Option<Arc<dyn LLMProvider>>,
-    /// Model to use for summarization (default: haiku)
-    compact_model: String,
+    /// Model to use for summarization, when the caller set one
+    compact_model: Option<String>,
     /// Fraction of max_tokens that triggers compaction (default: 0.80)
     compact_threshold: f64,
     /// Number of recent messages to always keep (default: 4)
@@ -45,7 +47,7 @@ impl ContextManager {
             tokenizer: Box::new(tokenizer::EstimateTokenizer::new()),
             model: String::new(),
             compact_provider: None,
-            compact_model: DEFAULT_COMPACT_MODEL.to_string(),
+            compact_model: None,
             compact_threshold: DEFAULT_COMPACT_THRESHOLD,
             keep_recent: DEFAULT_KEEP_RECENT,
         }
@@ -85,9 +87,12 @@ impl ContextManager {
         self.compact_provider = Some(provider);
     }
 
-    /// Set the model used for summarization
+    /// Set the model used for summarization.
+    ///
+    /// Without it, the OpenAI and Gemini providers use their default model, and
+    /// each other provider gets `claude-haiku-5-5`.
     pub fn set_compact_model(&mut self, model: impl Into<String>) {
-        self.compact_model = model.into();
+        self.compact_model = Some(model.into());
     }
 
     /// Set the system prompt
@@ -216,7 +221,12 @@ impl ContextManager {
     /// LLM-based summarization compression
     fn compress_with_summarization(&mut self) -> AgentResult<()> {
         let provider = self.compact_provider.as_ref().unwrap().clone();
-        let model = self.compact_model.clone();
+        let model = match &self.compact_model {
+            Some(model) => model.clone(),
+            // An empty name asks the provider for its default model.
+            None if matches!(provider.provider_name(), "openai" | "google") => String::new(),
+            None => DEFAULT_COMPACT_MODEL.to_string(),
+        };
 
         // Identify compressible messages (skip recent, keep system prompt separate)
         // Move the cut back so that no tool result is kept without the
@@ -266,9 +276,15 @@ impl ContextManager {
 
         // Execute summarization synchronously using tokio
         let request = CompletionRequest::new(vec![Message::user(summary_prompt)], &model)
-            .with_max_tokens(1024);
+            .with_max_tokens(COMPACT_MAX_TOKENS);
 
         let response = tokio::task::block_in_place(|| handle.block_on(provider.complete(request)))?;
+        // An empty summary would lose the old messages with no trace: use FIFO.
+        if response.content.trim().is_empty() {
+            return Err(AgentError::MalformedLLMResponse(
+                "the summary is empty".into(),
+            ));
+        }
 
         // Replace old messages with summary
         let summary_message = Message::system(format!("[Context Summary]: {}", response.content));

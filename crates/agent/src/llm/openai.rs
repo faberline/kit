@@ -43,7 +43,7 @@ impl OpenAIProvider {
         super::base_url::check_base_url(&base_url)?;
         let config = HttpClientConfig::new()
             .base_url(base_url.clone())
-            .timeout_secs(60.0)
+            .timeout_secs(super::REQUEST_TIMEOUT_SECS)
             .follow_redirects(false)
             .retry(kit_http::client::config::RetryConfig::default());
         let stream_config = HttpClientConfig::new()
@@ -58,7 +58,7 @@ impl OpenAIProvider {
             client: Arc::new(client),
             stream_client: Arc::new(stream_client),
             api_key: api_key.into(),
-            default_model: "gpt-4o".to_string(),
+            default_model: "gpt-6-luna".to_string(),
             stream_idle_timeout: std::time::Duration::from_secs(60),
         })
     }
@@ -69,7 +69,7 @@ impl OpenAIProvider {
         self
     }
 
-    /// Longest silence allowed inside a stream before it ends with an error.
+    /// Set the longest time without a byte from the server in a stream.
     pub fn with_stream_idle_timeout(mut self, d: std::time::Duration) -> Self {
         self.stream_idle_timeout = d;
         self
@@ -88,20 +88,26 @@ impl OpenAIProvider {
             role,
             content: Some(msg.content.clone()),
             name: msg.name.clone(),
-            tool_calls: msg.tool_calls.as_ref().map(|calls| {
-                calls
-                    .iter()
-                    .map(|c| OpenAIToolCall {
-                        id: c.id.clone(),
-                        r#type: "function".to_string(),
-                        function: OpenAIFunctionCall {
-                            name: c.name.clone(),
-                            arguments: c.arguments.to_string(),
-                        },
-                    })
-                    .collect()
-            }),
+            // OpenAI refuses an empty list.
+            tool_calls: msg
+                .tool_calls
+                .as_ref()
+                .filter(|c| !c.is_empty())
+                .map(|calls| {
+                    calls
+                        .iter()
+                        .map(|c| OpenAIToolCall {
+                            id: c.id.clone(),
+                            r#type: "function".to_string(),
+                            function: OpenAIFunctionCall {
+                                name: c.name.clone(),
+                                arguments: c.arguments.to_string(),
+                            },
+                        })
+                        .collect()
+                }),
             tool_call_id: msg.tool_call_id.clone(),
+            refusal: None,
         }
     }
 
@@ -138,6 +144,7 @@ impl OpenAIProvider {
         let tools: Option<Vec<OpenAITool>> = request
             .tools
             .as_ref()
+            .filter(|tools| !tools.is_empty())
             .map(|tools| tools.iter().map(|t| self.convert_tool(t)).collect());
 
         let mut body = serde_json::json!({
@@ -164,6 +171,13 @@ impl OpenAIProvider {
                 "max_tokens"
             };
             body[key] = serde_json::json!(max_tokens);
+        }
+
+        // The gpt-6 models accept tools on this endpoint only without reasoning.
+        if let Some(effort) = request.extras.get("reasoning_effort") {
+            body["reasoning_effort"] = effort.clone();
+        } else if tools.is_some() && gpt_generation(model) >= 6 {
+            body["reasoning_effort"] = serde_json::json!("none");
         }
 
         if let Some(tools) = tools {
@@ -194,15 +208,36 @@ impl OpenAIProvider {
 }
 
 /// True when the model needs `max_completion_tokens` instead of `max_tokens`
-/// (the o-series and gpt-5 names).
+/// (the o-series, and gpt-5 and later).
 fn uses_max_completion_tokens(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
     if matches!(m.as_str(), "o1" | "o3" | "o4") {
         return true;
     }
-    ["o1-", "o3-", "o4-", "o1.", "o3.", "o4.", "gpt-5"]
-        .iter()
-        .any(|prefix| m.starts_with(prefix))
+    gpt_generation(&m) >= 5
+        || ["o1-", "o3-", "o4-", "o1.", "o3.", "o4."]
+            .iter()
+            .any(|prefix| m.starts_with(prefix))
+}
+
+/// The number after `gpt-`: 6 for `gpt-6-luna`. 0 for another name. Azure
+/// writes 3.5 as `35`, which counts as 3.
+pub(crate) fn gpt_generation(model: &str) -> u32 {
+    let m = model.to_ascii_lowercase();
+    let digits = m
+        .strip_prefix("gpt-")
+        .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .unwrap_or_default();
+    match digits.parse() {
+        Ok(35) => 3,
+        Ok(n) => n,
+        Err(_) => 0,
+    }
+}
+
+/// The error for a reply that holds a refusal in place of content.
+pub(super) fn refusal_error(text: &str) -> AgentError {
+    AgentError::ApiError(format!("OpenAI refused the request: {text}"))
 }
 
 /// Return a copy of `schema` that meets OpenAI strict mode, or `None` when it cannot.
@@ -308,7 +343,12 @@ fn parse_response(response_text: &str) -> AgentResult<CompletionResponse> {
         .next()
         .ok_or_else(|| AgentError::ApiError("No choices in response".to_string()))?;
 
-    let tool_calls: Option<Vec<ToolCall>> = match choice.message.tool_calls {
+    if let Some(text) = choice.message.refusal.filter(|t| !t.is_empty()) {
+        return Err(refusal_error(&text));
+    }
+
+    let tool_calls = choice.message.tool_calls.filter(|c| !c.is_empty());
+    let tool_calls: Option<Vec<ToolCall>> = match tool_calls {
         None => None,
         Some(calls) => {
             let mut parsed = Vec::with_capacity(calls.len());
@@ -355,15 +395,18 @@ impl LLMProvider for OpenAIProvider {
     }
 
     fn supported_models(&self) -> Vec<String> {
-        vec![
-            "gpt-4o".to_string(),
-            "gpt-4o-mini".to_string(),
-            "gpt-4-turbo".to_string(),
-            "gpt-4".to_string(),
-            "gpt-3.5-turbo".to_string(),
-            "o1".to_string(),
-            "o1-mini".to_string(),
+        [
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-4o",
+            "gpt-4o-mini",
         ]
+        .map(String::from)
+        .to_vec()
     }
 
     async fn complete(&self, request: CompletionRequest) -> AgentResult<CompletionResponse> {
@@ -416,9 +459,11 @@ impl LLMProvider for OpenAIProvider {
                 }
             })?;
 
-        let chunk_stream = Box::pin(openai_stream::parse_openai_sse_stream(byte_stream));
+        let chunk_stream = Box::pin(openai_stream::parse_openai_sse_stream(
+            byte_stream,
+            self.stream_idle_timeout,
+        ));
         let chunk_stream = super::claude::redact_stream_errors(chunk_stream, self.api_key.clone());
-        let chunk_stream = super::claude::with_idle_timeout(chunk_stream, self.stream_idle_timeout);
 
         Ok(Box::pin(chunk_stream))
     }
@@ -435,6 +480,9 @@ struct OpenAIMessage {
     tool_calls: Option<Vec<OpenAIToolCall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<String>,
+    /// Only in a reply: the text of a refusal.
+    #[serde(default, skip_serializing)]
+    refusal: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -465,10 +513,10 @@ struct OpenAIFunction {
 
 #[derive(Debug, Deserialize)]
 struct OpenAIResponse {
-    #[allow(dead_code)]
-    id: String,
     model: String,
     choices: Vec<OpenAIChoice>,
+    /// Some compatible servers leave it out.
+    #[serde(default)]
     usage: OpenAIUsage,
 }
 
@@ -478,7 +526,7 @@ struct OpenAIChoice {
     finish_reason: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct OpenAIUsage {
     prompt_tokens: u32,
     completion_tokens: u32,
@@ -577,6 +625,9 @@ mod tests {
             "o4-mini",
             "gpt-5",
             "gpt-5-mini",
+            "gpt-5.6-terra",
+            "gpt-6-luna",
+            "gpt-10",
             "O3-mini",
         ] {
             assert!(
@@ -589,6 +640,8 @@ mod tests {
             "gpt-4o-mini",
             "gpt-4-turbo",
             "gpt-3.5-turbo",
+            "gpt-35-turbo",
+            "gpt-oss-20b",
             "ft:gpt-4o:x",
             "omni",
             "",
@@ -608,6 +661,61 @@ mod tests {
         let body = provider.build_body(&request, "o3-mini").unwrap();
         assert_eq!(body["max_completion_tokens"], 100);
         assert!(body.get("max_tokens").is_none());
+    }
+
+    /// gpt-6 refuses tools with reasoning on this endpoint (#1636).
+    #[test]
+    fn build_body_turns_reasoning_off_for_gpt6_with_tools() {
+        let provider = OpenAIProvider::new("k").unwrap();
+        let tool = ToolDefinition {
+            name: "f".to_string(),
+            description: "d".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        };
+        let plain = CompletionRequest::new(vec![Message::user("hi")], "m");
+        let body = provider.build_body(&plain, "gpt-6-luna").unwrap();
+        assert!(body.get("reasoning_effort").is_none());
+
+        let mut request = plain.clone().with_tools(vec![tool]);
+        let body = provider.build_body(&request, "gpt-6-luna").unwrap();
+        assert_eq!(body["reasoning_effort"], "none");
+        let body = provider.build_body(&request, "gpt-4o").unwrap();
+        assert!(body.get("reasoning_effort").is_none());
+
+        let low = serde_json::json!("low");
+        request.extras.insert("reasoning_effort".to_string(), low);
+        let body = provider.build_body(&request, "gpt-6-luna").unwrap();
+        assert_eq!(body["reasoning_effort"], "low");
+    }
+
+    /// OpenAI answers HTTP 400 to an empty list (#1636).
+    #[test]
+    fn build_body_leaves_out_empty_lists() {
+        let provider = OpenAIProvider::new("k").unwrap();
+        let message = Message::assistant("hi").with_tool_calls(vec![]);
+        let request = CompletionRequest::new(vec![message], "gpt-4o").with_tools(vec![]);
+        let body = provider.build_body(&request, "gpt-4o").unwrap();
+        assert!(body.get("tools").is_none());
+        assert!(body["messages"][0].get("tool_calls").is_none());
+    }
+
+    #[test]
+    fn a_refusal_is_an_error_and_an_empty_call_list_is_none() {
+        let reply = |message: serde_json::Value| {
+            let choice = serde_json::json!({"message": message, "finish_reason": "stop"});
+            parse_response(&serde_json::json!({"model": "m", "choices": [choice]}).to_string())
+        };
+        let refused = serde_json::json!({"role": "assistant", "content": null, "refusal": "No."});
+        let err = reply(refused).unwrap_err();
+        assert!(matches!(err, AgentError::ApiError(m) if m == "OpenAI refused the request: No."));
+
+        let text = serde_json::json!({
+            "role": "assistant", "content": "a", "refusal": null, "tool_calls": []
+        });
+        let response = reply(text).unwrap();
+        assert_eq!(response.content, "a");
+        assert!(response.tool_calls.is_none());
+        assert_eq!(response.usage.total_tokens, 0);
     }
 
     #[test]
