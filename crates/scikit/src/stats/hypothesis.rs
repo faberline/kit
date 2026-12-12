@@ -448,7 +448,7 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// normality with estimated parameters (SciPy has `goodness_of_fit` for that).
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
-    let mean: f64 = x.iter().sum::<f64>() / n;
+    let mean = mean_of(x);
     let std: f64 = (x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     // Fewer than 2 values, constant data, NaN and infinity have no valid z-scores.
     if !(std.is_finite() && std > 0.0) {
@@ -582,6 +582,7 @@ mod tests {
         assert!(nan(f_oneway(&[&a, &b])) && differ(f_oneway(&[&a, &b, &c])));
         assert!(nan(pearsonr(&a, &a)) && nan(pearsonr(&a, &[1.0, 2.0, 4.0])));
         assert!(nan(pearsonr(&[1.0, 2.0, 4.0], &a)));
+        assert!(nan(kstest_normal(&a)) && nan(kstest_normal(&b)));
     }
 
     #[test]

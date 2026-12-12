@@ -117,7 +117,9 @@ impl Uniform {
 
 impl ContinuousDistribution for Uniform {
     fn pdf(&self, x: f64) -> f64 {
-        if x >= self.a && x <= self.b {
+        if x.is_nan() {
+            f64::NAN
+        } else if x >= self.a && x <= self.b {
             1.0 / (self.b - self.a)
         } else {
             0.0
@@ -164,18 +166,18 @@ impl Exponential {
 
 impl ContinuousDistribution for Exponential {
     fn pdf(&self, x: f64) -> f64 {
-        if x >= 0.0 {
-            self.lambda * (-self.lambda * x).exp()
-        } else {
+        if x < 0.0 {
             0.0
+        } else {
+            self.lambda * (-self.lambda * x).exp()
         }
     }
 
     fn cdf(&self, x: f64) -> f64 {
-        if x >= 0.0 {
-            -(-self.lambda * x).exp_m1()
-        } else {
+        if x < 0.0 {
             0.0
+        } else {
+            -(-self.lambda * x).exp_m1()
         }
     }
 
@@ -212,12 +214,19 @@ impl Gamma {
 
 impl ContinuousDistribution for Gamma {
     fn pdf(&self, x: f64) -> f64 {
-        if x <= 0.0 {
+        let k = self.shape;
+        if x < 0.0 || x == f64::INFINITY {
             return 0.0;
         }
-        let k = self.shape;
-        let theta = self.scale;
-        ((k - 1.0) * x.ln() - x / theta - k * theta.ln() - ln_gamma(k)).exp()
+        if x == 0.0 {
+            return at_zero(k, 1.0 / self.scale);
+        }
+        let z = x / self.scale;
+        if k < 1.0 {
+            poisson_raw(k, z) * k / x
+        } else {
+            poisson_raw(k - 1.0, z) / self.scale
+        }
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -266,13 +275,14 @@ impl ContinuousDistribution for Beta {
         if !(0.0..=1.0).contains(&x) {
             return 0.0;
         }
-        if x == 0.0 || x == 1.0 {
-            let b = beta_fn(self.alpha, self.beta);
-            return x.powf(self.alpha - 1.0) * (1.0 - x).powf(self.beta - 1.0) / b;
+        let (a, b) = (self.alpha, self.beta);
+        if x == 0.0 {
+            return at_zero(a, b);
         }
-        // Log space: the power terms and B(a, b) underflow for shapes above about 520.
-        let ln_b = ln_gamma(self.alpha) + ln_gamma(self.beta) - ln_gamma(self.alpha + self.beta);
-        ((self.alpha - 1.0) * x.ln() + (self.beta - 1.0) * (-x).ln_1p() - ln_b).exp()
+        if x == 1.0 {
+            return at_zero(b, a);
+        }
+        binomial_raw(a, b, x, 1.0 - x) * (a / x) * (b / (1.0 - x)) / (a + b)
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -317,20 +327,17 @@ impl StudentT {
 impl ContinuousDistribution for StudentT {
     fn pdf(&self, x: f64) -> f64 {
         let v = self.df;
-        (ln_gamma((v + 1.0) / 2.0)
-            - ln_gamma(v / 2.0)
-            - 0.5 * (v * PI).ln()
-            - (v + 1.0) / 2.0 * (x * x / v).ln_1p())
-        .exp()
+        (ln_gamma_ratio(0.5, v / 2.0) - 0.5 * (v * PI).ln() - (v + 1.0) / 2.0 * (x * x / v).ln_1p())
+            .exp()
     }
 
     fn cdf(&self, x: f64) -> f64 {
         let v = self.df;
-        let t = v / (v + x * x);
+        let tail = 0.5 * student_t_two_sided_p(v, x);
         if x >= 0.0 {
-            1.0 - 0.5 * incomplete_beta(v / 2.0, 0.5, t)
+            1.0 - tail
         } else {
-            0.5 * incomplete_beta(v / 2.0, 0.5, t)
+            tail
         }
     }
 
@@ -374,12 +381,8 @@ impl ChiSquared {
 
 impl ContinuousDistribution for ChiSquared {
     fn pdf(&self, x: f64) -> f64 {
-        if x <= 0.0 {
-            return 0.0;
-        }
-        let k = self.df;
-        ((k / 2.0 - 1.0) * x.ln() - x / 2.0 - k / 2.0 * std::f64::consts::LN_2 - ln_gamma(k / 2.0))
-            .exp()
+        let (shape, scale) = (self.df / 2.0, 2.0);
+        Gamma { shape, scale }.pdf(x)
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -422,26 +425,35 @@ impl FDistribution {
 
 impl ContinuousDistribution for FDistribution {
     fn pdf(&self, x: f64) -> f64 {
-        if x <= 0.0 {
+        if x < 0.0 || x == f64::INFINITY {
             return 0.0;
         }
-        let d1 = self.d1;
-        let d2 = self.d2;
-        let ln_num = 0.5 * (d1 * (d1 * x).ln() + d2 * d2.ln() - (d1 + d2) * (d1 * x + d2).ln());
-        let ln_beta = ln_gamma(d1 / 2.0) + ln_gamma(d2 / 2.0) - ln_gamma((d1 + d2) / 2.0);
-        (ln_num - x.ln() - ln_beta).exp()
+        let (a, b) = (self.d1 / 2.0, self.d2 / 2.0);
+        if x == 0.0 {
+            return at_zero(a, 1.0);
+        }
+        // `p` is the Beta(a, b) variable that belongs to `x`.
+        let ratio = a * x / b;
+        let p = if ratio < 1.0 {
+            ratio / (1.0 + ratio)
+        } else {
+            1.0 / (1.0 + 1.0 / ratio)
+        };
+        let q = 1.0 / (1.0 + ratio);
+        binomial_raw(a, b, p, q) * (a / x) * (b / (a + b))
     }
 
     fn cdf(&self, x: f64) -> f64 {
         if x <= 0.0 {
             return 0.0;
         }
-        if x == f64::INFINITY {
-            return 1.0;
-        }
         let d1 = self.d1;
         let d2 = self.d2;
-        incomplete_beta(d1 / 2.0, d2 / 2.0, d1 * x / (d1 * x + d2))
+        let sum = d1 * x + d2;
+        if sum == f64::INFINITY {
+            return 1.0;
+        }
+        incomplete_beta_xy(d1 / 2.0, d2 / 2.0, d1 * x / sum, d2 / sum)
     }
 
     fn mean(&self) -> f64 {
@@ -493,14 +505,11 @@ impl DiscreteDistribution for Binomial {
         if k > self.n {
             return 0.0;
         }
-        let (n, k) = (self.n as f64, k as f64);
-        let successes = if k == 0.0 { 0.0 } else { k * self.p.ln() };
-        let failures = if n == k {
-            0.0
-        } else {
-            (n - k) * (-self.p).ln_1p()
-        };
-        (ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0) + successes + failures).exp()
+        if self.p == 0.0 || self.p == 1.0 {
+            let only = if self.p == 0.0 { 0 } else { self.n };
+            return if k == only { 1.0 } else { 0.0 };
+        }
+        binomial_raw(k as f64, (self.n - k) as f64, self.p, 1.0 - self.p)
     }
 
     fn cdf(&self, k: u64) -> f64 {
@@ -514,7 +523,7 @@ impl DiscreteDistribution for Binomial {
             return 0.0;
         }
         let (n, p, q) = (self.n as f64, self.p, 1.0 - self.p);
-        let start = binomial_pmf_exact(self.n, k, p);
+        let start = binomial_raw(k as f64, (self.n - k) as f64, p, q);
         let mut term = start;
         if k as f64 <= n * p {
             // Lower tail: the terms fall as i goes down from k.
@@ -570,7 +579,7 @@ impl Poisson {
 
 impl DiscreteDistribution for Poisson {
     fn pmf(&self, k: u64) -> f64 {
-        (k as f64 * self.lambda.ln() - self.lambda - ln_gamma(k as f64 + 1.0)).exp()
+        poisson_raw(k as f64, self.lambda)
     }
 
     fn cdf(&self, k: u64) -> f64 {
@@ -578,7 +587,7 @@ impl DiscreteDistribution for Poisson {
         if !(lambda > 0.0 && lambda.is_finite()) {
             return f64::NAN;
         }
-        let start = poisson_pmf_exact(k, lambda);
+        let start = poisson_raw(k as f64, lambda);
         let mut term = start;
         if k as f64 <= lambda {
             // Lower tail: the terms fall as i goes down from k.
@@ -642,7 +651,11 @@ impl DiscreteDistribution for Geometric {
         if k == 0 {
             return 0.0;
         }
-        (1.0 - self.p).powf((k - 1) as f64) * self.p
+        if k == 1 {
+            return self.p;
+        }
+        // `1 - p` loses the digits of a small `p`.
+        ((k - 1) as f64 * (-self.p).ln_1p()).exp() * self.p
     }
 
     fn cdf(&self, k: u64) -> f64 {
@@ -733,7 +746,8 @@ fn erfc_cf(x: f64) -> f64 {
 
 /// Gamma function using Lanczos approximation.
 pub fn gamma_fn(x: f64) -> f64 {
-    if x <= 0.0 && x == x.floor() {
+    // Above 171.7 the result does not fit in an `f64`.
+    if x > 172.0 || (x <= 0.0 && x == x.floor()) {
         return f64::INFINITY;
     }
 
@@ -757,7 +771,7 @@ pub fn gamma_fn(x: f64) -> f64 {
 
 /// Log gamma function ln Γ(x), finite for large x. Poles return +infinity.
 pub fn ln_gamma(x: f64) -> f64 {
-    if x <= 0.0 && x == x.floor() {
+    if x == f64::INFINITY || (x <= 0.0 && x == x.floor()) {
         return f64::INFINITY;
     }
 
@@ -820,7 +834,7 @@ fn regularized_gamma_p(s: f64, x: f64) -> f64 {
     if x == f64::INFINITY {
         return 1.0;
     }
-    let ln_pre = s * x.ln() - x - ln_gamma(s);
+    let pre = poisson_raw(s, x) * s;
     if x < s + 1.0 {
         let mut term = 1.0 / s;
         let mut sum = term;
@@ -828,15 +842,16 @@ fn regularized_gamma_p(s: f64, x: f64) -> f64 {
             term *= x / (s + n as f64);
             sum += term;
             if term < 1e-16 * sum {
-                return ln_pre.exp() * sum;
+                return pre * sum;
             }
         }
         return f64::NAN;
     }
-    1.0 - ln_pre.exp() * gamma_cf(s, x)
+    1.0 - pre * gamma_cf(s, x)
 }
 
 /// Continued fraction for Q(s, x) without the prefactor (modified Lentz).
+/// NaN when it does not converge.
 fn gamma_cf(s: f64, x: f64) -> f64 {
     const TINY: f64 = 1e-300;
     let mut b = x + 1.0 - s;
@@ -854,10 +869,10 @@ fn gamma_cf(s: f64, x: f64) -> f64 {
         let delta = d * c;
         h *= delta;
         if (delta - 1.0).abs() < 1e-15 {
-            break;
+            return h;
         }
     }
-    h
+    f64::NAN
 }
 
 /// Regularized upper incomplete gamma function Q(s, x) = 1 - P(s, x).
@@ -871,7 +886,7 @@ fn regularized_gamma_q(s: f64, x: f64) -> f64 {
     if x < s + 1.0 {
         return 1.0 - regularized_gamma_p(s, x);
     }
-    (s * x.ln() - x - ln_gamma(s)).exp() * gamma_cf(s, x)
+    poisson_raw(s, x) * s * gamma_cf(s, x)
 }
 
 /// Chi-squared survival function P(X > x) for `df` degrees of freedom.
@@ -888,13 +903,27 @@ pub(crate) fn chi2_sf(df: f64, x: f64) -> f64 {
 /// freedom. It is `I_x(df / 2, 1 / 2)` with `x = df / (df + t^2)`, so a small
 /// tail does not round to zero.
 pub(crate) fn student_t_two_sided_p(df: f64, t: f64) -> f64 {
-    incomplete_beta(df / 2.0, 0.5, df / (df + t * t))
+    let t2 = t * t;
+    if t2 == f64::INFINITY {
+        return 0.0;
+    }
+    if df >= 1.0e8 {
+        // The continued fraction loses the digits of `t2 / df`. The transform of Wallace to a
+        // normal variable has an error below 1 / df.
+        let z = (df * (t2 / df).ln_1p()).sqrt() * ((8.0 * df + 1.0) / (8.0 * df + 3.0));
+        return erfc(z / std::f64::consts::SQRT_2);
+    }
+    incomplete_beta_xy(df / 2.0, 0.5, df / (df + t2), t2 / (df + t2))
 }
 
 /// F survival function P(X > x) for `d1` and `d2` degrees of freedom. It is
 /// `I_y(d2 / 2, d1 / 2)` with `y = d2 / (d2 + d1 x)`.
 pub(crate) fn f_sf(d1: f64, d2: f64, x: f64) -> f64 {
-    incomplete_beta(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * x))
+    let sum = d2 + d1 * x;
+    if sum == f64::INFINITY {
+        return 0.0;
+    }
+    incomplete_beta_xy(d2 / 2.0, d1 / 2.0, d2 / sum, d1 * x / sum)
 }
 
 /// ln Γ(a + b) − ln Γ(b).
@@ -932,11 +961,19 @@ fn beta_series(a: f64, b: f64, x: f64) -> f64 {
 ///
 /// For a huge `b` (at least 1e3, above `a`) with `x * (a + b) <= 500`, it
 /// uses a power series instead of the continued fraction.
+///
+/// The result is NaN when the continued fraction does not converge. That needs an `a` or a `b`
+/// above about 1e16.
 pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
+    incomplete_beta_xy(a, b, x, 1.0 - x)
+}
+
+/// [`incomplete_beta`] with `y = 1 - x` from the caller. `1 - x` loses the digits of a small `y`.
+fn incomplete_beta_xy(a: f64, b: f64, x: f64, y: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
-    if x >= 1.0 {
+    if y <= 0.0 {
         return 1.0;
     }
     if b >= 1.0e3 && b > a && x * (a + b) <= 500.0 {
@@ -944,16 +981,16 @@ pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
     }
 
     // Use continued fraction expansion
-    let bt = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (-x).ln_1p()).exp();
+    let pre = binomial_raw(a, b, x, y);
 
     if x < (a + 1.0) / (a + b + 2.0) {
-        bt * beta_cf(a, b, x) / a
+        pre * beta_cf(a, b, x) * (b / (a + b))
     } else {
-        1.0 - bt * beta_cf(b, a, 1.0 - x) / b
+        1.0 - pre * beta_cf(b, a, y) * (a / (a + b))
     }
 }
 
-/// Continued fraction for incomplete beta.
+/// Continued fraction for incomplete beta. NaN when it does not converge.
 fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
     let qab = a + b;
     let qap = a + 1.0;
@@ -992,14 +1029,26 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
         h *= del;
 
         if (del - 1.0).abs() < 1e-10 {
-            break;
+            return h;
         }
     }
 
-    h
+    f64::NAN
 }
 
-/// Stirling error ln n! - ((n + 1/2) ln n - n + ln sqrt(2 pi)) for an integer `n >= 1`.
+/// The density at 0 of a distribution with the factor `x^(shape - 1)`: infinite below
+/// shape 1, `value` at shape 1 and 0 above it.
+fn at_zero(shape: f64, value: f64) -> f64 {
+    if shape < 1.0 {
+        f64::INFINITY
+    } else if shape == 1.0 {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// Stirling error ln Gamma(n + 1) - ((n + 1/2) ln n - n + ln sqrt(2 pi)) for `n > 0`.
 fn stirling_error(n: f64) -> f64 {
     if n <= 15.0 {
         return ln_gamma(n + 1.0) - (n + 0.5) * n.ln() + n - 0.5 * (2.0 * PI).ln();
@@ -1030,30 +1079,29 @@ fn bd0(x: f64, np: f64) -> f64 {
     s
 }
 
-/// Binomial pmf for `0 < p < 1` by the saddle-point form, exact for a huge `n`.
-fn binomial_pmf_exact(n: u64, k: u64, p: f64) -> f64 {
-    let q = 1.0 - p;
-    let (nf, kf) = (n as f64, k as f64);
-    if k == 0 {
-        return (nf * (-p).ln_1p()).exp();
+/// `C(x + y, x) p^x q^y` for real `x, y >= 0` and `q = 1 - p`, with `0 < p < 1`.
+///
+/// This is the saddle-point form of Loader. The log gamma terms of the plain form cancel,
+/// so it has no correct digit for a huge `x + y`.
+fn binomial_raw(x: f64, y: f64, p: f64, q: f64) -> f64 {
+    if x == 0.0 {
+        return (y * (-p).ln_1p()).exp();
     }
-    let rest = nf - kf;
-    (stirling_error(nf)
-        - stirling_error(kf)
-        - stirling_error(rest)
-        - bd0(kf, nf * p)
-        - bd0(rest, nf * q))
-    .exp()
-        * (nf / (2.0 * PI * kf * rest)).sqrt()
+    if y == 0.0 {
+        return (x * p.ln()).exp();
+    }
+    let n = x + y;
+    let ln =
+        stirling_error(n) - stirling_error(x) - stirling_error(y) - bd0(x, n * p) - bd0(y, n * q);
+    ln.exp() * (n / x / y / (2.0 * PI)).sqrt()
 }
 
-/// Poisson pmf by the saddle-point form, exact for a huge `k` or `lambda`.
-fn poisson_pmf_exact(k: u64, lambda: f64) -> f64 {
-    if k == 0 {
+/// `lambda^k e^-lambda / Gamma(k + 1)` for a real `k >= 0`, by the saddle-point form.
+fn poisson_raw(k: f64, lambda: f64) -> f64 {
+    if k == 0.0 {
         return (-lambda).exp();
     }
-    let kf = k as f64;
-    (-stirling_error(kf) - bd0(kf, lambda)).exp() / (2.0 * PI * kf).sqrt()
+    (-stirling_error(k) - bd0(k, lambda)).exp() / (2.0 * PI * k).sqrt()
 }
 
 /// Factorial n!
@@ -1092,6 +1140,116 @@ pub fn binomial_coef(n: u64, k: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type Dist<'a> = &'a dyn ContinuousDistribution;
+
+    /// The density at the ends of the support, as in SciPy (#1649).
+    #[test]
+    fn the_pdf_at_zero_at_infinity_and_at_nan() {
+        let inf = f64::INFINITY;
+        let at_zero: [(Dist, f64); 13] = [
+            (&Gamma::new(0.5, 2.0), inf),
+            (&Gamma::new(1.0, 2.0), 0.5),
+            (&Gamma::new(2.5, 2.0), 0.0),
+            (&ChiSquared::new(1.0), inf),
+            (&ChiSquared::new(2.0), 0.5),
+            (&ChiSquared::new(3.0), 0.0),
+            (&FDistribution::new(1.0, 7.0), inf),
+            (&FDistribution::new(2.0, 7.0), 1.0),
+            (&FDistribution::new(3.0, 7.0), 0.0),
+            (&Beta::new(0.5, 3.0), inf),
+            (&Beta::new(1.0, 3.0), 3.0),
+            (&Beta::new(1000.0, 1000.0), 0.0),
+            (&Exponential::new(3.0), 3.0),
+        ];
+        for (i, (d, want)) in at_zero.iter().enumerate() {
+            assert_eq!(d.pdf(0.0), *want, "{i}");
+            assert_eq!((d.pdf(-1.0), d.pdf(inf)), (0.0, 0.0), "{i}");
+            assert_eq!((d.cdf(0.0), d.cdf(inf)), (0.0, 1.0), "{i}");
+            assert!(d.pdf(f64::NAN).is_nan() && d.cdf(f64::NAN).is_nan(), "{i}");
+        }
+        for (a, b, want) in [(3.0, 0.5, inf), (3.0, 1.0, 3.0), (900.0, 900.0, 0.0)] {
+            assert_eq!(Beta::new(a, b).pdf(1.0), want);
+        }
+        assert!(Uniform::new(0.0, 1.0).pdf(f64::NAN).is_nan());
+    }
+
+    /// A density of a huge parameter is near the one of the normal limit (#1649).
+    #[test]
+    fn the_densities_keep_their_digits_for_a_huge_parameter() {
+        for n in [1_000_000_000u64, 1_000_000_000_000, 1_000_000_000_000_000] {
+            let l = n as f64;
+            let peak = |variance: f64| 1.0 / (2.0 * PI * variance).sqrt();
+            let cases = [
+                ("binomial", Binomial::new(n, 0.5).pmf(n / 2), peak(l / 4.0)),
+                ("poisson", Poisson::new(l).pmf(n), peak(l)),
+                ("gamma", Gamma::new(l, 1.0).pdf(l), peak(l)),
+                ("chi2", ChiSquared::new(l).pdf(l), peak(2.0 * l)),
+                ("t", StudentT::new(l).pdf(0.0), peak(1.0)),
+                ("beta", Beta::new(l, l).pdf(0.5), peak(1.0 / (8.0 * l))),
+                ("f", FDistribution::new(l, l).pdf(1.0), peak(4.0 / l)),
+                (
+                    "geometric",
+                    Geometric::new(1.0 / l).pmf(n),
+                    (-1.0_f64).exp() / l,
+                ),
+            ];
+            for (name, got, want) in cases {
+                assert!((got / want - 1.0).abs() < 1e-8, "{name} {n}: {got} {want}");
+            }
+            let normal = Normal::standard();
+            for t in [-8.0, -1.0, 0.0, 1.0, 2.5] {
+                let (got, want) = (StudentT::new(l).cdf(t), normal.cdf(t));
+                assert!((got / want - 1.0).abs() < 1e-5, "{n} {t}: {got} {want}");
+            }
+        }
+    }
+
+    /// The density is the slope of the cdf, for small and for large shapes (#1649).
+    #[test]
+    fn the_pdf_is_the_slope_of_the_cdf() {
+        let check = |name: &str, d: Dist, x: f64| {
+            let end = if name == "beta" { 1.0 } else { f64::INFINITY };
+            let h = x.min(end - x) * 1e-5;
+            let slope = (d.cdf(x + h) - d.cdf(x - h)) / (2.0 * h);
+            let p = d.pdf(x);
+            assert!(
+                (slope - p).abs() < 1e-4 * p + 1e-6 / x,
+                "{name} {x}: {p} {slope}"
+            );
+        };
+        let shapes = [0.01, 0.3, 1.0, 1.7, 14.9, 15.1, 80.0, 900.0];
+        for a in shapes {
+            for q in [0.2, 0.9, 1.1, 3.0] {
+                check("gamma", &Gamma::new(a, 3.0), a * 3.0 * q);
+                check("chi2", &ChiSquared::new(a), a * q);
+                check("t", &StudentT::new(a), q);
+                for b in shapes {
+                    check("f", &FDistribution::new(a, b), q);
+                    check("beta", &Beta::new(a, b), a / (a + b) * q.min(1.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_special_functions_at_their_limits() {
+        assert_eq!(gamma_fn(1e10), f64::INFINITY);
+        assert_eq!(gamma_fn(f64::INFINITY), f64::INFINITY);
+        assert_eq!(ln_gamma(f64::INFINITY), f64::INFINITY);
+        // Too many steps: no result instead of a wrong one.
+        assert!(incomplete_beta(1e19, 1e19, 0.5).is_nan());
+        assert!(gamma_cf(1e19, 1e19).is_nan());
+        assert_eq!(f_sf(2.0, 3.0, f64::INFINITY), 0.0);
+        assert_eq!(student_t_two_sided_p(3.0, 1e200), 0.0);
+        // The two forms agree where the method changes.
+        for t in [0.5, 3.0, 8.0, 20.0] {
+            let (below, above) = (9.99e7, 1e8);
+            let ratio = student_t_two_sided_p(below, t) / student_t_two_sided_p(above, t);
+            assert!((ratio - 1.0).abs() < 1e-6, "{t} {ratio}");
+        }
+        assert!(student_t_two_sided_p(3.0, f64::NAN).is_nan());
+    }
 
     #[test]
     fn binomial_coef_is_infinite_for_a_huge_n() {

@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `pdf` and `pmf` keep their digits for a huge parameter. Before, `Poisson::pmf` with a rate of 1e15 was wrong by a factor of 9. `Gamma`, `ChiSquared` and `FDistribution` give the limit of the density at 0, and 0 at infinity, as SciPy does; `Beta::pdf` does not give NaN at 0 and 1. A NaN argument gives NaN in `Uniform` and `Exponential`. `kstest_normal` gives NaN for equal values (#1649).
 - scikit, arraykit, frame: values that are all equal have no variance, also when their sum has a rounding error. Before, `ttest_ind` of two samples of 0.1 gave a p-value of 0.04, and `pearsonr` gave 1. This applies to the t-tests, `f_oneway`, `pearsonr`, `skew`, `kurtosis`, `zscore`, `corrcoef` and `Series::corr`. `chi2_contingency` gives NaN for a negative count (#1648).
 - scikit: `LinearRegression` gives the correct coefficients when the units of the columns are far apart. Before, it could set the coefficient of the smaller column to 0 (#1648).
 - scikit: `brentq` and `bisect` return `InvalidInput` when `f(x)` is NaN, as SciPy does. Before, they could return an end of the interval as a root. `interp1d` with `Nearest` gives NaN for a query point that is NaN, and `downsample` with `Min` or `Max` gives NaN for a group with only NaN (#1647).
