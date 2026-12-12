@@ -13,8 +13,9 @@ pub(super) fn parse_openai_sse_stream(
     byte_stream: Pin<
         Box<dyn Stream<Item = Result<bytes::Bytes, kit_http::client::HttpError>> + Send>,
     >,
+    idle: std::time::Duration,
 ) -> impl Stream<Item = AgentResult<StreamChunk>> + Send {
-    parse_sse_stream(byte_stream, OpenAiSseParser::new(), |e| {
+    parse_sse_stream(byte_stream, OpenAiSseParser::new(), idle, |e| {
         AgentError::StreamingError(e.to_string())
     })
 }
@@ -30,6 +31,8 @@ struct OpenAiSseParser {
     tools: BTreeMap<usize, (String, String, String)>,
     /// The first finish reason; it arrives before `[DONE]`.
     finish_reason: Option<String>,
+    /// The text of a refusal, which the model sends in place of content.
+    refusal: String,
     /// Set after `[DONE]`: later events are ignored.
     done: bool,
 }
@@ -40,6 +43,7 @@ impl OpenAiSseParser {
             sse: SseFramer::new(MAX_SSE_EVENT_BYTES),
             tools: BTreeMap::new(),
             finish_reason: None,
+            refusal: String::new(),
             done: false,
         }
     }
@@ -69,7 +73,8 @@ impl OpenAiSseParser {
             return Vec::new();
         };
 
-        if json.get("error").is_some() {
+        // Some compatible servers send `"error": null` in each event.
+        if json.get("error").is_some_and(|e| !e.is_null()) {
             let message = json["error"]["message"].as_str().unwrap_or("unknown error");
             return vec![Err(AgentError::StreamingError(format!(
                 "OpenAI stream error: {message}"
@@ -90,14 +95,20 @@ impl OpenAiSseParser {
             }
         }
 
+        if let Some(text) = choice["delta"]["refusal"].as_str() {
+            self.refusal.push_str(text);
+        }
+
         if let Some(items) = choice["delta"]["tool_calls"].as_array() {
             for item in items {
                 let index = item["index"].as_u64().unwrap_or(0) as usize;
                 let entry = self.tools.entry(index).or_default();
-                if let Some(id) = item["id"].as_str() {
+                // Some compatible servers repeat the id and the name as empty text.
+                if let Some(id) = item["id"].as_str().filter(|s| !s.is_empty()) {
                     entry.0 = id.to_string();
                 }
-                if let Some(name) = item["function"]["name"].as_str() {
+                let name = item["function"]["name"].as_str();
+                if let Some(name) = name.filter(|s| !s.is_empty()) {
                     entry.1 = name.to_string();
                 }
                 if let Some(fragment) = item["function"]["arguments"].as_str() {
@@ -119,6 +130,9 @@ impl OpenAiSseParser {
     /// `[DONE]`: flush any tool call still open, then send the final chunk once.
     fn finish(&mut self) -> Vec<AgentResult<StreamChunk>> {
         self.done = true;
+        if !self.refusal.is_empty() {
+            return vec![Err(super::openai::refusal_error(&self.refusal))];
+        }
         let mut out = self.emit_tool_calls();
         out.push(Ok(StreamChunk {
             content: String::new(),
@@ -372,10 +386,12 @@ mod tests {
             Ok(bytes::Bytes::from(ev(&text_event("a")))),
             Err(kit_http::client::HttpError::Connection("boom".to_string())),
         ];
-        let out: Vec<AgentResult<StreamChunk>> =
-            parse_openai_sse_stream(Box::pin(futures::stream::iter(items)))
-                .collect()
-                .await;
+        let out: Vec<AgentResult<StreamChunk>> = parse_openai_sse_stream(
+            Box::pin(futures::stream::iter(items)),
+            std::time::Duration::from_secs(5),
+        )
+        .collect()
+        .await;
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "a");
         let item = &out[1];
@@ -461,6 +477,40 @@ mod tests {
         assert_eq!(calls[0].id, "c1");
         assert_eq!(calls[0].name, "f");
         assert_eq!(calls[0].arguments, serde_json::json!({}));
+    }
+
+    /// Servers that are compatible with OpenAI send a null error and repeat the
+    /// id and the name as empty text (#1636).
+    #[test]
+    fn openai_stream_reads_the_events_of_compatible_servers() {
+        let mut p = OpenAiSseParser::new();
+        let events = vec![
+            ev(r#"{"error":null,"choices":[{"delta":{"content":"a"}}]}"#),
+            ev(&tool_event(0, Some("c1"), Some("f"), "{\"x\":")),
+            ev(&tool_event(0, Some(""), Some(""), "1}")),
+            ev(&finish_event("tool_calls")),
+        ];
+        let chunks = ok_chunks(feed(&mut p, &events));
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].content, "a");
+        let calls = chunks[1].tool_calls.as_ref().expect("a tool call chunk");
+        assert_eq!((calls[0].id.as_str(), calls[0].name.as_str()), ("c1", "f"));
+        assert_eq!(calls[0].arguments, serde_json::json!({"x": 1}));
+    }
+
+    #[test]
+    fn openai_stream_refusal_is_an_error() {
+        let mut p = OpenAiSseParser::new();
+        let events = vec![
+            ev(r#"{"choices":[{"delta":{"refusal":"I can"}}]}"#),
+            ev(r#"{"choices":[{"delta":{"refusal":"not."}}]}"#),
+            ev(&finish_event("stop")),
+            ev("[DONE]"),
+        ];
+        let out = feed(&mut p, &events);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(&out[0], Err(AgentError::ApiError(m))
+            if m == "OpenAI refused the request: I cannot."));
     }
 
     #[test]

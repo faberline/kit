@@ -154,13 +154,13 @@ async fn openai_complete_empty_model_uses_default() {
         .expect("a 200 response must parse");
     assert_eq!(request_json(&log)["model"], "gpt-4o-mini");
 
-    // Without `with_default_model`, the built-in default `gpt-4o` is sent.
+    // Without `with_default_model`, the built-in default `gpt-6-luna` is sent.
     let (port2, log2) = serve(200, ok_body("ok"));
     provider(port2)
         .complete(CompletionRequest::new(one_user_message("hi"), ""))
         .await
         .expect("a 200 response must parse");
-    assert_eq!(request_json(&log2)["model"], "gpt-4o");
+    assert_eq!(request_json(&log2)["model"], "gpt-6-luna");
 }
 
 #[tokio::test]

@@ -113,6 +113,26 @@ async fn timeout_that_does_not_fire_returns_the_reply() {
     assert_eq!(agent.run("go").await.unwrap(), "quick");
 }
 
+/// A call that the token limit cut can hold half of its arguments, so the
+/// agent does not run it (#1636).
+#[tokio::test]
+async fn a_tool_call_cut_by_the_token_limit_is_not_run() {
+    let cut = reply_with_tool("write", serde_json::json!({"text": "half"}), "c1")
+        .with_finish_reason("length");
+    let provider = Scripted::new(vec![cut, reply("done")]);
+    let agent: Agent<(), String> = Agent::builder()
+        .provider(provider.clone())
+        .model("test-model")
+        .deps(())
+        .build()
+        .unwrap();
+
+    let err = agent.run("go").await.unwrap_err();
+    assert!(matches!(err, AgentError::MalformedLLMResponse(m)
+        if m == "the token limit cut the reply in a tool call"));
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn llm_error_goes_straight_to_the_caller() {
     // No reply scripted: the provider fails on the first call.
@@ -254,6 +274,31 @@ async fn schema_violation_without_retry_budget_is_a_validation_error() {
         matches!(err, AgentError::ValidationFailed(_)),
         "expected ValidationFailed, got {err:?}"
     );
+}
+
+/// The order of the tools is the same in each process, so the prompt cache of
+/// the provider stays valid. A quoted reply is read as a JSON string (#1636).
+#[tokio::test]
+async fn tools_are_sent_in_name_order() {
+    let provider = Scripted::new(vec![reply("\"hi\"")]);
+    let mut builder = Agent::<(), String>::builder()
+        .provider(provider.clone())
+        .model("test-model")
+        .deps(());
+    for name in ["d", "b", "e", "a", "c"] {
+        builder = builder.tool(ToolSpec::new(
+            name,
+            "d",
+            serde_json::json!({"type": "object"}),
+            |_: (), a: serde_json::Value| async move { Ok(a) },
+        ));
+    }
+    assert_eq!(builder.build().unwrap().run("go").await.unwrap(), "hi");
+
+    let requests = provider.requests.lock().unwrap();
+    let tools = requests[0].tools.as_ref().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c", "d", "e"]);
 }
 
 #[tokio::test]

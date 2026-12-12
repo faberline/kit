@@ -313,6 +313,10 @@ where
     /// let reply = rt.block_on(agent.run("Say hello")).unwrap();
     /// assert_eq!(reply, "hello");
     /// ```
+    ///
+    /// Without an output schema, a reply that is valid JSON for `Output` is
+    /// read as JSON. So a `String` agent gets `hi` for the reply `"hi"`, with
+    /// its quotes, and each other text as it is.
     pub async fn run(&self, input: impl Into<String>) -> AgentResult<Output> {
         self.run_with_usage(input).await.map(|(out, _usage)| out)
     }
@@ -416,6 +420,14 @@ where
                     break response.content;
                 }
 
+                // A reply that the token limit cut can hold half a call, for
+                // example half of a file to write. Do not run it.
+                if response.finish_reason == "length" {
+                    break 'outer Err(AgentError::MalformedLLMResponse(
+                        "the token limit cut the reply in a tool call".into(),
+                    ));
+                }
+
                 messages.push(
                     Message::assistant(response.content.clone())
                         .with_tool_calls(tool_calls.clone()),
@@ -514,7 +526,7 @@ where
             let mut request = CompletionRequest::new(messages.to_vec(), self.model.clone());
 
             if !self.tools.is_empty() {
-                let defs: Vec<ToolDefinition> = self
+                let mut defs: Vec<ToolDefinition> = self
                     .tools
                     .values()
                     .map(|t| ToolDefinition {
@@ -523,6 +535,8 @@ where
                         parameters: t.parameters.clone(),
                     })
                     .collect();
+                // A fixed order keeps the prompt cache of the provider valid.
+                defs.sort_by(|a, b| a.name.cmp(&b.name));
                 request = request.with_tools(defs);
             }
 
