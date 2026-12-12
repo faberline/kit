@@ -121,7 +121,7 @@ fn detrend(data: &[f64], trend: &[f64], model: DecomposeModel) -> Vec<f64> {
                 match model {
                     DecomposeModel::Additive => d - t,
                     DecomposeModel::Multiplicative => {
-                        if t.abs() < 1e-15 {
+                        if t == 0.0 {
                             f64::NAN
                         } else {
                             d / t
@@ -161,7 +161,7 @@ fn compute_seasonal_pattern(detrended: &[f64], period: usize, model: DecomposeMo
         }
         DecomposeModel::Multiplicative => {
             let mean = pattern.iter().sum::<f64>() / period as f64;
-            if mean.abs() > 1e-15 {
+            if mean != 0.0 {
                 for v in &mut pattern {
                     *v /= mean;
                 }
@@ -191,7 +191,7 @@ fn compute_residual(
                     DecomposeModel::Additive => d - t - s,
                     DecomposeModel::Multiplicative => {
                         let ts = t * s;
-                        if ts.abs() < 1e-15 {
+                        if ts == 0.0 {
                             f64::NAN
                         } else {
                             d / ts
@@ -298,6 +298,21 @@ fn variance(data: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiplicative_decompose_does_not_depend_on_the_scale() {
+        let base = [1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0];
+        let big = seasonal_decompose(&base, 2, DecomposeModel::Multiplicative).unwrap();
+        let small_data: Vec<f64> = base.iter().map(|v| v * 1e-16).collect();
+        let small = seasonal_decompose(&small_data, 2, DecomposeModel::Multiplicative).unwrap();
+        assert!((small.seasonal[0] - 2.0 / 3.0).abs() < 1e-12);
+        for (a, b) in big.seasonal.iter().zip(&small.seasonal) {
+            assert!((a - b).abs() < 1e-12);
+        }
+        for (a, b) in big.residual.iter().zip(&small.residual) {
+            assert!(a.is_nan() && b.is_nan() || (a - b).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn seasonal_decompose_returns_an_error_for_a_huge_period() {
