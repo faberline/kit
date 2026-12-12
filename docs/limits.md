@@ -81,6 +81,15 @@ Test: `crates/arraykit/tests/poisson_exact.rs::poisson_above_2_pow_53_stays_near
 
 Test: `crates/arraykit/tests/binomial_large_n.rs::binomial_above_2_pow_53_is_approximate_but_near_the_mean`
 
+### scikit Binomial and Poisson cdf above 2^53
+
+- Item: `Binomial::cdf` and `Poisson::cdf` (`crates/scikit/src/stats/distributions.rs`).
+- Input: `n` or the count `k` above 2^53.
+- Behaviour: the cdf takes constant time and is approximate. The error is below 1e-6 for `u64` counts.
+- Reason: an `f64` cannot hold every integer above 2^53.
+
+Test: `crates/scikit/src/stats/distributions.rs::a_cdf_of_a_count_above_2_pow_53_is_approximate`
+
 ### arraykit advanced_index with two or more Fancy or Bool axes
 
 - Item: `NdArray::advanced_index` (#1040).
