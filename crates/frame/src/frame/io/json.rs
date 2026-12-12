@@ -494,4 +494,25 @@ mod tests {
         };
         assert_eq!(df.to_json(&opts).unwrap(), r#"{"a":[1,2]}"#);
     }
+
+    /// `docs/limits.md` states this limit.
+    #[test]
+    fn an_integer_outside_i64_reads_as_a_float() {
+        let json = r#"{"a": [9223372036854775807, -9223372036854775808]}"#;
+        let df = read_json_str(json).unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            [Value::Int(i64::MAX), Value::Int(i64::MIN)]
+        );
+        let df =
+            read_json_str(r#"{"a": [9223372036854775809], "b": ["9223372036854775809"]}"#).unwrap();
+        assert_eq!(
+            df.get("a").unwrap().values(),
+            [Value::Float(9223372036854775808.0)]
+        );
+        assert_eq!(
+            df.get("b").unwrap().values(),
+            [Value::String("9223372036854775809".to_string())]
+        );
+    }
 }

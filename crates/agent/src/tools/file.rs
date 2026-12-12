@@ -844,6 +844,39 @@ mod tests {
         )
     }
 
+    /// The tools write in place. `docs/limits.md` states what that means for a failed write.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_and_edit_keep_the_mode_and_the_hard_links() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("run.sh");
+        let link = dir.path().join("link.sh");
+        std::fs::write(&file, "one\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::fs::hard_link(&file, &link).unwrap();
+        let policy = allow_dir(dir.path());
+
+        WriteFileTool::new()
+            .with_policy(policy.clone())
+            .execute(serde_json::json!({"file_path": file, "content": "two\n"}))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "two\n");
+
+        EditFileTool::new()
+            .with_policy(policy)
+            .execute(serde_json::json!({
+                "file_path": file, "old_string": "two", "new_string": "three"
+            }))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "three\n");
+        let metadata = std::fs::metadata(&file).unwrap();
+        assert_eq!(metadata.mode() & 0o777, 0o750);
+        assert_eq!(metadata.nlink(), 2);
+    }
+
     /// A pattern with a directory part is matched against the path below the root.
     #[tokio::test]
     async fn glob_matches_a_pattern_with_a_directory_part() {
