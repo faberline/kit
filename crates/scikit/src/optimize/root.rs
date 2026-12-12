@@ -154,6 +154,13 @@ where
 /// `tol` is the tolerance on `x`: the search stops when half the bracket is
 /// narrower than `tol + 4 * eps * |x|`, or when `f(x)` is exactly zero. An end point where
 /// `f` is exactly zero is returned at once.
+///
+/// When `max_iter` halvings do not reach `tol`, `bisect` returns `Ok` with the
+/// midpoint of the last bracket. It does not return an error, so `brentq` and
+/// `newton` differ here (they return `ConvergenceFailed`), and so does SciPy (it
+/// raises `RuntimeError`). To detect this case, check that the bracket is
+/// narrower than your `tol`, or choose `max_iter` of at least
+/// `log2((b - a) / tol)`.
 pub fn bisect<F>(f: F, a: f64, b: f64, tol: f64, max_iter: usize) -> Result<f64>
 where
     F: Fn(f64) -> f64,
