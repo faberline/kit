@@ -26,5 +26,6 @@ mod duplicate_headers_test;
 mod endpoint_unnormalized_fields_test;
 mod health_test;
 mod http_exception_test;
+mod pool_idle_timeout_test;
 mod record_builders;
 mod request_response_test;

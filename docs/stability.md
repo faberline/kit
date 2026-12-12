@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- kit-http: `HttpClientConfig::pool_idle_timeout` counts a value above one year as one year (#1578). Before, a value such as `Duration::MAX` made a runtime task panic after the first request.
 - agent: `structured::validate_json` and `complete_structured` return `AgentError::SchemaValidationError` for a schema with a `$ref` to an external schema, for example an `http:`, `https:` or `file:` URL (#1576). They resolve a schema with no network access and no file access. Before, the validator got the target of the reference. Put the referenced schema in `$defs` of the schema. References inside the schema and the JSON Schema meta-schemas work as before.
 
 ## Breaking changes in 1.0.0-rc.5
