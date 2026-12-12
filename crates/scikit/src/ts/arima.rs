@@ -270,9 +270,11 @@ impl ArimaModel {
 // ============================================================================
 
 /// Apply d-th order differencing.
+///
+/// Each pass removes one value. The result is empty when `d >= data.len()`.
 pub fn difference(data: &[f64], d: usize) -> Vec<f64> {
     let mut result = data.to_vec();
-    for _ in 0..d {
+    for _ in 0..d.min(data.len()) {
         let prev = result.clone();
         result = prev.windows(2).map(|w| w[1] - w[0]).collect();
     }
@@ -480,6 +482,12 @@ fn compute_css(data: &[f64], ar: &[f64], ma: &[f64], start: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn difference_huge_d_returns_empty() {
+        assert!(super::difference(&[1.0, 2.0], usize::MAX).is_empty());
+        assert_eq!(super::difference(&[1.0, 4.0, 9.0], 1), vec![3.0, 5.0]);
+    }
+
     #[test]
     fn forecast_returns_an_error_for_a_huge_horizon() {
         let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
