@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `parse_clarification_response` never loses a selected option. Before, an option could be lost when someone removed the line above the options (#1688). The docs give its rules, and a random test compares it with a model.
+- agent: `web_fetch` reads pages in Big5, Shift_JIS, Latin-1 and the other encodings of the web. Before, it gave an error for a page that is not UTF-8 (#1688).
+- agent: an error of a GitHub, GitLab, Jira, Confluence or Google Docs call shows a reply that is not UTF-8. Before, the text was empty (#1688).
+- agent, agent-graph: a cancelled save of `FileStorage` or `FileCheckpoint` leaves no temporary file, and their file work does not block the runtime (#1688).
+- agent: `FileStorage::list_sessions` gives each id one time (#1688).
+- agent-derive: `AgentSchema` supports fields of the types `char`, `i128` and `u128` (#1688).
+- docs: the file tools do not read `.gitignore`, and a hard link is not seen as a link (#1688).
 - kit-core: `sanitize_error` removes the user info of a URL also when the password holds a `/` (#1688).
 - agent: `SecurityPolicy::check_command` reads the subcommand of the runtimes `deno` and `bun` (#1688).
 - frame: `read_csv` and the workbook reader keep a text such as the name `Nan`. Only `NaN`, `nan`, `-NaN` and `-nan` are `Null`, as in pandas (#1688).

@@ -61,7 +61,8 @@ pub enum AgentError {
     #[error("Configuration error: {0}")]
     ConfigError(String),
 
-    /// The operation ran out of time. The value is the limit in seconds.
+    /// The operation ran out of time. The value is the limit in seconds, rounded up: a limit of
+    /// 200 ms gives 1.
     #[error("Timeout after {0}s")]
     Timeout(u64),
 
@@ -131,7 +132,8 @@ pub enum AgentError {
     #[error("Command failed: {0}")]
     CommandFailed(String),
 
-    /// A shell command ran out of time. The value is the limit in seconds.
+    /// A shell command ran out of time. The value is the limit in seconds, rounded up: a limit of
+    /// 200 ms gives 1.
     #[error("Command timed out after {0}s")]
     CommandTimeout(u64),
 

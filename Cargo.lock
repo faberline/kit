@@ -690,6 +690,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "dashmap",
+ "encoding_rs",
  "futures",
  "glob",
  "html-escape",

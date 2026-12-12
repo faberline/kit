@@ -38,6 +38,14 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: `parse_clarification_response` counts each selected checkbox of the comment, also when a line of the template is not there (#1688). `format_clarification_comment` writes a backslash before a line of the question that looks like a checkbox or a line of the template. A selected checkbox in the question of a comment that an older version wrote counts now.
+- agent: `web_fetch` decodes a page with the encoding that the page names (#1688). Its result has the new fields `charset` and `has_replacement_characters`. Bytes that are not text give U+FFFD, not an error. An image, a PDF file or another body that is not text gives an error, also when it is truncated.
+- agent, agent-graph: a save of `FileStorage` or `FileCheckpoint` that the caller cancels can still store the new state (#1688). Before, it could leave a temporary file.
+- agent: `FileStorage::list_sessions` gives an id one time when a link gives its file two names (#1688).
+- agent: `parse_clarification_response` gives the selected options of all templates in a comment, not only those of the last one (#1686).
+- agent: `GitLabIntegration::post_comment` with a numeric project ID gives another URL, which opens (#1686).
+- agent: `ContextManager` puts its note about removed messages after the system messages at the start (#1686).
+- agent: the result of `grep` has the new field `skipped_files` (#1686).
 - scikit: `solve_ivp` with Euler or RK4 gives `success = false` when it needs more than 10 million steps (#1688). Before, it took all memory.
 - scikit: `ArimaModel::fit` with `q > 0` starts its search at more points, so some series give other coefficients with a smaller sum of squares (#1688).
 - scikit, frame, arraykit: the mean of floats has no rounding error of the sum (#1688). The last digits of a mean, a variance and the statistics made from them can differ.

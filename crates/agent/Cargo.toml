@@ -47,6 +47,9 @@ kit-http = { path = "../kit-http", version = "1.0.0-rc.5" }
 urlencoding = "2"
 url.workspace = true
 
+# Text of web pages that are not UTF-8. In the tree already, through `reqwest`.
+encoding_rs = "0.8"
+
 # HTML parsing and escaping
 html-escape = "0.2"
 

@@ -4,8 +4,9 @@
 //! Emits `impl <Struct> { pub fn schema() -> ::agent::Schema { ... } }`
 //! describing the struct's fields. Field-type support:
 //!
-//! - **Primitives** — `String`, `bool`, `f32`/`f64`, `i8..i64`/`u8..u64`,
+//! - **Primitives** — `String`, `bool`, `f32`/`f64`, `i8..i128`/`u8..u128`,
 //!   `isize`/`usize` — map to `Schema::{string, boolean, number, integer}`.
+//!   `char` maps to a string of one character.
 //! - **`Vec<T>`** — emits `Schema::array(<inner>)` recursively.
 //! - **`Option<T>`** — emits `Schema::optional(<inner>)` AND drops the field
 //!   from the `required` array.
@@ -516,7 +517,12 @@ fn inner_schema_expr(ty: &Type) -> syn::Result<TokenStream2> {
     }
     if let Some(prim) = primitive_for(ty) {
         let prim_ident = Ident::new(prim, proc_macro2::Span::call_site());
-        return Ok(quote! { ::agent::Schema::#prim_ident() });
+        let schema = quote! { ::agent::Schema::#prim_ident() };
+        return Ok(if is_char(ty) {
+            quote! { #schema.min_length(1).max_length(1) }
+        } else {
+            schema
+        });
     }
     // Bare path (no generic args other than potentially lifetimes) — assume
     // the user type also derives AgentSchema and call its inherent
@@ -537,7 +543,7 @@ fn inner_schema_expr(ty: &Type) -> syn::Result<TokenStream2> {
     }
     Err(syn::Error::new_spanned(
         ty,
-        "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects.",
+        "AgentSchema: unsupported field type. Supported: primitives (String, char, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects.",
     ))
 }
 
@@ -581,14 +587,18 @@ fn primitive_for(ty: &Type) -> Option<&'static str> {
     }
     let ident = seg.ident.to_string();
     match ident.as_str() {
-        "String" => Some("string"),
+        "String" | "char" => Some("string"),
         "bool" => Some("boolean"),
         "f32" | "f64" => Some("number"),
-        "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => {
-            Some("integer")
-        }
+        "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
+        | "usize" => Some("integer"),
         _ => None,
     }
+}
+
+/// True for the type `char`.
+fn is_char(ty: &Type) -> bool {
+    matches!(ty, Type::Path(TypePath { qself: None, path }) if path.is_ident("char"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1309,7 +1319,7 @@ mod tests {
         };
         assert_eq!(
             err(input),
-            "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
+            "AgentSchema: unsupported field type. Supported: primitives (String, char, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
         );
     }
 
@@ -1320,7 +1330,7 @@ mod tests {
         };
         assert_eq!(
             err(input),
-            "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
+            "AgentSchema: unsupported field type. Supported: primitives (String, char, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
         );
     }
 
@@ -1331,7 +1341,7 @@ mod tests {
         };
         assert_eq!(
             err(input),
-            "AgentSchema: unsupported field type. Supported: primitives (String, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
+            "AgentSchema: unsupported field type. Supported: primitives (String, char, i*, u*, f32, f64, bool), `Vec<T>`, `Option<T>`, and named user-defined types that also derive `AgentSchema`. Unsupported: tuples, references, slices, function pointers, trait objects."
         );
     }
 
@@ -1397,6 +1407,14 @@ mod tests {
         assert_eq!(primitive_for(&parse_quote!(bool)), Some("boolean"));
         assert_eq!(primitive_for(&parse_quote!(f64)), Some("number"));
         assert_eq!(primitive_for(&parse_quote!(usize)), Some("integer"));
+        assert_eq!(primitive_for(&parse_quote!(u128)), Some("integer"));
+        assert_eq!(primitive_for(&parse_quote!(i128)), Some("integer"));
+        let schema = |ty: Type| inner_schema_expr(&ty).unwrap().to_string();
+        let schema = schema(parse_quote!(char)).replace(' ', "");
+        assert_eq!(
+            schema,
+            "::agent::Schema::string().min_length(1).max_length(1)"
+        );
         assert_eq!(primitive_for(&parse_quote!(String<T>)), None);
         assert_eq!(primitive_for(&parse_quote!(Foo)), None);
         assert_eq!(primitive_for(&parse_quote!(&str)), None);

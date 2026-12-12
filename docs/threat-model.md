@@ -93,6 +93,8 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ### Gaps
 
+- A hard link inside an allowed directory can name the data of a file outside it. Its path is inside, so the file tools read and write it. Someone who can make such a link can already read that file or write to the allowed directory (#1688).
+- The file tools do not read `.gitignore`. `glob` and `grep` show a file that git ignores, such as `.env`. Put such a file outside `allowed_paths`, or its directory into `blocked_paths` (#1688).
 - A symlink can change between the check and the open (time of check to time of use). The check does not hold the directory open. No issue: a fix needs `openat`-style access, which is out of scope for kit 1.0.
 
 ## 3. web_fetch tool

@@ -13,6 +13,7 @@
 // engine.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +23,7 @@ use agent::{AgentError, AgentResult};
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::io::AsyncWriteExt;
+
 use tokio::sync::RwLock;
 
 /// Persistence surface for graph states. Implementations are typed to a
@@ -152,6 +153,9 @@ where
 /// only in case. `load` gives `None` for such a key and `delete` does nothing.
 /// Two processes that save such keys for the first time, at the same moment,
 /// can still replace the state of each other.
+///
+/// A save that the caller cancels can still end: then the new state is stored,
+/// and no temporary file stays.
 pub struct FileCheckpoint<State> {
     root: PathBuf,
     _state: PhantomData<fn() -> State>,
@@ -233,7 +237,7 @@ const TMP_ATTEMPTS: u32 = 1000;
 /// Create a new, empty temporary file next to `path`. A name that exists
 /// already (a leftover, or a file of another process) is skipped, never
 /// removed.
-async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut attempt = 0;
     loop {
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -241,12 +245,7 @@ async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> 
         name.push(format!(".{}.{n}.tmp", std::process::id()));
         let tmp = PathBuf::from(name);
         attempt += 1;
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .await
-        {
+        match std::fs::File::create_new(&tmp) {
             Ok(file) => return Ok((tmp, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < TMP_ATTEMPTS => {}
             Err(e) => return Err(e),
@@ -258,16 +257,12 @@ async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> 
 /// of the file, for all checkpoints of the process.
 static CHANGE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Runs `change` on a thread for blocking work, with the lock. When the caller
-/// stops to wait, `change` still runs to its end with the lock.
-async fn with_lock(
-    change: impl FnOnce() -> std::io::Result<()> + Send + 'static,
-) -> std::io::Result<()> {
-    let run = move || {
-        let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        change()
-    };
-    tokio::task::spawn_blocking(run).await?
+/// Runs `work` on a thread for blocking work. When the caller stops to wait,
+/// `work` still runs to its end, so it leaves no half of a change.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<T> {
+    tokio::task::spawn_blocking(work).await?
 }
 
 /// True when the file at `path` belongs to a key that differs only in case.
@@ -279,25 +274,25 @@ fn is_other_case(path: &Path) -> bool {
     real.file_name() != path.file_name() && lower(&real) == lower(path)
 }
 
-/// Write `bytes` to `file`, then rename `tmp` to `path`. The error kind is
-/// `AlreadyExists` when the file of another key is there.
-async fn write_then_rename(
-    mut file: tokio::fs::File,
-    tmp: &Path,
-    path: &Path,
-    bytes: &[u8],
-) -> std::io::Result<()> {
-    file.write_all(bytes).await?;
-    file.sync_all().await?;
+/// Write `bytes` to a new file, then give it the name `path`. The error kind
+/// is `AlreadyExists` when the file of another key is there.
+fn write_checkpoint(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // Each save has its own temporary file, so two saves of one key at
+    // the same time do not write into the same file (#689).
+    let (tmp, mut file) = create_tmp(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let (tmp, path) = (tmp.to_path_buf(), path.to_path_buf());
-    with_lock(move || {
-        if is_other_case(&path) {
+    let result = written.and_then(|()| {
+        let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if is_other_case(path) {
             return Err(std::io::ErrorKind::AlreadyExists.into());
         }
-        std::fs::rename(tmp, path)
-    })
-    .await
+        std::fs::rename(&tmp, path)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[async_trait]
@@ -315,14 +310,8 @@ where
             ))
         })?;
         let path = self.path_for(key)?;
-        // Each save has its own temporary file, so two saves of one key at
-        // the same time do not write into the same file (#689).
-        let (tmp_path, file) = create_tmp(&path).await.map_err(AgentError::IoError)?;
-        let result = write_then_rename(file, &tmp_path, &path, &bytes).await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-        }
-        result.map_err(|e| match e.kind() {
+        let saved = blocking(move || write_checkpoint(&path, &bytes)).await;
+        saved.map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => AgentError::InvalidArguments(format!(
                 "checkpoint key {key:?} differs only in case from a stored key"
             )),
@@ -332,10 +321,13 @@ where
 
     async fn load(&self, key: &str) -> AgentResult<Option<State>> {
         let path = self.path_for(key)?;
-        if is_other_case(&path) {
-            return Ok(None);
-        }
-        match tokio::fs::read(&path).await {
+        let read = blocking(move || {
+            if is_other_case(&path) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            std::fs::read(&path)
+        });
+        match read.await {
             Ok(bytes) => {
                 let v: State =
                     serde_json::from_slice(&bytes).map_err(AgentError::SerializationError)?;
@@ -364,7 +356,8 @@ where
 
     async fn delete(&self, key: &str) -> AgentResult<()> {
         let path = self.path_for(key)?;
-        let deleted = with_lock(move || {
+        let deleted = blocking(move || {
+            let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
             if is_other_case(&path) {
                 return Ok(());
             }
@@ -757,6 +750,30 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("k.json")]);
+    }
+
+    /// A save that the caller cancels leaves no temporary file (#1688).
+    #[tokio::test]
+    async fn file_cancelled_save_leaves_no_temp_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<u32> = FileCheckpoint::new(tmp.path()).await.unwrap();
+        for n in 0..20 {
+            let key = format!("k{n}");
+            let mut save = cp.save(&key, &n);
+            assert!(futures::poll!(&mut save).is_pending());
+        }
+        // The saves run to their end on the other threads.
+        for _ in 0..500 {
+            if cp.list().await.unwrap().len() == 20 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        for entry in std::fs::read_dir(tmp.path()).unwrap() {
+            let path = entry.unwrap().path();
+            assert_eq!(path.extension().unwrap(), "json", "{path:?}");
+        }
+        assert_eq!(cp.list().await.unwrap().len(), 20);
     }
 
     #[tokio::test]

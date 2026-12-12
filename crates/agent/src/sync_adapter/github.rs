@@ -92,7 +92,7 @@ impl GitHubSyncAdapter {
             .map_err(|e| AgentError::HttpError(e.to_string()))?;
 
         if !resp.is_success() {
-            let body = resp.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&resp.body);
             return Err(AgentError::ApiError(format!(
                 "GitHub {} {}: {}",
                 resp.status_code, url, body
@@ -121,7 +121,7 @@ impl GitHubSyncAdapter {
             .map_err(|e| AgentError::HttpError(e.to_string()))?;
 
         if !resp.is_success() {
-            let body_text = resp.text().unwrap_or_default();
+            let body_text = String::from_utf8_lossy(&resp.body);
             return Err(AgentError::ApiError(format!(
                 "GitHub {} {}: {}",
                 resp.status_code, url, body_text
@@ -216,7 +216,7 @@ impl SyncAdapter for GitHubSyncAdapter {
             .map_err(|e| AgentError::HttpError(e.to_string()))?;
 
         if !resp.is_success() {
-            let body = resp.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&resp.body);
             return Err(AgentError::ApiError(format!(
                 "GitHub contents {} {}: {}",
                 resp.status_code, path, body

@@ -89,7 +89,7 @@ impl GitHubIntegration {
             .map_err(|e| AgentError::HttpError(format!("GitHub API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "GitHub API error {}: {}",
                 response.status_code, body
@@ -131,7 +131,7 @@ impl GitHubIntegration {
             .map_err(|e| AgentError::HttpError(format!("GitHub API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "GitHub API error {}: {}",
                 response.status_code, body
@@ -162,7 +162,7 @@ impl GitHubIntegration {
             .map_err(|e| AgentError::HttpError(format!("GitHub API request failed: {}", e)))?;
 
         if !response.is_success() {
-            let body = response.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&response.body);
             return Err(AgentError::ApiError(format!(
                 "GitHub API error {}: {}",
                 response.status_code, body

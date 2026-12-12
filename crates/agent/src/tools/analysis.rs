@@ -9,6 +9,7 @@
 use crate::error::{AgentError, AgentResult};
 use crate::security::SecurityPolicy;
 use crate::storage::{Finding, FindingSeverity, SessionState};
+use crate::tools::charset::decode;
 use crate::tools::tool::{Tool, ToolParameter};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -348,11 +349,8 @@ impl Tool for WebSearchTool {
             )));
         }
 
-        let body = response
-            .text()
-            .map_err(|e| AgentError::HttpError(format!("Failed to read response: {}", e)))?;
-
-        // Parse search results from HTML
+        // Parse search results from HTML. The site sends UTF-8.
+        let body = String::from_utf8_lossy(&response.body);
         let results = parse_duckduckgo_results(&body, max_results);
 
         Ok(serde_json::json!({
@@ -448,6 +446,12 @@ const MAX_REDIRECTS: usize = 3;
 ///
 /// Deny by default: only the hosts that the policy allows are fetched, and
 /// redirects are not followed by the HTTP client.
+///
+/// The text is decoded with the encoding that the page names: the byte order mark, then the
+/// `charset` of the `Content-Type` header, then the `<meta>` tag or the XML declaration. Without
+/// a known name it is UTF-8. `charset` in the result is the encoding. When
+/// `has_replacement_characters` is true, some bytes are not text in that encoding, and U+FFFD is in
+/// their place. An image, a PDF file or another body that is not text gives an error.
 pub struct WebFetchTool {
     max_content_length: usize,
     policy: Arc<SecurityPolicy>,
@@ -590,23 +594,21 @@ impl Tool for WebFetchTool {
 
         // The client reads one byte more than `limit`, so a longer body shows.
         let truncated = response.body.len() > limit;
-        let body = if truncated {
-            // Keep the whole characters in front of the cut.
-            let cut = &response.body[..limit];
-            let end = std::str::from_utf8(cut).map_or_else(
-                |e| e.error_len().map_or(e.valid_up_to(), |_| limit),
-                |_| limit,
-            );
-            format!("{}... [truncated]", String::from_utf8_lossy(&cut[..end]))
-        } else {
-            response
-                .text()
-                .map_err(|e| AgentError::HttpError(format!("Failed to read response: {}", e)))?
+        let kept = &response.body[..limit.min(response.body.len())];
+        let media_type = content_type.as_deref().unwrap_or_default();
+        let Some(decoded) = decode(media_type, kept, truncated) else {
+            return Err(AgentError::HttpError(format!(
+                "The response is not text (content type {media_type:?}, status {status})"
+            )));
         };
+        let mut body = decoded.text;
+        if truncated {
+            body.push_str("... [truncated]");
+        }
 
         // Extract text from HTML if requested
-        let content = if extract_text && content_type.as_deref().unwrap_or("").contains("text/html")
-        {
+        let is_html = media_type.to_ascii_lowercase().contains("text/html");
+        let content = if extract_text && is_html {
             extract_text_from_html(&body)
         } else {
             body
@@ -616,6 +618,8 @@ impl Tool for WebFetchTool {
             "url": args.url,
             "status": status,
             "content_type": content_type,
+            "charset": decoded.charset,
+            "has_replacement_characters": decoded.has_replacements,
             "content": content,
             "length": content.len(),
             "truncated": truncated
@@ -1034,6 +1038,10 @@ mod web_fetch_tests {
 
     /// Serve every connection with `response`; return the port and the count.
     fn serve(response: String) -> (u16, Arc<AtomicUsize>) {
+        serve_bytes(response.into_bytes())
+    }
+
+    fn serve_bytes(response: Vec<u8>) -> (u16, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let count = Arc::new(AtomicUsize::new(0));
@@ -1044,7 +1052,7 @@ mod web_fetch_tests {
                 seen.fetch_add(1, Ordering::SeqCst);
                 let mut buf = [0u8; 4096];
                 let _ = stream.read(&mut buf);
-                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.write_all(&response);
             }
         });
         (port, count)
@@ -1163,6 +1171,34 @@ mod web_fetch_tests {
 
         assert_eq!(result["content"], "hello");
         assert_eq!(count_b.load(Ordering::SeqCst), 1);
+    }
+
+    /// A page that is not UTF-8 gives its text, and an image gives an error (#1688).
+    #[tokio::test]
+    async fn web_fetch_decodes_the_page() {
+        let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
+        let fetch = |media_type: &str, body: &[u8]| {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {media_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let (port, _count) = serve_bytes([head.as_bytes(), body].concat());
+            tool.execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
+        };
+        let page = b"<p>\xa4\xa4\xa4\xe5</p>";
+        let result = fetch("Text/HTML; charset=big5", page).await.unwrap();
+        assert_eq!(result["content"], "中文");
+        assert_eq!(result["charset"], "Big5");
+        assert_eq!(result["has_replacement_characters"], false);
+        let result = fetch("text/plain", b"caf\xe9").await.unwrap();
+        assert_eq!(result["content"], "caf\u{fffd}");
+        assert_eq!(result["has_replacement_characters"], true);
+        let error = fetch("image/png", b"\x89PNG").await.unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("not text") && error.contains("image/png"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -1600,24 +1636,27 @@ mod coverage_web_tests {
         port
     }
 
-    fn invalid_utf8_reply() -> Vec<u8> {
-        let mut reply = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\n".to_vec();
-        reply.extend_from_slice(&[0xFF, 0xFE]);
-        reply
+    fn latin1_reply(body: &[u8]) -> Vec<u8> {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        [head.as_bytes(), body].concat()
     }
 
+    /// One bad byte does not lose the results of a search (#1688).
     #[tokio::test]
-    async fn web_search_body_with_invalid_utf8_is_http_error() {
-        let port = serve_bytes(invalid_utf8_reply());
+    async fn web_search_body_with_invalid_utf8_gives_the_results() {
+        let body = b"<a class=\"result__a\" href=\"https://a.example/\">caf\xe9</a>";
+        let port = serve_bytes(latin1_reply(body));
         let mut tool = WebSearchTool::new().unwrap();
         tool.search_url = format!("http://127.0.0.1:{port}/");
 
         let result = tool.execute(serde_json::json!({ "query": "q" })).await;
 
-        assert!(
-            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Failed to read response:") && m.contains("Invalid UTF-8 in response")),
-            "expected HttpError, got {result:?}"
-        );
+        let result = result.unwrap();
+        assert_eq!(result["count"], 1);
+        assert_eq!(result["results"][0]["title"], "caf\u{fffd}");
     }
 
     /// A page larger than the client buffer limit gives a cut body, not an
@@ -1662,19 +1701,20 @@ mod coverage_web_tests {
         assert_eq!(result["content"], "abc");
     }
 
+    /// Bytes that are not UTF-8 are marked in the result (#1688).
     #[tokio::test]
-    async fn web_fetch_body_with_invalid_utf8_is_http_error() {
-        let port = serve_bytes(invalid_utf8_reply());
+    async fn web_fetch_body_with_invalid_utf8_is_marked() {
+        let port = serve_bytes(latin1_reply(b"<p>caf\xe9</p>"));
         let tool = WebFetchTool::new().unwrap().with_policy(allow_loopback());
 
         let result = tool
             .execute(serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }))
-            .await;
+            .await
+            .unwrap();
 
-        assert!(
-            matches!(&result, Err(AgentError::HttpError(m)) if m.starts_with("Failed to read response:") && m.contains("Invalid UTF-8 in response")),
-            "expected HttpError, got {result:?}"
-        );
+        assert_eq!(result["content"], "caf\u{fffd}");
+        assert_eq!(result["charset"], "UTF-8");
+        assert_eq!(result["has_replacement_characters"], true);
     }
 
     #[test]

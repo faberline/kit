@@ -82,7 +82,7 @@ impl JiraSyncAdapter {
             .map_err(|e| AgentError::HttpError(e.to_string()))?;
 
         if !resp.is_success() {
-            let body = resp.text().unwrap_or_default();
+            let body = String::from_utf8_lossy(&resp.body);
             return Err(AgentError::ApiError(format!(
                 "Jira {} {}: {}",
                 resp.status_code, url, body
@@ -109,7 +109,7 @@ impl JiraSyncAdapter {
             .map_err(|e| AgentError::HttpError(e.to_string()))?;
 
         if !resp.is_success() {
-            let body_text = resp.text().unwrap_or_default();
+            let body_text = String::from_utf8_lossy(&resp.body);
             return Err(AgentError::ApiError(format!(
                 "Jira {} {}: {}",
                 resp.status_code, url, body_text
