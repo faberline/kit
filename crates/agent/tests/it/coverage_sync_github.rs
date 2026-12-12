@@ -148,6 +148,24 @@ async fn github_push_issue_connect_error() {
 }
 
 #[tokio::test]
+async fn github_push_issue_twice_creates_two_issues() {
+    let (port, log) = serve(
+        201,
+        r#"{"number":5,"title":"T","body":"D","state":"open","html_url":"http://x/5","labels":[]}"#,
+    );
+    let adapter = gh(port);
+    let issue = issue();
+
+    let first = adapter.push_issue(&issue).await.unwrap();
+    let second = adapter.push_issue(&issue).await.unwrap();
+
+    assert_eq!(first.action, SyncAction::Created);
+    assert_eq!(second.action, SyncAction::Created);
+    let sent = lc(&log);
+    assert_eq!(sent.matches("post /repos/o/r/issues http/1.1").count(), 2);
+}
+
+#[tokio::test]
 async fn github_pull_issue_maps_closed_issue() {
     let (port, log) = serve(
         200,
