@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: `SecurityPolicy::check_command` refuses `jobs` with `-x`, also when `jobs` is in the list, and refuses a word of `jobs` that the shell can change after the check (#1626). `jobs`, `jobs -l` and `jobs -p` still pass.
 - agent: `SecurityPolicy::check_command` refuses `set` and `shopt` with an option that it does not know, for example `set -k`, `set -H`, `set -o history`, `set -o posix` and `shopt -s expand_aliases` (#1624). `set -euo pipefail` and `shopt -s nullglob` still pass. It refuses `time` with a word that starts with `-` other than one `-p`, also `time -- ls`. For `env`, an option after `--`, `-` or an assignment is the command name, so `env A=1 -i ls` is refused unless `-i` is in the list. It refuses an assignment to a name that has `POSIX`.
 - agent: `BashTool` and `StreamingBashTool` set `PATH` to `/usr/bin:/bin` when the shell gets no `PATH` from the host: `with_inherited_env` without `PATH`, or a host without `PATH` (#1624). Before, the shell used its own default, which ends with `.` in some builds.
 - scikit: `optimize::bisect` returns `OptimizeError::ConvergenceFailed(max_iter)` when `max_iter` halvings do not reach `tol` (#1618). Before, it returned `Ok` with the midpoint of the last bracket. This matches `brentq` and `newton`.
