@@ -162,7 +162,7 @@ fn internal_ip_regex() -> &'static Regex {
 fn authorization_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#)
+        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#)
             .expect("valid regex")
     })
 }
@@ -173,7 +173,7 @@ fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
+            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -188,7 +188,7 @@ fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+)(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+)(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
         )
         .expect("valid regex")
     })
@@ -218,14 +218,21 @@ fn redact_bracket_values(text: &str) -> String {
         let mut depth = 0usize;
         let mut end = text.len();
         let mut quote: Option<char> = None;
-        let mut prev_backslash = false;
+        let mut backslashes = 0usize;
         for (i, c) in text[open..].char_indices() {
-            let escaped = prev_backslash;
-            prev_backslash = c == '\\' && !(escaped && !escaped_json);
             if c == '\\' {
+                backslashes += 1;
                 continue;
             }
-            let is_quote = (c == '"' || c == '\'') && (escaped == escaped_json);
+            // Backslashes pair up. In escaped JSON a quote delimits when 1 (mod 4) backslashes
+            // come before it (`\"`). Three (`\\\"`) are an escaped quote in the value.
+            let n = std::mem::take(&mut backslashes);
+            let is_quote = (c == '"' || c == '\'')
+                && if escaped_json {
+                    n % 4 == 1
+                } else {
+                    n.is_multiple_of(2)
+                };
             match quote {
                 Some(q) => {
                     if is_quote && c == q {
@@ -492,6 +499,30 @@ mod tests {
         }
         let out = sanitize_error(r#"{"authorization":"Bearer a\"bc"}"#, false);
         assert!(!out.contains("bc"), "{out}");
+    }
+
+    #[test]
+    fn sanitize_removes_escaped_json_value_with_escaped_quote() {
+        for key in ["password", "secret", "token", "api_key", "authorization"] {
+            let input = format!(r#"x {{\"{key}\":\"ab\\\"cd ef\"}} y"#);
+            let out = sanitize_error(&input, false);
+            assert!(!out.contains("cd ef"), "{key}: {out}");
+            assert!(!out.contains("ab"), "{key}: {out}");
+            // The value may end in an escaped backslash. Then `\"` closes it.
+            let input = format!(r#"x {{\"{key}\":\"ab\\\\\"}} keep"#);
+            let out = sanitize_error(&input, false);
+            assert!(!out.contains("ab"), "{key}: {out}");
+            assert!(out.contains("keep"), "{key}: {out}");
+        }
+    }
+
+    #[test]
+    fn sanitize_removes_escaped_json_bracket_value_with_escaped_quote() {
+        for key in ["password", "secret", "token", "api_key", "authorization"] {
+            let input = format!(r#"{{\"{key}\": [\"a\\\"]\", \"s3cr3t\"]}}"#);
+            let out = sanitize_error(&input, false);
+            assert!(!out.contains("s3cr3t"), "{key}: {out}");
+        }
     }
 
     #[test]
