@@ -606,6 +606,20 @@ mod tests {
         assert_eq!(out.n, 42);
     }
 
+    /// `set_entry` refuses a name that is not a node, so the test sets the private field.
+    #[tokio::test]
+    async fn a_walk_from_a_node_that_does_not_exist_is_an_error() {
+        let mut g: Graph<Counter> = Graph::new();
+        g.add_fn("a", keep).unwrap();
+        g.entry = Some("ghost".into());
+        let err = g.run(empty()).await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            AgentError::from(GraphError::UnknownNode("ghost".into())).to_string()
+        );
+        assert!(err.to_string().contains("ghost"), "{err}");
+    }
+
     #[tokio::test]
     async fn missing_entry_returns_typed_error() {
         let mut g: Graph<Counter> = Graph::new();

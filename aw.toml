@@ -10,5 +10,5 @@ target = "rust"
 test_cmd = "cargo test --workspace"
 
 [standards.coverage]
-line = 99.89
+line = 100
 target = 100

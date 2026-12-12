@@ -232,7 +232,7 @@ impl NdArray<f64> {
         let mut t: Vec<f64> = self.data.iter().map(|x| x * factor).collect();
         let (order, scale, noise) = balance(&mut t, n);
         let mut q = hessenberg(&mut t, n);
-        triangular_schur(&mut t, &mut q, n, noise)?;
+        triangular_schur(&mut t, &mut q, n, noise, 50 * n)?;
         let mut ranks: Vec<usize> = (0..n).collect();
         ranks.sort_by(|&i, &j| t[i * n + i].total_cmp(&t[j * n + j]));
         let mut values: Vec<f64> = ranks.iter().map(|&i| t[i * n + i]).collect();
@@ -328,64 +328,7 @@ impl NdArray<f64> {
             v[i * n + i] = 1.0;
         }
 
-        let total: f64 = a.iter().map(|x| x * x).sum();
-        let off_sq = |a: &[f64]| -> f64 {
-            let mut off = 0.0;
-            for i in 0..n {
-                for j in 0..n {
-                    if i != j {
-                        off += a[i * n + j] * a[i * n + j];
-                    }
-                }
-            }
-            off
-        };
-
-        let mut converged = false;
-        let mut before = f64::INFINITY;
-        for _sweep in 0..100 {
-            let off = off_sq(&a);
-            if jacobi_settled(off, before, total) {
-                converged = true;
-                break;
-            }
-            before = off;
-            for p in 0..n {
-                for q in (p + 1)..n {
-                    let apq = a[p * n + q];
-                    if apq == 0.0 {
-                        continue;
-                    }
-                    let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
-                    let t = if theta == 0.0 {
-                        1.0
-                    } else {
-                        theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt())
-                    };
-                    let c = 1.0 / (t * t + 1.0).sqrt();
-                    let s = t * c;
-
-                    for k in 0..n {
-                        let (akp, akq) = (a[k * n + p], a[k * n + q]);
-                        a[k * n + p] = c * akp - s * akq;
-                        a[k * n + q] = s * akp + c * akq;
-                    }
-                    for k in 0..n {
-                        let (apk, aqk) = (a[p * n + k], a[q * n + k]);
-                        a[p * n + k] = c * apk - s * aqk;
-                        a[q * n + k] = s * apk + c * aqk;
-                    }
-                    for k in 0..n {
-                        let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
-                        v[k * n + p] = c * vkp - s * vkq;
-                        v[k * n + q] = s * vkp + c * vkq;
-                    }
-                }
-            }
-        }
-        if !(converged || jacobi_settled(off_sq(&a), before, total)) {
-            return Err(ArrayError::InvalidOperation("eigh did not converge".into()));
-        }
+        jacobi_sweeps(&mut a, &mut v, n, EIGH_MAX_SWEEPS)?;
 
         let raw: Vec<f64> = (0..n).map(|i| a[i * n + i] / factor).collect();
         let mut order: Vec<usize> = (0..n).collect();
@@ -435,7 +378,7 @@ impl NdArray<f64> {
         }
 
         if m >= n {
-            let (u_thin, s, v) = svd_tall(&self.data, m, n)?;
+            let (u_thin, s, v) = svd_tall(&self.data, m, n, SVD_MAX_SWEEPS)?;
             let u_cols: Vec<Vec<f64>> = (0..n)
                 .map(|j| (0..m).map(|i| u_thin[i * n + j]).collect())
                 .collect();
@@ -460,7 +403,7 @@ impl NdArray<f64> {
                     at[j * m + i] = self.data[i * n + j];
                 }
             }
-            let (u_thin, s, v) = svd_tall(&at, n, m)?;
+            let (u_thin, s, v) = svd_tall(&at, n, m, SVD_MAX_SWEEPS)?;
             // U = V' (m × m). The rows of V^T for the first m singular
             // values are the columns of U'; complete them to an n × n basis.
             let u_cols: Vec<Vec<f64>> = (0..m)
@@ -493,7 +436,7 @@ impl NdArray<f64> {
             ));
         }
         if m >= n {
-            let (u, s, v) = svd_tall(&self.data, m, n)?;
+            let (u, s, v) = svd_tall(&self.data, m, n, SVD_MAX_SWEEPS)?;
             let mut vt = vec![0.0; n * n];
             for row in 0..n {
                 for col in 0..n {
@@ -504,7 +447,7 @@ impl NdArray<f64> {
         } else {
             // A^T = U' S V'^T, so A = V' S U'^T.
             let at = self.t()?;
-            let (u_thin, s, v) = svd_tall(&at.data, n, m)?;
+            let (u_thin, s, v) = svd_tall(&at.data, n, m, SVD_MAX_SWEEPS)?;
             let mut vt = vec![0.0; m * n];
             for row in 0..m {
                 for col in 0..n {
@@ -763,9 +706,15 @@ fn negligible_sub(a: &[f64], n: usize, i: usize, noise: f64) -> bool {
 /// entries, and each unreduced block is iterated until it is 1x1 or 2x2. A 2x2
 /// block with two real roots is rotated to triangular form, and a complex 2x2
 /// block is an error. A block that is complex only by the rounding error gives
-/// two equal roots. A matrix of low rank has many such blocks near 0.
-fn triangular_schur(a: &mut [f64], q: &mut [f64], n: usize, noise: f64) -> Result<()> {
-    let max_iter = 50 * n;
+/// two equal roots. A matrix of low rank has many such blocks near 0. It is an error
+/// when `max_iter` steps are not enough for one block.
+fn triangular_schur(
+    a: &mut [f64],
+    q: &mut [f64],
+    n: usize,
+    noise: f64,
+    max_iter: usize,
+) -> Result<()> {
     let mut hi = n - 1;
     let mut iter = 0;
     loop {
@@ -966,6 +915,75 @@ fn wilkinson_shift(a: f64, b: f64, c: f64, d: f64) -> f64 {
     }
 }
 
+/// Maximum number of Jacobi sweeps that `eigh` runs before it gives up.
+const EIGH_MAX_SWEEPS: usize = 100;
+
+/// Makes the n x n row-major symmetric matrix `a` diagonal with cyclic Jacobi sweeps,
+/// and multiplies `v` by each rotation. It is an error when `max_sweeps` sweeps are not
+/// enough.
+#[allow(clippy::needless_range_loop)]
+fn jacobi_sweeps(a: &mut [f64], v: &mut [f64], n: usize, max_sweeps: usize) -> Result<()> {
+    let total: f64 = a.iter().map(|x| x * x).sum();
+    let off_sq = |a: &[f64]| -> f64 {
+        let mut off = 0.0;
+        for i in 0..n {
+            for j in 0..n {
+                if i != j {
+                    off += a[i * n + j] * a[i * n + j];
+                }
+            }
+        }
+        off
+    };
+
+    let mut converged = false;
+    let mut before = f64::INFINITY;
+    for _ in 0..max_sweeps {
+        let off = off_sq(a);
+        if jacobi_settled(off, before, total) {
+            converged = true;
+            break;
+        }
+        before = off;
+        for p in 0..n {
+            for q in (p + 1)..n {
+                let apq = a[p * n + q];
+                if apq == 0.0 {
+                    continue;
+                }
+                let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
+                let t = if theta == 0.0 {
+                    1.0
+                } else {
+                    theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt())
+                };
+                let c = 1.0 / (t * t + 1.0).sqrt();
+                let s = t * c;
+
+                for k in 0..n {
+                    let (akp, akq) = (a[k * n + p], a[k * n + q]);
+                    a[k * n + p] = c * akp - s * akq;
+                    a[k * n + q] = s * akp + c * akq;
+                }
+                for k in 0..n {
+                    let (apk, aqk) = (a[p * n + k], a[q * n + k]);
+                    a[p * n + k] = c * apk - s * aqk;
+                    a[q * n + k] = s * apk + c * aqk;
+                }
+                for k in 0..n {
+                    let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
+                    v[k * n + p] = c * vkp - s * vkq;
+                    v[k * n + q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    if !(converged || jacobi_settled(off_sq(a), before, total)) {
+        return Err(ArrayError::InvalidOperation("eigh did not converge".into()));
+    }
+    Ok(())
+}
+
 /// Maximum number of Jacobi sweeps that `svd` runs before it gives up.
 const SVD_MAX_SWEEPS: usize = 60;
 
@@ -984,7 +1002,14 @@ fn rotate_columns(cols: &mut [f64], len: usize, (p, q): (usize, usize), (c, s): 
 ///   value is all zero; `complete_basis` fills it.
 /// - `s`: the `cols` singular values, descending.
 /// - `v`: `cols × cols`, row-major, orthogonal, columns in the order of `s`.
-fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+///
+/// It is an error when `max_sweeps` sweeps are not enough.
+fn svd_tall(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    max_sweeps: usize,
+) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
     let m = rows;
     let n = cols;
     // Scale A so that its largest entry is 1. The sums of squares below then
@@ -1010,7 +1035,7 @@ fn svd_tall(data: &[f64], rows: usize, cols: usize) -> Result<(Vec<f64>, Vec<f64
     // The rounding error of the product of two columns grows with their length.
     let tol = (f64::EPSILON * (m as f64).sqrt()).max(1e-15);
     let mut converged = false;
-    for _ in 0..SVD_MAX_SWEEPS {
+    for _ in 0..max_sweeps {
         let mut rotated = false;
         for p in 0..n {
             for q in (p + 1)..n {
@@ -1417,6 +1442,75 @@ mod tests {
                 got: vec![1]
             })
         );
+    }
+
+    /// Each decomposition gives an error, not a wrong result, when its limit is too low.
+    /// The same input has a result with the limit of the public function.
+    #[test]
+    fn a_decomposition_that_does_not_converge_is_an_error() {
+        let error = |name: &str| {
+            let text = format!("{name} did not converge");
+            Err(ArrayError::InvalidOperation(text))
+        };
+        let identity = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let matrix = vec![4.0, 1.0, 2.0, 1.0, 3.0, 1.0, 2.0, 1.0, 5.0];
+
+        let sweeps = |limit| jacobi_sweeps(&mut matrix.clone(), &mut identity.clone(), 3, limit);
+        assert_eq!(sweeps(0), error("eigh"));
+        assert_eq!(sweeps(1), error("eigh"));
+        assert_eq!(sweeps(EIGH_MAX_SWEEPS), Ok(()));
+
+        let schur = |limit| {
+            let mut t = matrix.clone();
+            let mut q = hessenberg(&mut t, 3);
+            triangular_schur(&mut t, &mut q, 3, 0.0, limit)
+        };
+        assert_eq!(schur(0), error("eig"));
+        assert_eq!(schur(1), error("eig"));
+        assert_eq!(schur(150), Ok(()));
+
+        let svd = |limit| svd_tall(&matrix, 3, 3, limit).map(|_| ());
+        assert_eq!(svd(0), error("svd"));
+        assert_eq!(svd(1), error("svd"));
+        assert_eq!(svd(SVD_MAX_SWEEPS), Ok(()));
+    }
+
+    /// Equal diagonal entries need a turn of 45 degrees, and an entry that is 0 needs none.
+    #[test]
+    fn the_sweeps_accept_equal_diagonal_entries_and_zeros() {
+        let close = |got: &[f64], want: &[f64]| {
+            assert_eq!(got.len(), want.len());
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() < 1e-14, "{got:?} {want:?}");
+            }
+        };
+        // The blocks [2 1; 1 2] and [7].
+        let a = [2.0, 1.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0, 7.0];
+        let mut t = a;
+        let mut v = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        jacobi_sweeps(&mut t, &mut v, 3, EIGH_MAX_SWEEPS).unwrap();
+        let mut values = [t[0], t[4], t[8]];
+        values.sort_by(f64::total_cmp);
+        close(&values, &[1.0, 3.0, 7.0]);
+
+        close(
+            &svd_tall(&a, 3, 3, SVD_MAX_SWEEPS).unwrap().1,
+            &[7.0, 3.0, 1.0],
+        );
+        close(
+            &svd_tall(&[0.0; 4], 2, 2, SVD_MAX_SWEEPS).unwrap().1,
+            &[0.0, 0.0],
+        );
+    }
+
+    /// A basis of R^1 cannot have two vectors.
+    #[test]
+    fn complete_basis_refuses_more_vectors_than_dimensions() {
+        assert_eq!(
+            complete_basis(vec![vec![1.0], vec![1.0]], 1),
+            Err(svd_basis_incomplete())
+        );
+        assert_eq!(complete_basis(vec![vec![0.0]], 1), Ok(vec![vec![1.0]]));
     }
 
     #[test]
