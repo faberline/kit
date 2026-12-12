@@ -444,9 +444,16 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// D statistic and p-value. Both are NaN when `x` has fewer than 2 values, is
 /// constant, or holds a NaN or an infinite value.
 ///
-/// The mean and the standard deviation come from the data, but the p-value is the
-/// asymptotic one for a known normal distribution. It is too large for a test of
-/// normality with estimated parameters (SciPy has `goodness_of_fit` for that).
+/// The mean and the standard deviation come from the data, so the p-value is the one of
+/// the test of Lilliefors. Up to 0.1 it comes from the formula of Dallal and Wilkinson
+/// (1986), as in statsmodels `lilliefors(x, pvalmethod='approx')`. Above 0.1 it comes from
+/// the modified statistic of Stephens (1974). There statsmodels reads a table of simulated
+/// values, so its p-value is a little different.
+///
+/// Both formulas are approximations for 5 or more values. With fewer values the test tells
+/// almost nothing. The p-value is not continuous at 0.1: it can go up by some hundredths
+/// where the formula changes. For some thousand values or more, a p-value below 0.1 is too
+/// large: a true 0.05 gives 0.07 for 10,000 values.
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
     let mean = mean_of(x);
@@ -474,26 +481,41 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
         d = d.max(d_plus).max(d_minus);
     }
 
-    // Approximate p-value (asymptotic)
-    let lambda = (n.sqrt() + 0.12 + 0.11 / n.sqrt()) * d;
-    TestResult::new(d, kolmogorov_sf(lambda))
+    TestResult::new(d, lilliefors_pvalue(d, n))
 }
 
-/// Survival function of the Kolmogorov distribution:
-/// `2 * sum_{k >= 1} (-1)^(k-1) exp(-2 k^2 x^2)`.
-fn kolmogorov_sf(x: f64) -> f64 {
-    // The series converges slowly near 0, where the result is 1 to within 1e-12.
-    if x < 0.2 {
+/// The p-value of the statistic `d` of `n` values, when the mean and the standard
+/// deviation of the normal distribution come from the same values.
+fn lilliefors_pvalue(d: f64, n: f64) -> f64 {
+    // Dallal and Wilkinson: good for a p-value up to 0.1, with `n` up to 100. For a
+    // larger `n` the statistic is moved to the one for 100 values.
+    let (kd, nd) = if n <= 100.0 {
+        (d, n)
+    } else {
+        (d * (n / 100.0).powf(0.49), 100.0)
+    };
+    let shifted = nd + 2.78019;
+    let p = (-7.01256 * kd * kd * shifted + 2.99587 * kd * shifted.sqrt() - 0.122119
+        + 0.974598 / nd.sqrt()
+        + 1.67997 / nd)
+        .exp();
+    if p <= 0.1 {
+        return p;
+    }
+    // Stephens: a polynomial in the modified statistic. A `p` above 0.1 has a `k`
+    // below 0.9.
+    let k = (n.sqrt() - 0.01 + 0.85 / n.sqrt()) * d;
+    let c: [f64; 5] = if k <= 0.302 {
         return 1.0;
-    }
-    let mut sum = 0.0;
-    let mut sign = 1.0;
-    for k in 1..=30 {
-        let k = k as f64;
-        sum += sign * (-2.0 * k * k * x * x).exp();
-        sign = -sign;
-    }
-    (2.0 * sum).clamp(0.0, 1.0)
+    } else if k <= 0.5 {
+        [2.76773, -19.828315, 80.709644, -138.55152, 81.218052]
+    } else {
+        [-4.901232, 40.662806, -97.490286, 94.029866, -32.355711]
+    };
+    c.iter()
+        .rev()
+        .fold(0.0, |sum, a| sum * k + a)
+        .clamp(0.0, 1.0)
 }
 
 // ============================================================================
@@ -592,23 +614,72 @@ mod tests {
         assert!(r.statistic.is_nan() && r.pvalue.is_nan(), "{r:?}");
     }
 
+    /// The p-value of a normal sample is uniform, so 5 % of the samples have one below
+    /// 0.05 (#1669). With the p-value for a known mean it was 1 in 5000.
     #[test]
-    fn kolmogorov_sf_matches_scipy() {
-        // scipy.special.kolmogorov
-        for (x, want) in [
-            (0.1, 1.0),
-            (0.25, 0.9999999731761899),
-            (0.3, 0.9999906941986655),
-            (0.5, 0.9639452436648751),
-            (0.6, 0.8642827790506042),
-            (0.8, 0.5441424115741981),
-            (1.0, 0.26999967167735456),
-            (1.5, 0.022217962616525127),
-            (3.0, 3.045995948942526e-08),
-        ] {
-            let got = kolmogorov_sf(x);
-            assert!((got - want).abs() < 1e-12, "{x}: {got} {want}");
+    fn kstest_normal_refuses_5_percent_of_the_normal_samples() {
+        let mut state = 7_u64;
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 + 0.5) / (1_u64 << 53) as f64
+        };
+        for (n, total) in [(8, 4000), (50, 2000), (400, 1000)] {
+            let mut below = [0.0; 3];
+            for _ in 0..total {
+                let x: Vec<f64> = (0..n)
+                    .map(|_| {
+                        (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos()
+                    })
+                    .collect();
+                let p = kstest_normal(&x).pvalue;
+                for (count, level) in below.iter_mut().zip([0.05, 0.2, 0.5]) {
+                    *count += f64::from(u8::from(p < level)) / f64::from(total);
+                }
+            }
+            for (share, level) in below.iter().zip([0.05, 0.2, 0.5]) {
+                assert!(
+                    (share - level).abs() < 0.2 * level + 0.01,
+                    "{n} {level}: {share}"
+                );
+            }
         }
+        // Uniform values are not normal.
+        let x: Vec<f64> = (0..400).map(|_| uniform()).collect();
+        assert!(kstest_normal(&x).pvalue < 0.01);
+        // Above 0.1: the 15 % point of Stephens (1974) is 0.775 for the modified statistic.
+        for n in [10.0_f64, 50.0, 1000.0] {
+            let d = 0.775 / (n.sqrt() - 0.01 + 0.85 / n.sqrt());
+            let p = lilliefors_pvalue(d, n);
+            assert!((p - 0.15).abs() < 0.005, "{n}: {p}");
+        }
+        // The ends of the approximation.
+        assert_eq!(lilliefors_pvalue(0.01, 100.0), 1.0);
+        assert!(lilliefors_pvalue(0.9, 100.0) < 1e-100);
+    }
+
+    /// The limits in `docs/limits.md`.
+    #[test]
+    fn the_limits_of_the_lilliefors_pvalue() {
+        // The 5 % point of Stephens (1974) is 0.895 for the modified statistic.
+        for (n, want) in [(100.0_f64, 0.050), (1e4, 0.069), (1e6, 0.097)] {
+            let d = 0.895 / (n.sqrt() - 0.01 + 0.85 / n.sqrt());
+            let p = lilliefors_pvalue(d, n);
+            assert!((p - want).abs() < 0.001, "{n}: {p}");
+        }
+        // The step at 0.1.
+        let steps = (0..10_000).map(|i| lilliefors_pvalue(0.005 + f64::from(i) * 1e-6, 1e4));
+        let steps: Vec<f64> = steps.collect();
+        let up = steps.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+        assert!((0.01..0.05).contains(&up), "{up}");
+        // Two values always give the same p-value.
+        assert_eq!(
+            kstest_normal(&[1.0, 2.0]).pvalue,
+            kstest_normal(&[0.0, 9.0]).pvalue
+        );
+        assert!(kstest_normal(&[1e300, 2e300, 4e300]).pvalue.is_nan());
+        assert!(kstest_normal(&[1e-300, 2e-300, 4e-300]).pvalue.is_nan());
     }
 
     #[test]

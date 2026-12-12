@@ -22,10 +22,18 @@ arima_diff3_len	117.0	numpy.diff(b, n=3)
 arima_fit_ar_200	0.258395511079,-0.264734294204,7.61033333333	statsmodels.regression.linear_model.yule_walker(numpy.diff(b, 0) - mean, order=2, method='mle')[0], numpy.diff(b, 0).mean()
 arima_fit_ar_110	-0.222959593219,0.0302521008403	statsmodels.regression.linear_model.yule_walker(numpy.diff(b, 1) - mean, order=1, method='mle')[0], numpy.diff(b, 1).mean()
 arima_fit_ar_210	-0.27469608752,-0.232044262162,0.0302521008403	statsmodels.regression.linear_model.yule_walker(numpy.diff(b, 1) - mean, order=2, method='mle')[0], numpy.diff(b, 1).mean()
-arima_fit_ar_101	0.20430813987,7.61033333333	statsmodels.regression.linear_model.yule_walker(numpy.diff(b, 0) - mean, order=1, method='mle')[0], numpy.diff(b, 0).mean()
 arima_fit_ma_001	0.379658981353	scipy.optimize.minimize(css, Nelder-Mead) of the CSS of kit's model
 arima_fit_ma_011	-0.907246380091	scipy.optimize.minimize(css, Nelder-Mead) of the CSS of kit's model
-arima_fit_ma_101	0.100734373093	scipy.optimize.minimize(css, Nelder-Mead) of the CSS of kit's model
+arima_css_b_101	-0.438815126374,0.860089557071,7.61033333333	AR, MA, mean: root of the gradient of the joint CSS, checked against statsmodels SARIMAX with the errors before the start at 0
+arima_css_forecast_b_101	8.51541225456,7.21317101214,7.7846141675,7.53385626706,7.64389262683	5 forecasts from the CSS errors, checked against ARIMA(...).smooth(...).forecast(5)
+arima_css_b_111	0.186517866764,-0.907175776468,0.0302521008403	AR, MA, mean: root of the gradient of the joint CSS, checked against statsmodels SARIMAX with the errors before the start at 0
+arima_css_forecast_b_111	8.18037647345,8.04465087058,8.0439451642,8.06842308088,8.0975981932	5 forecasts from the CSS errors, checked against ARIMA(...).smooth(...).forecast(5)
+arima_css_w_202	0.582764762593,-0.349866165544,0.517625709815,0.204313298619,2.99673333191	AR, MA, mean: root of the gradient of the joint CSS, checked against statsmodels SARIMAX with the errors before the start at 0
+arima_css_forecast_w_202	3.7302398311,3.13214027565,2.81901462106,2.84579082138,2.97094711951	5 forecasts from the CSS errors, checked against ARIMA(...).smooth(...).forecast(5)
+arima_css_w_102	0.186092434486,0.923451087744,0.375147568893,2.99673333191	AR, MA, mean: root of the gradient of the joint CSS, checked against statsmodels SARIMAX with the errors before the start at 0
+arima_css_forecast_w_102	3.89713850445,3.43664583168,3.07859771995,3.01196767518,2.99956832794	5 forecasts from the CSS errors, checked against ARIMA(...).smooth(...).forecast(5)
+arima_css_cumw_211	0.780390401239,-0.397589399584,0.301020241639,2.99919663569	AR, MA, mean: root of the gradient of the joint CSS, checked against statsmodels SARIMAX with the errors before the start at 0
+arima_css_forecast_cumw_211	1202.46888438,1205.54761166,1208.30020274,1211.07533022,1213.9977132	5 forecasts from the CSS errors, checked against ARIMA(...).smooth(...).forecast(5)
 arima_fitted_200_head	8.48807810634,8.16263036227,6.72558419825,7.62183916538,7.40281171534	statsmodels.tsa.arima.model.ARIMA(b, order=(2, 0, 0), trend='c').smooth(...).fittedvalues[2:]
 arima_fitted_200_tail	8.15806643842,6.33342700778,7.62678341622,7.79534923279,7.12640472994	statsmodels.tsa.arima.model.ARIMA(b, order=(2, 0, 0), trend='c').smooth(...).fittedvalues[2:]
 arima_fitted_200_abs_sum	898.082499612	statsmodels.tsa.arima.model.ARIMA(b, order=(2, 0, 0), trend='c').smooth(...).fittedvalues[2:]

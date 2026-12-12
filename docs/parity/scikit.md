@@ -216,7 +216,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | stats::chisquare | scipy.stats.chisquare | has | crates/scikit/src/stats/hypothesis.rs |
 | stats::pearsonr | scipy.stats.pearsonr | has | crates/scikit/src/stats/hypothesis.rs |
 | stats::spearmanr | scipy.stats.spearmanr | has | crates/scikit/src/stats/hypothesis.rs; fixed in issue 55 (tie-averaged ranks) |
-| stats::kstest_normal | scipy.stats.kstest(x, 'norm') | partial | crates/scikit/src/stats/hypothesis.rs; estimates mean and std from the data; asymptotic p-value |
+| stats::kstest_normal | statsmodels.stats.diagnostic.lilliefors(x) | partial | crates/scikit/src/stats/hypothesis.rs; estimates mean and std from the data; a p-value up to 0.1 is the one of `pvalmethod='approx'`; above 0.1 kit uses the polynomial of Stephens and statsmodels a simulated table |
 | stats::mannwhitneyu | scipy.stats.mannwhitneyu | partial | crates/scikit/src/stats/hypothesis.rs; asymptotic p-value without continuity correction (`method='asymptotic', use_continuity=False`); fixed in issue 55 (tie-averaged ranks) |
 
 ## ts
@@ -229,13 +229,13 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | ts::acf::ljung_box | statsmodels.stats.diagnostic.acorr_ljungbox | has | crates/scikit/src/ts/acf.rs |
 | ts::acf::LjungBoxResult | none (kit type) | has | crates/scikit/src/ts/acf.rs |
 | ts::acf::LjungBoxResult::is_significant | none (kit helper) | has | crates/scikit/src/ts/acf.rs |
-| ts::arima::ArimaModel | statsmodels.tsa.arima.model.ARIMA | partial | crates/scikit/src/ts/arima.rs; AR by Yule-Walker; MA by a simplified CSS search |
+| ts::arima::ArimaModel | statsmodels.tsa.arima.model.ARIMA | partial | crates/scikit/src/ts/arima.rs; AR by Yule-Walker for q = 0; a joint CSS fit for q > 0; not exact maximum likelihood |
 | ts::arima::ArimaOrder | none (order tuple) | has | crates/scikit/src/ts/arima.rs |
 | ts::arima::ArimaOrder::new | none (order tuple) | has | crates/scikit/src/ts/arima.rs |
-| ts::arima::ArimaModel::fit | ARIMA.fit | partial | crates/scikit/src/ts/arima.rs; MA by a simplified CSS search, not maximum likelihood |
-| ts::arima::ArimaModel::fitted_values | ARIMA.fittedvalues | partial | crates/scikit/src/ts/arima.rs; MA by a simplified CSS search |
-| ts::arima::ArimaModel::forecast | ARIMA.forecast | partial | crates/scikit/src/ts/arima.rs; MA by a simplified CSS search; fixed in issue 57 (d=2 forecast) |
-| ts::arima::ArimaModel::aic | ARIMA.aic | partial | crates/scikit/src/ts/arima.rs; depends on the simplified MA fit |
+| ts::arima::ArimaModel::fit | ARIMA.fit | partial | crates/scikit/src/ts/arima.rs; Yule-Walker for q = 0, a joint CSS fit for q > 0; not exact maximum likelihood; no seasonal part, no exog |
+| ts::arima::ArimaModel::fitted_values | ARIMA.fittedvalues | partial | crates/scikit/src/ts/arima.rs; the errors before the start are 0, not the Kalman filter |
+| ts::arima::ArimaModel::forecast | ARIMA.forecast | partial | crates/scikit/src/ts/arima.rs; the errors before the start are 0, not the Kalman filter; no intervals; fixed in issue 57 (d=2 forecast) |
+| ts::arima::ArimaModel::aic | ARIMA.aic | partial | crates/scikit/src/ts/arima.rs; from the conditional sum of squares, not the exact likelihood |
 | ts::arima::difference | numpy.diff (n times) | has | crates/scikit/src/ts/arima.rs |
 | ts::decompose::seasonal_decompose | statsmodels.tsa.seasonal.seasonal_decompose | has | crates/scikit/src/ts/decompose.rs |
 | ts::decompose::DecomposeModel | statsmodels model argument | has | crates/scikit/src/ts/decompose.rs |

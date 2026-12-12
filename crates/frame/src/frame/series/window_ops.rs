@@ -1,6 +1,6 @@
 //! Cumulative, shift, diff and rolling-window operations for Series.
 
-use super::super::value::Value;
+use super::super::value::{sub_values, Value};
 use super::Series;
 
 impl Series {
@@ -151,22 +151,14 @@ impl Series {
 
     /// Compute difference between consecutive elements.
     ///
-    /// First element will be Null.
+    /// First element will be Null. The difference of two integers is exact up to 2^53.
     pub fn diff(&self, periods: usize) -> Series {
         let len = self.values().len();
         let mut data = vec![Value::Null; len];
 
         for (i, slot) in data.iter_mut().enumerate().take(len).skip(periods) {
-            match (
-                self.values()[i].as_float(),
-                self.values()[i - periods].as_float(),
-            ) {
-                (Some(curr), Some(prev)) => {
-                    *slot = Value::Float(curr - prev);
-                }
-                _ => {
-                    *slot = Value::Null;
-                }
+            if let Some(d) = sub_values(&self.values()[i], &self.values()[i - periods]) {
+                *slot = Value::Float(d);
             }
         }
 
