@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `ConfluenceSyncAdapter::push_spec` uses the Confluence REST API v2. Version 1 has no endpoint for a new page now. Each line of the spec is a paragraph, and the URL of the result is the one that Confluence returns (#1663).
+- agent: `JiraSyncAdapter::push_issue` puts `_` in place of a space in a label, because Jira refuses an issue with such a label (#1663).
+- agent: `GDocsSyncAdapter::push_spec` accepts a spec without content. Before, it created the doc and then gave an error (#1663).
+- agent: `GitHubSyncAdapter::pull_code_index` gives an error for a file of more than 1 MB, for which GitHub sends no content. Before, the result was an empty index (#1663).
 - scikit: `Poisson::cdf` ends for a `lambda` above 2^53, and `Binomial::cdf` and `Poisson::cdf` take constant time for a variance of 1e12 or more. Before, the sum of terms did not end or needed up to 1e10 steps (#1661).
 - scikit: `nelder_mead` gives the best vertex when it stops at `max_iter`. Before, it could give the second best one (#1661).
 - scikit: `find_peaks` finds the prominences in linear time. Before, a long signal with many peaks of the same height cost quadratic time, also without a prominence filter (#1661).

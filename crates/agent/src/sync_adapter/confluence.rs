@@ -1,4 +1,4 @@
-//! Confluence sync adapter — syncs SpecProtocol to Confluence Cloud (REST API).
+//! Confluence sync adapter — syncs SpecProtocol to Confluence Cloud (REST API v2).
 //!
 //! Supported: push_spec.
 //! Not supported: push_issue, pull_issue, push_change, pull_code_index.
@@ -53,21 +53,17 @@ impl ConfluenceSyncAdapter {
     }
 
     fn api_url(&self, path: &str) -> String {
-        format!("{}/rest/api/{}", self.base_url, path)
+        format!("{}/api/v2/{}", self.base_url, path)
     }
 
-    async fn post<T: for<'de> Deserialize<'de>>(
+    async fn send<T: for<'de> Deserialize<'de>>(
         &self,
+        req: RequestBuilder,
         url: &str,
-        body: serde_json::Value,
     ) -> AgentResult<T> {
-        let req = RequestBuilder::new(HttpMethod::Post, url)
-            .header("Authorization", &self.auth_header)
-            .json_value(body);
-
         let resp = self
             .client
-            .execute_builder(req)
+            .execute_builder(req.header("Authorization", &self.auth_header))
             .await
             .map_err(|e| AgentError::HttpError(e.to_string()))?;
 
@@ -81,6 +77,19 @@ impl ConfluenceSyncAdapter {
 
         resp.json_as()
             .map_err(|e| AgentError::ApiError(format!("Confluence parse error: {}", e)))
+    }
+
+    /// The ID of the space: a page takes the ID, not the key.
+    async fn space_id(&self) -> AgentResult<String> {
+        let key = urlencoding::encode(&self.space_key);
+        let url = self.api_url(&format!("spaces?keys={key}"));
+        let spaces: ConfluenceSpaces = self
+            .send(RequestBuilder::new(HttpMethod::Get, &url), &url)
+            .await?;
+        let first = spaces.results.into_iter().next();
+        first.map(|space| space.id).ok_or_else(|| {
+            AgentError::ApiError(format!("Confluence has no space {:?}", self.space_key))
+        })
     }
 }
 
@@ -99,8 +108,6 @@ impl SyncAdapter for ConfluenceSyncAdapter {
     }
 
     async fn push_spec(&self, spec: &SpecProtocol) -> AgentResult<SyncResult> {
-        let url = self.api_url("content");
-
         let title = spec
             .id
             .split('/')
@@ -108,23 +115,30 @@ impl SyncAdapter for ConfluenceSyncAdapter {
             .unwrap_or(&spec.id)
             .replace(['-', '_'], " ");
 
+        // Each line is a paragraph: the storage format joins the lines of one.
+        let paragraphs: String = spec
+            .content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| format!("<p>{}</p>", html_escape::encode_text(line)))
+            .collect();
         let body = serde_json::json!({
-            "type": "page",
+            "spaceId": self.space_id().await?,
+            "status": "current",
             "title": title,
-            "space": { "key": self.space_key },
-            "body": {
-                "storage": {
-                    "value": format!(
-                        "<p>{}</p>",
-                        html_escape::encode_text(&spec.content)
-                    ),
-                    "representation": "storage"
-                }
-            }
+            "body": { "representation": "storage", "value": paragraphs }
         });
 
-        let created: ConfluencePageResponse = self.post(&url, body).await?;
-        let page_url = format!("{}/pages/{}", self.base_url, created.id);
+        let url = self.api_url("pages");
+        let req = RequestBuilder::new(HttpMethod::Post, &url).json_value(body);
+        let created: ConfluencePageResponse = self.send(req, &url).await?;
+        let page_url = match (created.links.base, created.links.webui) {
+            (Some(base), Some(page)) => base + &page,
+            _ => format!(
+                "{}/pages/viewpage.action?pageId={}",
+                self.base_url, created.id
+            ),
+        };
 
         Ok(SyncResult::created(created.id, page_url))
     }
@@ -145,8 +159,26 @@ impl SyncAdapter for ConfluenceSyncAdapter {
 // --- Confluence API response types ---
 
 #[derive(Debug, Deserialize)]
+struct ConfluenceSpaces {
+    results: Vec<ConfluenceSpace>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConfluenceSpace {
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ConfluencePageResponse {
     id: String,
+    #[serde(default, rename = "_links")]
+    links: ConfluenceLinks,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ConfluenceLinks {
+    base: Option<String>,
+    webui: Option<String>,
 }
 
 #[cfg(test)]
@@ -177,8 +209,8 @@ mod tests {
     #[test]
     fn test_confluence_api_url() {
         let adapter = make_adapter();
-        let url = adapter.api_url("content");
-        assert_eq!(url, "https://org.atlassian.net/wiki/rest/api/content");
+        let url = adapter.api_url("pages");
+        assert_eq!(url, "https://org.atlassian.net/wiki/api/v2/pages");
     }
 
     #[tokio::test]

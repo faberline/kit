@@ -104,20 +104,22 @@ impl SyncAdapter for GDocsSyncAdapter {
         // to the Drive files endpoint, which this adapter does not send.
         let _ = &self.folder_id;
 
-        // Step 3: insert the spec content via batchUpdate.
-        let batch_url = format!(
-            "{}/documents/{}:batchUpdate",
-            self.base_url, doc.document_id
-        );
-        let insert_body = serde_json::json!({
-            "requests": [{
-                "insertText": {
-                    "location": { "index": 1 },
-                    "text": spec.content
-                }
-            }]
-        });
-        let _: serde_json::Value = self.post(&batch_url, insert_body).await?;
+        // Step 3: insert the spec content via batchUpdate. Google refuses an empty text.
+        if !spec.content.is_empty() {
+            let batch_url = format!(
+                "{}/documents/{}:batchUpdate",
+                self.base_url, doc.document_id
+            );
+            let insert_body = serde_json::json!({
+                "requests": [{
+                    "insertText": {
+                        "location": { "index": 1 },
+                        "text": spec.content
+                    }
+                }]
+            });
+            let _: serde_json::Value = self.post(&batch_url, insert_body).await?;
+        }
 
         let doc_url = format!("https://docs.google.com/document/d/{}", doc.document_id);
 
@@ -273,6 +275,18 @@ mod tests {
         let adapter = GDocsSyncAdapter::new("oauth-token", None).unwrap();
         let result = adapter.pull_code_index("src/lib.rs").await;
         assert!(matches!(result, Err(AgentError::NotSupported(_))));
+    }
+
+    /// Google refuses an empty text, so an empty spec is only a doc (#1663).
+    #[tokio::test]
+    async fn gdocs_push_spec_without_content_creates_only_the_doc() {
+        let (port, log) = serve_seq(vec![(200, DOC1.into()), (400, "{}".into())]);
+        let empty = SpecProtocol::new("docs/a", "p.md", "");
+
+        let result = adapter_at(port, None).push_spec(&empty).await.unwrap();
+
+        assert_eq!(result.external_id, "doc1");
+        assert_eq!(log.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

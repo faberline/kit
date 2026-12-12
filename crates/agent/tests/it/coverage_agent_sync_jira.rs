@@ -111,12 +111,15 @@ async fn jira_push_issue_posts_fields_and_returns_browse_url() {
 async fn jira_push_issue_sends_the_labels_and_each_line() {
     let (port, log) = serve(201, r#"{"key":"PROJ-7"}"#);
     let mut issue = IssueProtocol::new("1", "T").with_description("one\n\ntwo");
-    issue.labels = vec!["bug".into(), "ui".into()];
+    issue.labels = vec!["bug".into(), "good first issue".into()];
 
     jira(port).push_issue(&issue).await.unwrap();
 
     let body = raw(&log);
-    assert!(body.contains(r#""labels":["bug","ui"]"#), "{body}");
+    assert!(
+        body.contains(r#""labels":["bug","good_first_issue"]"#),
+        "{body}"
+    );
     assert!(body.contains(r#""text":"one""#), "{body}");
     assert!(body.contains(r#""text":"two""#), "{body}");
 }

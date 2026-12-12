@@ -227,6 +227,13 @@ impl SyncAdapter for GitHubSyncAdapter {
             .json_as()
             .map_err(|e| AgentError::ApiError(format!("GitHub parse error: {}", e)))?;
 
+        // GitHub sends no content for a file of more than 1 MB.
+        if file.encoding == "none" {
+            return Err(AgentError::ApiError(format!(
+                "GitHub sends no content for {path}: the file is too large"
+            )));
+        }
+
         let content_bytes = BASE64
             .decode(file.content.replace('\n', ""))
             .map_err(|e| AgentError::ApiError(format!("Base64 decode error: {}", e)))?;
@@ -270,6 +277,8 @@ struct GitHubPRResponse {
 #[derive(Debug, Deserialize)]
 struct GitHubContentsResponse {
     content: String,
+    #[serde(default)]
+    encoding: String,
 }
 
 #[cfg(test)]
