@@ -74,6 +74,25 @@ const CASES: &[(&str, &str)] = &[
     ),
     ("token: Some(\n    \"hunter2\",\n)", "hunter2"),
     ("password: Some(\"a b\",)", " b\""),
+    // A key word with a plural `s` or a camelCase, snake or kebab prefix or suffix.
+    ("api_keys=s3cr3tAAA", "s3cr3tAAA"),
+    ("access_tokens=s3cr3tAAA", "s3cr3tAAA"),
+    ("tokenValue=s3cr3tAAA", "s3cr3tAAA"),
+    ("apiKeyValue: s3cr3tAAA", "s3cr3tAAA"),
+    ("clientSecret=s3cr3tAAA", "s3cr3tAAA"),
+    ("refreshTokens: s3cr3tAAA", "s3cr3tAAA"),
+    ("x-api-keys : s3cr3tAAA", "s3cr3tAAA"),
+    ("tokens = s3cr3tAAA", "s3cr3tAAA"),
+    ("tokensUsed=s3cr3tAAA", "s3cr3tAAA"),
+    ("API_KEYS=s3cr3tAAA", "s3cr3tAAA"),
+    ("apikeys=s3cr3tAAA", "s3cr3tAAA"),
+    ("authorizationHeader: Basic s3cr3tAAA", "s3cr3tAAA"),
+    (r#"{"accessTokens": "s3cr3tAAA"}"#, "s3cr3tAAA"),
+    (r#"{"apiKeyValue":"two words"}"#, "two words"),
+    (r#"{\"refreshTokens\": \"s3cr3tAAA\"}"#, "s3cr3tAAA"),
+    (r#"api_keys: ["k1", "s3cr3tAAA"]"#, "s3cr3tAAA"),
+    ("tokenValue=Bearer s3cr3tAAA", "s3cr3tAAA"),
+    (r#"apiKeys=Some("hun ter2") tail"#, "ter2"),
 ];
 
 #[test]
@@ -86,9 +105,24 @@ fn both_sanitizers_remove_every_secret_in_the_table() {
     }
 }
 
+/// A count after a plural token key and a word that only starts with a key word stay in both
+/// outputs (#1620).
+#[test]
+fn both_sanitizers_keep_counts_and_words_that_only_start_with_a_key_word() {
+    for text in [
+        "max_tokens: 4096",
+        "total_tokens=12",
+        r#"usage {"prompt_tokens": 12, "completion_tokens": 3}"#,
+        "tokenizer=bpe",
+    ] {
+        assert_eq!(sanitize_error(text, false), text);
+        assert_eq!(sanitize_error_message(text), text);
+    }
+}
+
 #[test]
 fn both_sanitizers_take_linear_time_on_repeated_open_wrappers() {
-    for unit in ["password:( ", "token:( ", "authorization:( "] {
+    for unit in ["password:( ", "token:( ", "authorization:( ", "apiKeys:( "] {
         let input = unit.repeat(200_000 / unit.len());
         for (name, run) in [
             (

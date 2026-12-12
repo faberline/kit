@@ -211,8 +211,16 @@ const AUTH_WORDS: &str = r#"(?:(?:bearer|basic|token)\b(?:\\?["'])?\s*[:=]?\s*){
 
 /// A key that holds a secret and needs `:` or `=` before its value: a key that contains
 /// `password`, `passwd`, `pwd` or `secret`, or a `token` or `api_key` key with a suffix
-/// (`token_id`, `x-api-key-value`). A word that only starts with `token` (`tokens`) is not a key.
+/// (`token_id`, `x-api-key-value`). `NAMED_KEY` finds the plural and camelCase forms.
 const SECRET_KEY: &str = r"[a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|(?:token|api[_-]?key)[_-][a-z0-9_-]*)";
+
+/// A `token`, `api_key`, `apikey`, `authorization` or `bearer` key with a plural `s`, a camelCase
+/// suffix or a snake or kebab suffix, and any prefix (`api_keys`, `refreshTokens`, `tokenValue`,
+/// `apiKeyValue`, `tokens_used`, `authorization_header`) (#1620). A camelCase suffix starts with
+/// an upper-case letter. A word that only starts with a key word (`tokenizer`, `tokensummary`) is
+/// not a key.
+const NAMED_KEY: &str =
+    r"[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer)(?:s?(?:[_-]|(?-i:[A-Z]))[a-z0-9_-]*|s)";
 
 /// Regex for matching an `Authorization:` header with any scheme
 ///
@@ -243,6 +251,42 @@ fn secret_value_regex() -> &'static Regex {
     })
 }
 
+/// Regex for matching the value of a `NAMED_KEY` key (`api_keys=...`, `"tokenValue": "..."`).
+/// Group 2 is the value.
+fn named_value_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        let wrapped = wrapped_value();
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?({NAMED_KEY})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}({wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
+        ))
+        .expect("valid regex")
+    })
+}
+
+/// Redacts the value of a `NAMED_KEY` key. A count stays: a value that is only ASCII digits,
+/// with JSON delimiters after it (`max_tokens: 4096`, `"total_tokens": 12}`). A digit value
+/// after an auth word (`tokens: Bearer 123`) goes.
+fn redact_named_values(text: &str) -> String {
+    named_value_regex()
+        .replace_all(text, |caps: &regex::Captures| {
+            let whole = caps.get(0).expect("group 0");
+            let key_end = caps.get(1).expect("key group").end();
+            let value = caps.get(2).expect("value group");
+            let between = &text[key_end..value.start()];
+            let digits = value.as_str().trim_end_matches([',', ';', ')', '}', ']']);
+            let is_count = !between.bytes().any(|b| b.is_ascii_alphabetic())
+                && !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit());
+            if is_count {
+                whole.as_str().to_string()
+            } else {
+                format!("{}=[REDACTED]", &caps[1])
+            }
+        })
+        .to_string()
+}
+
 /// Regex for matching auth headers and tokens
 ///
 /// An unquoted value does not start with a bracket that opens JSON (`{` or `[` followed by a quote,
@@ -260,13 +304,14 @@ fn auth_header_regex() -> &'static Regex {
 }
 
 /// Regex for a key that is followed by `[` or `{` (a JSON array or object value). The key is a
-/// secret key, `token`, `api_key`, `authorization` or `bearer` with `:` or `=`, or the word `bearer`,
-/// `token` or `api_key` with only white space before the bracket (`invalid token {"v": "x"}`).
+/// secret key, a `NAMED_KEY` key, or `token`, `api_key`, `authorization` or `bearer` with `:` or
+/// `=`, or the word `bearer`, `token` or `api_key` with only white space before the bracket
+/// (`invalid token {"v": "x"}`).
 fn bracket_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(&format!(
-            r#"(?i)(?:\\?["'])?({SECRET_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]"#
+            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]"#
         ))
         .expect("valid regex")
     })
@@ -388,6 +433,9 @@ fn redact(error_msg: &str, profile: Profile) -> String {
         .replace_all(&sanitized, "$1=[REDACTED]")
         .to_string();
 
+    // Remove values of plural and camelCase token keys (`api_keys=...`, `tokenValue=...`)
+    sanitized = redact_named_values(&sanitized);
+
     // Remove auth headers and tokens
     sanitized = auth_header_regex()
         .replace_all(&sanitized, "$1: [REDACTED]")
@@ -429,7 +477,11 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 /// - Values of `token` and `api_key` keys (also `token_id=...`), bearer tokens and
 ///   `Authorization:` headers, in the same forms. An auth scheme or another token key between
 ///   the key and the value does not hide the value (`token: Bearer X`, `Bearer token: X`).
-///   A word that only starts with a key word (`tokenizer`) stays.
+/// - Values of keys that contain `token`, `api_key`, `apikey`, `authorization` or `bearer` with
+///   a plural `s` or a camelCase, snake or kebab suffix, and any prefix (`api_keys=X`,
+///   `access_tokens=X`, `tokenValue=X`, `apiKeyValue: X`, `refreshTokens: X`). A value of such a
+///   key that is only digits stays (`max_tokens: 4096`, `total_tokens=12`).
+///   A word that only starts with a key word (`tokenizer=bpe`) stays.
 /// - A quoted value inside wrappers (`Some("x")`, `Box::new("x")`), also in the pretty
 ///   `{:#?}` form, and a JSON array or object or a Debug struct after a secret key.
 /// - The lower-case words `username` and `password`, anywhere in the text. They become
@@ -1179,6 +1231,8 @@ mod tests {
             "token:( ",
             "authorization:( ",
             "secret=Some( ",
+            "apiKeys:( ",
+            "tokensValue=",
         ] {
             let input = unit.repeat(200_000 / unit.len());
             let start = std::time::Instant::now();
@@ -1186,6 +1240,64 @@ mod tests {
             let took = start.elapsed();
             assert!(out.contains("[REDACTED]"), "{unit}");
             assert!(took < std::time::Duration::from_secs(2), "{unit}: {took:?}");
+        }
+    }
+
+    /// A key word with a plural `s` or a camelCase, snake or kebab prefix or suffix is a key
+    /// (#1620).
+    #[test]
+    fn sanitize_redacts_plural_and_camel_case_token_keys() {
+        for (input, expected) in [
+            ("api_keys=s3cr3tAAA", "api_keys=[REDACTED]"),
+            ("access_tokens=s3cr3tAAA", "access_tokens=[REDACTED]"),
+            ("tokenValue=s3cr3tAAA", "tokenValue=[REDACTED]"),
+            ("apiKeyValue: s3cr3tAAA", "apiKeyValue=[REDACTED]"),
+            (
+                "refreshTokens : s3cr3tAAA tail",
+                "refreshTokens=[REDACTED] tail",
+            ),
+            ("tokens = s3cr3tAAA", "tokens=[REDACTED]"),
+            ("tokensUsed=s3cr3tAAA", "tokensUsed=[REDACTED]"),
+            ("API_KEYS=s3cr3tAAA", "API_KEYS=[REDACTED]"),
+            ("apikeys=s3cr3tAAA", "apikeys=[REDACTED]"),
+            ("bearer_value=s3cr3tAAA", "bearer_value=[REDACTED]"),
+            (
+                "authorizationHeader: Basic s3cr3tAAA",
+                "authorizationHeader=[REDACTED]",
+            ),
+            (
+                r#"{"accessTokens": "s3cr3tAAA"}"#,
+                r#"{accessTokens=[REDACTED]}"#,
+            ),
+            ("tokens: Bearer 12345", "tokens=[REDACTED]"),
+            ("api_keys=123abc", "api_keys=[REDACTED]"),
+            ("apiKeys=\"two words\" tail", "apiKeys=[REDACTED] tail"),
+            (
+                r#"api_keys: ["k1", "s3cr3tAAA"] tail"#,
+                "api_keys=[REDACTED] tail",
+            ),
+        ] {
+            assert_eq!(sanitize_error(input, false), expected, "{input}");
+            assert_eq!(sanitize_error_for_kit_http(input), expected, "{input}");
+        }
+        let out = sanitize_error("clientSecret=s3cr3tAAA", false);
+        assert!(!out.contains("s3cr3tAAA"), "{out}");
+    }
+
+    /// A count after a plural or camelCase token key stays, and so does a word that only starts
+    /// with a key word (#1620).
+    #[test]
+    fn sanitize_keeps_a_count_after_a_plural_token_key() {
+        for text in [
+            "max_tokens: 4096",
+            "total_tokens=12",
+            r#"usage {"prompt_tokens": 12, "completion_tokens": 3}"#,
+            "maxTokens=4096;",
+            "tokenizer=bpe",
+            "tokensummary=short",
+        ] {
+            assert_eq!(sanitize_error(text, false), text);
+            assert_eq!(sanitize_error_for_kit_http(text), text);
         }
     }
 
