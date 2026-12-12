@@ -90,6 +90,24 @@ Test: `crates/arraykit/tests/binomial_large_n.rs::binomial_above_2_pow_53_is_app
 
 Test: `crates/scikit/src/stats/distributions.rs::a_cdf_of_a_count_above_2_pow_53_is_approximate`
 
+### frame functions with a Float result above 2^53
+
+- Item: `Series::sum`, `cumsum`, `cummax`, `cummin`, `clip`, `round` and the group `sum` (`crates/frame/src/frame/series.rs`).
+- Input: an `Int` above 2^53.
+- Behaviour: the result is the nearest `Float`. `min`, `max`, `sort`, `join`, `groupby` keys, `diff`, `+`, `-` and `between` use the exact integer.
+- Reason: the result of these functions is `Float`, and an `f64` cannot hold every integer above 2^53.
+
+Test: `crates/frame/tests/it/value_int_float_exact.rs::a_float_result_rounds_an_int_above_2_pow_53`
+
+### scikit ArimaModel near the limit of a stationary model
+
+- Item: `ArimaModel::fit` with `q > 0` (`crates/scikit/src/ts/arima.rs`).
+- Input: a series whose best model is not stationary or not invertible, for example a pure wave.
+- Behaviour: no partial autocorrelation of the AR or the MA part is above 0.999 in absolute value. The fit stops there. The sum of squares can have more than one minimum; the search starts at many points, but a short series can give a local minimum.
+- Reason: outside the limit the forecast can grow without end.
+
+Test: `crates/scikit/src/ts/arima.rs::the_fit_stops_at_the_limit_of_a_stationary_model`
+
 ### arraykit advanced_index with two or more Fancy or Bool axes
 
 - Item: `NdArray::advanced_index` (#1040).

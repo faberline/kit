@@ -250,8 +250,8 @@ fn difference_matches_numpy() {
     assert_eq!(difference(&b, 0), b, "difference of order 0 is the input");
 }
 
-/// The four AR orders (p, d, q) of the AR-part rows.
-const AR_ORDERS: [(usize, usize, usize); 4] = [(2, 0, 0), (1, 1, 0), (2, 1, 0), (1, 0, 1)];
+/// The orders (p, d, q) of the rows of a pure AR model.
+const AR_ORDERS: [(usize, usize, usize); 3] = [(2, 0, 0), (1, 1, 0), (2, 1, 0)];
 
 #[test]
 fn fit_ar_matches_statsmodels() {
@@ -268,9 +268,9 @@ fn fit_ar_matches_statsmodels() {
 #[test]
 fn fit_ma_matches_css_optimum() {
     let b = ts_b(120);
-    // The CSS search has a step of 1e-3, so its error is at most 5e-4.
-    const MA_TOL: f64 = 2e-3;
-    for (p, d, q) in [(0, 0, 1), (0, 1, 1), (1, 0, 1)] {
+    // The reference comes from a search that compares sums only, so it is less exact.
+    const MA_TOL: f64 = 1e-7;
+    for (p, d, q) in [(0, 0, 1), (0, 1, 1)] {
         let key = format!("arima_fit_ma_{p}{d}{q}");
         let m = ArimaModel::fit(&b, ArimaOrder::new(p, d, q)).unwrap();
         assert_eq!(m.ma_coeffs().len(), q, "MA order of `{key}`");
@@ -280,6 +280,49 @@ fn fit_ma_matches_css_optimum() {
             (got - want).abs() <= MA_TOL,
             "`{key}` = {got}, expected {want} (tol {MA_TOL})"
         );
+    }
+}
+
+/// The generator's `ts_w(n)`: an ARMA(2, 2) series with a fixed noise of integers.
+fn ts_w(n: usize) -> Vec<f64> {
+    let noise: Vec<f64> = (0..n)
+        .map(|i| ((i * i * 31 + i * 17 + 7) % 1009) as f64 / 504.5 - 1.0)
+        .collect();
+    let at = |v: &[f64], i: usize, lag: usize| if i < lag { 0.0 } else { v[i - lag] };
+    let mut w = Vec::with_capacity(n);
+    for i in 0..n {
+        let ar = 0.5 * at(&w, i, 1) - 0.3 * at(&w, i, 2);
+        w.push(ar + noise[i] + 0.6 * at(&noise, i, 1) + 0.2 * at(&noise, i, 2));
+    }
+    w.iter().map(|x| x + 3.0).collect()
+}
+
+/// With an AR and an MA part, one fit gives all coefficients (#1669).
+#[test]
+fn the_joint_arma_fit_and_its_forecast_match_statsmodels() {
+    let b = ts_b(120);
+    let w = ts_w(400);
+    let cumw: Vec<f64> = w
+        .iter()
+        .scan(0.0, |sum, x| {
+            *sum += x;
+            Some(*sum)
+        })
+        .collect();
+    for (name, data, p, d, q) in [
+        ("b", &b, 1, 0, 1),
+        ("b", &b, 1, 1, 1),
+        ("w", &w, 2, 0, 2),
+        ("w", &w, 1, 0, 2),
+        ("cumw", &cumw, 2, 1, 1),
+    ] {
+        let m = ArimaModel::fit(data, ArimaOrder::new(p, d, q)).unwrap();
+        let mut fit = [m.ar_coeffs(), m.ma_coeffs()].concat();
+        fit.push(m.intercept());
+        let key = format!("arima_css_{name}_{p}{d}{q}");
+        assert_close_list(&fit, &reference(&key), &key);
+        let key = format!("arima_css_forecast_{name}_{p}{d}{q}");
+        assert_close_list(&m.forecast(data, 5).unwrap(), &reference(&key), &key);
     }
 }
 

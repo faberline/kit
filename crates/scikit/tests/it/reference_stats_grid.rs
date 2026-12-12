@@ -504,10 +504,10 @@ fn mannwhitneyu_matches_scipy() {
 }
 
 #[test]
-fn kstest_normal_matches_scipy() {
+fn kstest_normal_matches_statsmodels() {
     let r = kstest_normal(&sample_x());
     assert_close(r.statistic, "ks_stat", 1e-9);
-    assert_close_abs(r.pvalue, "ks_p_asym", 0.0, 1e-9);
+    assert_close(r.pvalue, "ks_p_lilliefors", 1e-9);
 }
 
 #[test]

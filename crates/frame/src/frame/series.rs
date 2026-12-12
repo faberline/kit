@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use super::column::Column;
 use super::error::{FrameError, Result};
 use super::index::Index;
-use super::value::{cmp_nulls_last, Value};
+use super::value::{add_values, cmp_nulls_last, sub_values, Value};
 
 mod null_ops;
 mod window_ops;
@@ -496,10 +496,12 @@ impl Series {
     pub fn between(&self, lower: f64, upper: f64) -> Vec<bool> {
         self.values()
             .iter()
-            .map(|v| {
-                v.as_float()
-                    .map(|f| f >= lower && f <= upper)
-                    .unwrap_or(false)
+            .map(|v| match v {
+                // An `f64` cannot hold each integer above 2^53, so compare the exact value.
+                Value::Int(_) if !lower.is_nan() && !upper.is_nan() => {
+                    *v >= Value::Float(lower) && *v <= Value::Float(upper)
+                }
+                _ => v.as_float().is_some_and(|f| f >= lower && f <= upper),
             })
             .collect()
     }
@@ -795,10 +797,7 @@ impl std::ops::Add for &Series {
             .values()
             .iter()
             .zip(other.values().iter())
-            .map(|(a, b)| match (a.as_float(), b.as_float()) {
-                (Some(x), Some(y)) => Value::Float(x + y),
-                _ => Value::Null,
-            })
+            .map(|(a, b)| add_values(a, b).map_or(Value::Null, Value::Float))
             .collect();
 
         Ok(Series::from_parts(
@@ -824,10 +823,7 @@ impl std::ops::Sub for &Series {
             .values()
             .iter()
             .zip(other.values().iter())
-            .map(|(a, b)| match (a.as_float(), b.as_float()) {
-                (Some(x), Some(y)) => Value::Float(x - y),
-                _ => Value::Null,
-            })
+            .map(|(a, b)| sub_values(a, b).map_or(Value::Null, Value::Float))
             .collect();
 
         Ok(Series::from_parts(

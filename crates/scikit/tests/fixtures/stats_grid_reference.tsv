@@ -349,4 +349,4 @@ spearman_p	0.296884346129	scipy.stats.spearmanr(X, Y).pvalue
 mw_stat	120244.0	min(scipy.stats.mannwhitneyu(X, Y, use_continuity=False, method='asymptotic').statistic, 500*500 - that)
 mw_p	0.297634752954	scipy.stats.mannwhitneyu(X, Y, use_continuity=False, method='asymptotic').pvalue
 ks_stat	0.0634432111525	scipy.stats.kstest(z, 'norm').statistic, z = (X - mean(X)) / std(X, ddof=1)
-ks_p_asym	0.0341498614087	scipy.stats.kstwobign.sf((sqrt(500) + 0.12 + 0.11/sqrt(500)) * ks_stat)
+ks_p_lilliefors	5.4694397964e-05	statsmodels.stats.diagnostic.lilliefors(X, dist='norm', pvalmethod='approx')[1]

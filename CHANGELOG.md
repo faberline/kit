@@ -4,6 +4,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `ArimaModel::fit` with `q > 0` estimates the AR and the MA coefficients together, and returns `TsError::ConvergenceFailed` when it finds no optimum. Before, the AR coefficients were wrong for a model with both parts, for example ARIMA(1,1,1), also for a long series (#1669).
+- scikit: `kstest_normal` gives the p-value of the Lilliefors test. Before, the p-value was far too large (#1669).
+- frame: `Series::diff`, `+` and `-` of two integers are exact before the result becomes a `Float`, and `between` compares the exact integer. Before, an integer above 2^53, for example a time in nanoseconds, was rounded first (#1669).
 - scikit: `linprog` solves larger problems: the limit is `100 * (n + m)` steps, and not less than 1000. Before, it was 1000 for each size, so a problem with some hundred variables could end with `success = false`. A degenerate problem needs fewer steps (#1667).
 - arraykit: `det` is finite when only a partial product of the pivots is out of the `f64` range. Before, the result was infinite or 0 for some large matrices (#1667).
 - arraykit: `eigh` gives a result for a large matrix. Before, a symmetric matrix of about 400 x 400 or more could give the error `eigh did not converge` (#1665).

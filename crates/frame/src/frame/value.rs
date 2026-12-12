@@ -201,6 +201,23 @@ impl Ord for Value {
     }
 }
 
+/// `a + b`, or `None` when one of them is not a number. The sum of two integers is
+/// exact before it becomes an `f64`: an `f64` cannot hold each integer above 2^53.
+pub(crate) fn add_values(a: &Value, b: &Value) -> Option<f64> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Some((i128::from(*x) + i128::from(*y)) as f64),
+        _ => Some(a.as_float()? + b.as_float()?),
+    }
+}
+
+/// `a - b`, with the rules of [`add_values`].
+pub(crate) fn sub_values(a: &Value, b: &Value) -> Option<f64> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Some((i128::from(*x) - i128::from(*y)) as f64),
+        _ => Some(a.as_float()? - b.as_float()?),
+    }
+}
+
 /// Sum of `vals`; the sum of no values is `0.0`. `Iterator::sum` for `f64`
 /// gives `-0.0` for no values, and `Value::Float(-0.0)` is not equal to
 /// `Value::Float(0.0)` (issue #522).

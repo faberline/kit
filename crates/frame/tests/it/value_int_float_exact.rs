@@ -117,3 +117,50 @@ fn join_does_not_match_int_and_float_keys_that_differ() {
     .unwrap();
     assert_eq!(l.join(&r, &["k"], JoinType::Inner).unwrap().nrows(), 0);
 }
+
+/// Two times in nanoseconds: the difference is exact (#1669).
+#[test]
+fn the_difference_of_large_integers_is_exact() {
+    let t = 1_765_000_000_000_000_000_i64;
+    let a = Series::new(vec![Value::Int(t), Value::Int(t + 1), Value::Int(t + 101)]);
+    let floats = |v: &[f64]| v.iter().map(|x| Value::Float(*x)).collect::<Vec<_>>();
+    assert_eq!(a.diff(1).values()[1..], floats(&[1.0, 100.0]));
+    let start = Series::new(vec![Value::Int(t); 3]);
+    assert_eq!((&a - &start).unwrap().values(), floats(&[0.0, 1.0, 101.0]));
+    let minus = Series::new(vec![Value::Int(-t); 3]);
+    assert_eq!((&a + &minus).unwrap().values(), floats(&[0.0, 1.0, 101.0]));
+    // The exact difference of the extremes does not overflow.
+    let ends = Series::new(vec![Value::Int(i64::MIN), Value::Int(i64::MAX)]);
+    assert_eq!(ends.diff(1).values()[1], Value::Float(2f64.powi(64)));
+}
+
+#[test]
+fn between_compares_the_exact_integer() {
+    let s = Series::new(vec![
+        Value::Int(TWO_53),
+        Value::Int(TWO_53 + 1),
+        Value::Null,
+    ]);
+    let end = TWO_53 as f64;
+    assert_eq!(s.between(0.0, end), [true, false, false]);
+    assert_eq!(s.between(end, f64::INFINITY), [true, true, false]);
+    assert_eq!(s.between(f64::NAN, end), [false; 3]);
+    assert_eq!(s.between(0.0, f64::NAN), [false; 3]);
+}
+
+#[test]
+fn a_float_result_rounds_an_int_above_2_pow_53() {
+    let s = Series::new(vec![Value::Int(TWO_53 + 1)]);
+    let rounded = Value::Float(TWO_53 as f64);
+    for out in [
+        s.cumsum(),
+        s.cummax(),
+        s.cummin(),
+        s.clip(0.0, f64::INFINITY),
+        s.round(0),
+    ] {
+        assert_eq!(out.values(), std::slice::from_ref(&rounded));
+    }
+    assert_eq!(s.sum().unwrap(), TWO_53 as f64);
+    assert_eq!(s.max().unwrap(), Value::Int(TWO_53 + 1));
+}

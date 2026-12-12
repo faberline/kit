@@ -1,7 +1,8 @@
 //! ARIMA(p, d, q) modeling.
 //!
-//! - AR coefficients estimated via Yule-Walker equations (uses `NdArray::solve`)
-//! - MA coefficients estimated via conditional sum of squares (CSS) optimization
+//! - A pure AR model: coefficients from the Yule-Walker equations
+//! - A model with an MA part: all coefficients together, from the least conditional sum
+//!   of squares (CSS)
 //! - Differencing for the I(d) part
 
 use super::error::{Result, TsError};
@@ -88,10 +89,18 @@ impl ArimaModel {
 
     /// Fit an ARIMA(p,d,q) model to the data.
     ///
+    /// With `q = 0` the AR coefficients come from the Yule-Walker equations. With
+    /// `q > 0` all coefficients come from one fit, which minimizes the conditional sum
+    /// of squares of the one-step errors. The AR part is stationary and the MA part is
+    /// invertible. The mean of the differenced series is its sample mean. This is not
+    /// exact maximum likelihood, so a short series gives other coefficients than the
+    /// default fit of statsmodels.
+    ///
     /// # Errors
     ///
     /// Returns [`TsError::InsufficientData`] if `data` has fewer than `p + d + q + 2`
-    /// values. Other errors come from the coefficient estimation.
+    /// values. Returns [`TsError::ConvergenceFailed`] if the search with `q > 0`
+    /// finds no optimum.
     ///
     /// # Examples
     ///
@@ -122,22 +131,17 @@ impl ArimaModel {
         let diffed = difference(data, order.d);
         let mean = diffed.iter().sum::<f64>() / diffed.len() as f64;
 
-        // Center the data
-        let centered: Vec<f64> = diffed.iter().map(|x| x - mean).collect();
+        // Center the data and divide by the largest value. The coefficients do not
+        // depend on the unit, and the squares stay in the range of `f64`.
+        let scale = diffed.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let unit = if scale > 0.0 { scale } else { 1.0 };
+        let centered: Vec<f64> = diffed.iter().map(|x| (x - mean) / unit).collect();
 
-        // Step 2: Estimate AR coefficients via Yule-Walker
-        let ar_coeffs = if order.p > 0 {
-            let scale = diffed.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-            yule_walker(&centered, order.p, scale)?
-        } else {
-            Vec::new()
-        };
-
-        // Step 3: Estimate MA coefficients via CSS
-        let ma_coeffs = if order.q > 0 {
-            estimate_ma_css(&centered, &ar_coeffs, order.q)?
-        } else {
-            Vec::new()
+        // Step 2: Yule-Walker for a pure AR model, and a joint CSS fit with an MA part.
+        let (ar_coeffs, ma_coeffs) = match (order.p, order.q) {
+            (0, 0) => (Vec::new(), Vec::new()),
+            (p, 0) => (yule_walker(&centered, p, 1.0)?, Vec::new()),
+            (p, q) => fit_arma_css(&centered, p, q, 1.0)?,
         };
 
         Ok(ArimaModel {
@@ -398,64 +402,476 @@ fn durbin_levinson(acf: &[f64], p: usize) -> Vec<f64> {
 }
 
 // ============================================================================
-// MA estimation via Conditional Sum of Squares
+// ARMA estimation via Conditional Sum of Squares
 // ============================================================================
 
-/// Estimate MA coefficients using CSS (grid search + refinement).
-///
-/// This is a simplified approach: iterate over the residuals and
-/// use gradient-free optimization.
-fn estimate_ma_css(data: &[f64], ar_coeffs: &[f64], q: usize) -> Result<Vec<f64>> {
-    let p = ar_coeffs.len();
-    let n = data.len();
-    let start = p.max(q);
+/// Largest absolute value of a partial autocorrelation in the search. It keeps the AR
+/// part stationary and the MA part invertible.
+const MAX_PARTIAL: f64 = 0.999;
 
-    if n <= start {
-        return Ok(vec![0.0; q]);
+/// Iteration limit of the first search, from each start point.
+const COARSE_ITERATIONS: usize = 20;
+
+/// Iteration limit of the second search, from the best points of the first one.
+const MAX_ITERATIONS: usize = 1000;
+
+/// The search has an optimum when the cosine of the angle between the residuals and
+/// each free derivative is below this value.
+const GRADIENT_TOL: f64 = 1e-6;
+
+/// The search has an optimum too when the sum fell by less than this part of it in
+/// [`STALL_ITERATIONS`] iterations. Two parameters can have almost the same effect, and
+/// then the sum is flat along a line.
+const SUM_TOL: f64 = 1e-8;
+
+/// See [`SUM_TOL`].
+const STALL_ITERATIONS: usize = 50;
+
+/// Largest `p + q` for which the second search uses the true second derivatives. Their
+/// cost grows with the third power of `p + q`.
+const MAX_NEWTON_ORDER: usize = 12;
+
+/// Coefficients of the AR polynomial with these partial autocorrelations.
+/// Each set of values in (-1, 1) gives a stationary polynomial, and the other way round.
+fn coeffs_from_partials(partials: &[f64]) -> Vec<f64> {
+    let mut phi: Vec<f64> = Vec::with_capacity(partials.len());
+    for &r in partials {
+        let prev = phi.clone();
+        for (c, back) in phi.iter_mut().zip(prev.iter().rev()) {
+            *c -= r * back;
+        }
+        phi.push(r);
+    }
+    phi
+}
+
+/// The reverse of [`coeffs_from_partials`]. A value outside the limit moves to the limit.
+fn partials_from_coeffs(coeffs: &[f64]) -> Vec<f64> {
+    let mut phi = coeffs.to_vec();
+    let mut partials = vec![0.0; coeffs.len()];
+    for k in (0..coeffs.len()).rev() {
+        let last = phi.pop().unwrap_or(0.0);
+        let r = if last.is_finite() { last } else { 0.0 };
+        let r = r.clamp(-MAX_PARTIAL, MAX_PARTIAL);
+        partials[k] = r;
+        let prev = phi.clone();
+        for (c, back) in phi.iter_mut().zip(prev.iter().rev()) {
+            *c = (*c + r * back) / (1.0 - r * r);
+        }
+    }
+    partials
+}
+
+/// The joint fit of the AR and the MA part to a centered series.
+///
+/// The parameters of the search are the partial autocorrelations of the AR part, then
+/// the ones of the MA part with the sign reversed.
+struct ArmaCss<'a> {
+    data: &'a [f64],
+    p: usize,
+    q: usize,
+}
+
+/// The normal equations at one point of the search.
+struct Normal {
+    css: f64,
+    /// `J^T J`, row by row.
+    jtj: Vec<f64>,
+    /// `J^T e`.
+    jte: Vec<f64>,
+}
+
+/// The end of one search.
+struct CssFit {
+    params: Vec<f64>,
+    css: f64,
+    converged: bool,
+}
+
+impl Normal {
+    /// The largest cosine of the angle between the residuals and the derivative of a
+    /// free parameter. It is 0 at an optimum.
+    fn slope(&self, params: &[f64]) -> f64 {
+        let k = params.len();
+        let free = free_params(params, &self.jte);
+        (0..k)
+            .filter(|&i| free[i] && self.jte[i] != 0.0)
+            .map(|i| self.jte[i].abs() / (self.jtj[i * k + i] * self.css).sqrt())
+            .fold(0.0, f64::max)
+    }
+}
+
+impl ArmaCss<'_> {
+    fn start(&self) -> usize {
+        self.p.max(self.q)
     }
 
-    // Initial MA coefficients = 0
-    let mut ma = vec![0.0; q];
-    let step_sizes = [0.1, 0.01, 0.001];
-    let max_iters = 100;
+    /// The AR and the MA coefficients of `params`.
+    fn coeffs(&self, params: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let ar = coeffs_from_partials(&params[..self.p]);
+        let ma = coeffs_from_partials(&params[self.p..])
+            .iter()
+            .map(|c| -c)
+            .collect();
+        (ar, ma)
+    }
 
-    for &step in &step_sizes {
-        for _ in 0..max_iters {
-            let base_css = compute_css(data, ar_coeffs, &ma, start);
-            let mut improved = false;
+    /// Residuals for `params`. The ones before the start are 0.
+    fn css(&self, params: &[f64]) -> f64 {
+        let (ar, ma) = self.coeffs(params);
+        compute_css(self.data, &ar, &ma, self.start())
+    }
 
+    /// `J^T J` and `J^T e` in the parameters of the search.
+    fn normal(&self, params: &[f64]) -> Normal {
+        let (p, q, k) = (self.p, self.q, self.p + self.q);
+        let (ar, ma) = self.coeffs(params);
+        let x = self.data;
+        // The last `q` residuals and their derivatives, the newest first.
+        let mut past_e = vec![0.0; q];
+        let mut past_d = vec![vec![0.0; k]; q];
+        let mut row = vec![0.0; k];
+        let (mut css, mut jtj, mut jte) = (0.0, vec![0.0; k * k], vec![0.0; k]);
+        for t in self.start()..x.len() {
+            let mut e = x[t];
+            for j in 0..p {
+                e -= ar[j] * x[t - 1 - j];
+                row[j] = -x[t - 1 - j];
+            }
             for j in 0..q {
-                // Try +step
-                ma[j] += step;
-                let css_plus = compute_css(data, ar_coeffs, &ma, start);
-                ma[j] -= step;
-
-                // Try -step
-                ma[j] -= step;
-                let css_minus = compute_css(data, ar_coeffs, &ma, start);
-                ma[j] += step;
-
-                if css_plus < base_css && css_plus <= css_minus {
-                    ma[j] += step;
-                    improved = true;
-                } else if css_minus < base_css {
-                    ma[j] -= step;
-                    improved = true;
+                e -= ma[j] * past_e[j];
+                row[p + j] = -past_e[j];
+            }
+            for (theta, d) in ma.iter().zip(&past_d) {
+                for (r, v) in row.iter_mut().zip(d) {
+                    *r -= theta * v;
                 }
             }
-
-            if !improved {
-                break;
+            css += e * e;
+            for a in 0..k {
+                jte[a] += row[a] * e;
+                for b in 0..=a {
+                    jtj[a * k + b] += row[a] * row[b];
+                }
             }
+            if q > 0 {
+                past_e.rotate_right(1);
+                past_e[0] = e;
+                past_d.rotate_right(1);
+                past_d[0].copy_from_slice(&row);
+            }
+        }
+        for a in 0..k {
+            for b in a + 1..k {
+                jtj[a * k + b] = jtj[b * k + a];
+            }
+        }
+
+        // Change the variables: `chain[a][c]` is d coefficient a / d parameter c.
+        // A coefficient is linear in each single partial autocorrelation, so the
+        // difference of the values at 1 and at 0 is the exact derivative.
+        let mut chain = vec![0.0; k * k];
+        for c in 0..k {
+            let mut at = params.to_vec();
+            at[c] = 1.0;
+            let one = self.coeffs(&at);
+            at[c] = 0.0;
+            let zero = self.coeffs(&at);
+            let (from, to) = if c < p { (0, p) } else { (p, k) };
+            for a in from..to {
+                chain[a * k + c] = if c < p {
+                    one.0[a] - zero.0[a]
+                } else {
+                    one.1[a - p] - zero.1[a - p]
+                };
+            }
+        }
+        let times_chain = |m: &[f64]| -> Vec<f64> {
+            // `chain^T m`, for a matrix with `k` rows.
+            let cols = m.len() / k;
+            (0..k * cols)
+                .map(|i| {
+                    (0..k)
+                        .map(|a| chain[a * k + i / cols] * m[a * cols + i % cols])
+                        .sum()
+                })
+                .collect()
+        };
+        let half = times_chain(&jtj);
+        let half_t: Vec<f64> = (0..k * k).map(|i| half[i % k * k + i / k]).collect();
+        Normal {
+            css,
+            jtj: times_chain(&half_t),
+            jte: times_chain(&jte),
         }
     }
 
-    // Clamp MA coefficients to invertibility region
-    for coeff in &mut ma {
-        *coeff = coeff.clamp(-0.99, 0.99);
+    /// The second derivatives of half the sum, from differences of its gradient.
+    fn hessian(&self, params: &[f64]) -> Vec<f64> {
+        let k = params.len();
+        let mut h = vec![0.0; k * k];
+        for j in 0..k {
+            let side = |step: f64| {
+                let mut at = params.to_vec();
+                at[j] += step;
+                self.normal(&at).jte
+            };
+            // The limit of a parameter is farther from 1 than this step.
+            let step = 1e-5;
+            let (up, down) = (side(step), side(-step));
+            for i in 0..k {
+                // Half to each side, so that the matrix is symmetric.
+                let d = (up[i] - down[i]) / (4.0 * step);
+                h[i * k + j] += d;
+                h[j * k + i] += d;
+            }
+        }
+        h
     }
 
-    Ok(ma)
+    /// Search for the least sum from `params`, inside the limits of the parameters.
+    ///
+    /// The steps are the ones of Levenberg and Marquardt. With `newton` the matrix holds
+    /// the true second derivatives. That is slower for one step, but it also converges
+    /// when the sum is flat.
+    fn search(&self, mut params: Vec<f64>, limit: usize, newton: bool) -> CssFit {
+        let curvature = |at: &Normal, params: &[f64]| {
+            if newton {
+                self.hessian(params)
+            } else {
+                at.jtj.clone()
+            }
+        };
+        let mut at = self.normal(&params);
+        let mut matrix = curvature(&at, &params);
+        let mut lambda = 1e-3;
+        let mut css_before = at.css;
+        let mut stalled = false;
+        for i in 1..=limit {
+            if i % STALL_ITERATIONS == 0 {
+                stalled = css_before - at.css <= SUM_TOL * at.css;
+                css_before = at.css;
+            }
+            if stalled || at.slope(&params) < 1e-13 || lambda > 1e12 {
+                break;
+            }
+            let next = damped_step(&at, &matrix, &params, lambda);
+            // Near the optimum the sum changes by less than its rounding error. There
+            // a step is good only when it makes the gradient smaller.
+            let good = next.and_then(|next| {
+                let css = self.css(&next);
+                if css > at.css * (1.0 + 1e-13) {
+                    return None;
+                }
+                let new = self.normal(&next);
+                let less = css < at.css * (1.0 - 1e-13) || new.slope(&next) < at.slope(&params);
+                less.then_some((next, new))
+            });
+            if let Some((next, new)) = good {
+                params = next;
+                at = new;
+                matrix = curvature(&at, &params);
+                lambda = (lambda * 0.1).max(1e-15);
+            } else {
+                lambda = (lambda * 10.0).max(1e-9);
+            }
+        }
+        let total: f64 = self.data.iter().map(|x| x * x).sum();
+        CssFit {
+            converged: at.slope(&params) <= GRADIENT_TOL || stalled || at.css <= 1e-20 * total,
+            css: at.css,
+            params,
+        }
+    }
+
+    /// Start points: the two-step estimate, and the best points of a grid over the first
+    /// two partial autocorrelations of each part. The sum can have more than one local
+    /// minimum.
+    fn starts(&self) -> Vec<Vec<f64>> {
+        let (p, q) = (self.p, self.q);
+        let mut grid = vec![vec![0.0; p + q]];
+        for i in (0..p.min(2)).chain(p..p + q.min(2)) {
+            let other = [-0.9, -0.5, 0.5, 0.9].map(|v| {
+                grid.iter().cloned().map(move |mut point| {
+                    point[i] = v;
+                    point
+                })
+            });
+            let other: Vec<_> = other.into_iter().flatten().collect();
+            grid.extend(other);
+        }
+        let mut ranked: Vec<(f64, Vec<f64>)> = grid
+            .into_iter()
+            .map(|point| (self.css(&point), point))
+            .collect();
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut starts: Vec<_> = ranked
+            .into_iter()
+            .take(12)
+            .map(|(_, point)| point)
+            .collect();
+        if let Some((ar, ma)) = hannan_rissanen(self.data, p, q) {
+            let ma: Vec<f64> = ma.iter().map(|c| -c).collect();
+            let mut start = partials_from_coeffs(&ar);
+            start.extend(partials_from_coeffs(&ma));
+            starts.push(start);
+        }
+        starts
+    }
+
+    /// The best end of all searches, or `None` when it is not an optimum.
+    fn fit(&self) -> Option<Vec<f64>> {
+        let by_css = |a: &CssFit, b: &CssFit| a.css.total_cmp(&b.css);
+        let starts = self.starts().into_iter();
+        let mut coarse: Vec<_> = starts
+            .map(|s| self.search(s, COARSE_ITERATIONS, false))
+            .collect();
+        coarse.sort_by(by_css);
+        // Starts that end in the same point need one more search only.
+        coarse.dedup_by(|a, b| a.css - b.css <= 1e-9 * b.css);
+        let fine = coarse.into_iter().take(3);
+        let best = fine
+            .map(|c| {
+                self.search(
+                    c.params,
+                    MAX_ITERATIONS,
+                    self.p + self.q <= MAX_NEWTON_ORDER,
+                )
+            })
+            .min_by(by_css)?;
+        (best.converged && best.css.is_finite()).then_some(best.params)
+    }
+}
+
+/// A parameter at its limit is not free when the sum falls only outside the limit.
+fn free_params(params: &[f64], jte: &[f64]) -> Vec<bool> {
+    let pairs = params.iter().zip(jte);
+    pairs
+        .map(|(x, g)| x.abs() < MAX_PARTIAL || x * g > 0.0)
+        .collect()
+}
+
+/// The point after the step `-(matrix + lambda diag(J^T J))^-1 J^T e`, or `None` when the
+/// damped matrix is not positive definite. A parameter that would cross its limit stops
+/// there, and the step of the others is computed again for that.
+fn damped_step(at: &Normal, matrix: &[f64], params: &[f64], lambda: f64) -> Option<Vec<f64>> {
+    let k = params.len();
+    let mut free = free_params(params, &at.jte);
+    let mut fixed = vec![0.0; k];
+    loop {
+        let mut a = vec![0.0; k * k];
+        let mut g = fixed.clone();
+        for i in 0..k {
+            if !free[i] || at.jtj[i * k + i] <= 0.0 {
+                a[i * k + i] = 1.0;
+                continue;
+            }
+            g[i] = -at.jte[i];
+            for j in 0..k {
+                if free[j] {
+                    a[i * k + j] = matrix[i * k + j];
+                } else {
+                    g[i] -= matrix[i * k + j] * fixed[j];
+                }
+            }
+            a[i * k + i] += lambda * at.jtj[i * k + i];
+        }
+        let step = solve_spd(a, g)?;
+        let next: Vec<f64> = params.iter().zip(&step).map(|(x, d)| x + d).collect();
+        let crossed: Vec<usize> = (0..k)
+            .filter(|&i| free[i] && next[i].abs() > MAX_PARTIAL)
+            .collect();
+        if crossed.is_empty() {
+            let inside = next.iter().map(|x| x.clamp(-MAX_PARTIAL, MAX_PARTIAL));
+            return Some(inside.collect());
+        }
+        for i in crossed {
+            free[i] = false;
+            fixed[i] = MAX_PARTIAL.copysign(next[i]) - params[i];
+        }
+    }
+}
+
+/// Solve `a x = b` for a symmetric positive definite matrix with the Cholesky method.
+/// Returns `None` for a matrix that is not positive definite.
+fn solve_spd(mut a: Vec<f64>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for i in 0..n {
+        for j in 0..=i {
+            let dot: f64 = (0..j).map(|m| a[i * n + m] * a[j * n + m]).sum();
+            let rest = a[i * n + j] - dot;
+            if i > j {
+                a[i * n + j] = rest / a[j * n + j];
+            } else if rest > 1e-15 * a[i * n + i] {
+                a[i * n + i] = rest.sqrt();
+            } else {
+                return None;
+            }
+        }
+    }
+    for i in 0..n {
+        let dot: f64 = (0..i).map(|m| a[i * n + m] * b[m]).sum();
+        b[i] = (b[i] - dot) / a[i * n + i];
+    }
+    for i in (0..n).rev() {
+        let dot: f64 = (i + 1..n).map(|m| a[m * n + i] * b[m]).sum();
+        b[i] = (b[i] - dot) / a[i * n + i];
+    }
+    Some(b)
+}
+
+/// The two-step estimate of Hannan and Rissanen: the residuals of a long AR model take
+/// the place of the unknown ones, and a linear regression gives the coefficients.
+fn hannan_rissanen(data: &[f64], p: usize, q: usize) -> Option<(Vec<f64>, Vec<f64>)> {
+    let n = data.len();
+    let k = p + q;
+    let long = (p.max(q) + (10.0 * (n as f64).log10()) as usize).min(n / 4);
+    let first = long + q.max(p);
+    if long == 0 || n < first + 2 * k {
+        return None;
+    }
+    let ar = yule_walker(data, long, 0.0).ok()?;
+    let mut e = vec![0.0; n];
+    for t in long..n {
+        e[t] = data[t] - (0..long).map(|j| ar[j] * data[t - 1 - j]).sum::<f64>();
+    }
+    let (mut a, mut b) = (vec![0.0; k * k], vec![0.0; k]);
+    for t in first..n {
+        let lag = |i: usize| {
+            if i < p {
+                data[t - 1 - i]
+            } else {
+                e[t - 1 - (i - p)]
+            }
+        };
+        for i in 0..k {
+            b[i] += lag(i) * data[t];
+            for j in 0..k {
+                a[i * k + j] += lag(i) * lag(j);
+            }
+        }
+    }
+    let mut ar = solve_spd(a, b)?;
+    let ma = ar.split_off(p);
+    Some((ar, ma))
+}
+
+/// Fit the AR and the MA coefficients together: the least conditional sum of squares of
+/// the one-step errors, with the errors before the start at 0.
+///
+/// `scale` is the largest absolute value of the series before centering, as for
+/// [`yule_walker`].
+fn fit_arma_css(data: &[f64], p: usize, q: usize, scale: f64) -> Result<(Vec<f64>, Vec<f64>)> {
+    let n = data.len();
+    let variance = data.iter().map(|x| x * x).sum::<f64>() / n as f64;
+    if n <= p.max(q) || super::acf::is_constant(variance, scale, n) {
+        return Ok((vec![0.0; p], vec![0.0; q]));
+    }
+    let problem = ArmaCss { data, p, q };
+    let params = problem
+        .fit()
+        .ok_or(TsError::ConvergenceFailed(MAX_ITERATIONS))?;
+    Ok(problem.coeffs(&params))
 }
 
 /// Compute conditional sum of squares for given AR and MA coefficients.
@@ -655,6 +1071,141 @@ mod tests {
         assert!(ArimaModel::fit(&[1.0, 2.0], ArimaOrder::new(3, 1, 1)).is_err());
     }
 
+    /// `n` values of an ARMA series with normal noise of variance 1 and the mean 5.
+    fn simulate(ar: &[f64], ma: &[f64], n: usize) -> Vec<f64> {
+        let mut state = 11_u64;
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 + 0.5) / (1_u64 << 53) as f64
+        };
+        let (mut x, mut e) = (
+            vec![0.0; ar.len() + ma.len()],
+            vec![0.0; ar.len() + ma.len()],
+        );
+        for _ in 0..n + 200 {
+            let noise = (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+            let past = |c: &[f64], v: &[f64]| -> f64 {
+                c.iter().zip(v.iter().rev()).map(|(c, v)| c * v).sum()
+            };
+            let next = noise + past(ar, &x) + past(ma, &e);
+            x.push(next);
+            e.push(noise);
+        }
+        x[x.len() - n..].iter().map(|v| v + 5.0).collect()
+    }
+
+    /// A long series gives back its own coefficients (#1669). Before, the AR part came
+    /// from Yule-Walker without the MA part: 0.73 in place of 0.6 for the first case.
+    /// And each MA coefficient was at most 0.99.
+    #[test]
+    fn the_fit_of_a_long_series_gives_the_true_coefficients() {
+        let cases: [(&[f64], &[f64]); 6] = [
+            (&[0.6], &[0.4]),
+            (&[0.6], &[-0.3]),
+            (&[-0.5], &[0.8]),
+            (&[], &[1.5, 0.7]),
+            (&[0.5, -0.3], &[0.6, 0.2]),
+            (&[0.3, 0.2, -0.4], &[0.5]),
+        ];
+        for (ar, ma) in cases {
+            let data = simulate(ar, ma, 20_000);
+            let order = ArimaOrder::new(ar.len(), 0, ma.len());
+            let model = ArimaModel::fit(&data, order).unwrap();
+            let got = model.ar_coeffs().iter().chain(model.ma_coeffs());
+            for (got, want) in got.zip(ar.iter().chain(ma)) {
+                assert!((got - want).abs() < 0.05, "{ar:?} {ma:?}: {model:?}");
+            }
+        }
+    }
+
+    /// The differences of a random walk with ARMA steps, and their forecast.
+    #[test]
+    fn an_arima_111_model_forecasts_the_steps_of_the_series() {
+        let steps = simulate(&[0.6], &[0.4], 20_000);
+        let mut level = 100.0;
+        let data: Vec<f64> = steps
+            .iter()
+            .map(|s| {
+                level += s;
+                level
+            })
+            .collect();
+        let model = ArimaModel::fit(&data, ArimaOrder::new(1, 1, 1)).unwrap();
+        assert!((model.ar_coeffs()[0] - 0.6).abs() < 0.05, "{model:?}");
+        assert!((model.ma_coeffs()[0] - 0.4).abs() < 0.05, "{model:?}");
+        // Far ahead the step is the mean of the steps.
+        let forecast = model.forecast(&data, 60).unwrap();
+        let last = forecast[59] - forecast[58];
+        assert!((last - model.intercept()).abs() < 1e-6, "{last}");
+        assert!((last - 5.0).abs() < 0.1, "{last}");
+    }
+
+    #[test]
+    fn partial_autocorrelations_and_coefficients_are_the_same_model() {
+        for partials in [vec![0.5], vec![0.9, -0.7], vec![-0.3, 0.99, 0.2, -0.8]] {
+            let back = partials_from_coeffs(&coeffs_from_partials(&partials));
+            for (a, b) in partials.iter().zip(&back) {
+                assert!((a - b).abs() < 1e-10, "{partials:?} {back:?}");
+            }
+        }
+        // A model that is not stationary moves to the limit.
+        assert_eq!(partials_from_coeffs(&[3.0]), [MAX_PARTIAL]);
+        assert_eq!(partials_from_coeffs(&[f64::NAN]), [0.0]);
+    }
+
+    /// A pure wave has an AR(2) part that is just not stationary.
+    #[test]
+    fn the_fit_stops_at_the_limit_of_a_stationary_model() {
+        let wave: Vec<f64> = (0..200).map(|i| (f64::from(i) * 0.7).sin()).collect();
+        let model = ArimaModel::fit(&wave, ArimaOrder::new(2, 0, 1)).unwrap();
+        let partials = partials_from_coeffs(model.ar_coeffs());
+        assert!((partials[1] + MAX_PARTIAL).abs() < 1e-3, "{model:?}");
+        let forecast = model.forecast(&wave, 10_000).unwrap();
+        assert!(forecast.iter().all(|x| x.abs() < 1.5));
+    }
+
+    #[test]
+    fn the_fit_does_not_depend_on_the_unit_of_the_data() {
+        let data = simulate(&[0.6], &[0.4], 300);
+        let order = ArimaOrder::new(1, 0, 1);
+        let want = ArimaModel::fit(&data, order).unwrap();
+        for unit in [1e-200, 1e-9, 1e9, 1e200] {
+            let scaled: Vec<f64> = data.iter().map(|x| x * unit).collect();
+            let got = ArimaModel::fit(&scaled, order).unwrap();
+            let ar = |x: &[f64]| {
+                ArimaModel::fit(x, ArimaOrder::new(1, 0, 0))
+                    .unwrap()
+                    .ar_coeffs[0]
+            };
+            assert!((ar(&scaled) - ar(&data)).abs() < 1e-12, "{unit}");
+            assert!(
+                (got.ar_coeffs()[0] - want.ar_coeffs()[0]).abs() < 1e-7,
+                "{unit}"
+            );
+            assert!(
+                (got.ma_coeffs()[0] - want.ma_coeffs()[0]).abs() < 1e-7,
+                "{unit}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_arma_fit_of_values_that_are_not_finite_is_an_error() {
+        let err = ArimaModel::fit(&[f64::NAN; 20], ArimaOrder::new(1, 0, 1)).unwrap_err();
+        assert!(matches!(err, TsError::ConvergenceFailed(_)), "{err:?}");
+    }
+
+    #[test]
+    fn an_arma_fit_of_a_constant_series_gives_zero_coefficients() {
+        let model = ArimaModel::fit(&[0.1; 20], ArimaOrder::new(1, 0, 1)).unwrap();
+        assert_eq!(
+            (model.ar_coeffs(), model.ma_coeffs()),
+            (&[0.0][..], &[0.0][..])
+        );
+    }
+
     #[test]
     fn test_arma_with_ma() {
         // Simple test that ARMA(1,1) doesn't panic
@@ -817,9 +1368,9 @@ mod tests {
     }
 
     #[test]
-    fn estimate_ma_css_returns_zeros_when_series_is_not_longer_than_start() {
+    fn the_css_fit_returns_zeros_when_series_is_not_longer_than_start() {
         // n = 2 <= start = max(0, 2): no residual can be computed.
-        let ma = estimate_ma_css(&[1.0, 2.0], &[], 2).unwrap();
-        assert_eq!(ma, vec![0.0, 0.0]);
+        let (ar, ma) = fit_arma_css(&[1.0, 2.0], 0, 2, 2.0).unwrap();
+        assert_eq!((ar, ma), (vec![], vec![0.0, 0.0]));
     }
 }

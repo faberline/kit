@@ -24,10 +24,11 @@ import scipy.special as sp
 from scipy.spatial import distance as dist
 import scipy.stats as st
 from statsmodels.regression.linear_model import yule_walker
-from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.stats.diagnostic import acorr_ljungbox, lilliefors
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.holtwinters import ExponentialSmoothing, Holt, SimpleExpSmoothing
 from statsmodels.tsa.seasonal import seasonal_decompose as sm_decompose
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.stattools import acf as sm_acf
 from statsmodels.tsa.stattools import pacf as sm_pacf
 
@@ -319,9 +320,9 @@ def stats_grid_rows():
     ks_stat = float(st.kstest(zs, "norm").statistic)
     add("ks_stat", ks_stat, "scipy.stats.kstest(z, 'norm').statistic, z = (X - mean(X)) / std(X, ddof=1)")
     add(
-        "ks_p_asym",
-        float(st.kstwobign.sf((math.sqrt(500) + 0.12 + 0.11 / math.sqrt(500)) * ks_stat)),
-        "scipy.stats.kstwobign.sf((sqrt(500) + 0.12 + 0.11/sqrt(500)) * ks_stat)",
+        "ks_p_lilliefors",
+        float(lilliefors(xa, dist="norm", pvalmethod="approx")[1]),
+        "statsmodels.stats.diagnostic.lilliefors(X, dist='norm', pvalmethod='approx')[1]",
     )
     return rows
 
@@ -708,6 +709,82 @@ def hw_multiplicative(y, alpha, beta, gamma, m):
     return fitted, [level, trend], forecast
 
 
+class ConditionalMA(SARIMAX):
+    """The MA(q) errors of SARIMAX with the errors before the first value at 0.
+
+    With the lags of the series as `exog`, the likelihood of this model is the one that
+    the conditional sum of squares of an ARMA(p, q) model maximizes.
+    """
+
+    def update(self, params, **kwargs):
+        super().update(params, **kwargs)
+        r = self.ssm["selection"]
+        self.ssm.initialize_known(np.zeros(r.shape[0]), r @ self.ssm["state_cov"] @ r.T)
+
+
+def ts_arma_errors(ar, ma, c):
+    """One-step errors of ARMA(p, q) from t = max(p, q) on, with the errors before it at 0."""
+    start = max(len(ar), len(ma))
+    return sg.lfilter([1.0], np.r_[1.0, ma], sg.lfilter(np.r_[1.0, -np.asarray(ar)], [1.0], c)[start:])
+
+
+def ts_arma_css_fit(c, p, q):
+    """The joint CSS fit of ARMA(p, q) to the centred series c: the root of the exact
+    gradient, checked against statsmodels with the same criterion."""
+    start = max(p, q)
+    lags = np.column_stack([c[start - j : len(c) - j] for j in range(1, p + 1)])
+
+    def errors(w):
+        return ts_arma_errors(w[:p], w[p:], c)
+
+    def jacobian(w):
+        e = errors(w)
+        cols = [lags[:, j] for j in range(p)]
+        cols += [np.r_[np.zeros(j), e[: len(e) - j]] for j in range(1, q + 1)]
+        return np.column_stack([-sg.lfilter([1.0], np.r_[1.0, w[p:]], col) for col in cols])
+
+    fits = [
+        op.least_squares(errors, np.full(p + q, x0), jac=jacobian, xtol=1e-12, ftol=1e-12, gtol=1e-12)
+        for x0 in (0.0, 0.2, -0.2)
+    ]
+    w = min(fits, key=lambda f: f.cost).x
+    w = op.root(lambda v: jacobian(v).T @ errors(v), w, tol=1e-15).x
+
+    model = ConditionalMA(c[start:], exog=lags, order=(0, 0, q), enforce_invertibility=False)
+    n = len(c) - start
+    variance = (errors(w) ** 2).mean()
+    if not math.isclose(model.loglike(np.r_[w, variance]), -n / 2 * (math.log(2 * math.pi * variance) + 1), rel_tol=1e-9):
+        raise AssertionError("the likelihood of statsmodels is not the one of the CSS")
+    found = model.fit(np.r_[w * 0.9, variance], disp=0, method="bfgs", maxiter=5000).params[:-1]
+    if not np.allclose(found, w, rtol=0.0, atol=1e-4):
+        raise AssertionError(f"CSS fit {w} differs from statsmodels {found}")
+    return w[:p], w[p:]
+
+
+def ts_arma_forecast(y, d, ar, ma, h):
+    """h forecasts of the series y from the CSS errors, checked against the Kalman filter of statsmodels."""
+    dd = np.diff(y, n=d)
+    mean = dd.mean()
+    c = list(dd - mean)
+    e = [0.0] * max(len(ar), len(ma)) + list(ts_arma_errors(ar, ma, dd - mean))
+    for _ in range(h):
+        c.append(sum(a * c[-1 - j] for j, a in enumerate(ar)) + sum(m * e[-1 - j] for j, m in enumerate(ma)))
+        e.append(0.0)
+    fc = mean + np.array(c[-h:])
+    exact = ARIMA(dd, order=(len(ar), 0, len(ma)), trend="c").smooth(np.r_[mean, ar, ma, 1.0]).forecast(h)
+    if not np.allclose(fc, exact, rtol=0.0, atol=1e-3 * np.abs(dd).max()):
+        raise AssertionError(f"CSS forecast {fc} differs from statsmodels {exact}")
+    for k in range(d):
+        fc = np.diff(y, n=d - 1 - k)[-1] + np.cumsum(fc)
+    return fc
+
+
+def ts_w(n):
+    """An ARMA(2, 2) series with a fixed noise of integers: AR 0.5, -0.3 and MA 0.6, 0.2."""
+    noise = np.array([((i * i * 31 + i * 17 + 7) % 1009) / 504.5 - 1.0 for i in range(n)])
+    return 3.0 + sg.lfilter([1.0, 0.6, 0.2], [1.0, -0.5, 0.3], noise)
+
+
 def ts_arima_css(ma, ar, c):
     """The conditional sum of squares of kit's CSS fit (compute_css in arima.rs)."""
     start = max(len(ar), len(ma))
@@ -760,7 +837,7 @@ def ts_rows():
         phi = yule_walker(series - mean, order=p, method="mle")[0] if p > 0 else np.array([])
         return [float(v) for v in phi], mean
 
-    for p, d, q in ((2, 0, 0), (1, 1, 0), (2, 1, 0), (1, 0, 1)):
+    for p, d, q in ((2, 0, 0), (1, 1, 0), (2, 1, 0)):
         dd = np.diff(b, n=d)
         phi, mean = ar_part(dd, p)
         add(
@@ -768,7 +845,7 @@ def ts_rows():
             phi + [mean],
             f"statsmodels.regression.linear_model.yule_walker(numpy.diff(b, {d}) - mean, order={p}, method='mle')[0], numpy.diff(b, {d}).mean()",
         )
-    for p, d, q in ((0, 0, 1), (0, 1, 1), (1, 0, 1)):
+    for p, d, q in ((0, 0, 1), (0, 1, 1)):
         dd = np.diff(b, n=d)
         phi, mean = ar_part(dd, p)
         c = dd - dd.mean()
@@ -782,6 +859,25 @@ def ts_rows():
             f"arima_fit_ma_{p}{d}{q}",
             [float(theta[0])],
             "scipy.optimize.minimize(css, Nelder-Mead) of the CSS of kit's model",
+        )
+
+    # Joint CSS fits of the input b and of the ARMA(2, 2) series w.
+    css_src = "root of the gradient of the joint CSS, checked against statsmodels SARIMAX with the errors before the start at 0"
+    w = ts_w(400)
+    for name, series, (p, d, q) in (
+        ("b", b, (1, 0, 1)),
+        ("b", b, (1, 1, 1)),
+        ("w", w, (2, 0, 2)),
+        ("w", w, (1, 0, 2)),
+        ("cumw", np.cumsum(w), (2, 1, 1)),
+    ):
+        dd = np.diff(series, n=d)
+        ar, ma = ts_arma_css_fit(dd - dd.mean(), p, q)
+        add(f"arima_css_{name}_{p}{d}{q}", [float(v) for v in (*ar, *ma, dd.mean())], f"AR, MA, mean: {css_src}")
+        add(
+            f"arima_css_forecast_{name}_{p}{d}{q}",
+            [float(v) for v in ts_arma_forecast(series, d, ar, ma, 5)],
+            "5 forecasts from the CSS errors, checked against ARIMA(...).smooth(...).forecast(5)",
         )
 
     phi200, mean200 = ar_part(b, 2)
