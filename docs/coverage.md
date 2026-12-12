@@ -7,7 +7,7 @@ cargo llvm-cov --workspace --all-features --locked --json --summary-only
 ```
 
 The `line` value in `aw.toml` is a ratchet. It only goes up.
-The target is 100%.
+The target is 100%, and kit is at the target: no line is uncovered.
 
 The shared check of `line` allows 0.1 points of tolerance, so it does not see a
 loss of a few lines. Kit also checks the count with no tolerance (#636):
@@ -26,8 +26,10 @@ that the job report shows.
 - No line is excluded from the measure. Kit uses no `#[coverage(off)]`,
   no `--ignore-filename-regex` and no filter on the report.
 - When a test can reach a line, the line gets a test. It does not go in the list below.
-- The list below names each line that no test reaches, with the reason.
-  When a change adds an uncovered line, the change adds a test or adds the line here with its reason.
+- The list below names each line that no test reaches. It is empty, and it stays empty:
+  the count only goes down, so a change that adds an uncovered line also adds a test for it.
+- A guard that no known input reaches still gets a test. Give the private function its
+  limit as a parameter, or set the private state in a unit test. Do not remove the guard.
 
 ## Reasons
 
@@ -57,13 +59,10 @@ line of its file with that text.
 
 | File | Code | Reason | Why |
 |---|---|---|---|
-| `agent-graph/src/graph.rs` | `.ok_or_else(\|\| GraphError::UnknownNode(current.clone()))?;` | Unreachable guard | `current` is the entry node or an edge target. The graph builder checks that each of them is a node. |
-| `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation("eigh did not converge".into()));` | Numeric guard | `eigh` (Jacobi) did not converge in 100 sweeps. Jacobi converges for each finite symmetric matrix. |
-| `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation("eig did not converge".into()));` | Numeric guard | `eig` (shifted QR) did not converge in the iteration limit. |
-| `arraykit/src/array/linalg_decomp.rs` | `return Err(ArrayError::InvalidOperation("svd did not converge".into()));` | Numeric guard | `svd` did not converge in the iteration limit. |
-| `arraykit/src/array/linalg_decomp.rs` | `return Err(svd_basis_incomplete());` | Numeric guard | The SVD basis completion found fewer vectors than needed. The unit vectors always give enough. |
 
-Count: 5 lines. Unreachable guard 1, numeric guard 4, OS failure 0.
+The table is empty: a test reaches each line.
+
+Count: 0 lines. Unreachable guard 0, numeric guard 0, OS failure 0.
 
 ### Lines that only Linux covers
 
