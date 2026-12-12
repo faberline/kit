@@ -168,6 +168,21 @@ async fn github_pull_issue_maps_closed_issue() {
 }
 
 #[tokio::test]
+async fn github_pull_issue_rejects_a_pull_request() {
+    let (port, _log) = serve(
+        200,
+        r#"{"number":9,"title":"p","body":null,"state":"open","html_url":"http://x/9","labels":[],"pull_request":{"url":"x"}}"#,
+    );
+
+    let err = gh(port).pull_issue("9").await.unwrap_err();
+
+    match err {
+        AgentError::InvalidArguments(m) => assert_eq!(m, "9 is a pull request, not an issue"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn github_pull_issue_open_without_body() {
     let (port, _log) = serve(
         200,

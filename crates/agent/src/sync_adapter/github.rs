@@ -153,6 +153,12 @@ impl SyncAdapter for GitHubSyncAdapter {
     async fn pull_issue(&self, external_id: &str) -> AgentResult<IssueProtocol> {
         let url = self.api_url(&format!("issues/{}", url_path::issue_number(external_id)?));
         let gh: GitHubIssueResponse = self.get(&url).await?;
+        if gh.pull_request.is_some() {
+            return Err(AgentError::InvalidArguments(format!(
+                "{} is a pull request, not an issue",
+                gh.number
+            )));
+        }
 
         Ok(IssueProtocol {
             id: gh.number.to_string(),
@@ -251,6 +257,8 @@ struct GitHubIssueResponse {
     state: String,
     html_url: String,
     labels: Vec<GitHubLabel>,
+    #[serde(default)]
+    pull_request: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
