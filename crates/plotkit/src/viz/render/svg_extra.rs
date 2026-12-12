@@ -1,5 +1,6 @@
 //! Rendering methods for additional chart types: Polar, Donut, Surface3D.
 
+use crate::viz::axis::fraction;
 use crate::viz::series_data::clamp_hole_ratio;
 use crate::viz::style::ChartStyle;
 
@@ -244,7 +245,13 @@ impl SvgRenderer {
             return;
         }
         // A flat surface has no range: each height is then 0.
-        let z_range = if z_max > z_min { z_max - z_min } else { 1.0 };
+        let height = |v: f64| {
+            if z_max > z_min {
+                fraction(v, z_min, z_max)
+            } else {
+                0.0
+            }
+        };
 
         // Simple isometric projection parameters
         let cx = self.width / 2.0;
@@ -258,7 +265,7 @@ impl SvgRenderer {
                 - (row as f64 - n_rows as f64 / 2.0) * scale_y * 0.5;
             let iso_y = (col as f64 - n_cols as f64 / 2.0) * scale_x * 0.3
                 + (row as f64 - n_rows as f64 / 2.0) * scale_y * 0.6
-                - (zv - z_min) / z_range * z_scale;
+                - height(zv) * z_scale;
             (cx + iso_x, cy + iso_y)
         };
 
@@ -284,8 +291,7 @@ impl SvgRenderer {
                 let (x2, y2) = project(col + 1, row + 1, z11);
                 let (x3, y3) = project(col, row + 1, z10);
 
-                let avg_z = (z00 + z01 + z10 + z11) / 4.0;
-                let t = (avg_z - z_min) / z_range;
+                let t = (height(z00) + height(z01) + height(z10) + height(z11)) / 4.0;
                 let color = viridis(t);
 
                 self.elements.push(format!(

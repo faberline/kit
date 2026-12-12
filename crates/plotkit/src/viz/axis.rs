@@ -10,7 +10,8 @@ pub struct TickInfo {
     pub max: f64,
     /// Tick positions from `min` to `max`, in steps of `step`. The list is empty if the input is not finite.
     pub ticks: Vec<f64>,
-    /// Distance between two ticks. The value is 1, 2 or 5 times a power of ten.
+    /// Distance between two ticks. The value is 1, 2 or 5 times a power of ten,
+    /// or half of the range when the range is near the limit of `f64`.
     pub step: f64,
 }
 
@@ -33,6 +34,21 @@ impl TickInfo {
 pub(crate) fn is_constant_range(min: f64, max: f64) -> bool {
     let range = (max - min).abs();
     range.is_finite() && range <= f64::EPSILON * min.abs().max(max.abs())
+}
+
+/// The position of `v` in the range, as a part of `max - min`. It is 0.5 for
+/// constant data. A range of finite values that is too large for `f64` is
+/// measured at half the scale.
+pub(crate) fn fraction(v: f64, min: f64, max: f64) -> f64 {
+    if is_constant_range(min, max) {
+        return 0.5;
+    }
+    let range = max - min;
+    if range.is_finite() {
+        (v - min) / range
+    } else {
+        (v / 2.0 - min / 2.0) / (max / 2.0 - min / 2.0)
+    }
 }
 
 /// The most ticks that [`nice_ticks`] aims for. A larger `tick_count` is lowered to this value.
@@ -86,6 +102,15 @@ pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
 
     if !nice_step.is_finite() || nice_step <= 0.0 || !nice_min.is_finite() || !nice_max.is_finite()
     {
+        if data_min.is_finite() && data_max.is_finite() {
+            // The nice bounds overflow, so the axis ends at the data.
+            return TickInfo {
+                min: data_min,
+                max: data_max,
+                ticks: vec![data_min, data_min / 2.0 + data_max / 2.0, data_max],
+                step: data_max / 2.0 - data_min / 2.0,
+            };
+        }
         return TickInfo {
             min: nice_min,
             max: nice_max,
@@ -244,6 +269,45 @@ mod tests {
             ))
             .to_svg();
         assert!(!svg.unwrap().contains("NaN"));
+    }
+
+    #[test]
+    fn a_range_near_the_f64_limit_has_finite_ticks() {
+        let m = f64::MAX;
+        let info = nice_ticks(-m, m, 5);
+        assert_eq!((info.min, info.max, info.step), (-m, m, m));
+        assert_eq!(info.ticks, vec![-m, 0.0, m]);
+        assert_eq!(fraction(0.0, -m, m), 0.5);
+        assert_eq!(fraction(m, -m, m), 1.0);
+        assert_eq!(fraction(3.0, 1.0, 5.0), 0.5);
+        assert_eq!(fraction(1e300, 1e300, 1e300), 0.5);
+        use crate::viz::DataSeries as D;
+        let y = vec![-m, 0.0, m];
+        let labels = || vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        for s in [
+            D::line(y.clone(), y.clone()),
+            D::area(y.clone(), y.clone()),
+            D::bar(labels(), y.clone()),
+            D::box_plot(vec![y.clone()], labels()),
+            D::violin(vec![y.clone()], labels()),
+            D::violin(vec![vec![1e300]], labels()),
+            D::histogram(vec![1.0, m], 7),
+            D::stacked_bar(
+                labels(),
+                vec![("s".to_string(), y.clone()), ("t".to_string(), y.clone())],
+            ),
+            D::heatmap(vec![y.clone()]),
+            D::surface_3d(
+                vec![0.0, 1.0, 2.0],
+                vec![0.0, 1.0],
+                vec![y.clone(), y.clone()],
+            ),
+            // A flat surface has no height range.
+            D::surface_3d(vec![0.0, 1.0], vec![0.0, 1.0], vec![vec![1.0; 2]; 2]),
+        ] {
+            let svg = crate::viz::Chart::new().add_series(s).to_svg().unwrap();
+            assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+        }
     }
 
     #[test]

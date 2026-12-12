@@ -6,6 +6,8 @@
 use super::style::Color;
 
 /// An annotation to overlay on a chart.
+///
+/// An annotation with a position or a size that is not finite is not drawn.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Annotation {

@@ -669,3 +669,27 @@ fn app_validation_any_of_siblings_are_checked() {
         ]
     );
 }
+
+#[test]
+fn app_validation_a_large_integer_written_as_a_float_is_exact() {
+    // 1e20 mod 3 = 1 and 2^53 mod 3 = 2
+    err1(
+        r#"{"type":"number","multipleOf":3}"#,
+        json!(1e20),
+        "$: expected multiple of 3",
+    );
+    err1(
+        r#"{"type":"integer","multipleOf":3}"#,
+        json!(9007199254740992.0),
+        "$: expected multiple of 3",
+    );
+    err1(
+        r#"{"type":"integer","minimum":9007199254740993}"#,
+        json!(9007199254740992.0),
+        "$: expected >= 9007199254740993",
+    );
+    ok(r#"{"type":"number","multipleOf":2}"#, json!(1e20));
+    ok(r#"{"type":"number","multipleOf":3.0}"#, json!(9.0));
+    // Above 2^127 the numbers compare as f64.
+    ok(r#"{"type":"number","minimum":1e40}"#, json!(1e41));
+}

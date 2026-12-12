@@ -350,12 +350,18 @@ fn schema_bool(schema: &Value, key: &str) -> bool {
     schema.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// The value as an exact integer, when the JSON number is an integer.
+/// The value as an exact integer, when the JSON number is an integer. A float
+/// with a zero fraction is an integer too, as in JSON Schema 2020-12.
 fn exact_int(number: &Number) -> Option<i128> {
     number
         .as_i64()
         .map(i128::from)
         .or_else(|| number.as_u64().map(i128::from))
+        .or_else(|| {
+            let float = number.as_f64()?;
+            // Below 2^127 the cast is exact. A larger bound or body compares as `f64`.
+            (float.fract() == 0.0 && float.abs() < 2f64.powi(127)).then_some(float as i128)
+        })
 }
 
 /// Compares two JSON numbers. Two integers compare exactly: an `f64` holds

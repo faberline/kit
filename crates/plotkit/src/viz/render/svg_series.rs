@@ -1,6 +1,6 @@
 //! Series rendering methods for SvgRenderer.
 
-use crate::viz::axis::{format_tick, is_constant_range, nice_ticks, TickInfo};
+use crate::viz::axis::{format_tick, fraction, is_constant_range, nice_ticks, TickInfo};
 use crate::viz::style::{ChartStyle, Color};
 
 use super::svg::{box_stats, viridis, SharedAxes, SvgRenderer};
@@ -161,7 +161,8 @@ impl SvgRenderer {
             // covers its true value range.
             let lo = first_edge + i as f64 * bin_width;
             let bx = self.map_x(lo, x_ticks.min, x_ticks.max);
-            let bar_w = self.map_x(lo + bin_width, x_ticks.min, x_ticks.max) - bx;
+            let hi = (lo + bin_width).min(x_ticks.max);
+            let bar_w = self.map_x(hi, x_ticks.min, x_ticks.max) - bx;
             let bar_h = count as f64 / (y_ticks.max - y_ticks.min) * self.plot_height();
             let by = self.margin.top + self.plot_height() - bar_h;
             // The gap between two bars is 1 pixel, and at most a tenth of a
@@ -309,12 +310,7 @@ impl SvgRenderer {
                 if !val.is_finite() {
                     continue;
                 }
-                let t = if is_constant_range(vmin, vmax) {
-                    0.5
-                } else {
-                    (val - vmin) / (vmax - vmin)
-                };
-                let color = viridis(t);
+                let color = viridis(fraction(val, vmin, vmax));
                 let cx = self.margin.left + j as f64 * cell_w;
                 let cy = self.margin.top + i as f64 * cell_h;
                 self.rect(cx, cy, cell_w, cell_h, &color.to_hex(), 1.0);
@@ -482,7 +478,8 @@ impl SvgRenderer {
                 .map(|(_, vals)| vals.get(i).copied().unwrap_or(0.0))
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .sum();
-            max_total = max_total.max(total);
+            // A sum above the `f64` limit ends at the limit.
+            max_total = max_total.max(total.min(f64::MAX));
         }
 
         let y_ticks = nice_ticks(0.0, max_total, 5);
@@ -524,7 +521,7 @@ impl SvgRenderer {
                     continue;
                 }
                 let y_bottom = cumulative;
-                cumulative += val;
+                cumulative = (cumulative + val).min(f64::MAX);
                 let y_top = cumulative;
 
                 let py_bottom = self.map_y(y_bottom, y_ticks.min, y_ticks.max);
@@ -623,12 +620,17 @@ impl SvgRenderer {
             let color = &palette[gi % palette.len()];
 
             // Compute kernel density estimate at N evenly spaced points
-            let density = kernel_density(group, y_ticks.min, y_ticks.max, 50);
+            // The estimate runs in parts of the axis, so no square overflows.
+            let parts: Vec<f64> = group
+                .iter()
+                .map(|&v| fraction(v, y_ticks.min, y_ticks.max))
+                .collect();
+            let density = kernel_density(&parts, 0.0, 1.0, 50);
             let max_density = density.iter().copied().fold(0.0_f64, f64::max);
             if max_density == 0.0 {
                 // No spread: draw one horizontal line at the group value.
-                let mean = group.iter().sum::<f64>() / group.len() as f64;
-                let py = self.map_y(mean, y_ticks.min, y_ticks.max);
+                let mean = parts.iter().sum::<f64>() / parts.len() as f64;
+                let py = self.map_y(mean, 0.0, 1.0);
                 self.line(cx - half_w, py, cx + half_w, py, &color.to_hex(), 2.0);
             } else {
                 // Build mirrored path
@@ -638,8 +640,7 @@ impl SvgRenderer {
 
                 for (i, &d) in density.iter().enumerate() {
                     let t = i as f64 / (n_pts - 1) as f64;
-                    let val = y_ticks.min + t * (y_ticks.max - y_ticks.min);
-                    let py = self.map_y(val, y_ticks.min, y_ticks.max);
+                    let py = self.map_y(t, 0.0, 1.0);
                     let dx = d / max_density * half_w;
                     right_points.push((cx + dx, py));
                     left_points.push((cx - dx, py));
@@ -866,6 +867,18 @@ mod tests {
         ys.sort();
         ys.dedup();
         assert_eq!(ys.len(), 3, "{d}");
+    }
+
+    // matplotlib.cbook.boxplot_stats([0, 0, 0, 1]): q1 0, med 0, q3 0.25,
+    // whislo 0, whishi 0.25.
+    #[test]
+    fn a_box_never_leaves_the_axis() {
+        let s = box_stats(&[0.0, 0.0, 0.0, 1.0]);
+        assert_eq!((s.whisker_low, s.q3, s.whisker_high), (0.0, 0.25, 0.25));
+        let s = box_stats(&[1.0, 1.0, 1.0, 0.0]);
+        assert_eq!((s.whisker_low, s.q1, s.whisker_high), (0.75, 0.75, 1.0));
+        let y = box_y_ticks(&[vec![0.0, 0.0, 0.0, 1.0]]).unwrap();
+        assert!(y.min <= 0.0 && y.max >= 0.25, "{y:?}");
     }
 
     #[test]

@@ -13,7 +13,7 @@ Each row names one public module. Where no reference fits, the reference column 
 | Module | Reference | State | Evidence |
 |---|---|---|---|
 | `chart` | `matplotlib.pyplot.figure`, `Axes.set_title`, `set_xlabel`, `set_ylabel` | has | `crates/plotkit/src/viz/chart.rs` |
-| `series_data` | `plot`, `bar`, `scatter`, `hist`, `boxplot`, `imshow`, `pie` | has | `crates/plotkit/src/viz/series_data.rs` |
+| `series_data` | `plot`, `bar`, `scatter`, `hist`, `boxplot`, `imshow`, `pie` | partial; a box plot does not draw the values outside its whiskers | `crates/plotkit/src/viz/series_data.rs` |
 | `subplot` | `matplotlib.pyplot.subplots` | has | `crates/plotkit/src/viz/subplot.rs` |
 | `render/svg` | `savefig` to SVG | has | `crates/plotkit/src/viz/render/svg.rs` |
 | `export` | `savefig` for other formats | partial; only the formats in `ExportFormat` | `crates/plotkit/src/viz/export.rs` |
