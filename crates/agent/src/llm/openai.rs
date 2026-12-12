@@ -1013,9 +1013,7 @@ mod tests {
         let provider =
             OpenAIProvider::with_base_url("sk-secret-key", "http://127.0.0.1:1").unwrap();
         let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
-        let Err(err) = provider.complete_stream(request).await else {
-            panic!("a refused connection must be an error");
-        };
+        let err = provider.complete_stream(request).await.err().unwrap();
         assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
         assert!(err.is_retriable());
     }
