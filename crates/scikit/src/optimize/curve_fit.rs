@@ -251,7 +251,7 @@ mod tests {
             100,
             1e-8,
         );
-        assert!(matches!(r, Err(OptimizeError::InvalidInput(_))), "{r:?}");
+        assert!(r.unwrap_err().to_string().contains("not finite"));
         // The model is NaN at p0.
         let r = curve_fit(
             |x, p| (p[0] * x).ln(),
@@ -261,7 +261,7 @@ mod tests {
             100,
             1e-8,
         );
-        assert!(matches!(r, Err(OptimizeError::InvalidInput(_))), "{r:?}");
+        assert!(r.unwrap_err().to_string().contains("not finite"));
     }
 
     #[test]
