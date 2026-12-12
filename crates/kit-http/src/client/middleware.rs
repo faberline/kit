@@ -134,7 +134,11 @@ impl MiddlewareChain {
 // Built-in Middlewares
 // ============================================================================
 
-/// Middleware that logs requests and responses
+/// Middleware that logs requests and responses.
+///
+/// An event holds the method, the URL without its query, fragment and user, the status and
+/// the time. For an error it holds the [`HttpErrorCategory`], not the text: the text of
+/// [`HttpError::Status`] is the reply of the server.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LoggingMiddleware;
 
@@ -165,11 +169,13 @@ impl Middleware for LoggingMiddleware {
                     );
                 }
                 Err(e) => {
-                    let message = e.sanitized_message();
+                    let category = e.category();
+                    let status = e.status();
                     tracing::error!(
                         method = %method,
                         url = %url,
-                        error = %message,
+                        error = ?category,
+                        status,
                         elapsed_ms,
                         "HTTP Error"
                     );

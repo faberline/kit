@@ -1,6 +1,6 @@
 //! Parser for the Gemini SSE stream.
 
-use super::gemini::{redact_key, GeminiPart, GeminiResponse, BLOCKED_FINISH_REASONS};
+use super::gemini::{finish_error, redact_key, GeminiPart, GeminiResponse};
 use super::provider::StreamChunk;
 use super::sse::{parse_sse_stream, EventParser, SseFramer, MAX_SSE_EVENT_BYTES};
 use crate::error::{AgentError, AgentResult};
@@ -89,11 +89,9 @@ impl GeminiSseParser {
         };
 
         if let Some(reason) = candidate.finish_reason.as_deref() {
-            if BLOCKED_FINISH_REASONS.contains(&reason) {
+            if let Some(error) = finish_error(reason) {
                 self.finished = true;
-                return vec![Err(AgentError::ApiError(format!(
-                    "Gemini blocked the candidate: finishReason={reason}"
-                )))];
+                return vec![Err(error)];
             }
         }
 
@@ -426,6 +424,19 @@ mod tests {
             assert!(chunk.is_final);
             assert_eq!(chunk.finish_reason.as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn gemini_stream_failed_candidate_is_an_error() {
+        let mut parser = GeminiSseParser::new();
+        let event = sse(r#"{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}"#);
+        let out = parser.push(event.as_bytes());
+        assert_eq!(out.len(), 1);
+        let text = out[0].as_ref().unwrap_err().to_string();
+        assert!(
+            text.contains("finishReason=MALFORMED_FUNCTION_CALL"),
+            "{text}"
+        );
     }
 
     #[test]

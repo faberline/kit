@@ -148,7 +148,12 @@ impl HttpError {
         }
     }
 
-    /// Sanitize error message (remove sensitive info like credentials, internal IPs)
+    /// The text of the error without the values that [`sanitize_error_message`] finds, such
+    /// as credentials and internal addresses.
+    ///
+    /// The rest of the text stays. For [`HttpError::Status`] that is the reply of the server,
+    /// which can hold other secrets. For a log that other people read, use
+    /// [`category`](Self::category) and [`status`](Self::status).
     pub fn sanitized_message(&self) -> String {
         let msg = self.to_string();
         sanitize_error_message(&msg)

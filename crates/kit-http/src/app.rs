@@ -7,9 +7,15 @@
 mod validation;
 
 use self::validation::validate_json_schema_value;
+use crate::redact::{Params, Size};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+
+/// The size of a JSON text, for `Debug`. The text itself can hold a secret.
+fn json_size(text: &Option<String>) -> Option<Size> {
+    text.as_deref().map(|text| Size::bytes(text.as_bytes()))
+}
 
 /// One route of a router: an HTTP method and a path.
 ///
@@ -223,7 +229,8 @@ impl Endpoint {
 
 /// FastAPI-style non-body route parameter metadata for OpenAPI and preflight.
 ///
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` prints the size of the default value, not the value.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RouteParameter {
     /// Parameter name, trimmed.
@@ -239,6 +246,19 @@ pub struct RouteParameter {
     /// JSON Schema text for the value. The OpenAPI output uses `{"type": "string"}` when it is absent.
     /// Preflight does not check a request value against this schema.
     pub schema_json: Option<String>,
+}
+
+impl std::fmt::Debug for RouteParameter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RouteParameter")
+            .field("name", &self.name)
+            .field("location", &self.location)
+            .field("required", &self.required)
+            .field("description", &self.description)
+            .field("default_json", &json_size(&self.default_json))
+            .field("schema_json", &self.schema_json)
+            .finish()
+    }
 }
 
 impl RouteParameter {
@@ -400,7 +420,7 @@ impl Router {
 /// assert_eq!(doc["openapi"], "3.1.0");
 /// assert!(doc["paths"]["/items"]["get"].is_object());
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct App {
     /// Free-form metadata. The OpenAPI output reads `title` and `version`.
@@ -411,6 +431,17 @@ pub struct App {
     pub middleware: Vec<Middleware>,
     /// Static file mounts.
     pub mounts: Vec<StaticFiles>,
+}
+
+impl std::fmt::Debug for App {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("App")
+            .field("metadata", &Params::of(&self.metadata))
+            .field("router", &self.router)
+            .field("middleware", &self.middleware)
+            .field("mounts", &self.mounts)
+            .finish()
+    }
 }
 
 impl App {
@@ -754,13 +785,23 @@ impl App {
 
 /// A middleware entry: a name and string options.
 ///
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` prints the names of the options, not their values.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Middleware {
     /// Middleware name.
     pub name: String,
     /// Middleware options as string pairs.
     pub options: HashMap<String, String>,
+}
+
+impl std::fmt::Debug for Middleware {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Middleware")
+            .field("name", &self.name)
+            .field("options", &Params::of(&self.options))
+            .finish()
+    }
 }
 
 impl Middleware {
@@ -909,7 +950,8 @@ impl Parameter {
 
 /// A task to run after a response is sent.
 ///
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` prints the size of the payload, not the payload.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BackgroundTask {
     /// Task name, trimmed.
@@ -918,6 +960,16 @@ pub struct BackgroundTask {
     pub payload_json: Option<String>,
     /// Name of the queue for the task, if one is set.
     pub queue: Option<String>,
+}
+
+impl std::fmt::Debug for BackgroundTask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackgroundTask")
+            .field("name", &self.name)
+            .field("payload_json", &json_size(&self.payload_json))
+            .field("queue", &self.queue)
+            .finish()
+    }
 }
 
 impl BackgroundTask {

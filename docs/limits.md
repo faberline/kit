@@ -17,15 +17,18 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The binary table format is for kit only. It is not Parquet.
 - JSON I/O needs the feature `io-extra`.
 - A JSON integer outside the `i64` range reads as `f64`, so digits after about the 16th can change. Write such a number as a JSON string to keep it (`crates/frame/src/frame/io/json.rs`; test `an_integer_outside_i64_reads_as_a_float`).
+- The JSON reader uses the last value when one object has the same name twice, as pandas does (`crates/frame/src/frame/io/json.rs`; test `the_last_of_two_values_with_one_name_counts`).
+- The workbook reader drops each blank line, also in a sheet with one column, where `read_csv` gives a null row. The workbook writer writes a Null as `null`, so a file that it makes loses no row (`crates/frame/src/frame/io/workbook.rs`; test `crlf_input_and_blank_lines_read_back`).
 
 ## scikit
 
 - Some functions panic on input that SciPy rejects with an exception, for example `interp1d` with fewer than two points, `pdist` and `cdist` with an unknown metric, and `filtfilt` with a short signal. The `# Panics` section of each function says when. Run `grep -rn "# Panics" crates/scikit/src` for the list.
-- `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN. `trim_mean` and the arraykit `median`, `percentile`, `quantile`, `iqr` and `trim_mean` do the same.
+- `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN. `trim_mean` and the arraykit `median`, `percentile`, `quantile` and `iqr` do the same.
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit
 
+- `DataSeries::surface_3d` draws the columns and rows at equal distances. The values of `x` and `y` do not change the picture.
 - `export_chart_as` writes SVG and HTML only. PNG and PDF return `VizError::InvalidParameter` (`crates/plotkit/src/viz/export.rs`).
 
 ## agent
@@ -136,6 +139,15 @@ Test: `crates/arraykit/tests/coverage_indexing.rs::advanced_index_takes_the_oute
 
 Test: `crates/scikit/src/integrate/ode.rs::a_backward_span_gives_failure`
 
+### scikit solve_ivp with a small state
+
+- Item: `solve_ivp` with `OdeSolver::RK45` (`crates/scikit/src/integrate/ode.rs`).
+- Input: a state far below 1, for example a concentration of 1e-9.
+- Behaviour: `rtol` is then the absolute error of a step, so a usual value such as 1e-6 accepts each step.
+- Reason: a relative error has no meaning for a state that goes through 0. SciPy has the same limit in its default `atol`. Give a smaller `rtol`, or scale the state.
+
+Test: `crates/scikit/src/integrate/ode.rs::rtol_is_an_absolute_error_for_a_small_state`
+
 ### scikit quad misses a feature between its samples
 
 - Item: `quad` (`crates/scikit/src/integrate/quad.rs`).
@@ -144,6 +156,15 @@ Test: `crates/scikit/src/integrate/ode.rs::a_backward_span_gives_failure`
 - Reason: the integrand is known only at the samples. Split the interval at the feature.
 
 Test: `crates/scikit/src/integrate/quad.rs::a_peak_between_the_samples_is_not_seen`
+
+### MCP client and many messages during one request
+
+- Item: `McpClient` (`crates/agent-tools/src/mcp_client.rs`).
+- Input: a server that sends 100 or more notifications, for example log messages, before it sends the response.
+- Behaviour: the request returns an error (`too many unrelated messages`).
+- Reason: a server must not keep the client in a loop. The client does not ask for progress messages. Set the log level of the server higher.
+
+Test: `crates/agent-tools/tests/mcp.rs::client_stops_after_100_unrelated_messages`
 
 ### AgentSchema self-reference through crate:: or super::
 

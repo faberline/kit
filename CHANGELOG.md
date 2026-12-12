@@ -4,10 +4,30 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent, kit-http: Security fix. The log and `Debug` output hides more. A log event of a failed tool, run, session file or request holds the kind of the error, not its text. The caller still gets the text. `AgentError::kind` gives the name for such a log (#1680).
+- frame: a Float NaN becomes Null in `Series::astype("str")` and in a column that mixes it with text or booleans, and the text `NaN` becomes Null in `astype("float")`. Before, the first two gave the text `NaN` (#1680).
+- frame: the joins, `groupby`, `stack`, and `duplicated` and `drop_duplicates` with a subset, give an error for an empty list of columns. Before, a join paired each left row with each right row, and `drop_duplicates` kept one row (#1680).
+- frame: the JSON reader keeps an empty nested object as the text `{}`. Before, the value and its column were lost (#1680).
+- scikit: `lower_incomplete_gamma` gives a number for a large `x`, for example 1000. Before, it gave NaN, or infinity when `x^s` is too large for an `f64`. `incomplete_beta` accepts an infinite `a` or `b` (#1680).
+- scikit: `seasonal_decompose` gives an error for an infinite value (#1680).
+- agent: `parse_clarification_response` keeps the lines of a reply that start with bold text, a heading or a rule. Before, it dropped them (#1680).
+- agent: the Jira integration keeps line breaks, mentions, emoji, status labels and the addresses of cards in a description or a comment (#1680).
+- agent: the GitHub, GitLab and Jira sync adapters send the acceptance criteria of an issue, at the end of its description. Before, they were lost without an error (#1680).
+- agent: `GlobTool`, `GrepTool` and `ReadManifestTool` return `AgentError::FileNotFound` for a path that does not exist. Before, the result had no match (#1680).
+- agent: `GitLabSyncAdapter::pull_code_index` returns an error for a file that is not UTF-8, as the GitHub adapter does (#1680).
+- agent: a Gemini reply with a failure as its end, such as `MALFORMED_FUNCTION_CALL`, and an OpenAI reply that the content filter cut, are errors. Before, `Agent::run` gave the empty or cut text as a success (#1680).
+- agent: `GeminiProvider` joins the text parts of a reply without a line break, as in a stream, and counts the tokens of the thoughts as `completion_tokens` (#1680).
+- agent: a stream whose server keeps the connection open after the final chunk ends without an error (#1680).
+- scikit: `curve_fit` finds parameters that are smaller than `tol`. Before, it stopped early and reported success, because `tol` was an absolute limit (#1680).
+- arraykit, frame, scikit: equal values have no variance, and their mean is that value, also in a rolling, expanding or exponential window and in a group. Before, the rounding error of the sum gave a spread near 1e-17 (#1680).
+- frame: `MultiIndex::argsort` puts a Null after the other values of its level, as pandas and `sort_values` do. Before, a Null was first (#1680).
+- scikit: the docs of `solve_ivp` say that `rtol` is an absolute error for a state below 1 (#1680).
+- arraykit: the docs of `Rolling::sum` and `Rolling::mean` say that a place before `min_periods` holds zero (#1680).
 - kit-http: Security fix. The `Debug` output of the request, response, client and configuration types hides more: bodies, path parameters, each header that is not a plain one, and each secret part of a URL. `url_for_log` follows the same rules (#1678).
 - scikit: `trim_mean` gives NaN for data with a NaN. Before, it removed the NaN when the cut was at its place (#1678).
 - scikit: `bfgs` gives an error when the gradient has the wrong length, and `ArimaModel::fit` for data that is not finite with each order. Before, they used what they got (#1678).
-- scikit: `interp1d` panics for an `x` that is not sorted. `incomplete_beta` and `lower_incomplete_gamma` give NaN outside their domain (#1678).
+- scikit: `interp1d` panics for an `x` that is not sorted. `incomplete_beta` and `lower_incomplete_gamma` give NaN outside their domain, also for a negative `a`, `b` or `s` (#1678).
+- arraykit: `NdArray::trim_mean` gives NaN for a NaN proportion (#1678).
 - agent: the debug log lines of `ToolExecutor` and the bash tool do not hold the arguments of a tool or the text of a command (#1678).
 - frame: the workbook reader follows the rules of `read_csv` for the type of a column, the spaces around a field and blank lines. Before, a blank line before the header dropped the data of the sheet (#1678).
 - frame: `DataFrame::sample_seeded` takes one draw for each row, also when it takes all rows. Before, 5 million of 5 million rows took about 4 seconds (#1678).

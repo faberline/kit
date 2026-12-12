@@ -111,10 +111,12 @@ fn flatten_object(
         } else {
             format!("{}.{}", prefix, key)
         };
-        if let serde_json::Value::Object(nested) = val {
-            flatten_object(&full_key, nested, out);
-        } else {
-            out.push((full_key, from_json_value(val)));
+        match val {
+            // An empty object has no name to make a column of, so it stays as the text `{}`.
+            serde_json::Value::Object(nested) if !nested.is_empty() => {
+                flatten_object(&full_key, nested, out)
+            }
+            _ => out.push((full_key, from_json_value(val))),
         }
     }
 }
@@ -131,7 +133,9 @@ pub fn read_json<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 
 /// Read a JSON string into a DataFrame.
 ///
-/// A nested object gives one column for each value, with a dot between the names.
+/// A nested object gives one column for each value, with a dot between the names. A list and
+/// an empty object give their JSON text, for example `[1,2]` and `{}`. When one object has the
+/// same name twice, the last value counts, as in pandas.
 ///
 /// # Errors
 ///
@@ -461,6 +465,20 @@ mod tests {
         let col = df.get("flag").unwrap();
         assert_eq!(col.iloc(0).unwrap(), &Value::Bool(true));
         assert_eq!(col.iloc(1).unwrap(), &Value::Bool(false));
+    }
+
+    #[test]
+    fn an_empty_nested_object_is_kept_as_text() {
+        let df = read_json_str(r#"[{"a": {}}, {"a": {"b": 1}}]"#).unwrap();
+        assert_eq!(df.columns(), ["a", "a.b"]);
+        assert_eq!(df.get("a").unwrap().values(), ["{}".into(), Value::Null]);
+        assert_eq!(df.get("a.b").unwrap().values(), [Value::Null, 1.into()]);
+    }
+
+    #[test]
+    fn the_last_of_two_values_with_one_name_counts() {
+        let df = read_json_str(r#"[{"a": 1, "a": 2}]"#).unwrap();
+        assert_eq!(df.get("a").unwrap().values(), [Value::Int(2)]);
     }
 
     #[test]

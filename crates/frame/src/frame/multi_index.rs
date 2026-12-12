@@ -4,7 +4,7 @@
 //! level-based selection, and operations like swaplevel and droplevel.
 
 use super::error::{FrameError, Result};
-use super::value::Value;
+use super::value::{cmp_nulls_last, Value};
 use std::collections::HashMap;
 
 /// A hierarchical index with multiple levels.
@@ -265,11 +265,14 @@ impl MultiIndex {
     }
 
     /// Sort the multi-index by levels (returns new indices order).
+    ///
+    /// Rows with the same values keep their order. A Null is after the other values of its
+    /// level, as in [`DataFrame::sort_values`](super::DataFrame::sort_values).
     pub fn argsort(&self) -> Vec<usize> {
         let mut indices: Vec<usize> = (0..self.length).collect();
         indices.sort_by(|&a, &b| {
             for level in &self.levels {
-                let ord = level[a].cmp(&level[b]);
+                let ord = cmp_nulls_last(&level[a], &level[b], true);
                 if ord != std::cmp::Ordering::Equal {
                     return ord;
                 }
@@ -501,5 +504,14 @@ mod tests {
                 length: 4
             }
         ));
+    }
+
+    /// pandas: `MultiIndex.from_arrays([[2, 1, None, 1], ["b", None, "a", "a"]]).argsort()`.
+    #[test]
+    fn argsort_puts_a_null_last_in_each_level() {
+        let x = vec![Value::Int(2), Value::Int(1), Value::Null, Value::Int(1)];
+        let y = vec!["b".into(), Value::Null, "a".into(), "a".into()];
+        let mi = MultiIndex::new(vec![("x", x), ("y", y)]).unwrap();
+        assert_eq!(mi.argsort(), [3, 1, 0, 2]);
     }
 }

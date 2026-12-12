@@ -68,7 +68,9 @@ fn lower_incomplete_gamma_non_positive_x_is_zero() {
 
 #[test]
 fn lower_incomplete_gamma_not_converged_is_nan() {
-    assert!(lower_incomplete_gamma(1.0, 20000.0).is_nan());
+    assert!(lower_incomplete_gamma(1.0e14, 1.0e14).is_nan());
+    // SciPy: `gammainc(1, 20000) * gamma(1)`.
+    close(lower_incomplete_gamma(1.0, 20000.0), 1.0, 1e-12);
 }
 
 #[test]

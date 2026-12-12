@@ -502,6 +502,9 @@ impl GlobTool {
             glob::Pattern::new(pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
         let root = self.policy.checked_path(Path::new(base_path))?;
+        if !root.exists() {
+            return Err(AgentError::FileNotFound(base_path.to_string()));
+        }
 
         let policy = Arc::clone(&self.policy);
         let max_results = self.max_results;
@@ -609,7 +612,8 @@ const MAX_GREP_CONTEXT: usize = 20;
 /// on a blocking thread. When a limit stops the walk, the result has
 /// `truncated: true`.
 ///
-/// The tool skips each file larger than `SecurityPolicy::max_file_bytes`.
+/// The tool skips each file larger than `SecurityPolicy::max_file_bytes`, and each file that is
+/// not UTF-8 text.
 /// The `context` argument is clamped to 20 lines. The text of the matches and
 /// their context lines is limited to `max_file_bytes` in total; when the tool
 /// stops at this limit, the result has `truncated: true`.
@@ -649,6 +653,9 @@ impl GrepTool {
             Regex::new(&args.pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
         let root = self.policy.checked_path(Path::new(base_path))?;
+        if !root.exists() {
+            return Err(AgentError::FileNotFound(base_path.to_string()));
+        }
 
         let context = args
             .context
@@ -878,6 +885,20 @@ mod tests {
     }
 
     /// A pattern with a directory part is matched against the path below the root.
+    /// A wrong path is not a search without a match (#1680).
+    #[tokio::test]
+    async fn glob_and_grep_refuse_a_path_that_does_not_exist() {
+        let policy = Arc::new(SecurityPolicy::permissive());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("none").to_string_lossy().into_owned();
+        let args = serde_json::json!({"pattern": "a", "path": path});
+        let glob = GlobTool::new().with_policy(Arc::clone(&policy));
+        let grep = GrepTool::new().with_policy(policy);
+        for result in [glob.execute(args.clone()).await, grep.execute(args).await] {
+            assert!(matches!(result, Err(AgentError::FileNotFound(p)) if p == path));
+        }
+    }
+
     #[tokio::test]
     async fn glob_matches_a_pattern_with_a_directory_part() {
         let dir = tempdir().unwrap();

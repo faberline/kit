@@ -45,7 +45,7 @@ pub enum Role {
     Tool,
 }
 
-/// Tool call request from LLM
+/// Tool call request from LLM. `Debug` prints the arguments, which can hold a secret.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ToolCall {
@@ -106,7 +106,7 @@ impl ToolResult {
     }
 }
 
-/// Message in the conversation
+/// Message in the conversation. `Debug` prints its text and its tool calls.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Message {

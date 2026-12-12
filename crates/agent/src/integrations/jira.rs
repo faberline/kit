@@ -225,14 +225,24 @@ impl JiraIntegration {
             }
         }
 
-        // Add line breaks for block elements
-        if let Some(node_type) = node.get("type").and_then(|v| v.as_str()) {
-            if matches!(
-                node_type,
-                "paragraph" | "heading" | "bulletList" | "orderedList"
-            ) {
-                text.push('\n');
+        let node_type = node.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        match node_type {
+            // Add line breaks for block elements
+            "paragraph" | "heading" | "bulletList" | "orderedList" | "codeBlock" | "hardBreak" => {
+                text.push('\n')
             }
+            // These nodes hold their text in an attribute: a name, a label or an address.
+            "mention" | "emoji" | "status" | "inlineCard" | "blockCard" | "embedCard" => {
+                let attr = |name: &str| node["attrs"][name].as_str();
+                let shown = attr("text")
+                    .or_else(|| attr("url"))
+                    .or_else(|| attr("shortName"));
+                text.push_str(shown.unwrap_or_default());
+                if matches!(node_type, "blockCard" | "embedCard") {
+                    text.push('\n');
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -706,6 +716,29 @@ mod tests {
             ]
         });
         assert_eq!(JiraIntegration::extract_text_from_adf(&adf), "ab");
+    }
+
+    /// A line break, a name and an address are not lost (#1680).
+    #[test]
+    fn adf_keeps_line_breaks_mentions_and_cards() {
+        let adf = serde_json::json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "a"},
+                {"type": "hardBreak"},
+                {"type": "mention", "attrs": {"id": "1", "text": "@Kim"}},
+                {"type": "text", "text": " see "},
+                {"type": "inlineCard", "attrs": {"url": "https://example.com/1"}},
+                {"type": "emoji", "attrs": {"shortName": ":ok:"}},
+                {"type": "status", "attrs": {}}
+            ]},
+            {"type": "blockCard", "attrs": {"url": "https://example.com/2"}},
+            {"type": "codeBlock", "content": [{"type": "text", "text": "x = 1"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "end"}]}
+        ]});
+        assert_eq!(
+            JiraIntegration::extract_text_from_adf(&adf),
+            "a\n@Kim see https://example.com/1:ok:\nhttps://example.com/2\nx = 1\nend"
+        );
     }
 
     #[test]

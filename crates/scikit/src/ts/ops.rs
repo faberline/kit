@@ -114,16 +114,20 @@ pub fn expanding_mean(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
     let mut sum = 0.0;
     let mut count = 0usize;
+    // The mean of equal values is that value, without the rounding error of their sum.
+    let mut equal = None;
     for &x in data {
         if !x.is_nan() {
             sum += x;
             count += 1;
+            equal = if count == 1 {
+                Some(x)
+            } else {
+                equal.filter(|e| *e == x)
+            };
         }
-        result.push(if count == 0 {
-            f64::NAN
-        } else {
-            sum / count as f64
-        });
+        // NaN before the first value.
+        result.push(equal.unwrap_or(sum / count as f64));
     }
     result
 }
@@ -636,5 +640,14 @@ mod tests {
             &series_values(SeriesTimeSeriesExt::expanding_max(&s)),
             &[3.0, 3.0, 4.0, 4.0, 5.0],
         );
+    }
+
+    /// The sum of equal values has a rounding error. Their mean is the value (#1680).
+    #[test]
+    fn expanding_mean_of_equal_values_is_that_value() {
+        assert_eq!(expanding_mean(&[0.1; 30]), [0.1; 30]);
+        let got = expanding_mean(&[f64::NAN, 2.0, 2.0, 5.0, 2.0]);
+        assert!(got[0].is_nan());
+        assert_eq!(got[1..], [2.0, 2.0, 3.0, 2.75]);
     }
 }

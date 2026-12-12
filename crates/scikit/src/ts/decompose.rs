@@ -42,8 +42,9 @@ pub struct DecomposeResult {
 ///
 /// # Errors
 ///
-/// - [`TsError::InvalidParameter`] when `period` is less than 2, and when a multiplicative
-///   model gets a value that is 0 or less: such a model has no meaning for it.
+/// - [`TsError::InvalidParameter`] when `period` is less than 2, when a value is infinite, and
+///   when a multiplicative model gets a value that is 0 or less: such a model has no meaning
+///   for it.
 /// - [`TsError::InsufficientData`] when `data` has fewer than two periods.
 pub fn seasonal_decompose(
     data: &[f64],
@@ -58,6 +59,11 @@ pub fn seasonal_decompose(
     let need = period.saturating_mul(2);
     if n < need {
         return Err(TsError::InsufficientData { need, got: n });
+    }
+    if data.iter().any(|x| x.is_infinite()) {
+        return Err(TsError::InvalidParameter(
+            "the data must not hold an infinite value".into(),
+        ));
     }
     if model == DecomposeModel::Multiplicative && data.iter().any(|&x| x <= 0.0) {
         return Err(TsError::InvalidParameter(
@@ -331,6 +337,17 @@ mod tests {
         }
         for (a, b) in big.residual.iter().zip(&small.residual) {
             assert!(a.is_nan() && b.is_nan() || (a - b).abs() < 1e-12);
+        }
+    }
+
+    /// statsmodels gives an error for a value that is not finite.
+    #[test]
+    fn an_infinite_value_is_an_error() {
+        for value in [f64::INFINITY, f64::NEG_INFINITY] {
+            for model in [DecomposeModel::Additive, DecomposeModel::Multiplicative] {
+                let error = seasonal_decompose(&[1.0, 2.0, value, 2.0], 2, model).unwrap_err();
+                assert!(error.to_string().contains("infinite"), "{error}");
+            }
         }
     }
 

@@ -893,6 +893,31 @@ fn astype_keeps_a_null_in_each_type() {
     }
 }
 
+/// pandas: `pd.Series([1.0, nan]).astype(str)` gives `['1.0', nan]`, with a missing value.
+#[test]
+fn astype_makes_a_nan_null() {
+    let numbers = Series::new(vec![1.0, f64::NAN]);
+    for dtype in ["int", "str", "bool"] {
+        assert_eq!(
+            numbers.astype(dtype).unwrap().isna(),
+            [false, true],
+            "{dtype}"
+        );
+    }
+    assert!(matches!(
+        numbers.astype("float").unwrap().iloc(1),
+        Ok(Value::Float(f)) if f.is_nan()
+    ));
+    let text = Series::new(vec!["1", "NaN", "-nan", "a"]);
+    for dtype in ["int", "float"] {
+        assert_eq!(
+            text.astype(dtype).unwrap().isna(),
+            [false, true, true, true],
+            "{dtype}"
+        );
+    }
+}
+
 #[test]
 fn where_cond_keeps_true_and_replaces_false() {
     let s = Series::new(vec![1, 2, 3]);

@@ -18,6 +18,9 @@ pub(super) fn is_constant(var: f64, scale: f64, n: usize) -> bool {
 ///
 /// Returns a vector of length `max_lag + 1` where `result[k]` is the
 /// autocorrelation at lag k. `result[0]` is always 1.0.
+///
+/// A series of `n` values has no lag above `n - 1`, so a larger `max_lag` gives `n` values, as
+/// in statsmodels. A constant series gives 0 for each lag above 0; statsmodels gives NaN.
 pub fn acf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
     let n = data.len();
     if n < 2 {
@@ -55,6 +58,7 @@ pub fn acf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
 ///
 /// Uses the Durbin-Levinson algorithm.
 /// Returns a vector of length `max_lag` where `result[k-1]` is the PACF at lag k.
+/// A `max_lag` above `n - 1` counts as `n - 1`, as in [`acf`].
 pub fn pacf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
     let acf_vals = acf(data, max_lag)?;
     pacf_from_acf(&acf_vals)

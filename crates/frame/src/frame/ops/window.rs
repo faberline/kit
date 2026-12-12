@@ -37,7 +37,20 @@ impl<'a> Expanding<'a> {
 
     /// Expanding mean.
     pub fn mean(&self) -> Series {
-        self.scan(true, 0.0, |sum, x, _| sum + x, |sum, n| sum / n as f64)
+        // The mean of equal values is that value, without the rounding error of their sum.
+        self.scan(
+            true,
+            (0.0, None),
+            |(sum, equal), x, n| {
+                let equal = if n == 1 {
+                    Some(x)
+                } else {
+                    equal.filter(|e| *e == x)
+                };
+                (sum + x, equal)
+            },
+            |(sum, equal), n| equal.unwrap_or(sum / n as f64),
+        )
     }
 
     /// Expanding min.
@@ -206,57 +219,36 @@ impl<'a> Ewm<'a> {
             .map(|v| v.as_float().unwrap_or(f64::NAN))
             .collect();
 
-        let n = vals.len();
-        let mut result = Vec::with_capacity(n);
+        // The recursive form of pandas. The old mean has the weight of all values before:
+        // their sum of weights for `adjust`, else 1.
+        let new_wt = if self.adjust { 1.0 } else { self.alpha };
+        let mut result = Vec::with_capacity(vals.len());
         let mut count = 0usize;
+        let mut mean = 0.0;
+        let mut old_wt = 0.0;
 
-        if self.adjust {
-            // Adjusted: ewma = sum(w_i * x_i) / sum(w_i)
-            // where w_i = (1-alpha)^i
-            let mut weighted_sum = 0.0;
-            let mut weight_sum = 0.0;
-            let decay = 1.0 - self.alpha;
-
-            for val in &vals {
-                if val.is_nan() {
-                    result.push(Value::Null);
-                    continue;
-                }
-                count += 1;
-                weighted_sum = weighted_sum * decay + val;
-                weight_sum = weight_sum * decay + 1.0;
-
-                if count >= self.min_periods {
-                    result.push(Value::Float(weighted_sum / weight_sum));
-                } else {
-                    result.push(Value::Null);
-                }
+        for &x in &vals {
+            if x.is_nan() {
+                result.push(Value::Null);
+                continue;
             }
-        } else {
-            // Non-adjusted: ewma_t = alpha * x_t + (1-alpha) * ewma_{t-1}
-            let mut ewma = 0.0;
-            let mut initialized = false;
-
-            for val in &vals {
-                if val.is_nan() {
-                    result.push(Value::Null);
-                    continue;
+            count += 1;
+            if count == 1 {
+                mean = x;
+                old_wt = 1.0;
+            } else {
+                old_wt *= 1.0 - self.alpha;
+                // A value equal to the mean does not change it, also not by a rounding error.
+                if x != mean {
+                    mean = (old_wt * mean + new_wt * x) / (old_wt + new_wt);
                 }
-                count += 1;
-
-                if !initialized {
-                    ewma = *val;
-                    initialized = true;
-                } else {
-                    ewma = self.alpha * val + (1.0 - self.alpha) * ewma;
-                }
-
-                if count >= self.min_periods {
-                    result.push(Value::Float(ewma));
-                } else {
-                    result.push(Value::Null);
-                }
+                old_wt = if self.adjust { old_wt + new_wt } else { 1.0 };
             }
+            result.push(if count >= self.min_periods {
+                Value::Float(mean)
+            } else {
+                Value::Null
+            });
         }
 
         Series::new(result)
@@ -316,7 +308,10 @@ impl<'a> Ewm<'a> {
                 sum_wt2 *= decay * decay;
                 old_wt *= decay;
                 let old_mean = mean;
-                mean = (old_wt * old_mean + new_wt * x) / (old_wt + new_wt);
+                // A value equal to the mean does not change it, also not by a rounding error.
+                if x != mean {
+                    mean = (old_wt * old_mean + new_wt * x) / (old_wt + new_wt);
+                }
                 cov = (old_wt * (cov + (old_mean - mean).powi(2)) + new_wt * (x - mean).powi(2))
                     / (old_wt + new_wt);
                 sum_wt += new_wt;
@@ -526,5 +521,65 @@ mod tests {
         let result = s.ewm_halflife(1.0).mean();
         assert_eq!(result.len(), 4);
         assert!(result.iloc(0).unwrap().as_float().is_some());
+    }
+
+    /// The sum of equal values has a rounding error. It is not a variance, as in pandas (#1680).
+    #[test]
+    fn equal_values_have_no_spread_in_a_window_or_a_group() {
+        use crate::frame::{AggFunc, DataFrame};
+        for n in [3usize, 7, 30] {
+            let s = Series::new(vec![0.1; n]);
+            let last = |s: Series| s.values()[n - 1].clone();
+            assert_eq!(s.mean().unwrap(), 0.1);
+            assert_eq!((s.std().unwrap(), s.var().unwrap()), (0.0, 0.0));
+            let zero = [
+                s.rolling(3).std(),
+                s.rolling(3).var(),
+                s.expanding().std(),
+                s.expanding().var(),
+                s.ewm_alpha(0.3).std(),
+                s.ewm_alpha(0.3).adjust(false).var(),
+            ];
+            for (i, got) in zero.into_iter().enumerate() {
+                assert_eq!(last(got), Value::Float(0.0), "{i} {n}");
+            }
+            let same = [
+                s.rolling(3).mean(),
+                s.expanding().mean(),
+                s.ewm_alpha(0.3).mean(),
+                s.ewm_alpha(0.3).adjust(false).mean(),
+            ];
+            for (i, got) in same.into_iter().enumerate() {
+                assert_eq!(last(got), Value::Float(0.1), "{i} {n}");
+            }
+            let df = DataFrame::from_columns(vec![
+                ("g", Series::new(vec!["a"; n])),
+                ("c", Series::new(vec!["k"; n])),
+                ("v", s),
+            ])
+            .unwrap();
+            let values = df.select(&["g", "v"]).unwrap();
+            let groups = values.groupby(&["g"]).unwrap();
+            for (got, want) in [
+                (groups.mean(), 0.1),
+                (groups.std(), 0.0),
+                (groups.var(), 0.0),
+                (groups.agg(&[("v", "mean")]), 0.1),
+            ] {
+                let got = got.unwrap();
+                assert_eq!(got.col("v").unwrap().values()[0], Value::Float(want));
+            }
+            assert_eq!(df.describe()["v"]["mean"], 0.1);
+            let table = df.pivot_table("v", "g", "c", AggFunc::Mean).unwrap();
+            assert_eq!(table.col("k").unwrap().values()[0], Value::Float(0.1));
+        }
+    }
+
+    /// A value that differs from the first one ends the rule for equal values.
+    #[test]
+    fn expanding_mean_after_equal_values_is_the_mean() {
+        let s = Series::new(vec![2.0, 2.0, 5.0, 2.0, 5.0]);
+        let want = [2.0, 2.0, 3.0, 2.75, 3.2].map(Value::Float);
+        assert_eq!(s.expanding().mean().values(), want);
     }
 }

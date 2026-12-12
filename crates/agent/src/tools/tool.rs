@@ -305,12 +305,16 @@ impl ToolExecutor {
                 }
                 Err(e) if tool.is_idempotent() && attempt < self.max_retries => {
                     attempt += 1;
+                    // The text of an error can hold an argument, so only its kind goes into
+                    // the log. The caller gets the text.
+                    let kind = e.kind();
                     warn!(
-                        "Tool {tool_name} execution failed (attempt {attempt}): {e}. Retrying..."
+                        "Tool {tool_name} execution failed (attempt {attempt}): {kind}. Retrying..."
                     );
                 }
                 Err(e) => {
-                    error!("Tool {} execution failed: {}", tool_name, e);
+                    let kind = e.kind();
+                    error!("Tool {tool_name} execution failed: {kind}");
                     return Err(e);
                 }
             }

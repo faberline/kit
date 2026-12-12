@@ -229,6 +229,26 @@ pub(crate) fn sum_f64(vals: &[f64]) -> f64 {
     }
 }
 
+/// The mean of `vals`, NaN for no values.
+///
+/// The mean of equal values is that value. Their sum has a rounding error, so without this rule
+/// a window or a group without variance would get a small one.
+pub(crate) fn mean_f64(vals: &[f64]) -> f64 {
+    match vals {
+        [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
+        _ => vals.iter().sum::<f64>() / vals.len() as f64,
+    }
+}
+
+/// The sample variance (ddof = 1) of `vals`, NaN for fewer than 2 values.
+pub(crate) fn var_f64(vals: &[f64]) -> f64 {
+    if vals.len() < 2 {
+        return f64::NAN;
+    }
+    let mean = mean_f64(vals);
+    vals.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64
+}
+
 /// Compare two values for sorting; nulls are last in both directions.
 /// Non-null values use `Ord` (ascending) or its reverse (descending).
 pub(crate) fn cmp_nulls_last(a: &Value, b: &Value, ascending: bool) -> Ordering {

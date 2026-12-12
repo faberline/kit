@@ -36,7 +36,8 @@ pub enum OdeSolver {
 /// * `y0` - Initial condition
 /// * `solver` - Which solver to use
 /// * `max_step` - Maximum step size (for adaptive solvers, this is the initial step); must be finite and positive
-/// * `rtol` - Relative tolerance (for adaptive solvers)
+/// * `rtol` - Error that one step may have (for adaptive solvers): `rtol` times the state, or `rtol`
+///   itself for a state below 1. For a small state, such as 1e-9, give a smaller `rtol`
 ///
 /// `success` is `false` (with the initial point as the only result) when
 /// `max_step` is not finite and positive, when `t_final < t0`, or when a time
@@ -421,6 +422,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For a state below 1, `rtol` is the absolute error of a step.
+    #[test]
+    fn rtol_is_an_absolute_error_for_a_small_state() {
+        let end = |start: f64, rtol: f64| {
+            let f = |_t: f64, y: &[f64]| vec![-y[0]];
+            let r = solve_ivp(f, (0.0, 4.0), &[start], OdeSolver::RK45, 4.0, rtol);
+            assert!(r.success);
+            r.y[r.y.len() - 1][0] / start / (-4.0_f64).exp() - 1.0
+        };
+        assert!(end(1.0, 1e-8).abs() < 1e-5);
+        assert!(end(1e-9, 1e-8).abs() > 1e-2);
+        assert!(end(1e-9, 1e-17).abs() < 1e-5);
+    }
 
     /// The first step is too large: it leaves the domain of the square root (#1646).
     #[test]
