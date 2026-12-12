@@ -203,10 +203,12 @@ pub fn sosfilt(sos: &[SosSection], x: &[f64]) -> Vec<f64> {
 ///
 /// # Panics
 ///
-/// Panics if `order` is 0, or if `wn` is not in the open interval (0, 1)
-/// (this includes NaN).
+/// Panics if `order` is 0 or greater than 65536, or if `wn` is not in the open
+/// interval (0, 1) (this includes NaN).
 pub fn butter(order: usize, wn: f64, ftype: FilterType) -> Vec<SosSection> {
+    const MAX_ORDER: usize = 1 << 16;
     assert!(order > 0, "order must be > 0");
+    assert!(order <= MAX_ORDER, "order must be <= 65536");
     assert!(wn > 0.0 && wn < 1.0, "wn must be in (0, 1)");
 
     // Pre-warp
@@ -283,6 +285,23 @@ pub fn butter(order: usize, wn: f64, ftype: FilterType) -> Vec<SosSection> {
 mod tests {
     use super::*;
     use std::f64::consts::FRAC_1_SQRT_2;
+
+    #[test]
+    #[should_panic(expected = "order must be <= 65536")]
+    fn butter_panics_for_a_huge_order() {
+        butter(usize::MAX, 0.5, FilterType::Lowpass);
+    }
+
+    #[test]
+    #[should_panic(expected = "order must be <= 65536")]
+    fn butter_panics_for_order_above_the_cap() {
+        butter(65537, 0.5, FilterType::Lowpass);
+    }
+
+    #[test]
+    fn butter_accepts_the_largest_order() {
+        assert_eq!(butter(65536, 0.5, FilterType::Lowpass).len(), 32768);
+    }
 
     #[test]
     #[should_panic(expected = "order must be > 0")]
