@@ -4,6 +4,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: the history of `ContextManager` starts with a user message after it removed old messages. Before, it could start with a tool call, and Gemini refuses that. The summary is a user message now, not a system message, and the model that writes it sees the names and the arguments of the tool calls (#1684).
+- agent: `FileStorage` does not replace a stored session whose id differs only in case, on a file system that does not see case. `save_session` gives an error (#1684).
+- kit-http: the body check of `App::preflight_request_json` reads `minLength`, `maxLength`, `minItems` and `maxItems` with a zero fraction, for example `2.0`. Before, it ignored them (#1684).
 - frame: the results of `Series::expanding` and of `ewm_span`, `ewm_alpha` and `ewm_halflife` keep the row labels and the name, as `rolling` does. Before, they had new labels from 0, so `loc` gave another row after a sort or a filter (#1684).
 - frame: the docs say that the operators on two series, `Series::corr`, `DataFrame::insert` and `DataFrame::assign` pair the rows by position, not by label as pandas does (#1684).
 - scikit: the mean of `FDistribution` with a `d2` of 2 or less, and its variance with a `d2` of 4 or less, are infinite, as in SciPy. Before, they were NaN (#1682).

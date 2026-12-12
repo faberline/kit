@@ -38,6 +38,8 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: the summary of `ContextManager` has `Role::User`, not `Role::System` (#1684). After a removal without a summary, a short user message is the first one when an assistant message would be.
+- agent: `FileStorage::save_session` returns `AgentError::InvalidArguments` when a stored session has an id that differs only in case and the file system does not see case (#1684).
 - frame: the results of `Expanding` and `Ewm` have the row labels and the name of their series (#1684). Before, they had the labels 0, 1, 2 and so on, and no name. Call `reset_index` for these labels.
 - scikit: `FDistribution::mean` is infinite for a `d2` of 2 or less, and `variance` for a `d2` of 4 or less (#1682). Before, they were NaN.
 - frame: each Float NaN is equal to each other NaN as a `Value`, and is above each number (#1682). Before, a NaN with a negative sign was a different value, below each number.

@@ -12,8 +12,15 @@ const DEFAULT_KEEP_RECENT: usize = 4;
 const DEFAULT_COMPACT_MODEL: &str = "claude-haiku-5-5";
 /// Limit for the summary. The tokens that a model thinks with count too.
 const COMPACT_MAX_TOKENS: u32 = 4096;
+/// Stands for the messages that FIFO removal took away before an assistant message.
+const REMOVED_NOTE: &str = "[Earlier messages were removed to save space.]";
 
 /// Context manager for conversation history and token budget tracking
+///
+/// When the history is too long, it removes the oldest messages, or replaces them with a summary
+/// (see [`ContextManager::set_compact_provider`]). The history then starts with a user message: the
+/// summary, or a short note when an assistant message would be the first one. Gemini refuses a
+/// tool call that does not come after a user message.
 pub struct ContextManager {
     messages: Vec<Message>,
     system_prompt: Option<String>,
@@ -170,6 +177,7 @@ impl ContextManager {
     fn compress_fifo(&mut self) {
         // Target 60% of max to leave headroom after compaction
         let target_tokens = (self.max_tokens as f64 * 0.60) as u32;
+        let before = self.messages.len();
 
         while self.current_tokens > target_tokens && self.messages.len() > self.keep_recent {
             // Find the next removable chunk (respecting tool-call pairing)
@@ -187,6 +195,12 @@ impl ContextManager {
                 self.messages.remove(0);
             }
             self.current_tokens = self.current_tokens.saturating_sub(removed_tokens);
+        }
+        let removed = self.messages.len() < before;
+        if removed && self.messages.first().map(|m| &m.role) == Some(&Role::Assistant) {
+            let note = Message::user(REMOVED_NOTE);
+            self.current_tokens += self.estimate_message_tokens(&note);
+            self.messages.insert(0, note);
         }
     }
 
@@ -262,7 +276,13 @@ impl ContextManager {
         // Build summarization prompt
         let conversation_text: String = to_summarize
             .iter()
-            .map(|m| format!("[{:?}]: {}", m.role, m.content))
+            .map(|m| {
+                let mut text = format!("[{:?}]: {}", m.role, m.content);
+                for call in m.tool_calls.iter().flatten() {
+                    text.push_str(&format!("\n[Tool call]: {} {}", call.name, call.arguments));
+                }
+                text
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -291,8 +311,9 @@ impl ContextManager {
             ));
         }
 
-        // Replace old messages with summary
-        let summary_message = Message::system(format!("[Context Summary]: {}", response.content));
+        // Replace old messages with summary. It is a user message: it holds text of the
+        // conversation, so it must not have the authority of the system prompt.
+        let summary_message = Message::user(format!("[Context Summary]: {}", response.content));
 
         let kept_messages: Vec<Message> = self.messages[compress_end..].to_vec();
         self.messages.clear();
@@ -591,5 +612,26 @@ mod tests {
         // A tool result at the front has no assistant message to pair with: one message.
         assert_eq!(ctx.paired_remove_count(0), 1);
         assert_eq!(ctx.messages[0].role, Role::Tool);
+    }
+
+    /// A loop of tool calls: the history never starts with a call after a removal (#1684).
+    #[test]
+    fn fifo_puts_a_user_message_before_the_first_call() {
+        let mut ctx = ContextManager::new(1000);
+        ctx.add_user_message("word ".repeat(100));
+        for i in 0..20 {
+            let call =
+                crate::types::ToolCall::new(format!("t{i}"), "read", serde_json::json!({"n": i}));
+            ctx.add_message(Message::assistant("").with_tool_calls(vec![call]));
+            ctx.add_tool_result(format!("t{i}"), "word ".repeat(100));
+            let messages = ctx.get_messages();
+            assert_eq!(messages[0].role, Role::User, "after call {i}");
+            let notes = messages.iter().filter(|m| m.content == REMOVED_NOTE);
+            assert!(notes.count() <= 1);
+            let counted = ctx.current_token_count();
+            ctx.recalculate_tokens();
+            assert_eq!(ctx.current_token_count(), counted);
+        }
+        assert_eq!(ctx.get_messages()[0].content, REMOVED_NOTE);
     }
 }
