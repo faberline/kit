@@ -483,6 +483,40 @@ impl NdArray<f64> {
         }
     }
 
+    /// Thin SVD of a 2-D matrix with `k = min(m, n)`. Returns `(u, s, vt)`:
+    /// `u` is `m x k`, `s` has `k` values, `vt` is `k x n`, all row-major.
+    /// It makes no complete basis, so memory is O(m * n).
+    fn thin_svd(&self) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+        let m = self.dims()[0];
+        let n = self.dims()[1];
+        if self.data.iter().any(|x| !x.is_finite()) {
+            return Err(ArrayError::InvalidOperation(
+                "matrix contains NaN or infinity".into(),
+            ));
+        }
+        if m >= n {
+            let (u, s, v) = svd_tall(&self.data, m, n)?;
+            let mut vt = vec![0.0; n * n];
+            for row in 0..n {
+                for col in 0..n {
+                    vt[row * n + col] = v[col * n + row];
+                }
+            }
+            Ok((u, s, vt))
+        } else {
+            // A^T = U' S V'^T, so A = V' S U'^T.
+            let at = self.t()?;
+            let (u_thin, s, v) = svd_tall(&at.data, n, m)?;
+            let mut vt = vec![0.0; m * n];
+            for row in 0..m {
+                for col in 0..n {
+                    vt[row * n + col] = u_thin[col * m + row];
+                }
+            }
+            Ok((v, s, vt))
+        }
+    }
+
     /// Least squares solution: min ||Ax - b||^2.
     ///
     /// Uses the SVD. For a rank-deficient or underdetermined system, `x` is
@@ -507,21 +541,31 @@ impl NdArray<f64> {
 
         // Minimum-norm solution x = V * S^+ * U^T * b. A singular value is
         // zero when it is not larger than eps * max(m, n) * s_max, as in NumPy
-        // with rcond=None, so the cutoff follows the scale of A.
-        let svd = self.svd()?;
-        let s_max = svd.s.first().copied().unwrap_or(0.0);
+        // with rcond=None, so the cutoff follows the scale of A. The thin SVD
+        // is enough: memory is O(m * n) and time is O(m * n^2).
+        // The solution has n entries, and V^T has n columns. Check that n * n
+        // does not overflow before any work, as `svd` does.
+        if n.checked_mul(n).is_none() {
+            return Err(ArrayError::InvalidOperation(format!(
+                "result shape {:?} is too large",
+                [n, n]
+            )));
+        }
+        let (u, s, vt) = self.thin_svd()?;
+        let k = s.len();
+        let s_max = s.first().copied().unwrap_or(0.0);
         let cutoff = f64::EPSILON * m.max(n) as f64 * s_max;
-        let ut_b = svd.u.t()?.dot(b)?;
         let mut x = vec![0.0; n];
         let mut eff_rank = 0;
-        for (i, &si) in svd.s.iter().enumerate() {
+        for (i, &si) in s.iter().enumerate() {
             if si <= cutoff {
                 continue;
             }
             eff_rank += 1;
-            let coef = ut_b.data[i] / si;
+            let ut_b: f64 = (0..m).map(|r| u[r * k + i] * b.data[r]).sum();
+            let coef = ut_b / si;
             for (j, xj) in x.iter_mut().enumerate() {
-                *xj += coef * svd.vt.data[i * n + j];
+                *xj += coef * vt[i * n + j];
             }
         }
 
