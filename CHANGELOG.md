@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `ArrayView::slice` returns an empty view for an empty array with a huge axis, such as `[0, 4, isize::MAX]` with `Index(3)` or `range_step(0, 4, 3)`. Before, it panicked with 'attempt to multiply with overflow' in a debug build and kept a wrapped offset in a release build. (#1559)
+- agent-graph: `FileCheckpoint::save` skips a temp file name that exists and uses the next one. It removes a temp file only when it created that file. Before, `save` returned an `IoError` and removed the file of another process (or a crash leftover) when the `<pid>.<counter>` name existed, for example with PID 1 in two containers on one volume. (#1558)
+- agent: security fix. `check_command` refuses a backslash followed by `x`, `u`, `U` or a digit, and the builtins that evaluate a variable as arithmetic: `let`, `read`, `mapfile`, `readarray`, `unset`, `declare`, `typeset`, `local`, `export` and `readonly` with `-i`, `-a`, `-A` or `-n`, `printf -v`, and `test` with `-v` or a numeric operator. This applies when the policy does not allow all commands. Before, an allowed `printf` and `declare` could build a `$(` at run time, for example `printf -v x 'b[$(touch pwned)]'; declare -i y=x`, and run a command that was not allowed. `docs/threat-model.md` lists what the rule covers and no longer says that #1445 closes all arithmetic-subscript injection. Breaking: a command with these escapes or builtins now returns `CommandNotAllowed`. (#1557)
+
 - scikit: `stft` returns one frame for a `hop_size` near `usize::MAX`. Before, the frame loop overflowed and panicked. (#1554)
 - scikit: the doc of `quad` states the true bound of 200 101 evaluations. Before, it said at most 200 000, but pending subintervals use up to 101 more. (#1552)
 - kit-http: `is_blocked_address` and `block_private_addresses` block `192.0.0.0/24` (with the legacy cloud metadata address 192.0.0.192), `198.18.0.0/15`, `240.0.0.0/4` and `fec0::/10`. Before, a request to these addresses went out. This is a security fix. (#1550)
