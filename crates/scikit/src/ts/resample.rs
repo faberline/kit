@@ -7,7 +7,8 @@ use super::error::{Result, TsError};
 /// Aggregation method for downsampling.
 ///
 /// `Mean`, `Sum` and `Median` give NaN for a group that has a NaN.
-/// `Min` and `Max` skip NaN, as `f64::min` and `f64::max` do.
+/// `Min` and `Max` skip NaN, as `f64::min` and `f64::max` do. They give NaN for a group that has
+/// only NaN.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AggMethod {
@@ -98,8 +99,8 @@ fn aggregate(chunk: &[f64], method: AggMethod) -> f64 {
     match method {
         AggMethod::Mean => chunk.iter().sum::<f64>() / chunk.len() as f64,
         AggMethod::Sum => chunk.iter().sum(),
-        AggMethod::Min => chunk.iter().copied().fold(f64::INFINITY, f64::min),
-        AggMethod::Max => chunk.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        AggMethod::Min => chunk.iter().copied().fold(f64::NAN, f64::min),
+        AggMethod::Max => chunk.iter().copied().fold(f64::NAN, f64::max),
         AggMethod::First => chunk[0],
         AggMethod::Last => chunk[chunk.len() - 1],
         AggMethod::Median => {
@@ -253,6 +254,15 @@ pub fn resample_to_len(data: &[f64], target_len: usize) -> Result<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn min_and_max_of_a_group_with_only_nan_are_nan() {
+        let data = [f64::NAN, f64::NAN, f64::NAN, 3.0, 5.0, 4.0];
+        for (method, want) in [(AggMethod::Min, [3.0, 4.0]), (AggMethod::Max, [3.0, 5.0])] {
+            let out = downsample(&data, 2, method).unwrap();
+            assert!(out[0].is_nan() && out[1..] == want, "{method:?}: {out:?}");
+        }
+    }
 
     #[test]
     fn huge_output_lengths_return_an_error() {

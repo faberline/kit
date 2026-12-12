@@ -503,6 +503,15 @@ mod tests {
         }
     }
 
+    /// A row and a column of zeros next to entries in different units.
+    #[test]
+    fn a_zero_row_and_a_zero_column_keep_their_unit() {
+        let a = [1e9, 0.0, 0.0, 0.0, 1e-9, 0.0];
+        let r = linprog(&[-1.0, 1.0], &a, &[3e9, 1.0, 2e-9]).unwrap();
+        assert!(r.success);
+        assert!((r.x[0] - 2.0).abs() < 1e-12 && r.x[1] == 0.0, "{:?}", r.x);
+    }
+
     /// A small entry in a column with a large one is still a constraint (#1643).
     #[test]
     fn a_small_entry_next_to_a_large_one_still_limits_the_solution() {

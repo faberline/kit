@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `brentq` and `bisect` return `InvalidInput` when `f(x)` is NaN, as SciPy does. Before, they could return an end of the interval as a root. `interp1d` with `Nearest` gives NaN for a query point that is NaN, and `downsample` with `Min` or `Max` gives NaN for a group with only NaN (#1647).
 - scikit: `quad` starts with 8 panels of different widths, so it finds a periodic integrand and a narrow peak that it missed before. It uses at least 65 evaluations. `solve_ivp` with `RK45` makes the step smaller when the derivative is NaN (#1646).
 - scikit: `linprog` finds the optimum when the rows or the columns of the constraints are in very different units, or far from 1. Before, it could return a wrong point with `success` set to true (#1643).
 - scikit: `curve_fit` fits parameters in very different units, for example an amplitude near 1e6 with a rate near 1e-6. Before, it could return wrong parameters with `success` set to true. `bfgs` follows the units of `x` and `f`, and returns the last good point when no step lowers `f` (#1645).

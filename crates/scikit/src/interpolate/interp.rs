@@ -16,7 +16,7 @@ pub enum InterpKind {
 ///
 /// `x` and `y` are the known data points (must be sorted by x).
 /// `x_new` are the query points. For `InterpKind::CubicSpline`, `x` must be
-/// finite and strictly increasing.
+/// finite and strictly increasing. A query point that is NaN gives NaN.
 ///
 /// # Examples
 ///
@@ -50,6 +50,9 @@ pub fn interp1d(x: &[f64], y: &[f64], x_new: &[f64], kind: InterpKind) -> Vec<f6
 }
 
 fn nearest_interp(x: &[f64], y: &[f64], xn: f64) -> f64 {
+    if xn.is_nan() {
+        return f64::NAN;
+    }
     if xn <= x[0] {
         return y[0];
     }
@@ -246,6 +249,18 @@ impl CubicSpline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nan_query_point_gives_nan_for_each_kind() {
+        for kind in [
+            InterpKind::Linear,
+            InterpKind::CubicSpline,
+            InterpKind::Nearest,
+        ] {
+            let out = interp1d(&[0.0, 1.0, 2.0], &[5.0, 6.0, 8.0], &[f64::NAN, 1.0], kind);
+            assert!(out[0].is_nan() && out[1] == 6.0, "{kind:?}: {out:?}");
+        }
+    }
 
     #[test]
     fn test_linear_interp_exact() {

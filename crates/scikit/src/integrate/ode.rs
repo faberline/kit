@@ -429,11 +429,8 @@ mod tests {
         let r = solve_ivp(f, (0.0, 0.03), &[1.0], OdeSolver::RK45, 1.0, 1e-8);
         assert!(r.success);
         // The solution is (1 - 25 t)^2.
-        assert!(
-            (r.y.last().unwrap()[0] - 0.0625).abs() < 1e-6,
-            "{:?}",
-            r.y.last()
-        );
+        let end = r.y[r.y.len() - 1][0];
+        assert!((end - 0.0625).abs() < 1e-6, "{end}");
         // A derivative that is always NaN ends at once.
         let r = solve_ivp(
             |_t, _y| vec![f64::NAN],

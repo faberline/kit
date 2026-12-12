@@ -72,11 +72,8 @@ pub fn quad<F: Fn(f64) -> f64>(f: F, a: f64, b: f64, tol: f64) -> QuadResult {
     for (i, &fm) in f_mids.iter().enumerate() {
         let (left, right, fa, fb) = (ends[i], ends[i + 1], f_ends[i], f_ends[i + 1]);
         let s_whole = (right - left) / 6.0 * (fa + 4.0 * fm + fb);
-        let share = if a == b {
-            0.0
-        } else {
-            (right - left) / (b - a)
-        };
+        // NaN for an empty interval. Its area is exactly 0, so it needs no tolerance.
+        let share = (right - left) / (b - a);
         value += adaptive_simpson_recursive(
             &f,
             left,

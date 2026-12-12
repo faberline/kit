@@ -255,6 +255,33 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    type Model<'a> = &'a dyn Fn(f64, &[f64]) -> f64;
+
+    /// The model does not use the second parameter, so its column is zero and it stays.
+    #[test]
+    fn a_parameter_that_the_model_does_not_use_keeps_its_start_value() {
+        let model = |x: f64, p: &[f64]| p[0] * x;
+        let r = curve_fit(
+            &model as Model,
+            &[1.0, 2.0],
+            &[3.0, 6.0],
+            &[1.0, 7.0],
+            100,
+            1e-12,
+        )
+        .unwrap();
+        assert!(r.success && (r.params[0] - 3.0).abs() < 1e-9, "{r:?}");
+        assert_eq!(r.params[1], 7.0);
+    }
+
+    #[test]
+    fn solve_linear_swaps_the_rows_for_a_zero_pivot() {
+        assert_eq!(
+            solve_linear(2, &[0.0, 1.0, 2.0, 0.0], &[3.0, 8.0]),
+            [4.0, 3.0]
+        );
+    }
+
     /// The unit of the time and of the amplitude does not change the fit (#1645).
     #[test]
     fn the_units_of_the_data_do_not_change_the_fit() {
@@ -265,7 +292,7 @@ mod tests {
                 let x: Vec<f64> = (0..40).map(|i| f64::from(i) * 0.25 * time).collect();
                 let y: Vec<f64> = x.iter().map(|&v| model(v, &want)).collect();
                 let p0 = [unit, 0.2 / time, 0.3 * unit];
-                let r = curve_fit(model, &x, &y, &p0, 100, 0.0).unwrap();
+                let r = curve_fit(&model as Model, &x, &y, &p0, 100, 0.0).unwrap();
                 for (got, want) in r.params.iter().zip(want) {
                     assert!(
                         (got / want - 1.0).abs() < 1e-9,
@@ -282,8 +309,15 @@ mod tests {
     fn a_start_value_near_zero_still_moves() {
         for p0 in [0.0, 1e-300, 1e-20, 1e-8] {
             let model = |x: f64, p: &[f64]| p[0] * x + 1.0;
-            let r =
-                curve_fit(model, &[1.0, 2.0, 3.0], &[3.0, 5.0, 7.0], &[p0], 100, 1e-12).unwrap();
+            let r = curve_fit(
+                &model as Model,
+                &[1.0, 2.0, 3.0],
+                &[3.0, 5.0, 7.0],
+                &[p0],
+                100,
+                1e-12,
+            )
+            .unwrap();
             assert!(
                 r.success && (r.params[0] - 2.0).abs() < 1e-9,
                 "{p0:e}: {r:?}"

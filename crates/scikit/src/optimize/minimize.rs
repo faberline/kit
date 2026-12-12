@@ -246,9 +246,8 @@ where
             if iter == 0 {
                 // The identity has no unit. Give the start matrix the scale of the problem.
                 let yy: f64 = y.iter().map(|e| e * e).sum();
-                if (sy / yy).is_normal() {
-                    (0..n).for_each(|i| h_inv[i][i] = sy / yy);
-                }
+                let start = (sy / yy).clamp(f64::MIN_POSITIVE, f64::MAX);
+                (0..n).for_each(|i| h_inv[i][i] = start);
             }
             // H_inv update via Sherman-Morrison
             let hy: Vec<f64> = (0..n)
@@ -285,6 +284,9 @@ where
 mod tests {
     use super::*;
 
+    type Value<'a> = &'a dyn Fn(&[f64]) -> f64;
+    type Gradient<'a> = &'a dyn Fn(&[f64]) -> Vec<f64>;
+
     /// The units of `x` and `f` do not change the minimum (#1645).
     #[test]
     fn test_bfgs_finds_the_minimum_in_any_unit() {
@@ -299,7 +301,14 @@ mod tests {
                     let d = 200.0 * (b - a * a);
                     vec![uf / ux * (-2.0 * (1.0 - a) - 2.0 * a * d), uf / ux * d]
                 };
-                let r = bfgs(f, grad, &[-1.2 * ux, ux], 200, 1e-6 * uf / ux).unwrap();
+                let r = bfgs(
+                    &f as Value,
+                    &grad as Gradient,
+                    &[-1.2 * ux, ux],
+                    200,
+                    1e-6 * uf / ux,
+                )
+                .unwrap();
                 assert!(r.success, "{uf:e} {ux:e}: {r:?}");
                 assert!((r.x[0] / ux - 1.0).abs() < 1e-5, "{uf:e} {ux:e}: {r:?}");
             }
@@ -312,10 +321,38 @@ mod tests {
     fn test_bfgs_stops_when_no_step_lowers_the_value() {
         let f = |p: &[f64]| p[0] * p[0];
         for bad in [-2.0, f64::NAN] {
-            let r = bfgs(f, |p| vec![bad * p[0]], &[3.0], 100, 1e-9).unwrap();
+            let grad = |p: &[f64]| vec![bad * p[0]];
+            let r = bfgs(&f as Value, &grad as Gradient, &[3.0], 100, 1e-9).unwrap();
             assert!(!r.success);
             assert_eq!((r.x[0], r.fun), (3.0, 9.0));
         }
+    }
+
+    /// A start at the minimum, and a search that has too few iterations. On a line the
+    /// curvature is 0.
+    #[test]
+    fn test_bfgs_ends_at_the_minimum_or_at_the_iteration_limit() {
+        let grad = |p: &[f64]| vec![2.0 * p[0]];
+        let r = bfgs(
+            &(|p: &[f64]| p[0] * p[0]) as Value,
+            &grad as Gradient,
+            &[0.0],
+            9,
+            1e-9,
+        );
+        let r = r.unwrap();
+        assert!(r.success && r.nit == 0);
+        let line = |p: &[f64]| p[0];
+        let r = bfgs(
+            &line as Value,
+            &(|_: &[f64]| vec![1.0]) as Gradient,
+            &[0.0],
+            3,
+            1e-9,
+        )
+        .unwrap();
+        assert!(!r.success && r.nit == 3 && r.x == [-3.0], "{r:?}");
+        assert!(bfgs(&line as Value, &grad as Gradient, &[], 3, 1e-9).is_err());
     }
 
     #[test]
