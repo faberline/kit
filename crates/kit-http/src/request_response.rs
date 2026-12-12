@@ -96,13 +96,17 @@ pub struct Request {
     pub path_params: Option<std::collections::HashMap<String, String>>,
 }
 
-/// Prints all fields. Secret header values and cookie values print as `[REDACTED]`.
+/// Prints all fields. Secret header values, cookie values and the values of the query print as
+/// `[REDACTED]`.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Request")
             .field("method", &self.method)
             .field("path", &self.path)
-            .field("query_params", &self.query_params)
+            .field(
+                "query_params",
+                &self.query_params.as_ref().map(crate::redact::Query::of),
+            )
             .field(
                 "headers",
                 &self.headers.as_ref().map(|h| {

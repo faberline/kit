@@ -155,7 +155,7 @@ impl std::fmt::Debug for HttpResponseBuilder {
             )
             .field("body", &self.body)
             .field("latency_ms", &self.latency_ms)
-            .field("final_url", &self.final_url)
+            .field("final_url", &crate::redact::url(&self.final_url))
             .field("version", &self.version)
             .finish()
     }

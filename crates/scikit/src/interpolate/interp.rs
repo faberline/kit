@@ -18,6 +18,9 @@ pub enum InterpKind {
 /// `x_new` are the query points. For `InterpKind::CubicSpline`, `x` must be
 /// finite and strictly increasing. A query point that is NaN gives NaN.
 ///
+/// For a query point outside `x`, `Linear` and `Nearest` give the value at the nearest end,
+/// as `numpy.interp` does. `CubicSpline` continues the first or the last polynomial.
+///
 /// # Examples
 ///
 /// ```

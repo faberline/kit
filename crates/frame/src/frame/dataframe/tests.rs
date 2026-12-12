@@ -419,11 +419,11 @@ fn test_dataframe_sample_seeded() {
 
     assert_eq!(
         int_col(&df.sample_seeded(3, 1).unwrap(), "a"),
-        vec![4, 3, 6]
+        vec![8, 6, 2]
     );
     assert_eq!(
         int_col(&df.sample_seeded(3, 2).unwrap(), "a"),
-        vec![0, 2, 6]
+        vec![6, 0, 2]
     );
     assert_eq!(
         int_col(&df.sample_seeded(3, 1).unwrap(), "a"),
@@ -433,10 +433,10 @@ fn test_dataframe_sample_seeded() {
         int_col(&df.sample(3).unwrap(), "a"),
         int_col(&df.sample_seeded(3, 42).unwrap(), "a")
     );
-    assert_eq!(int_col(&df.sample(3).unwrap(), "a"), vec![4, 6, 8]);
+    assert_eq!(int_col(&df.sample(3).unwrap(), "a"), vec![8, 7, 2]);
     assert_eq!(
         int_col(&df.sample_seeded(10, 7).unwrap(), "a"),
-        vec![8, 1, 3, 5, 9, 4, 6, 2, 0, 7]
+        vec![1, 4, 7, 5, 0, 6, 2, 8, 9, 3]
     );
     assert_eq!(df.sample_seeded(0, 1).unwrap().nrows(), 0);
     assert_eq!(df.sample_seeded(99, 1).unwrap().nrows(), 10);
@@ -904,4 +904,81 @@ fn every_frame_method_keeps_the_column_index_invariant() {
     reset.reset_index();
     assert_columns_carry_index(&reset, "reset_index");
     assert_columns_carry_index(&df.merge(&df, &["x"]).unwrap(), "merge");
+}
+
+/// pandas: `df.loc[["y", "x"]]` gives each row of a repeated label.
+#[test]
+fn loc_gives_all_rows_of_a_repeated_label() {
+    let mut df = DataFrame::from_columns(vec![("v", Series::new(vec![1, 2, 3, 4]))]).unwrap();
+    df.set_index(Index::from(vec!["x", "y", "x", "z"])).unwrap();
+    let rows = df.loc(&["y".into(), "x".into()]).unwrap();
+    assert_eq!(rows.get("v").unwrap().to_i64().unwrap(), [2, 1, 3]);
+    let labels: Vec<Value> = vec!["y".into(), "x".into(), "x".into()];
+    assert_eq!(rows.index().to_values(), labels);
+    assert!(df.loc_row(&"x".into()).is_err());
+    assert!(df.get("v").unwrap().loc(&"x".into()).is_err());
+    assert_eq!(df.loc_row(&"z".into()).unwrap()["v"], Value::Int(4));
+}
+
+/// The generator must mix the seed: people draw again with the seeds 1, 2, 3 and so on.
+#[test]
+fn samples_of_near_seeds_are_not_related() {
+    let df = DataFrame::from_columns(vec![("a", Series::new((0..100i64).collect::<Vec<i64>>()))])
+        .unwrap();
+    let seeds = 2000u64;
+    let golden = 0x9e37_79b9_7f4a_7c15u64;
+    for step in [1, 100, 1 << 32, golden] {
+        let draws: Vec<Vec<i64>> = (0..seeds)
+            .map(|k| int_col(&df.sample_seeded(10, k.wrapping_mul(step)).unwrap(), "a"))
+            .collect();
+        // The distance between the first rows of two near seeds takes each value.
+        let distances: std::collections::HashSet<i64> = draws
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).rem_euclid(100))
+            .collect();
+        assert!(distances.len() > 95, "{step}: {}", distances.len());
+        // Two near seeds share 10 * 10 / 100 = 1 row on average.
+        let shared: usize = draws
+            .windows(2)
+            .map(|w| w[0].iter().filter(|row| w[1].contains(row)).count())
+            .sum();
+        let mean = shared as f64 / (seeds - 1) as f64;
+        assert!((mean - 1.0).abs() < 0.12, "{step}: {mean}");
+        // Chi-square of the first row, and of all rows of the sample. A draw without
+        // replacement has 90 / 100 of the variance, so the second mean is near 90.
+        for (rows, low, high) in [(1, 50.0, 160.0), (10, 45.0, 145.0)] {
+            let mut counts = [0f64; 100];
+            for row in draws.iter().flat_map(|d| &d[..rows]) {
+                counts[*row as usize] += 1.0;
+            }
+            let expected = seeds as f64 * rows as f64 / 100.0;
+            let chi2: f64 = counts
+                .iter()
+                .map(|c| (c - expected).powi(2) / expected)
+                .sum();
+            assert!(low < chi2 && chi2 < high, "{step}, {rows} rows: {chi2}");
+        }
+    }
+}
+
+#[test]
+fn a_sample_position_is_uniform_for_a_range_near_2_pow_64() {
+    // With the plain remainder, the first third would come up half of the time.
+    let nrows = (1u64 << 63) + (1 << 62);
+    let mut state = 5;
+    let low = (0..9000)
+        .filter(|_| sample_position(&mut state, nrows) < nrows / 3)
+        .count();
+    assert!((2800..3200).contains(&low), "{low}");
+}
+
+/// pandas: `KeyError`, also for a frame without rows.
+#[test]
+fn melt_with_an_unknown_id_column_is_an_error() {
+    let df = DataFrame::from_columns(vec![("a", Series::new(vec![1, 2]))]).unwrap();
+    for frame in [df.clone(), df.head(0).unwrap()] {
+        assert!(frame.melt(&["zz"], &["a"]).is_err());
+        assert!(frame.melt(&["a", "zz"], &[]).is_err());
+        assert!(frame.melt(&["a"], &[]).is_ok());
+    }
 }

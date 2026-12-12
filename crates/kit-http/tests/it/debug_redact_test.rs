@@ -3,8 +3,10 @@
 use std::collections::HashMap;
 
 use kit_http::client::request::{ExtractedAuth, ExtractedBody, ExtractedRequest};
-use kit_http::client::AuthMiddleware;
+use kit_http::client::response::HttpResponseBuilder;
+use kit_http::client::{AuthMiddleware, HttpClient, HttpClientConfig};
 use kit_http::http::{Auth, Cookie, HttpMethod, Request, Response};
+use kit_http::protocol::{HttpProtocol, NativeRequestHead};
 use kit_http::request_response;
 
 const SECRET: &str = "s3cr3t-value";
@@ -189,4 +191,72 @@ fn schema_request_and_response_hide_secrets() {
     empty.headers = None;
     empty.cookies = None;
     assert!(format!("{empty:?}").contains("headers: None"));
+}
+
+#[test]
+fn urls_and_query_values_are_hidden() {
+    let url = format!("https://ann:{SECRET}@example.test/x?key={SECRET}#{SECRET}");
+    let shown = "https://[REDACTED]@example.test/x?key=[REDACTED]#[REDACTED]";
+    let check = |text: String, part: String| {
+        assert_hidden(&text);
+        assert!(text.contains(&part), "no {part} in: {text}");
+    };
+    let pairs = r#"query_params: {"sig": "[REDACTED]"}"#;
+
+    let req = Request::new(HttpMethod::Get, url.as_str()).query("sig", SECRET);
+    check(format!("{req:?}"), format!("url: {shown:?}"));
+    check(format!("{req:?}"), pairs.to_string());
+
+    let req = ExtractedRequest::new(HttpMethod::Get, url.as_str())
+        .with_query_params(vec![("sig".into(), SECRET.into())]);
+    check(format!("{req:?}"), format!("url: {shown:?}"));
+    check(format!("{req:?}"), pairs.to_string());
+
+    let res = Response::new(200).with_final_url(url.as_str());
+    check(format!("{res:?}"), format!("final_url: {shown:?}"));
+    let builder = HttpResponseBuilder::new().url(url.as_str());
+    check(format!("{builder:?}"), format!("final_url: {shown:?}"));
+
+    let config = HttpClientConfig::new().base_url(url.as_str());
+    check(format!("{config:?}"), format!("base_url: Some({shown:?})"));
+    check(
+        format!("{config:?}"),
+        "block_private_addresses: false".to_string(),
+    );
+    let client = HttpClient::new(config).expect("a client");
+    check(format!("{client:?}"), format!("base_url: Some({shown:?})"));
+
+    let head = NativeRequestHead::new(HttpProtocol::Http1, "GET", "/x")
+        .with_query_string(format!("key={SECRET}"));
+    check(
+        format!("{head:?}"),
+        r#"query_string: Some("key=[REDACTED]")"#.to_string(),
+    );
+
+    let req = request_response::Request::new(
+        "GET".into(),
+        "/x".into(),
+        HashMap::from([("sig".to_string(), SECRET.to_string())]),
+        HashMap::new(),
+        Vec::new(),
+        Vec::new(),
+        HashMap::new(),
+    )
+    .expect("valid request");
+    check(
+        format!("{req:?}"),
+        r#"query_params: Some({"sig": "[REDACTED]"})"#.to_string(),
+    );
+}
+
+#[test]
+fn streaming_response_hides_secret_headers() {
+    let res = kit_http::app::StreamingResponse::new(200).with_headers(HashMap::from([
+        ("set-cookie".to_string(), format!("session={SECRET}")),
+        ("x-trace".to_string(), "abc".to_string()),
+    ]));
+    let text = format!("{res:?}");
+    assert_hidden(&text);
+    assert!(text.contains(r#""x-trace": "abc""#), "{text}");
+    assert!(text.contains("status_code: 200"), "{text}");
 }

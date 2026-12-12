@@ -110,11 +110,14 @@ impl MultiIndex {
 
     /// Find row positions matching a partial key.
     ///
-    /// The key can match any prefix of the index levels.
+    /// The key can match any prefix of the index levels. An empty key matches each row. A key
+    /// with more values than the index has levels matches no row.
     pub fn get_locs(&self, key: &[Value]) -> Vec<usize> {
-        let match_levels = key.len().min(self.nlevels());
+        let matches = |(level, value): (usize, &Value), row: usize| {
+            self.levels.get(level).is_some_and(|l| &l[row] == value)
+        };
         (0..self.length)
-            .filter(|&i| (0..match_levels).all(|level| self.levels[level][i] == key[level]))
+            .filter(|&row| key.iter().enumerate().all(|k| matches(k, row)))
             .collect()
     }
 
@@ -334,6 +337,10 @@ mod tests {
 
         let locs = mi.get_locs(&[Value::String("west".into()), Value::String("b".into())]);
         assert_eq!(locs, vec![3]);
+
+        let key = ["west", "b", "c"].map(|s| Value::String(s.into()));
+        assert!(mi.get_locs(&key).is_empty());
+        assert_eq!(mi.get_locs(&[]).len(), mi.len());
     }
 
     #[test]

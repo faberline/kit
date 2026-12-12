@@ -73,13 +73,15 @@ impl Default for CsvOptions {
 ///
 /// A data row with fewer fields than the header is an error:
 /// `FrameError::ShapeMismatch`. The reader does not pad it with null. A data
-/// row with more fields than the header drops the extra fields.
+/// row with more fields than the header is the same error, except when each extra
+/// field is empty, as after a delimiter at the end of the line.
 ///
 /// Each column has one type. A column is integer, float or boolean only if
 /// every non-null cell parses as such. Only `true` and `false` (any case) are
 /// boolean; `yes` and `no` stay text, as in pandas. Otherwise each cell stays
-/// text, as written: `007` stays `007`. A quoted field is always text and keeps its
-/// spaces, but a quoted empty field in a column of numbers or booleans is null, as in
+/// text, as written: `007` stays `007`, and spaces around the text stay too. Spaces
+/// around a number, a boolean or a column name are dropped, and an unquoted field of
+/// spaces only is null. A quoted field is always text, but a quoted empty field in a column of numbers or booleans is null, as in
 /// pandas. An empty unquoted field is null. A column of integers with a value outside
 /// the `i64` range stays text, so no digit is lost.
 pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
@@ -96,7 +98,8 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 ///
 /// A data row with fewer fields than the header is an error:
 /// `FrameError::ShapeMismatch`. The reader does not pad it with null. A data
-/// row with more fields than the header drops the extra fields.
+/// row with more fields than the header is the same error, except when each extra
+/// field is empty, as after a delimiter at the end of the line.
 pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Result<DataFrame> {
     let text = std::fs::read_to_string(path).map_err(|e| FrameError::IoError(e.to_string()))?;
     parse_csv(&text, &options)
@@ -172,11 +175,15 @@ fn parse_csv(text: &str, options: &CsvOptions) -> Result<DataFrame> {
         }
 
         // Add values to columns
-        let num_cols = columns.len();
-        for (i, field) in fields.into_iter().enumerate() {
-            if i < num_cols {
-                columns[i].push(field);
-            }
+        let has_text = |cell: &Cell| cell.quoted || !cell.value().is_empty();
+        if fields.iter().skip(columns.len()).any(has_text) {
+            return Err(FrameError::ShapeMismatch {
+                expected: columns.len(),
+                actual: fields.len(),
+            });
+        }
+        for (column, field) in columns.iter_mut().zip(fields) {
+            column.push(field);
         }
     }
 
@@ -344,16 +351,26 @@ struct Cell {
     quoted: bool,
 }
 
-/// Parse a single CSV line into field texts. Each unquoted text is trimmed.
+impl Cell {
+    /// The text without the spaces around an unquoted field.
+    fn value(&self) -> &str {
+        if self.quoted {
+            &self.text
+        } else {
+            self.text.trim()
+        }
+    }
+}
+
+/// Parse a header line into column names. Each unquoted name is trimmed.
 fn parse_csv_line(line: &str, delimiter: char, quote: char) -> Vec<String> {
     parse_cells(line, delimiter, quote)
         .into_iter()
-        .map(|cell| cell.text)
+        .map(|cell| cell.value().to_string())
         .collect()
 }
 
-/// Parse a single CSV line into fields. A quoted field keeps its text as
-/// written. An unquoted field is trimmed.
+/// Parse a single CSV line into fields. Each field keeps its text as written.
 fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
     let mut cells = Vec::new();
     let mut current = String::new();
@@ -361,17 +378,9 @@ fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
     let mut in_quotes = false;
     let mut chars = line.chars().peekable();
 
-    let finish = |current: &mut String, quoted: &mut bool| {
-        let text = std::mem::take(current);
-        let text = if *quoted {
-            text
-        } else {
-            text.trim().to_string()
-        };
-        Cell {
-            text,
-            quoted: std::mem::take(quoted),
-        }
+    let finish = |current: &mut String, quoted: &mut bool| Cell {
+        text: std::mem::take(current),
+        quoted: std::mem::take(quoted),
     };
 
     while let Some(c) = chars.next() {
@@ -418,7 +427,7 @@ fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
             if c.quoted {
                 Value::String(c.text.clone())
             } else {
-                parse_value(&c.text)
+                parse_value(c.value())
             }
         })
         .collect();
@@ -429,7 +438,7 @@ fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
     let boolean = typed().all(|v| matches!(v, Value::Bool(_)));
     // An integer that does not fit i64 would lose digits as a float. A column
     // of integers only, such as long identifiers, stays text.
-    let integer = |c: &&Cell| !c.quoted && is_integer_text(&c.text);
+    let integer = |c: &&Cell| !c.quoted && is_integer_text(c.value());
     let long_integers = numeric
         && cells.iter().filter(integer).count() == typed().count()
         && typed().any(|v| matches!(v, Value::Float(_)));
@@ -442,7 +451,7 @@ fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
     cells
         .into_iter()
         .map(|c| {
-            if !c.quoted && parse_value(&c.text).is_null() {
+            if !c.quoted && parse_value(c.value()).is_null() {
                 Value::Null
             } else {
                 Value::String(c.text)
@@ -638,6 +647,20 @@ mod tests {
             df2.get("c").unwrap().values(),
             &[Value::Int(1), Value::Int(2)]
         );
+    }
+
+    #[test]
+    fn a_row_longer_than_the_header_is_an_error() {
+        let read = |text: &str| parse_csv(text, &CsvOptions::default());
+        let error = read("a,b\n1,2,3\n").unwrap_err();
+        assert!(matches!(
+            error,
+            FrameError::ShapeMismatch {
+                expected: 2,
+                actual: 3
+            }
+        ));
+        assert_eq!(read("a,b\n1,2, ,\n").unwrap().shape(), (1, 2));
     }
 
     #[test]

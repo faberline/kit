@@ -213,6 +213,9 @@ impl<'a, P: Plottable> DataFramePlotter<'a, P> {
     }
 
     /// Create a multi-line chart, plotting multiple y columns against one x column.
+    ///
+    /// A name in `y_cols` that is not a numeric column is skipped. The result is `None` if
+    /// `x_col` is not a numeric column or no column is left.
     pub fn multi_line(&self, x_col: &str, y_cols: &[&str]) -> Option<Chart> {
         let x = self.data.get_f64_column(x_col)?;
         let mut chart = Chart::new().size(self.width, self.height);
@@ -231,6 +234,9 @@ impl<'a, P: Plottable> DataFramePlotter<'a, P> {
     }
 
     /// Create a box plot from multiple numeric columns.
+    ///
+    /// A name that is not a numeric column is skipped. The result is `None` if no column
+    /// is left.
     pub fn box_plot(&self, cols: &[&str]) -> Option<Chart> {
         let mut groups = Vec::new();
         let mut labels = Vec::new();
@@ -254,8 +260,8 @@ impl<'a, P: Plottable> DataFramePlotter<'a, P> {
 
     /// Create a heatmap from a 2D grid of values (each column is a column of the matrix).
     ///
-    /// Column `i` of `cols` is column `i` of the matrix. A name that is not a numeric column
-    /// is skipped. A column shorter than the longest one has missing cells (`f64::NAN`),
+    /// The columns of the matrix are in the order of `cols`. A name that is not a numeric column
+    /// is skipped, so the next columns move to the left. A column shorter than the longest one has missing cells (`f64::NAN`),
     /// which the chart does not fill.
     pub fn heatmap(&self, cols: &[&str]) -> Option<Chart> {
         let columns: Vec<Vec<f64>> = cols

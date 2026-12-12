@@ -163,7 +163,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `uniform` | `numpy.random.Generator.uniform` | has | crates/arraykit/src/array/random.rs |
 | `normal_standard` | `numpy.random.Generator.standard_normal` | has | crates/arraykit/src/array/random.rs |
 | `normal` | `numpy.random.Generator.normal` | has | crates/arraykit/src/array/random.rs |
-| `randint` | `numpy.random.Generator.integers` | has | crates/arraykit/src/array/random.rs |
+| `randint` | `numpy.random.Generator.integers` | has | crates/arraykit/src/array/random.rs; gives `low` for an empty range (`low >= high`), where NumPy raises an error |
 | `bernoulli` | `numpy.random.Generator.random < p` | has | crates/arraykit/src/array/random.rs |
 | `binomial` | `numpy.random.Generator.binomial` | has | crates/arraykit/src/array/random.rs |
 | `poisson` | `numpy.random.Generator.poisson` | has | crates/arraykit/src/array/random.rs |

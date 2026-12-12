@@ -1093,7 +1093,8 @@ pub struct RequestContext;
 
 /// Metadata of a streaming response.
 ///
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` prints the value of a secret header as `[REDACTED]`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StreamingResponse {
     /// HTTP status code.
@@ -1102,6 +1103,21 @@ pub struct StreamingResponse {
     pub media_type: Option<String>,
     /// Response headers.
     pub headers: HashMap<String, String>,
+}
+
+impl std::fmt::Debug for StreamingResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamingResponse")
+            .field("status_code", &self.status_code)
+            .field("media_type", &self.media_type)
+            .field(
+                "headers",
+                &crate::redact::Headers::of(
+                    self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+                ),
+            )
+            .finish()
+    }
 }
 
 impl StreamingResponse {

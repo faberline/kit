@@ -417,7 +417,15 @@ impl HttpClient {
 impl std::fmt::Debug for HttpClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpClient")
-            .field("base_url", &self.inner.config.base_url)
+            .field(
+                "base_url",
+                &self
+                    .inner
+                    .config
+                    .base_url
+                    .as_deref()
+                    .map(crate::redact::url),
+            )
             .field("timeout", &self.inner.config.timeout)
             .finish()
     }

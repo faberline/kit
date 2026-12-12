@@ -14,7 +14,10 @@ use super::error::{Result, TsError};
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SesResult {
-    /// Smoothed value at each input point, same length as the data.
+    /// One-step prediction of each input point from the points before it, same length as
+    /// the data, as `fittedvalues` of statsmodels. The first value is the first data point.
+    /// `data[i] - fitted[i]` is the error of the prediction. For the smoothed series
+    /// itself, use [`ewma`](crate::ts::ewma).
     pub fitted: Vec<f64>,
     /// The smoothing factor used.
     pub alpha: f64,
@@ -37,7 +40,8 @@ pub struct SesResult {
 ///
 /// let r = ses(&[10.0, 20.0, 30.0], 0.5).unwrap();
 /// assert_eq!(r.fitted.len(), 3);
-/// // level: 10 -> 15 -> 22.5
+/// // level: 10 -> 15 -> 22.5. Each fitted value is the level before its point.
+/// assert_eq!(r.fitted, [10.0, 10.0, 15.0]);
 /// assert!((r.level - 22.5).abs() < 1e-12);
 /// assert_eq!(r.forecast(2), vec![r.level, r.level]);
 /// ```
@@ -52,8 +56,8 @@ pub fn ses(data: &[f64], alpha: f64) -> Result<SesResult> {
     fitted.push(level);
 
     for &x in &data[1..] {
-        level = alpha * x + (1.0 - alpha) * level;
         fitted.push(level);
+        level = alpha * x + (1.0 - alpha) * level;
     }
 
     Ok(SesResult {
@@ -85,7 +89,9 @@ impl SesResult {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct HoltResult {
-    /// Fitted value (level plus trend) at each input point, same length as the data.
+    /// One-step prediction of each input point from the points before it (the level plus
+    /// the trend), same length as the data. The first value is the first data point. The
+    /// start trend is `data[1] - data[0]`, so the second value is `data[1]`.
     pub fitted: Vec<f64>,
     /// The level smoothing factor used.
     pub alpha: f64,
@@ -117,10 +123,10 @@ pub fn holt(data: &[f64], alpha: f64, beta: f64) -> Result<HoltResult> {
     fitted.push(level);
 
     for &x in &data[1..] {
+        fitted.push(level + trend);
         let prev_level = level;
         level = alpha * x + (1.0 - alpha) * (prev_level + trend);
         trend = beta * (level - prev_level) + (1.0 - beta) * trend;
-        fitted.push(level + trend);
     }
 
     Ok(HoltResult {
@@ -286,18 +292,17 @@ fn hw_additive(data: &[f64], params: &HoltWintersParams) -> Result<HoltWintersRe
     let mut seasonal: Vec<f64> = (0..m).map(|i| data[i] - first_season_avg).collect();
 
     let mut fitted = Vec::with_capacity(n);
-    // Fitted value for first point
-    fitted.push(level + trend + seasonal[0]);
+    // The start state is the state at the first point.
+    fitted.push(level + seasonal[0]);
 
-    for i in 1..n {
+    for (i, &x) in data.iter().enumerate().skip(1) {
         let prev_level = level;
         let s_idx = i % m;
+        fitted.push(level + trend + seasonal[s_idx]);
 
-        level = alpha * (data[i] - seasonal[s_idx]) + (1.0 - alpha) * (prev_level + trend);
+        level = alpha * (x - seasonal[s_idx]) + (1.0 - alpha) * (prev_level + trend);
         trend = beta * (level - prev_level) + (1.0 - beta) * trend;
-        seasonal[s_idx] = gamma * (data[i] - level) + (1.0 - gamma) * seasonal[s_idx];
-
-        fitted.push(level + trend + seasonal[(i + 1) % m]);
+        seasonal[s_idx] = gamma * (x - level) + (1.0 - gamma) * seasonal[s_idx];
     }
 
     Ok(HoltWintersResult {
@@ -330,17 +335,16 @@ fn hw_multiplicative(data: &[f64], params: &HoltWintersParams) -> Result<HoltWin
     let mut seasonal: Vec<f64> = (0..m).map(|i| data[i] / first_season_avg).collect();
 
     let mut fitted = Vec::with_capacity(n);
-    fitted.push((level + trend) * seasonal[0]);
+    fitted.push(level * seasonal[0]);
 
-    for i in 1..n {
+    for (i, &x) in data.iter().enumerate().skip(1) {
         let prev_level = level;
         let s_idx = i % m;
+        fitted.push((level + trend) * seasonal[s_idx]);
 
-        level = alpha * (data[i] / seasonal[s_idx]) + (1.0 - alpha) * (prev_level + trend);
+        level = alpha * (x / seasonal[s_idx]) + (1.0 - alpha) * (prev_level + trend);
         trend = beta * (level - prev_level) + (1.0 - beta) * trend;
-        seasonal[s_idx] = gamma * (data[i] / level) + (1.0 - gamma) * seasonal[s_idx];
-
-        fitted.push((level + trend) * seasonal[(i + 1) % m]);
+        seasonal[s_idx] = gamma * (x / level) + (1.0 - gamma) * seasonal[s_idx];
     }
 
     Ok(HoltWintersResult {
@@ -353,7 +357,9 @@ fn hw_multiplicative(data: &[f64], params: &HoltWintersParams) -> Result<HoltWin
 }
 
 impl HoltWintersResult {
-    /// One-step fitted value at each input point, same length as the data.
+    /// One-step prediction of each input point from the points before it, same length as
+    /// the data. The first value is the first data point. The start state comes from the
+    /// first two periods, so the values of these periods are not true forecasts.
     pub fn fitted(&self) -> &[f64] {
         &self.fitted
     }
@@ -373,7 +379,8 @@ impl HoltWintersResult {
         self.trend
     }
 
-    /// Final seasonal components, `period` values.
+    /// Final seasonal components, `period` values. Value `k` is for the points `k`,
+    /// `k + period`, `k + 2 * period` and so on.
     pub fn seasonal_components(&self) -> &[f64] {
         &self.seasonal_components
     }
@@ -453,6 +460,33 @@ mod tests {
         let result = ses(&data, 0.3).unwrap();
         assert_eq!(result.fitted.len(), 5);
         assert!((result.fitted[0] - 10.0).abs() < 1e-10);
+    }
+
+    /// A fitted value is the forecast that the points before it give.
+    #[test]
+    fn a_fitted_value_is_the_forecast_from_the_points_before_it() {
+        let y: Vec<f64> = (0..30)
+            .map(|i| 20.0 + 0.4 * i as f64 + [3.0, -1.0, 2.5, -4.0][i % 4] + (i * i % 7) as f64)
+            .collect();
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-12, "{a} and {b}");
+        let one = |n: usize| ses(&y[..n], 0.3).unwrap().forecast(1)[0];
+        let two = |n: usize| holt(&y[..n], 0.3, 0.2).unwrap().forecast(1)[0];
+        let (a, b) = (ses(&y, 0.3).unwrap(), holt(&y, 0.3, 0.2).unwrap());
+        assert_eq!((a.fitted[0], b.fitted[0]), (y[0], y[0]));
+        for i in 2..y.len() {
+            close(a.fitted[i], one(i));
+            close(b.fitted[i], two(i));
+        }
+        for seasonal in [HwSeasonal::Additive, HwSeasonal::Multiplicative] {
+            let params = HoltWintersParams::new(0.3, 0.2, 0.4, 4, seasonal);
+            let all = holt_winters(&y, &params).unwrap();
+            assert_eq!(all.fitted().len(), y.len());
+            close(all.fitted()[0], y[0]);
+            for i in 8..y.len() {
+                let before = holt_winters(&y[..i], &params).unwrap();
+                close(all.fitted()[i], before.forecast(1)[0]);
+            }
+        }
     }
 
     #[test]

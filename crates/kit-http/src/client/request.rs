@@ -51,20 +51,23 @@ pub struct ExtractedRequest {
     cookies: Vec<Cookie>,
 }
 
-/// Prints all fields. Secret header values and the authentication secret
-/// print as `[REDACTED]`.
+/// Prints all fields. Secret header values, the authentication secret, the values of the
+/// query and the user info and fragment of the URL print as `[REDACTED]`.
 impl std::fmt::Debug for ExtractedRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExtractedRequest")
             .field("method", &self.method)
-            .field("url", &self.url)
+            .field("url", &crate::redact::url(&self.url))
             .field(
                 "headers",
                 &crate::redact::Headers::of(
                     self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
                 ),
             )
-            .field("query_params", &self.query_params)
+            .field(
+                "query_params",
+                &crate::redact::Query::of(self.query_params.iter().map(|(k, v)| (k, v))),
+            )
             .field("body", &self.body)
             .field("auth", &self.auth)
             .field("timeout_ms", &self.timeout_ms)
