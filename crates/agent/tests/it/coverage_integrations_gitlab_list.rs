@@ -290,6 +290,27 @@ async fn post_comment_returns_id_and_note_url() {
     assert!(lower.contains("content-type: application/json"));
 }
 
+/// A web address with a numeric project ID does not open the issue.
+#[tokio::test]
+async fn post_comment_with_a_numeric_project_takes_the_url_of_the_issue() {
+    let page = "https://gitlab.example.com/group/project/-/issues/7";
+    let (port, _log) = serve(vec![
+        ("/issues/7/notes", 201, "{\"id\":555}".to_string()),
+        ("/issues/7 ", 200, json!({"web_url": page}).to_string()),
+    ]);
+
+    let posted = gl(port).post_comment("7", "x").await.unwrap();
+    assert_eq!(posted.url, format!("{page}#note_555"));
+
+    let named =
+        GitLabIntegration::new("tok", format!("http://127.0.0.1:{port}"), "group/project").unwrap();
+    let posted = named.post_comment("7", "x").await.unwrap();
+    assert_eq!(
+        posted.url,
+        format!("http://127.0.0.1:{port}/group/project/-/issues/7#note_555")
+    );
+}
+
 #[tokio::test]
 async fn post_comment_http_error_exact() {
     // Negative test: fails if the error mapping of `post` changes.

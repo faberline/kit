@@ -302,11 +302,20 @@ impl PlatformIntegration for GitLabIntegration {
 
         let response: GitLabNoteResponse = self.post(&url, request_body).await?;
 
-        // GitLab notes don't have a direct URL, construct it
-        let note_url = format!(
-            "{}/{}/-/issues/{}#note_{}",
-            self.base_url, self.project_id, issue_id, response.id
+        // GitLab gives no URL for a note. The page of the issue has the path of the project in its
+        // URL, so a numeric project ID needs the URL that GitLab returns. The comment is there
+        // already, so an error here must not look like a failed post.
+        let mut page = format!(
+            "{}/{}/-/issues/{}",
+            self.base_url, self.project_id, issue_id
         );
+        if self.project_id.bytes().all(|b| b.is_ascii_digit()) {
+            let issue_url = self.api_url(&format!("issues/{issue_id}"));
+            if let Ok(issue) = self.get::<GitLabIssuePage>(&issue_url).await {
+                page = issue.web_url;
+            }
+        }
+        let note_url = format!("{page}#note_{}", response.id);
 
         Ok(PostedComment {
             id: response.id.to_string(),
@@ -422,6 +431,12 @@ struct GitLabIssue {
     created_at: OffsetDateTime,
     #[serde(with = "crate::timestamp")]
     updated_at: OffsetDateTime,
+    web_url: String,
+}
+
+/// The part of an issue that holds its URL.
+#[derive(Debug, Deserialize)]
+struct GitLabIssuePage {
     web_url: String,
 }
 
