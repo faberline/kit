@@ -240,6 +240,14 @@ pub(super) fn refusal_error(text: &str) -> AgentError {
     AgentError::ApiError(format!("OpenAI refused the request: {text}"))
 }
 
+/// The finish reason of a reply from which the content filter removed text.
+pub(super) const CONTENT_FILTER: &str = "content_filter";
+
+/// The error for such a reply. The other providers give an error for a blocked reply too.
+pub(super) fn content_filter_error() -> AgentError {
+    AgentError::ApiError("OpenAI blocked the reply: finish_reason=content_filter".to_string())
+}
+
 /// The keywords that OpenAI strict mode accepts. One other keyword in a schema
 /// makes OpenAI refuse the whole request.
 const STRICT_KEYS: &[&str] = &[
@@ -419,6 +427,9 @@ fn parse_response(response_text: &str) -> AgentResult<CompletionResponse> {
 
     if let Some(text) = choice.message.refusal.filter(|t| !t.is_empty()) {
         return Err(refusal_error(&text));
+    }
+    if choice.finish_reason == CONTENT_FILTER {
+        return Err(content_filter_error());
     }
 
     let tool_calls = choice.message.tool_calls.filter(|c| !c.is_empty());
@@ -771,6 +782,16 @@ mod tests {
         let body = provider.build_body(&request, "gpt-4o").unwrap();
         assert!(body.get("tools").is_none());
         assert!(body["messages"][0].get("tool_calls").is_none());
+    }
+
+    /// The filter removed a part of the text, so the rest is not a reply (#1680).
+    #[test]
+    fn a_filtered_reply_is_an_error() {
+        let body = serde_json::json!({"model": "m", "choices": [{
+            "message": {"role": "assistant", "content": "a"}, "finish_reason": "content_filter"
+        }]});
+        let err = parse_response(&body.to_string()).unwrap_err();
+        assert!(matches!(&err, AgentError::ApiError(m) if m.contains("content_filter")));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Cumulative, shift, diff and rolling-window operations for Series.
 
-use super::super::value::{sub_values, Value};
+use super::super::value::{mean_f64, sub_values, var_f64, Value};
 use super::Series;
 
 impl Series {
@@ -238,7 +238,7 @@ impl<'a> SeriesRolling<'a> {
 
     /// Rolling mean.
     pub fn mean(&self) -> Series {
-        self.apply_with(true, |vals| vals.iter().sum::<f64>() / vals.len() as f64)
+        self.apply_with(true, mean_f64)
     }
 
     /// Rolling min.
@@ -257,26 +257,12 @@ impl<'a> SeriesRolling<'a> {
 
     /// Rolling std.
     pub fn std(&self) -> Series {
-        self.apply(|vals| {
-            if vals.len() < 2 {
-                return f64::NAN;
-            }
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            let var =
-                vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-            var.sqrt()
-        })
+        self.apply(|vals| var_f64(vals).sqrt())
     }
 
     /// Rolling var.
     pub fn var(&self) -> Series {
-        self.apply(|vals| {
-            if vals.len() < 2 {
-                return f64::NAN;
-            }
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64
-        })
+        self.apply(var_f64)
     }
 
     /// Apply a function to rolling windows.

@@ -394,7 +394,7 @@ impl DataFrame {
                     stats.insert("sum".to_string(), 0.0);
                 } else {
                     stats.insert("sum".to_string(), vals.iter().sum());
-                    let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+                    let mean = crate::frame::value::mean_f64(&vals);
                     stats.insert("mean".to_string(), mean);
                     if let Ok(std) = col.std() {
                         stats.insert("std".to_string(), std);
@@ -432,7 +432,7 @@ impl DataFrame {
         self.iloc(&indices)
     }
 
-    /// Sort by multiple columns.
+    /// Sort by multiple columns. An empty `by` gives the rows in the same order, as in pandas.
     pub fn sort_values_by(&self, by: &[&str], ascending: &[bool]) -> Result<DataFrame> {
         if by.len() != ascending.len() {
             return Err(FrameError::InvalidOperation(
@@ -581,7 +581,8 @@ impl DataFrame {
         self.filter(&mask)
     }
 
-    /// Drop rows with null values in specific columns.
+    /// Drop rows with null values in specific columns. An empty `columns` drops no row, as in
+    /// pandas.
     pub fn dropna_subset(&self, columns: &[&str]) -> Result<DataFrame> {
         let col_indices: Result<Vec<_>> = columns
             .iter()
@@ -755,9 +756,15 @@ impl DataFrame {
     /// # Errors
     ///
     /// Returns [`FrameError::ColumnNotFound`] for an unknown column, and
-    /// [`FrameError::InvalidOperation`] for an unknown value of `keep`.
+    /// [`FrameError::InvalidOperation`] for an unknown value of `keep` and for an empty
+    /// `subset`, as in pandas.
     pub fn duplicated(&self, subset: Option<&[&str]>, keep: &str) -> Result<Vec<bool>> {
         let cols = match subset {
+            Some([]) => {
+                return Err(FrameError::InvalidOperation(
+                    "`subset` needs at least one column".into(),
+                ))
+            }
             Some(names) => names
                 .iter()
                 .map(|&n| self.get(n))
@@ -877,7 +884,8 @@ impl DataFrame {
     /// Melt: reshape from wide to long format.
     ///
     /// - id_vars: columns to keep as identifiers
-    /// - value_vars: columns to unpivot
+    /// - value_vars: columns to unpivot. When it is empty, they are all columns that are not in
+    ///   `id_vars`.
     pub fn melt(&self, id_vars: &[&str], value_vars: &[&str]) -> Result<DataFrame> {
         // Without rows or value columns, the loop below does not look at these columns.
         for &id_name in id_vars {

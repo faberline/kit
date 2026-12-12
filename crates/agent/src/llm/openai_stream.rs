@@ -133,6 +133,9 @@ impl OpenAiSseParser {
         if !self.refusal.is_empty() {
             return vec![Err(super::openai::refusal_error(&self.refusal))];
         }
+        if self.finish_reason.as_deref() == Some(super::openai::CONTENT_FILTER) {
+            return vec![Err(super::openai::content_filter_error())];
+        }
         let mut out = self.emit_tool_calls();
         out.push(Ok(StreamChunk {
             content: String::new(),
@@ -607,6 +610,20 @@ mod tests {
             .map(|c| c.content)
             .collect();
         assert_eq!(texts, vec!["c".to_string(), "d".to_string()]);
+    }
+
+    #[test]
+    fn openai_stream_filtered_reply_ends_with_an_error() {
+        let mut p = OpenAiSseParser::new();
+        let events = [
+            ev(&text_event("a")),
+            ev(&finish_event("content_filter")),
+            ev("[DONE]"),
+        ];
+        let mut out = feed(&mut p, &events);
+        let last = out.pop().unwrap().unwrap_err().to_string();
+        assert!(last.contains("content_filter"), "{last}");
+        assert_eq!(ok_chunks(out).len(), 1);
     }
 
     #[test]

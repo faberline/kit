@@ -22,7 +22,20 @@ pub enum JoinType {
 }
 
 /// Join two DataFrames on specified columns.
+///
+/// # Errors
+///
+/// - [`FrameError::InvalidOperation`] when `on` is empty, as in pandas. Without a key, each
+///   left row would match each right row.
+/// - [`FrameError::ColumnNotFound`] when a frame does not have a column of `on`.
+/// - [`FrameError::InvalidOperation`] when a new `<name>_right` column has the name of a left
+///   column.
 pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> Result<DataFrame> {
+    if on.is_empty() {
+        return Err(FrameError::InvalidOperation(
+            "join: `on` needs at least one column".into(),
+        ));
+    }
     // Validate join columns exist in both DataFrames
     for &col in on {
         left.get(col)?;
@@ -243,6 +256,21 @@ mod tests {
             ("right_val", Series::new(vec![20, 30, 40])),
         ])
         .unwrap()
+    }
+
+    /// pandas also gives an error for `left.merge(right, on=[])`.
+    #[test]
+    fn a_join_without_a_key_is_an_error() {
+        let (left, right) = (create_left_df(), create_right_df());
+        for how in [
+            JoinType::Inner,
+            JoinType::Left,
+            JoinType::Right,
+            JoinType::Outer,
+        ] {
+            let error = left.join(&right, &[], how).unwrap_err();
+            assert!(matches!(error, FrameError::InvalidOperation(_)), "{error}");
+        }
     }
 
     #[test]

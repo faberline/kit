@@ -117,7 +117,7 @@ pub enum DataSeries {
         /// Inner radius as fraction of outer radius (0.0-1.0).
         hole_ratio: f64,
     },
-    /// 3D surface: z values on a grid defined by x and y coordinates.
+    /// 3D surface: z values on a grid of columns and rows at equal distances.
     Surface3D {
         /// X coordinates of the columns of `z`.
         x: Vec<f64>,
@@ -232,6 +232,8 @@ impl DataSeries {
 
     /// Create a pie chart from labels and values.
     ///
+    /// A negative or non-finite value has no slice and does not count in the total.
+    ///
     /// # Examples
     ///
     /// ```
@@ -246,6 +248,9 @@ impl DataSeries {
     }
 
     /// Create an area chart (filled line) from x and y vectors.
+    ///
+    /// The area starts at zero. A point that is not finite is left out, and the line goes from
+    /// the point before it to the point after it.
     pub fn area(x: Vec<f64>, y: Vec<f64>) -> Self {
         DataSeries::Area {
             x,
@@ -274,7 +279,8 @@ impl DataSeries {
     /// Create a polar/radar chart from axis labels and named datasets.
     ///
     /// Each dataset is `(name, values)` where `values.len()` should equal
-    /// `axis_labels.len()`.
+    /// `axis_labels.len()`. The scale starts at zero in the centre, so a negative or
+    /// non-finite value is drawn at the centre.
     pub fn polar(axis_labels: Vec<String>, datasets: Vec<(String, Vec<f64>)>) -> Self {
         DataSeries::Polar {
             axis_labels,
@@ -286,7 +292,8 @@ impl DataSeries {
     ///
     /// `hole_ratio` is the inner radius as a fraction of the outer radius (0.0-1.0).
     /// Use 0.4-0.6 for a typical donut. A ratio outside 0.0-0.95 is clamped.
-    /// A ratio that is NaN or infinite becomes 0.5.
+    /// A ratio that is NaN or infinite becomes 0.5. A negative or non-finite value has no
+    /// slice and does not count in the total.
     pub fn donut(labels: Vec<String>, values: Vec<f64>, hole_ratio: f64) -> Self {
         DataSeries::Donut {
             labels,
@@ -298,6 +305,8 @@ impl DataSeries {
     /// Create a 3D surface (rendered as a projected wireframe + heatmap).
     ///
     /// `x` has length `n_cols`, `y` has length `n_rows`, and `z` is `n_rows x n_cols`.
+    /// The drawing uses only the number of the coordinates: it puts the columns and the rows at
+    /// equal distances, in the order of `z`.
     pub fn surface_3d(x: Vec<f64>, y: Vec<f64>, z: Vec<Vec<f64>>) -> Self {
         DataSeries::Surface3D { x, y, z }
     }

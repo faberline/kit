@@ -28,13 +28,15 @@ pub struct CurveFitResult {
 /// * `ydata` - Observed dependent variable values
 /// * `p0` - Initial parameter guess
 /// * `max_iter` - Maximum number of iterations
-/// * `tol` - Convergence tolerance on parameter change
+/// * `tol` - Convergence tolerance on the relative parameter change
 ///
 /// The damping scales with the diagonal of `J^T J` (Marquardt). Each
 /// iteration tries one step. A step that lowers the cost is taken and the
 /// damping falls by a factor of 10. A step that does not is dropped and the
 /// damping rises by a factor of 10. The fit stops with `success = true` when
-/// the largest parameter change of a step is below `tol`.
+/// a step changes each parameter by at most `tol` times its own size, so the unit
+/// of a parameter does not change the result. A change that has no effect on the
+/// model above the rounding error is small enough too, for a parameter near 0.
 ///
 /// Returns `OptimizeError::InvalidInput` when a residual is not finite (NaN or
 /// infinite) at the current parameters, for example at `p0`. A step is taken only
@@ -162,11 +164,15 @@ where
         } else {
             (lambda * 10.0).min(1e12)
         };
-        let max_change = delta.iter().fold(0.0_f64, |m, d| m.max(d.abs()));
+        // The model cannot show a change of a parameter that is below its rounding error.
+        let size = ydata.iter().map(|y| y * y).sum::<f64>().sqrt();
+        let converged = delta.iter().zip(&trial).zip(&col_scale).all(|((d, p), s)| {
+            d.abs() < tol * p.abs() || (tol > 0.0 && d.abs() / s <= f64::EPSILON * size)
+        });
         let next = if accepted { trial } else { params.clone() };
         params = next;
 
-        if max_change < tol {
+        if converged {
             let residuals: Vec<f64> = (0..n)
                 .map(|i| ydata[i] - model(xdata[i], &params))
                 .collect();
@@ -305,6 +311,33 @@ mod tests {
     }
 
     /// The difference step of a start value near 0 changes the model (#1645).
+    #[test]
+    fn the_unit_of_the_parameters_does_not_stop_the_fit_early() {
+        // A rate of 3e-9 is far below `tol`. The old test compared a step with `tol` itself.
+        let x: Vec<f64> = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
+            .iter()
+            .map(|v| v * 1e-9)
+            .collect();
+        let y: Vec<f64> = x.iter().map(|s| 3e-9 * s / (8e-9 + s)).collect();
+        let rate = |s: f64, p: &[f64]| p[0] * s / (p[1] + s);
+        let r = curve_fit(rate, &x, &y, &[1e-9, 2e-9], 100, 1e-8).unwrap();
+        assert!(r.success, "{r:?}");
+        assert!((r.params[0] / 3e-9 - 1.0).abs() < 1e-9, "{r:?}");
+        assert!((r.params[1] / 8e-9 - 1.0).abs() < 1e-9, "{r:?}");
+    }
+
+    #[test]
+    fn a_parameter_with_the_value_zero_converges() {
+        let x: Vec<f64> = (0..20).map(|i| i as f64 * 0.3).collect();
+        for slope in [0.0, 2.0] {
+            let y: Vec<f64> = x.iter().map(|v| slope * v).collect();
+            let r = curve_fit(|x, p| p[0] + p[1] * x, &x, &y, &[1.0, 1.0], 100, 1e-8).unwrap();
+            assert!(r.success, "{r:?}");
+            assert!(r.params[0].abs() < 1e-9, "{r:?}");
+            assert!((r.params[1] - slope).abs() < 1e-9, "{r:?}");
+        }
+    }
+
     #[test]
     fn a_start_value_near_zero_still_moves() {
         for p0 in [0.0, 1e-300, 1e-20, 1e-8] {

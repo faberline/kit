@@ -4,7 +4,7 @@
 //! `pyproject.toml`) at a given directory path, extracting top-level components
 //! and workspace members. An agent can use them to plan how to group a codebase.
 
-use crate::error::AgentResult;
+use crate::error::{AgentError, AgentResult};
 use crate::security::SecurityPolicy;
 use crate::tools::file::read_regular_file;
 use crate::tools::tool::{Tool, ToolParameter};
@@ -86,6 +86,9 @@ impl Tool for ReadManifestTool {
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: ReadManifestArgs = serde_json::from_value(arguments)?;
         let base = self.policy.checked_path(Path::new(&args.path))?;
+        if !base.exists() {
+            return Err(AgentError::FileNotFound(args.path));
+        }
 
         let mut manifests: Vec<serde_json::Value> = Vec::new();
 
@@ -330,6 +333,16 @@ version = "1.0.0"
     fn test_parse_package_json_invalid() {
         let result = parse_package_json("not valid json");
         assert!(result.is_err());
+    }
+
+    /// A wrong path is not a directory without a manifest (#1680).
+    #[tokio::test]
+    async fn a_path_that_does_not_exist_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("none").to_string_lossy().into_owned();
+        let tool = ReadManifestTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let result = tool.execute(serde_json::json!({"path": path})).await;
+        assert!(matches!(result, Err(AgentError::FileNotFound(p)) if p == path));
     }
 
     #[tokio::test]

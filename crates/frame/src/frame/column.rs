@@ -40,8 +40,11 @@ fn checked(data: ColumnData, mask: Vec<bool>) -> Result<Column> {
 
 impl Column {
     /// Build a column from cell values. The type follows the non-null values.
+    ///
+    /// Integers and floats give a float column. Each other mix of types gives a string column,
+    /// with the text of each value. A Float NaN is Null there.
     pub fn from_values(values: &[Value]) -> Column {
-        let mask: Vec<bool> = values.iter().map(Value::is_null).collect();
+        let mut mask: Vec<bool> = values.iter().map(Value::is_null).collect();
         if values.iter().all(Value::is_null) {
             return Column {
                 data: ColumnData::Float(vec![0.0; values.len()]),
@@ -76,8 +79,10 @@ impl Column {
         } else {
             let data = values
                 .iter()
-                .map(|v| {
-                    if v.is_null() {
+                .zip(&mut mask)
+                .map(|(v, null)| {
+                    *null = *null || v.as_float().is_some_and(f64::is_nan);
+                    if *null {
                         String::new()
                     } else {
                         v.to_string()
@@ -197,6 +202,18 @@ impl Column {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_float_nan_in_a_mixed_column_is_null() {
+        let input = [1.5.into(), f64::NAN.into(), "a".into(), Value::Null];
+        assert_eq!(
+            Column::from_values(&input).to_values(),
+            ["1.5".into(), Value::Null, "a".into(), Value::Null]
+        );
+        // In a column of numbers it stays a number.
+        let numbers = Column::from_values(&[Value::Int(1), f64::NAN.into()]);
+        assert_eq!(numbers.nulls(), [false, false]);
+    }
 
     #[test]
     fn bool_round_trip() {

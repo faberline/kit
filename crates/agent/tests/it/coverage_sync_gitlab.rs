@@ -313,6 +313,26 @@ async fn gitlab_pull_code_index_plain_text_falls_back_to_minimal_entry() {
     assert!(index.dependencies.is_empty());
 }
 
+/// A file that is not UTF-8 is an error, not an empty index (#1680).
+#[tokio::test]
+async fn gitlab_pull_code_index_refuses_a_file_that_is_not_utf8() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_request(&mut stream);
+        let head = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n";
+        stream
+            .write_all(&[head.as_slice(), &[0xff, 0xfe]].concat())
+            .unwrap();
+    });
+    let err = gl(port).pull_code_index("src/a.bin").await.err().unwrap();
+    assert!(
+        matches!(&err, AgentError::ApiError(m) if m.starts_with("UTF-8 decode error")),
+        "{err:?}"
+    );
+}
+
 #[tokio::test]
 async fn gitlab_pull_code_index_non_success_exact_error() {
     let (port, _log) = serve(404, "missing");

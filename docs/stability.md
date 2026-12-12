@@ -38,6 +38,18 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: a log event or a span field holds the kind of an error, not its text (#1680). This applies to `ToolExecutor`, `FileStorage` and the field `outcome` of the span `agent.run`. The `Debug` output of `ApprovalRequest` and `ApprovalResponse` does not show the arguments.
+- kit-http: the field `error` of the event of `LoggingMiddleware` is the `HttpErrorCategory`, and a field `status` has the status (#1680). The `Debug` output of `App`, `Middleware`, `RouteParameter` and `BackgroundTask` shows names and sizes in place of values.
+- frame: `Series::astype("str")` gives Null for a Float NaN, `astype("float")` gives Null for the text `NaN`, and a Float NaN in a column that also has text or booleans is Null (#1680), as a missing value in pandas. Before, the results were the text `NaN` and a Float NaN.
+- frame: `join`, `merge`, `left_join`, `right_join`, `outer_join`, `groupby`, `GroupBy::new`, `stack`, and `duplicated` and `drop_duplicates` with `Some(&[])`, return `FrameError::InvalidOperation` for an empty list of columns (#1680), as pandas raises an error. Before, a join gave each pair of rows, `groupby` gave one group, `stack` gave no rows, and `drop_duplicates` kept one row.
+- frame: the JSON reader gives a column with the text `{}` for an empty nested object (#1680). Before, the value was lost.
+- scikit: `seasonal_decompose` returns `TsError::InvalidParameter` for an infinite value (#1680).
+- agent: `GlobTool`, `GrepTool` and `ReadManifestTool` return `AgentError::FileNotFound` for a path that does not exist, not an empty result (#1680).
+- agent: `SyncAdapter::push_issue` of the GitHub, GitLab and Jira adapters adds the acceptance criteria to the description (#1680).
+- agent: `GeminiProvider` returns `AgentError::ApiError` for each finish reason except `STOP`, `MAX_TOKENS` and `OTHER`, and `OpenAIProvider` does so for `content_filter` (#1680). Before, only the safety reasons of Gemini were errors, and the others gave an empty or cut reply.
+- agent: the text parts of a Gemini reply have no line break between them, and `completion_tokens` holds the tokens of the thoughts (#1680).
+- frame: `MultiIndex::argsort` puts a Null after the other values of its level, as pandas does (#1680). Before, a Null was first.
+- scikit: `tol` of `curve_fit` is relative to the size of each parameter (#1680). Before, it was an absolute limit, so a fit with parameters below `tol` stopped early and reported success.
 - frame: `Series::astype`, `Series::duplicated`, `Series::drop_duplicates` and `Series::interpolate_method` return a `Result` (#1678). They and the two functions of `DataFrame` return `FrameError::InvalidOperation` for an unknown option name, as pandas raises an error. Before, an unknown name gave a default.
 - frame: `Series::astype("str")` keeps a Null (#1678), as pandas does. Before, the result had the text `null`.
 - frame: the JSON reader returns `FrameError::InvalidOperation` for a record in which a nested name and a name with a dot are the same (#1678). Before, one of the two values was lost.
@@ -45,7 +57,8 @@ Change the item, make the public API block again in the same pull request, and a
 - scikit: `trim_mean` gives NaN for data with a NaN, as SciPy does (#1678). Before, a cut at the place of the NaN removed it.
 - scikit: `interp1d` with `Linear` or `Nearest` panics when `x` is not sorted or holds a NaN (#1678), as it did with `CubicSpline`. Before, the result had no meaning.
 - scikit: `bfgs` returns `OptimizeError::InvalidInput` for a gradient whose length is not the length of `x0`, and `ArimaModel::fit` returns `TsError::InvalidParameter` for data that is not finite also with `q = 0` (#1678). Before, `bfgs` did not move the other variables and reported success.
-- scikit: `lower_incomplete_gamma` gives NaN for a negative `x`, and `incomplete_beta` for an `x` outside 0 to 1 (#1678), as SciPy does. Before, the results were 0 or 1.
+- scikit: `lower_incomplete_gamma` gives NaN for a negative `s` or `x`, and `incomplete_beta` for a negative `a` or `b` and for an `x` outside 0 to 1 (#1678), as SciPy does. Before, an `x` outside the domain gave 0 or 1.
+- arraykit: `NdArray::trim_mean` gives NaN for a NaN proportion (#1678).
 - frame: the workbook reader gives a column the same type and text as `read_csv` (#1678). In a column of text, a number keeps the spaces around it, and the spaces around an unquoted column name go. `TRUE` and `False` are booleans. Integers outside the `i64` range stay text. An unquoted `NaN` in a column of text is null. A blank line before the header is skipped. Before, the sheet lost its data.
 - frame: `Workbook::load`, `Workbook::from_string` and `load_workbook` return `FrameError::InvalidOperation` for two sheets with one name, and for data before the first sheet (#1678). Before, they dropped the earlier sheet and the data.
 - frame: `MultiIndex::get_level_index` and `get_level_values_by_name` return `FrameError::InvalidOperation` for a name that more than one level has (#1678), as pandas does. Before, they used the first level.

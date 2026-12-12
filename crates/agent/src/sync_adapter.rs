@@ -102,6 +102,9 @@ pub trait SyncAdapter: Send + Sync {
     /// Each call creates a new issue. [`IssueProtocol::id`] is not used to
     /// find an existing issue, so a second call with the same issue makes a
     /// duplicate. The adapters in this crate return only [`SyncAction::Created`].
+    ///
+    /// The adapters in this crate add [`IssueProtocol::acceptance_criteria`] to the end of the
+    /// description. They do not send [`IssueProtocol::status`] and [`IssueProtocol::priority`].
     async fn push_issue(&self, issue: &IssueProtocol) -> AgentResult<SyncResult>;
 
     /// Pull an issue from the platform by its external ID.

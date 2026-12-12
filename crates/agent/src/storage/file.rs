@@ -158,16 +158,22 @@ impl Storage for FileStorage {
             }
 
             match fs::read_to_string(&path).await {
-                Ok(content) => match serde_json::from_str::<SessionState>(&content) {
-                    Ok(state) => {
-                        sessions.push(SessionInfo::from(&state));
+                Ok(content) => {
+                    match serde_json::from_str::<SessionState>(&content) {
+                        Ok(state) => {
+                            sessions.push(SessionInfo::from(&state));
+                        }
+                        Err(e) => {
+                            // The text of the error can quote the file, so only the place goes
+                            // into the log.
+                            let (line, column) = (e.line(), e.column());
+                            debug!("Skipping invalid session file {path:?}: line {line} column {column}");
+                        }
                     }
-                    Err(e) => {
-                        debug!("Skipping invalid session file {:?}: {}", path, e);
-                    }
-                },
+                }
                 Err(e) => {
-                    debug!("Failed to read session file {:?}: {}", path, e);
+                    let kind = e.kind();
+                    debug!("Failed to read session file {path:?}: {kind}");
                 }
             }
         }

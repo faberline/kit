@@ -4,7 +4,7 @@ use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
 use super::shape::Shape;
-use super::stats::StatOps;
+use super::stats::{mean_of, StatOps};
 use std::ops::Div;
 
 /// Rolling window over a 1D array.
@@ -56,6 +56,8 @@ impl<'a, T: ArrayElement> Rolling<'a, T> {
 
 impl<'a, T: StatOps> Rolling<'a, T> {
     /// Rolling sum.
+    ///
+    /// A place before `min_periods` holds zero, because an integer type has no NaN. pandas gives NaN.
     pub fn sum(&self) -> NdArray<T> {
         let n = self.array.size();
         let mut result = Vec::with_capacity(n);
@@ -95,6 +97,9 @@ impl<'a, T: StatOps> Rolling<'a, T> {
 
 impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
     /// Rolling mean.
+    ///
+    /// A place before `min_periods` holds zero, as for `sum`. The division truncates for an
+    /// integer type.
     pub fn mean(&self) -> NdArray<T> {
         let n = self.array.size();
         let mut result = Vec::with_capacity(n);
@@ -105,9 +110,7 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
             } else {
                 let start = i.saturating_sub(self.window - 1);
                 let slice = &self.array.data[start..=i];
-                let sum = slice.iter().fold(T::zero(), |acc, &x| acc.elem_add(x));
-                let count = slice.len();
-                result.push(sum / T::from_usize(count));
+                result.push(mean_of(slice));
             }
         }
 
@@ -189,7 +192,7 @@ impl<'a> Rolling<'a, f64> {
                 let start = i.saturating_sub(self.window - 1);
                 let slice = &self.array.data[start..=i];
                 let count = slice.len() as f64;
-                let mean = slice.iter().sum::<f64>() / count;
+                let mean = mean_of(slice);
                 let var = slice.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (count - 1.0);
                 result.push(var.sqrt());
             }
@@ -213,7 +216,7 @@ impl<'a> Rolling<'a, f64> {
                 let start = i.saturating_sub(self.window - 1);
                 let slice = &self.array.data[start..=i];
                 let count = slice.len() as f64;
-                let mean = slice.iter().sum::<f64>() / count;
+                let mean = mean_of(slice);
                 let var = slice.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (count - 1.0);
                 result.push(var);
             }

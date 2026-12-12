@@ -815,14 +815,22 @@ pub fn beta_fn(a: f64, b: f64) -> f64 {
 
 /// Lower incomplete gamma function γ(s, x).
 ///
-/// Series expansion with at most 10_000 terms. Returns NaN when it does not converge, and for
-/// a negative `s` or `x`, as SciPy does.
+/// For `x < s + 1` it uses a series with at most 10_000 terms, and returns NaN when that does
+/// not converge. For a larger `x` it uses the upper tail. The result is NaN for a negative `s`
+/// or `x`, as in SciPy. For `s = 0`, where Γ(s) has a pole, it is infinite.
 pub fn lower_incomplete_gamma(s: f64, x: f64) -> f64 {
-    if s < 0.0 || x < 0.0 {
+    if s < 0.0 || x < 0.0 || x.is_nan() {
         return f64::NAN;
     }
     if x == 0.0 {
         return 0.0;
+    }
+    if s == 0.0 {
+        return f64::INFINITY;
+    }
+    if x >= s + 1.0 {
+        // The terms of the series overflow for a large `x`.
+        return regularized_gamma_p(s, x) * ln_gamma(s).exp();
     }
 
     // Series expansion
@@ -843,7 +851,12 @@ pub fn lower_incomplete_gamma(s: f64, x: f64) -> f64 {
         return f64::NAN;
     }
 
-    x.powf(s) * (-x).exp() * sum
+    let power = x.powf(s);
+    if power == f64::INFINITY {
+        // The power can overflow when the result does not.
+        return (s * x.ln() - x).exp() * sum;
+    }
+    power * (-x).exp() * sum
 }
 
 /// Regularized lower incomplete gamma function P(s, x) = γ(s, x) / Γ(s).
@@ -985,10 +998,17 @@ fn beta_series(a: f64, b: f64, x: f64) -> f64 {
 ///
 /// The result is NaN when the continued fraction does not converge. That needs an `a` or a `b`
 /// above about 1e16. The result is also NaN for a negative `a` or `b` and for an `x` outside 0
-/// to 1, as in SciPy.
+/// to 1, as in SciPy. For an `x` between 0 and 1, an infinite `a` gives 0 and an infinite `b`
+/// gives 1. When both are infinite or both are 0, the result is NaN.
 pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
     if a < 0.0 || b < 0.0 || !(0.0..=1.0).contains(&x) {
         return f64::NAN;
+    }
+    if a == b && (a == 0.0 || a == f64::INFINITY) {
+        return f64::NAN;
+    }
+    if x > 0.0 && x < 1.0 && a.max(b) == f64::INFINITY {
+        return if a > b { 0.0 } else { 1.0 };
     }
     incomplete_beta_xy(a, b, x, 1.0 - x)
 }
@@ -1634,6 +1654,36 @@ mod tests {
         assert!((incomplete_beta(2.0, 2.0, 1.0) - 1.0).abs() < 1e-10);
         // I_0.5(2, 2) = 0.5 (by symmetry)
         assert!((incomplete_beta(2.0, 2.0, 0.5) - 0.5).abs() < 0.01);
+    }
+
+    /// Expected: `gammainc(s, x) * gamma(s)` and `betainc(a, b, x)` of `scipy.special`.
+    #[test]
+    fn incomplete_functions_at_large_and_infinite_arguments() {
+        let inf = f64::INFINITY;
+        for (s, x, expected) in [
+            (0.5, 1e3, 1.7724538509055159),
+            (0.5, inf, 1.7724538509055159),
+            (2.0, 1e5, 1.0),
+            (170.0, 1e3, 4.269068009004706e304),
+            (160.0, 150.0, 6.404683036595334e+281),
+            (800.0, 790.0, inf),
+            (0.0, 0.5, inf),
+        ] {
+            let got = lower_incomplete_gamma(s, x);
+            let near = got == expected || (got / expected - 1.0).abs() < 1e-11;
+            assert!(near, "s = {s}, x = {x}: {got}");
+        }
+        for (a, b, x, expected) in [
+            (inf, 1.0, 0.5, 0.0),
+            (1.0, inf, 0.5, 1.0),
+            (inf, 1.0, 1.0, 1.0),
+            (1.0, inf, 0.0, 0.0),
+        ] {
+            assert_eq!(incomplete_beta(a, b, x), expected, "{a} {b} {x}");
+        }
+        assert!(lower_incomplete_gamma(0.0, f64::NAN).is_nan());
+        assert!(incomplete_beta(inf, inf, 0.5).is_nan());
+        assert!(incomplete_beta(0.0, 0.0, 0.5).is_nan());
     }
 
     #[test]

@@ -41,7 +41,8 @@ pub struct HttpClientConfig {
     /// response is returned. When false (the default), it gives `HttpError::ResponseError`.
     pub truncate_body: bool,
 
-    /// User-Agent header value
+    /// User-Agent header value. `Debug` prints it, so do not put a secret or personal data
+    /// in it.
     pub user_agent: String,
 
     /// Whether to accept invalid certificates (for testing only)
@@ -230,7 +231,7 @@ impl HttpClientConfig {
         self
     }
 
-    /// Set the User-Agent header
+    /// Set the User-Agent header. `Debug` prints the value.
     pub fn user_agent(mut self, user_agent: impl Into<String>) -> Self {
         self.user_agent = user_agent.into();
         self

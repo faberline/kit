@@ -78,6 +78,23 @@ pub struct IssueProtocol {
 }
 
 impl IssueProtocol {
+    /// The description, and the acceptance criteria as a list of checkboxes after it. The
+    /// platforms have no field for the criteria.
+    pub(crate) fn body_text(&self) -> String {
+        let mut body = self.description.clone();
+        if !self.acceptance_criteria.is_empty() {
+            if !body.is_empty() {
+                body.push_str("\n\n");
+            }
+            body.push_str("## Acceptance criteria\n");
+            for item in &self.acceptance_criteria {
+                body.push_str("\n- [ ] ");
+                body.push_str(item);
+            }
+        }
+        body
+    }
+
     /// Create a minimal protocol from an id and title.
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
@@ -204,6 +221,18 @@ mod tests {
         assert_eq!(decoded.status, IssueStatus::InProgress);
         assert_eq!(decoded.priority, IssuePriority::High);
         assert_eq!(decoded.acceptance_criteria.len(), 1);
+    }
+
+    /// A platform has no field for the criteria, so they go into the description (#1680).
+    #[test]
+    fn body_text_holds_the_acceptance_criteria() {
+        let mut issue = IssueProtocol::new("1", "T");
+        assert_eq!(issue.body_text(), "");
+        issue.acceptance_criteria = vec!["a".to_string(), "b".to_string()];
+        let list = "## Acceptance criteria\n\n- [ ] a\n- [ ] b";
+        assert_eq!(issue.body_text(), list);
+        issue.description = "D".to_string();
+        assert_eq!(issue.body_text(), format!("D\n\n{list}"));
     }
 
     #[test]

@@ -268,7 +268,7 @@ impl GeminiProvider {
             body["generationConfig"] = serde_json::Value::Object(generation_config);
         }
 
-        if let Some(tools) = &request.tools {
+        if let Some(tools) = request.tools.as_ref().filter(|tools| !tools.is_empty()) {
             body["tools"] = serde_json::to_value(self.convert_tools(tools))?;
         }
 
@@ -340,13 +340,27 @@ pub(super) fn redact_key(text: &str, key: &str) -> String {
 }
 
 /// Finish reasons that mean the candidate was blocked.
-pub(super) const BLOCKED_FINISH_REASONS: [&str; 5] = [
+const BLOCKED_FINISH_REASONS: [&str; 5] = [
     "SAFETY",
     "BLOCKLIST",
     "PROHIBITED_CONTENT",
     "SPII",
     "RECITATION",
 ];
+
+/// The error for a finish reason that means the reply is not usable: a blocked candidate, or a
+/// failure such as `MALFORMED_FUNCTION_CALL`, for which Gemini sends no text. A reason that this
+/// crate does not know is an error too.
+pub(super) fn finish_error(reason: &str) -> Option<AgentError> {
+    if BLOCKED_FINISH_REASONS.contains(&reason) {
+        return Some(AgentError::ApiError(format!(
+            "Gemini blocked the candidate: finishReason={reason}"
+        )));
+    }
+    let usable = ["STOP", "MAX_TOKENS", "OTHER", "FINISH_REASON_UNSPECIFIED"];
+    (!usable.contains(&reason))
+        .then(|| AgentError::ApiError(format!("Gemini stopped the reply: finishReason={reason}")))
+}
 
 /// Parse a generateContent response body.
 fn parse_response(response_text: &str, model: String) -> AgentResult<CompletionResponse> {
@@ -370,10 +384,8 @@ fn parse_response(response_text: &str, model: String) -> AgentResult<CompletionR
     };
 
     if let Some(reason) = candidate.finish_reason.as_deref() {
-        if BLOCKED_FINISH_REASONS.contains(&reason) {
-            return Err(AgentError::ApiError(format!(
-                "Gemini blocked the candidate: finishReason={reason}"
-            )));
+        if let Some(error) = finish_error(reason) {
+            return Err(error);
         }
     }
 
@@ -388,9 +400,7 @@ fn parse_response(response_text: &str, model: String) -> AgentResult<CompletionR
     for part in parts {
         match part {
             GeminiPart::Text { text } => {
-                if !content.is_empty() {
-                    content.push('\n');
-                }
+                // The parts are pieces of one text, as in the SDKs of Google and in a stream.
                 content.push_str(&text);
             }
             GeminiPart::FunctionCall {
@@ -428,7 +438,10 @@ fn parse_response(response_text: &str, model: String) -> AgentResult<CompletionR
         },
         usage: TokenUsage {
             prompt_tokens: usage.prompt_token_count,
-            completion_tokens: usage.candidates_token_count,
+            // The tokens of the thoughts are output tokens. Gemini counts them apart.
+            completion_tokens: usage
+                .candidates_token_count
+                .saturating_add(usage.thoughts_token_count),
             total_tokens: usage.total_token_count,
         },
         metadata: HashMap::new(),
@@ -639,6 +652,8 @@ struct GeminiUsageMetadata {
     prompt_token_count: u32,
     #[serde(rename = "candidatesTokenCount", default)]
     candidates_token_count: u32,
+    #[serde(rename = "thoughtsTokenCount", default)]
+    thoughts_token_count: u32,
     #[serde(rename = "totalTokenCount", default)]
     total_token_count: u32,
 }
@@ -809,6 +824,45 @@ mod tests {
             matches!(&err, AgentError::ApiError(m) if m == "Gemini blocked the candidate: finishReason=SAFETY"),
             "got: {err:?}"
         );
+    }
+
+    /// Gemini sends no text with these reasons. An empty reply is not a success (#1680).
+    #[test]
+    fn a_failed_candidate_returns_error_with_reason() {
+        for reason in [
+            "MALFORMED_FUNCTION_CALL",
+            "TOO_MANY_TOOL_CALLS",
+            "NEW_REASON",
+        ] {
+            let body = format!(r#"{{"candidates":[{{"finishReason":"{reason}"}}]}}"#);
+            let err = parse_response(&body, "m".into()).unwrap_err();
+            let want = format!("Gemini stopped the reply: finishReason={reason}");
+            assert!(
+                matches!(&err, AgentError::ApiError(m) if *m == want),
+                "{err:?}"
+            );
+        }
+    }
+
+    /// The parts of a reply are one text, and the last one can be empty (#1680).
+    #[test]
+    fn text_parts_join_without_a_separator_and_thoughts_count_as_output() {
+        let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"a\":\"b"},{"text":"c\"}"},{"text":"","thoughtSignature":"s"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":2,"thoughtsTokenCount":5,"totalTokenCount":8}}"#;
+        let out = parse_response(body, "m".into()).unwrap();
+        assert_eq!(out.content, r#"{"a":"bc"}"#);
+        assert_eq!(out.usage.completion_tokens, 7);
+        assert_eq!(out.usage.total_tokens, 8);
+    }
+
+    #[test]
+    fn an_empty_tool_list_is_not_sent() {
+        let provider = GeminiProvider::new("k").unwrap();
+        let request = CompletionRequest::new(vec![Message::user("hi")], "m").with_tools(vec![]);
+        assert!(provider
+            .build_body(&request)
+            .unwrap()
+            .get("tools")
+            .is_none());
     }
 
     #[test]

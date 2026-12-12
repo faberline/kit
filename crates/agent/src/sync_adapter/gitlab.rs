@@ -129,7 +129,7 @@ impl SyncAdapter for GitLabSyncAdapter {
         let url = self.api_url("issues");
         let body = serde_json::json!({
             "title": issue.title,
-            "description": issue.description,
+            "description": issue.body_text(),
             "labels": issue.labels.join(","),
         });
 
@@ -207,7 +207,9 @@ impl SyncAdapter for GitLabSyncAdapter {
             )));
         }
 
-        let content = resp.text().unwrap_or_default();
+        let content = resp
+            .text()
+            .map_err(|e| AgentError::ApiError(format!("UTF-8 decode error: {}", e)))?;
 
         // Try to deserialise as CodeIndexProtocol JSON; fall back to a minimal entry.
         if let Ok(index) = serde_json::from_str::<CodeIndexProtocol>(&content) {

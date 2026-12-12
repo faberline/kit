@@ -89,7 +89,7 @@ pub fn pivot_table(
     for (&(ri, ci), vals) in &groups {
         let agg_val = match aggfunc {
             AggFunc::Sum => vals.iter().sum::<f64>(),
-            AggFunc::Mean => vals.iter().sum::<f64>() / vals.len() as f64,
+            AggFunc::Mean => crate::frame::value::mean_f64(vals),
             AggFunc::Count => vals.len() as f64,
             AggFunc::Min => vals.iter().cloned().fold(f64::INFINITY, f64::min),
             AggFunc::Max => vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
@@ -113,7 +113,17 @@ pub fn pivot_table(
 ///
 /// Takes specified columns and stacks them into two columns: "variable" and "value".
 /// All other columns are repeated for each stacked row.
+///
+/// # Errors
+///
+/// Returns [`FrameError::InvalidOperation`] when `columns_to_stack` is empty, because the
+/// result would have no rows, and [`FrameError::ColumnNotFound`] for an unknown column.
 pub fn stack(df: &DataFrame, columns_to_stack: &[&str]) -> Result<DataFrame> {
+    if columns_to_stack.is_empty() {
+        return Err(FrameError::InvalidOperation(
+            "stack needs at least one column".into(),
+        ));
+    }
     let id_vars: Vec<&str> = df
         .columns()
         .iter()
@@ -431,6 +441,12 @@ mod tests {
         assert!(long.get("id").is_ok());
         assert!(long.get("suffix").is_ok());
         assert!(long.get("score").is_ok());
+    }
+
+    #[test]
+    fn stack_without_a_column_is_an_error() {
+        let error = wide(&["id", "a"]).stack(&[]).unwrap_err();
+        assert!(matches!(error, FrameError::InvalidOperation(_)), "{error}");
     }
 
     fn wide(columns: &[&str]) -> DataFrame {

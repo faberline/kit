@@ -97,6 +97,18 @@ impl StatOps for i64 {
     }
 }
 
+/// The mean of `data`; the empty value of the type for no data.
+///
+/// The mean of equal values is that value. Their sum has a rounding error, so without this rule
+/// data without variance would get a small one.
+pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
+    match data {
+        [] => T::empty_value(),
+        [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
+        _ => data.iter().fold(T::zero(), |acc, &x| acc.elem_add(x)) / T::from_usize(data.len()),
+    }
+}
+
 /// True when the data are constant up to rounding error of the mean.
 ///
 /// This is the test of SciPy: `m2 <= (eps * mean)^2`. `m2` is the population variance.
@@ -211,6 +223,9 @@ impl<T: StatOps> NdArray<T> {
     pub fn mean_f64(&self) -> f64 {
         if self.size() == 0 {
             return f64::NAN;
+        }
+        if self.data.iter().all(|x| *x == self.data[0]) {
+            return self.data[0].to_f64();
         }
         self.data.iter().map(|&x| x.to_f64()).sum::<f64>() / self.size() as f64
     }
@@ -358,10 +373,7 @@ impl<T: StatOps + Div<Output = T>> NdArray<T> {
     /// assert_eq!(arr.mean(), 2.5);
     /// ```
     pub fn mean(&self) -> T {
-        if self.size() == 0 {
-            return T::empty_value();
-        }
-        self.sum() / T::from_usize(self.size())
+        mean_of(&self.data)
     }
 
     /// Mean along a specific axis.
@@ -378,27 +390,7 @@ impl<T: StatOps + Div<Output = T>> NdArray<T> {
             });
         }
 
-        let axis_len = self.dims()[axis];
-        let sum_arr = self.sum_axis(axis)?;
-
-        // Divide each element by axis_len. An empty axis gives the empty mean.
-        let divisor = T::from_usize(axis_len);
-        let data: Vec<T> = sum_arr
-            .data()
-            .iter()
-            .map(|&x| {
-                if axis_len == 0 {
-                    T::empty_value()
-                } else {
-                    x / divisor
-                }
-            })
-            .collect();
-
-        Ok(NdArray {
-            data,
-            shape: sum_arr.shape().clone(),
-        })
+        self.reduce_axis(axis, mean_of)
     }
 }
 
@@ -484,7 +476,7 @@ impl<T: VarOps> NdArray<T> {
             if slice.len() <= 1 {
                 return T::empty_value();
             }
-            let mean = slice.iter().fold(T::zero(), |acc, &x| acc + x) / T::from_usize(slice.len());
+            let mean = mean_of(slice);
             let sum_sq: T = slice
                 .iter()
                 .fold(T::zero(), |acc, &x| acc + (x - mean) * (x - mean));
@@ -895,10 +887,7 @@ impl NdArray<f64> {
 
         // Compute means
         let means: Vec<f64> = (0..n_vars)
-            .map(|i| {
-                let sum: f64 = (0..n_obs).map(|j| self.data[i * n_obs + j]).sum();
-                sum / n_obs as f64
-            })
+            .map(|i| mean_of(&self.data[i * n_obs..(i + 1) * n_obs]))
             .collect();
 
         // Compute covariance matrix
@@ -912,14 +901,6 @@ impl NdArray<f64> {
                 }
                 cov[i * n_vars + j] = sum / (n_obs - 1) as f64;
                 cov[j * n_vars + i] = cov[i * n_vars + j];
-            }
-        }
-
-        // Equal values have no variance, also when their mean has a rounding error.
-        for i in 0..n_vars {
-            let row = &self.data[i * n_obs..(i + 1) * n_obs];
-            if row.iter().all(|x| *x == row[0]) {
-                cov[i * n_vars + i] = 0.0;
             }
         }
 
@@ -959,10 +940,7 @@ impl NdArray<f64> {
 
         // Compute means
         let means: Vec<f64> = (0..n_vars)
-            .map(|i| {
-                let sum: f64 = (0..n_obs).map(|j| self.data[i * n_obs + j]).sum();
-                sum / n_obs as f64
-            })
+            .map(|i| mean_of(&self.data[i * n_obs..(i + 1) * n_obs]))
             .collect();
 
         // Compute covariance matrix
@@ -1119,5 +1097,23 @@ mod equal_values_tests {
         let c = NdArray::new(rows, vec![2, 3]).unwrap().corrcoef().unwrap();
         assert!(c.data()[..3].iter().all(|v| v.is_nan()), "{c:?}");
         assert!((c.data()[3] - 1.0).abs() < 1e-12);
+    }
+
+    /// The same rule for the mean, the variance and the covariance (#1680).
+    #[test]
+    fn equal_values_have_no_variance() {
+        for n in [3, 7, 30] {
+            let a = NdArray::new(vec![0.1; n], vec![1, n]).unwrap();
+            assert_eq!((a.mean(), a.mean_f64()), (0.1, 0.1));
+            assert_eq!((a.var(), a.std_pop()), (0.0, 0.0));
+            assert_eq!(a.mean_axis(1).unwrap().data(), [0.1]);
+            assert_eq!(a.std_axis(1).unwrap().data(), [0.0]);
+            assert_eq!(a.cov().unwrap().data(), [0.0]);
+            let line = NdArray::new(vec![0.1; n], vec![n]).unwrap();
+            let rolling = line.rolling(3).unwrap();
+            assert_eq!(rolling.mean().data()[n - 1], 0.1);
+            assert_eq!(rolling.var().data()[n - 1], 0.0);
+            assert_eq!(rolling.std().data()[n - 1], 0.0);
+        }
     }
 }

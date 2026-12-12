@@ -3,7 +3,7 @@
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
-use crate::frame::value::Value;
+use crate::frame::value::{mean_f64, var_f64, Value};
 use std::collections::HashMap;
 
 /// GroupBy object for aggregation operations.
@@ -16,7 +16,16 @@ pub struct GroupBy<'a> {
 impl<'a> GroupBy<'a> {
     /// Create a new GroupBy from DataFrame and column names.
     /// Rows with a null in any key column are dropped.
+    ///
+    /// # Errors
+    ///
+    /// As [`DataFrame::groupby`].
     pub fn new(df: &'a DataFrame, by: &[&str]) -> Result<Self> {
+        if by.is_empty() {
+            return Err(FrameError::InvalidOperation(
+                "groupby needs at least one column".into(),
+            ));
+        }
         // Validate columns exist
         for &col_name in by {
             df.get(col_name)?;
@@ -69,7 +78,7 @@ impl<'a> GroupBy<'a> {
             Ok(if vals.is_empty() {
                 Value::Null
             } else {
-                Value::Float(vals.iter().sum::<f64>() / vals.len() as f64)
+                Value::Float(mean_f64(&vals))
             })
         })
     }
@@ -303,10 +312,7 @@ impl<'a> GroupBy<'a> {
             if vals.len() < 2 {
                 return Ok(Value::Null);
             }
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            let variance =
-                vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-            Ok(Value::Float(variance))
+            Ok(Value::Float(var_f64(&vals)))
         })
     }
 
@@ -382,7 +388,7 @@ impl<'a> GroupBy<'a> {
                         Ok(if vals.is_empty() {
                             Value::Null
                         } else {
-                            Value::Float(vals.iter().sum::<f64>() / vals.len() as f64)
+                            Value::Float(mean_f64(&vals))
                         })
                     }
                     "count" => {
@@ -450,9 +456,7 @@ fn std_of(series: &Series, indices: &[usize]) -> Result<Value> {
     if vals.len() < 2 {
         return Ok(Value::Null);
     }
-    let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-    let variance = vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-    Ok(Value::Float(variance.sqrt()))
+    Ok(Value::Float(var_f64(&vals).sqrt()))
 }
 
 /// First non-null value of the group; `Null` when there is none.
@@ -494,6 +498,11 @@ fn median_of(series: &Series, indices: &[usize]) -> Result<Value> {
 // Extension trait for DataFrame
 impl DataFrame {
     /// Group by columns.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::InvalidOperation`] when `by` is empty, as in pandas, and
+    /// [`FrameError::ColumnNotFound`] for an unknown column.
     pub fn groupby(&self, by: &[&str]) -> Result<GroupBy<'_>> {
         GroupBy::new(self, by)
     }
@@ -509,6 +518,13 @@ mod tests {
             ("value", Series::new(vec![10.0, 20.0, 30.0, 40.0, 50.0])),
         ])
         .unwrap()
+    }
+
+    /// pandas: `df.groupby([])` gives `ValueError: No group keys passed!`.
+    #[test]
+    fn groupby_without_a_column_is_an_error() {
+        let error = create_test_df().groupby(&[]).err().unwrap();
+        assert!(matches!(error, FrameError::InvalidOperation(_)), "{error}");
     }
 
     #[test]

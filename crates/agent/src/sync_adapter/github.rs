@@ -139,7 +139,7 @@ impl SyncAdapter for GitHubSyncAdapter {
         let url = self.api_url("issues");
         let body = serde_json::json!({
             "title": issue.title,
-            "body": issue.description,
+            "body": issue.body_text(),
             "labels": issue.labels,
         });
 

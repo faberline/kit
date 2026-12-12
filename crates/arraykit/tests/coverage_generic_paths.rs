@@ -327,6 +327,7 @@ fn argsort_f64_puts_each_nan_last_in_input_order() {
 fn mean_f64_of_f64_covers_empty_and_plain_input() {
     assert!(f(vec![], vec![0]).mean_f64().is_nan());
     assert_eq!(f(vec![1.0, 2.0], vec![2]).mean_f64(), 1.5);
+    assert_eq!(f(vec![0.1; 3], vec![3]).mean_f64(), 0.1);
 }
 
 #[test]

@@ -20,6 +20,10 @@
 //!   missing. `isna` and `dropna` do not see it, and `mean`, `sum` and `max`
 //!   give NaN for a column that holds it. pandas treats such a NaN as missing,
 //!   so use `Value::Null` for a missing value.
+//! - When such a NaN changes its type, it becomes `Null`: in [`Series::astype`] to `int`,
+//!   `str` or `bool`, in a column that mixes it with text or booleans, and in a file that has
+//!   no NaN number. `write_csv` writes `NaN`, which `read_csv` reads as `Null`, and JSON gets
+//!   `null`. `Workbook` and the columnar format keep the NaN in a column of numbers.
 //!
 //! ```
 //! use frame::frame::{read_csv, Value};

@@ -982,3 +982,22 @@ fn melt_with_an_unknown_id_column_is_an_error() {
         assert!(frame.melt(&["a"], &[]).is_ok());
     }
 }
+
+/// pandas gives an error for `duplicated(subset=[])` and for `drop_duplicates(subset=[])`,
+/// and gives each row for `sort_values([])` and `dropna(subset=[])`.
+#[test]
+fn an_empty_list_of_columns() {
+    let df = DataFrame::from_columns(vec![("a", Series::new(vec![2, 1, 2]))]).unwrap();
+    for error in [
+        df.duplicated(Some(&[]), "first").unwrap_err(),
+        df.drop_duplicates(Some(&[]), "first").unwrap_err(),
+    ] {
+        assert!(matches!(error, FrameError::InvalidOperation(_)), "{error}");
+    }
+    for same in [df.sort_values_by(&[], &[]), df.dropna_subset(&[])] {
+        assert_eq!(
+            same.unwrap().get("a").unwrap().values(),
+            df.get("a").unwrap().values()
+        );
+    }
+}

@@ -145,7 +145,8 @@ where
             let (chunks, ended) = match tokio::time::timeout(idle, byte_stream.next()).await {
                 Ok(Some(Ok(bytes))) => (parser.push(&bytes), false),
                 Ok(Some(Err(e))) => (vec![Err(map_err(e))], false),
-                Ok(None) if complete => return None,
+                // After the final chunk, a server that keeps the connection open is no error.
+                Ok(None) | Err(_) if complete => return None,
                 Ok(None) => {
                     let mut chunks = match parser.framer().buf.is_empty() {
                         true => Vec::new(),
@@ -374,6 +375,34 @@ mod tests {
         let err = stream.next().await.unwrap().unwrap_err();
         assert_eq!(err.to_string(), "Streaming error: stream idle for 5s");
         assert!(stream.next().await.is_none());
+    }
+
+    /// The reply is complete, but the server keeps the connection open (#1680).
+    #[tokio::test(start_paused = true)]
+    async fn silence_after_the_final_chunk_is_no_error() {
+        struct Final(SseFramer);
+        impl EventParser for Final {
+            fn framer(&mut self) -> &mut SseFramer {
+                &mut self.0
+            }
+            fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+                vec![Ok(StreamChunk {
+                    content: event.to_string(),
+                    tool_calls: None,
+                    finish_reason: Some("stop".to_string()),
+                    is_final: true,
+                })]
+            }
+        }
+        let items: ByteStream = Box::pin(
+            futures::stream::iter(vec![Ok(bytes::Bytes::from_static(b"a\n\n"))])
+                .chain(futures::stream::pending()),
+        );
+        let out: Vec<_> = parse_sse_stream(items, Final(SseFramer::new(25)), IDLE, mapped)
+            .collect()
+            .await;
+        assert_eq!(out.len(), 1);
+        assert!(out[0].as_ref().unwrap().is_final);
     }
 
     /// Bytes that give no chunk, such as a `ping`, show that the server is

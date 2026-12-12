@@ -1219,8 +1219,11 @@ impl SecurityPolicyBuilder {
     }
 }
 
-/// Request for user approval
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Request for user approval.
+///
+/// `Debug` does not print the arguments, because they can hold a secret. An approver reads
+/// the field [`arguments`](Self::arguments).
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ApprovalRequest {
     /// Name of the tool that asks for approval.
@@ -1231,6 +1234,20 @@ pub struct ApprovalRequest {
     pub description: String,
     /// Risks that the user must know before approval.
     pub risks: Vec<String>,
+}
+
+/// The text that replaces tool arguments in `Debug` output.
+const HIDDEN_ARGUMENTS: &str = "[REDACTED]";
+
+impl std::fmt::Debug for ApprovalRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApprovalRequest")
+            .field("tool_name", &self.tool_name)
+            .field("arguments", &HIDDEN_ARGUMENTS)
+            .field("description", &self.description)
+            .field("risks", &self.risks)
+            .finish()
+    }
 }
 
 impl ApprovalRequest {
@@ -1256,8 +1273,10 @@ impl ApprovalRequest {
     }
 }
 
-/// User's response to an approval request
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// User's response to an approval request.
+///
+/// `Debug` does not print the changed arguments, because they can hold a secret.
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ApprovalResponse {
     /// The user approves the call.
@@ -1278,6 +1297,21 @@ pub enum ApprovalResponse {
     /// The user denies the call and wants to deny this tool every time.
     /// The crate only carries this answer. The caller must apply it.
     AlwaysDeny,
+}
+
+impl std::fmt::Debug for ApprovalResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Approved => f.write_str("Approved"),
+            Self::Denied { reason } => f.debug_struct("Denied").field("reason", reason).finish(),
+            Self::ApprovedWithModifications { .. } => f
+                .debug_struct("ApprovedWithModifications")
+                .field("modifications", &HIDDEN_ARGUMENTS)
+                .finish(),
+            Self::AlwaysApprove => f.write_str("AlwaysApprove"),
+            Self::AlwaysDeny => f.write_str("AlwaysDeny"),
+        }
+    }
 }
 
 /// Decides on a tool call that needs approval.
@@ -1349,6 +1383,37 @@ pub(crate) async fn approve_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_of_the_approval_types_hides_the_arguments() {
+        let arguments = serde_json::json!({"token": "canary-text"});
+        let request = ApprovalRequest::new("deploy", arguments.clone(), "Deploy it")
+            .with_risks(vec!["cost".into()]);
+        assert_eq!(
+            format!("{request:?}"),
+            "ApprovalRequest { tool_name: \"deploy\", arguments: \"[REDACTED]\", \
+             description: \"Deploy it\", risks: [\"cost\"] }"
+        );
+        let changed = ApprovalResponse::ApprovedWithModifications {
+            modifications: arguments,
+        };
+        let denied = ApprovalResponse::Denied {
+            reason: Some("no".into()),
+        };
+        for (response, text) in [
+            (ApprovalResponse::Approved, "Approved"),
+            (denied, "Denied { reason: Some(\"no\") }"),
+            (
+                changed,
+                "ApprovedWithModifications { modifications: \"[REDACTED]\" }",
+            ),
+            (ApprovalResponse::AlwaysApprove, "AlwaysApprove"),
+            (ApprovalResponse::AlwaysDeny, "AlwaysDeny"),
+        ] {
+            assert_eq!(format!("{response:?}"), text);
+        }
+    }
+
     /// A temporary directory outside the default `blocked_paths`. On macOS the
     /// system temp directory is under `/var` (real path `/private/var`), which the
     /// default policy blocks. `/tmp` resolves to `/private/tmp`, which it does not.

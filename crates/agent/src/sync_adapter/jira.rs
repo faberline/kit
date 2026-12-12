@@ -132,8 +132,9 @@ impl SyncAdapter for JiraSyncAdapter {
         });
         // Jira refuses a text node with no text, and a project can have no
         // label field, so an empty value is not sent (#1659).
-        if !issue.description.trim().is_empty() {
-            fields["description"] = JiraIntegration::markdown_to_adf(&issue.description);
+        let description = issue.body_text();
+        if !description.trim().is_empty() {
+            fields["description"] = JiraIntegration::markdown_to_adf(&description);
         }
         if !issue.labels.is_empty() {
             // Jira refuses the whole issue when a label has a space (#1663).

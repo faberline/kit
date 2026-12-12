@@ -550,15 +550,42 @@ pub fn format_clarification_comment(
 /// Parse a markdown comment to extract selected checkboxes and reply text.
 ///
 /// Handles both edited checkbox selections (`[x]`) and reply comments.
+///
+/// In a comment made by [`format_clarification_comment`], the question and the other lines of
+/// the template are not reply text. All text after the last line of the template is. Between
+/// the checkboxes, a line that starts with `-` is not reply text.
 pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationResponse {
     let mut response = ParsedClarificationResponse::default();
 
     let lines: Vec<&str> = comment_body.lines().collect();
+    // Only a comment made from the template has template lines. In another comment a heading
+    // or a bold line is a part of the reply.
+    let is_question = |line: &str| line.starts_with("**問題**");
+    let mut in_template = lines.iter().any(|line| is_question(line.trim()));
+    let mut in_question = false;
     let mut in_checkbox_section = false;
     let mut reply_lines = Vec::new();
 
     for line in lines {
         let trimmed = line.trim();
+
+        if in_template {
+            // The question can have more than one line.
+            in_question = is_question(trimmed)
+                || (in_question
+                    && !["請勾選", "- [", "---"]
+                        .iter()
+                        .any(|s| trimmed.starts_with(s)));
+            if trimmed.starts_with("*如果") {
+                in_template = false;
+                in_checkbox_section = false;
+                continue;
+            }
+            let starts = ["##", "---", "請勾選"];
+            if in_question || starts.iter().any(|s| trimmed.starts_with(s)) {
+                continue;
+            }
+        }
 
         // Check for checked checkbox: - [x] or - [X]
         if trimmed.starts_with("- [x]") || trimmed.starts_with("- [X]") {
@@ -577,13 +604,7 @@ pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationRe
         } else if trimmed.starts_with("- [ ]") {
             // Unchecked checkbox, just mark we're in checkbox section
             in_checkbox_section = true;
-        } else if !trimmed.is_empty()
-            && !trimmed.starts_with("##")
-            && !trimmed.starts_with("**")
-            && !trimmed.starts_with("---")
-            && !trimmed.starts_with("*如果")
-            && !trimmed.starts_with("請勾選")
-        {
+        } else if !trimmed.is_empty() {
             // This is reply text (not part of the template)
             if !in_checkbox_section || !trimmed.starts_with('-') {
                 reply_lines.push(trimmed);
@@ -639,8 +660,9 @@ pub trait PlatformIntegration: Send + Sync {
 
     /// Create a single commit on `branch` containing all `files`.
     ///
-    /// GitHub creates or replaces each file. GitLab only creates: a file that
-    /// is on the branch already gives an error.
+    /// GitHub creates or replaces each file, and gives it the mode 100644, also when the old
+    /// file was executable. GitLab only creates: a file that is on the branch already gives
+    /// an error.
     ///
     /// Default implementation returns [`AgentError::PlatformError`].
     async fn create_commit(
@@ -779,6 +801,20 @@ mod tests {
             response.reply_text,
             Some("I think we should use JWT tokens instead.".to_string())
         );
+    }
+
+    /// A reply keeps its bold text and its headings (#1680).
+    #[test]
+    fn a_reply_with_markdown_is_kept() {
+        let reply = "**No**, keep it\n## Why\n---\n- cost";
+        let parsed = parse_clarification_response(reply);
+        assert_eq!(parsed.reply_text.as_deref(), Some(reply));
+
+        let options = [ClarificationQuestionOption::new("A")];
+        let comment = format_clarification_comment("Q\nsecond line", &options, false);
+        assert_eq!(parse_clarification_response(&comment).reply_text, None);
+        let parsed = parse_clarification_response(&format!("{comment}{reply}"));
+        assert_eq!(parsed.reply_text.as_deref(), Some(reply));
     }
 
     #[test]

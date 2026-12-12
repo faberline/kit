@@ -153,6 +153,57 @@ pub enum AgentError {
 pub type AgentResult<T> = Result<T, AgentError>;
 
 impl AgentError {
+    /// Name of the variant, for a log line.
+    ///
+    /// The text of an error can hold a command, a tool argument or a reply of a server. This
+    /// name is fixed and holds none of them.
+    ///
+    /// ```
+    /// use agent::AgentError;
+    ///
+    /// let error = AgentError::ToolError("the text can hold a secret".into());
+    /// assert_eq!(error.kind(), "ToolError");
+    /// ```
+    pub fn kind(&self) -> &'static str {
+        match self {
+            AgentError::LLMError(_) => "LLMError",
+            AgentError::ToolError(_) => "ToolError",
+            AgentError::ToolNotFound(_) => "ToolNotFound",
+            AgentError::ApprovalRequired(_) => "ApprovalRequired",
+            AgentError::ApprovalDenied(_) => "ApprovalDenied",
+            AgentError::SecurityViolation(_) => "SecurityViolation",
+            AgentError::PathNotAllowed(_) => "PathNotAllowed",
+            AgentError::CommandNotAllowed(_) => "CommandNotAllowed",
+            AgentError::MaxTurnsReached(_) => "MaxTurnsReached",
+            AgentError::MaxRevisionsExceeded(_) => "MaxRevisionsExceeded",
+            AgentError::MalformedLLMResponse(_) => "MalformedLLMResponse",
+            AgentError::PlatformError(_) => "PlatformError",
+            AgentError::ContextOverflow => "ContextOverflow",
+            AgentError::ConfigError(_) => "ConfigError",
+            AgentError::Timeout(_) => "Timeout",
+            AgentError::Cancelled => "Cancelled",
+            AgentError::NotInitialized => "NotInitialized",
+            AgentError::NotSupported(_) => "NotSupported",
+            AgentError::HttpError(_) => "HttpError",
+            AgentError::ApiError(_) => "ApiError",
+            AgentError::ModelNotFound(_) => "ModelNotFound",
+            AgentError::InvalidRequest(_) => "InvalidRequest",
+            AgentError::StreamingError(_) => "StreamingError",
+            AgentError::InvalidArguments(_) => "InvalidArguments",
+            AgentError::ValidationFailed(_) => "ValidationFailed",
+            AgentError::FileNotFound(_) => "FileNotFound",
+            AgentError::FileError(_) => "FileError",
+            AgentError::PatternError(_) => "PatternError",
+            AgentError::EditFailed(_) => "EditFailed",
+            AgentError::SchemaValidationError(_) => "SchemaValidationError",
+            AgentError::CommandFailed(_) => "CommandFailed",
+            AgentError::CommandTimeout(_) => "CommandTimeout",
+            AgentError::SerializationError(_) => "SerializationError",
+            AgentError::IoError(_) => "IoError",
+            AgentError::Other(_) => "Other",
+        }
+    }
+
     /// Check if the error is retriable
     pub fn is_retriable(&self) -> bool {
         matches!(
@@ -178,5 +229,81 @@ impl AgentError {
 impl From<kit_http::client::HttpError> for AgentError {
     fn from(e: kit_http::client::HttpError) -> Self {
         AgentError::HttpError(e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CANARY: &str = "canary-text";
+
+    #[test]
+    fn kind_is_the_name_of_the_variant() {
+        let errors: Vec<(AgentError, &str)> = vec![
+            (AgentError::LLMError(CANARY.into()), "LLMError"),
+            (AgentError::ToolError(CANARY.into()), "ToolError"),
+            (AgentError::ToolNotFound(CANARY.into()), "ToolNotFound"),
+            (
+                AgentError::ApprovalRequired(CANARY.into()),
+                "ApprovalRequired",
+            ),
+            (AgentError::ApprovalDenied(CANARY.into()), "ApprovalDenied"),
+            (
+                AgentError::SecurityViolation(CANARY.into()),
+                "SecurityViolation",
+            ),
+            (AgentError::PathNotAllowed(CANARY.into()), "PathNotAllowed"),
+            (
+                AgentError::CommandNotAllowed(CANARY.into()),
+                "CommandNotAllowed",
+            ),
+            (AgentError::MaxTurnsReached(1), "MaxTurnsReached"),
+            (AgentError::MaxRevisionsExceeded(1), "MaxRevisionsExceeded"),
+            (
+                AgentError::MalformedLLMResponse(CANARY.into()),
+                "MalformedLLMResponse",
+            ),
+            (AgentError::PlatformError(CANARY.into()), "PlatformError"),
+            (AgentError::ContextOverflow, "ContextOverflow"),
+            (AgentError::ConfigError(CANARY.into()), "ConfigError"),
+            (AgentError::Timeout(1), "Timeout"),
+            (AgentError::Cancelled, "Cancelled"),
+            (AgentError::NotInitialized, "NotInitialized"),
+            (AgentError::NotSupported(CANARY.into()), "NotSupported"),
+            (AgentError::HttpError(CANARY.into()), "HttpError"),
+            (AgentError::ApiError(CANARY.into()), "ApiError"),
+            (AgentError::ModelNotFound(CANARY.into()), "ModelNotFound"),
+            (AgentError::InvalidRequest(CANARY.into()), "InvalidRequest"),
+            (AgentError::StreamingError(CANARY.into()), "StreamingError"),
+            (
+                AgentError::InvalidArguments(CANARY.into()),
+                "InvalidArguments",
+            ),
+            (
+                AgentError::ValidationFailed(CANARY.into()),
+                "ValidationFailed",
+            ),
+            (AgentError::FileNotFound(CANARY.into()), "FileNotFound"),
+            (AgentError::FileError(CANARY.into()), "FileError"),
+            (AgentError::PatternError(CANARY.into()), "PatternError"),
+            (AgentError::EditFailed(CANARY.into()), "EditFailed"),
+            (
+                AgentError::SchemaValidationError(CANARY.into()),
+                "SchemaValidationError",
+            ),
+            (AgentError::CommandFailed(CANARY.into()), "CommandFailed"),
+            (AgentError::CommandTimeout(1), "CommandTimeout"),
+            (
+                serde_json::from_str::<u8>(CANARY).unwrap_err().into(),
+                "SerializationError",
+            ),
+            (std::io::Error::other(CANARY).into(), "IoError"),
+            (anyhow::Error::msg(CANARY).into(), "Other"),
+        ];
+        for (error, kind) in errors {
+            assert_eq!(error.kind(), kind);
+            assert!(!error.kind().contains(CANARY));
+        }
     }
 }

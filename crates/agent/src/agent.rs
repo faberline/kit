@@ -268,7 +268,9 @@ impl RunProgress {
                 })
             }
             Some(e) => {
-                span.record("outcome", tracing::field::display(e));
+                // The text of the error can hold an argument or a reply, so the span gets
+                // only the kind. The event and the caller get the text.
+                span.record("outcome", e.kind());
                 self.started.then(|| AgentEvent::RunFailed {
                     turns_used,
                     revisions,

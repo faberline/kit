@@ -131,7 +131,7 @@ async fn gemini_complete_maps_response() {
         .await
         .expect("a 200 response must parse");
 
-    assert_eq!(response.content, "Hello\nWorld");
+    assert_eq!(response.content, "HelloWorld");
     assert_eq!(response.finish_reason, "stop");
     assert_eq!(response.model, "gemini-3.8-flash");
     assert!(response.tool_calls.is_none());

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use super::column::Column;
 use super::error::{FrameError, Result};
 use super::index::Index;
-use super::value::{add_values, cmp_nulls_last, sub_values, Value};
+use super::value::{add_values, cmp_nulls_last, mean_f64, sub_values, var_f64, Value};
 
 mod null_ops;
 mod window_ops;
@@ -234,7 +234,7 @@ impl Series {
         if vals.is_empty() {
             return Err(FrameError::InvalidOperation("mean of empty series".into()));
         }
-        Ok(vals.iter().sum::<f64>() / vals.len() as f64)
+        Ok(mean_f64(&vals))
     }
 
     /// Minimum value.
@@ -399,10 +399,7 @@ impl Series {
                 "std requires at least 2 values".into(),
             ));
         }
-        let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-        let variance: f64 =
-            vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-        Ok(variance.sqrt())
+        Ok(var_f64(&vals).sqrt())
     }
 
     /// Variance.
@@ -413,10 +410,7 @@ impl Series {
                 "var requires at least 2 values".into(),
             ));
         }
-        let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-        let variance: f64 =
-            vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-        Ok(variance)
+        Ok(var_f64(&vals))
     }
 
     /// Median value.
@@ -653,6 +647,9 @@ impl Series {
     /// the type, such as the text `"a"` as an int, becomes Null; [`to_i64`](Self::to_i64)
     /// and [`to_f64`](Self::to_f64) give an error for it.
     ///
+    /// A NaN is missing in a cast: a Float NaN and the text `NaN` (any case, any sign) become
+    /// Null in each type. Only a Float NaN as a float does not change.
+    ///
     /// # Errors
     ///
     /// Returns [`FrameError::InvalidOperation`] for another type name.
@@ -675,11 +672,10 @@ impl Series {
                 .values()
                 .iter()
                 .map(|v| match v {
-                    Value::String(s) => s
-                        .trim()
-                        .parse::<f64>()
-                        .map(Value::Float)
-                        .unwrap_or(Value::Null),
+                    Value::String(s) => match s.trim().parse::<f64>() {
+                        Ok(f) if !f.is_nan() => Value::Float(f),
+                        _ => Value::Null,
+                    },
                     _ => v.as_float().map(Value::Float).unwrap_or(Value::Null),
                 })
                 .collect(),
@@ -688,6 +684,7 @@ impl Series {
                 .iter()
                 .map(|v| match v {
                     Value::Null => Value::Null,
+                    Value::Float(f) if f.is_nan() => Value::Null,
                     _ => Value::String(v.to_string()),
                 })
                 .collect(),
