@@ -174,8 +174,8 @@ impl GitHubIntegration {
     }
 
     /// List issues with a `state` query value. The issue list endpoint has no
-    /// text query, so a filter with a query returns `NotSupported`. Pull requests are left out, so a
-    /// page can hold fewer items than `limit`.
+    /// text query, so a filter with a query returns `NotSupported`. Pull
+    /// requests are left out, so a page can hold fewer items than `limit`.
     async fn list_issues_in(
         &self,
         state: Option<&str>,
@@ -1015,11 +1015,8 @@ mod coverage_tests {
         assert!(open.is_empty());
 
         let lines = request_lines(&log);
-        assert!(
-            lines[0].contains("?state=closed&per_page=5"),
-            "{}",
-            lines[0]
-        );
+        let first = &lines[0];
+        assert!(first.contains("?state=closed&per_page=5"), "{first}");
         assert_eq!(lines[1], "GET /repos/o/r/issues HTTP/1.1");
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
 
