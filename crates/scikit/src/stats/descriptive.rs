@@ -2,6 +2,17 @@
 //!
 //! Implements advanced statistical measures: skewness, kurtosis, z-scores, moments.
 
+/// The mean of `data`, NaN for no data.
+///
+/// The mean of equal values is that value. The sum of them has a rounding error, so without
+/// this rule data without variance would get a small one.
+pub(super) fn mean_of(data: &[f64]) -> f64 {
+    match data {
+        [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
+        _ => data.iter().sum::<f64>() / data.len() as f64,
+    }
+}
+
 /// True when the data are constant up to rounding error of the mean.
 ///
 /// This is the test of SciPy: `m2 <= (eps * mean)^2`. `m2` is the population variance.
@@ -24,7 +35,7 @@ pub fn skew(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let mean = data.iter().sum::<f64>() / n;
+    let mean = mean_of(data);
     let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
     let m3: f64 = data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
 
@@ -54,7 +65,7 @@ pub fn kurtosis(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let mean = data.iter().sum::<f64>() / n;
+    let mean = mean_of(data);
     let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
     let m4: f64 = data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
 
@@ -81,7 +92,7 @@ pub fn zscore(data: &[f64]) -> Vec<f64> {
         return vec![f64::NAN; data.len()];
     }
 
-    let mean = data.iter().sum::<f64>() / n;
+    let mean = mean_of(data);
     let ss: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum();
     let std = (ss / (n - 1.0)).sqrt();
 
@@ -100,7 +111,7 @@ pub fn moment(data: &[f64], n: i32) -> f64 {
         return f64::NAN;
     }
 
-    let mean = data.iter().sum::<f64>() / data.len() as f64;
+    let mean = mean_of(data);
     data.iter().map(|&x| (x - mean).powi(n)).sum::<f64>() / data.len() as f64
 }
 
@@ -271,7 +282,7 @@ pub fn sem(data: &[f64]) -> f64 {
     }
 
     let n = data.len() as f64;
-    let mean = data.iter().sum::<f64>() / n;
+    let mean = mean_of(data);
     let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     std / n.sqrt()
 }
@@ -285,7 +296,7 @@ pub fn variation(data: &[f64]) -> f64 {
     }
 
     let n = data.len() as f64;
-    let mean = data.iter().sum::<f64>() / n;
+    let mean = mean_of(data);
 
     if mean == 0.0 {
         return f64::NAN;
@@ -354,11 +365,7 @@ pub struct DescribeResult {
 pub fn describe(data: &[f64]) -> DescribeResult {
     let n = data.len() as f64;
 
-    let mean = if n > 0.0 {
-        data.iter().sum::<f64>() / n
-    } else {
-        f64::NAN
-    };
+    let mean = mean_of(data);
 
     let std = if n > 1.0 {
         (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
@@ -390,6 +397,27 @@ pub fn describe(data: &[f64]) -> DescribeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sum of many equal values has a rounding error. It is not a variance (#1648).
+    #[test]
+    fn equal_values_have_no_variance_for_any_length() {
+        for n in [4, 7, 1000, 100_000] {
+            for value in [0.1, -0.7, 1e-9, 1e15 + 0.3] {
+                let data = vec![value; n];
+                assert!(
+                    skew(&data).is_nan() && kurtosis(&data).is_nan(),
+                    "{value} {n}"
+                );
+                assert!(zscore(&data).iter().all(|z| z.is_nan()), "{value} {n}");
+                assert_eq!(sem(&data), 0.0);
+                assert_eq!(variation(&data), 0.0);
+                assert_eq!(moment(&data, 2), 0.0);
+                let d = describe(&data);
+                assert_eq!((d.mean, d.std), (value, 0.0));
+            }
+        }
+        assert!(describe(&[]).mean.is_nan());
+    }
 
     #[test]
     fn percentile_nan_p_is_none() {

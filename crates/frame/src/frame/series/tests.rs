@@ -778,6 +778,21 @@ fn corr_handles_linear_constant_and_bad_input() {
     assert!(text.corr(&y).is_err());
 }
 
+/// Equal values have no correlation, also when their mean has a rounding error. The size of
+/// the values does not change the result (#1648).
+#[test]
+fn corr_of_equal_values_is_zero_and_the_scale_does_not_matter() {
+    let y = Series::new(vec![2.0, 4.0, 7.0]);
+    let flat = Series::new(vec![0.1; 3]);
+    assert_eq!(flat.corr(&flat).unwrap(), 0.0);
+    assert_eq!(flat.corr(&y).unwrap(), 0.0);
+    assert_eq!(y.corr(&flat).unwrap(), 0.0);
+    for scale in [1e-200, 1.0, 1e200] {
+        let x = Series::new(vec![scale, 2.0 * scale, 3.5 * scale]);
+        assert!((x.corr(&y).unwrap() - 1.0).abs() < 1e-12, "{scale}");
+    }
+}
+
 #[test]
 fn corr_skips_a_null_pair_and_rejects_text_in_other() {
     let x = Series::new(vec![Value::Float(1.0), Value::Null, Value::Float(3.0)]);

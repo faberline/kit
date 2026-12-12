@@ -566,6 +566,8 @@ impl Series {
     }
 
     /// Correlation with another series.
+    ///
+    /// The result is 0 when the values of one series are all equal. pandas gives NaN there.
     pub fn corr(&self, other: &Series) -> Result<f64> {
         if self.len() != other.len() {
             return Err(FrameError::ShapeMismatch {
@@ -599,29 +601,34 @@ impl Series {
             ));
         }
 
+        // Equal values have no variance, also when their mean has a rounding error.
+        let constant = |v: &[f64]| v.iter().all(|e| *e == v[0]);
+        if constant(&x) || constant(&y) {
+            return Ok(0.0);
+        }
+
         let mean_x: f64 = x.iter().sum::<f64>() / n;
         let mean_y: f64 = y.iter().sum::<f64>() / n;
+
+        // Divide the deviations by the largest one. The squares then neither overflow nor
+        // become 0, and the correlation does not change.
+        let largest = |v: &[f64], mean: f64| v.iter().fold(0.0_f64, |m, e| m.max((e - mean).abs()));
+        let scale_x = largest(&x, mean_x);
+        let scale_y = largest(&y, mean_y);
 
         let mut cov = 0.0;
         let mut var_x = 0.0;
         let mut var_y = 0.0;
 
         for (&xi, &yi) in x.iter().zip(y.iter()) {
-            let dx = xi - mean_x;
-            let dy = yi - mean_y;
+            let dx = (xi - mean_x) / scale_x;
+            let dy = (yi - mean_y) / scale_y;
             cov += dx * dy;
             var_x += dx * dx;
             var_y += dy * dy;
         }
 
-        let std_x = var_x.sqrt();
-        let std_y = var_y.sqrt();
-
-        if std_x == 0.0 || std_y == 0.0 {
-            return Ok(0.0);
-        }
-
-        Ok(cov / (std_x * std_y))
+        Ok(cov / (var_x.sqrt() * var_y.sqrt()))
     }
 
     // === Type conversion ===

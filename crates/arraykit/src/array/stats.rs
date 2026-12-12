@@ -100,8 +100,9 @@ impl StatOps for i64 {
 /// True when the data are constant up to rounding error of the mean.
 ///
 /// This is the test of SciPy: `m2 <= (eps * mean)^2`. `m2` is the population variance.
-fn is_constant(m2: f64, mean: f64) -> bool {
-    m2 <= (f64::EPSILON * mean).powi(2)
+/// The rounding error of the mean grows with the length, so equal values are a case of their own.
+fn is_constant(data: &[f64], m2: f64, mean: f64) -> bool {
+    m2 <= (f64::EPSILON * mean).powi(2) || data.iter().all(|x| *x == data[0])
 }
 
 /// `true` for a NaN. Works for any `PartialOrd` type, where `x != x` only holds for NaN.
@@ -664,7 +665,7 @@ impl NdArray<f64> {
         let m2: f64 = self.data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
         let m3: f64 = self.data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
 
-        if is_constant(m2, mean) {
+        if is_constant(&self.data, m2, mean) {
             return f64::NAN;
         }
 
@@ -693,7 +694,7 @@ impl NdArray<f64> {
         let m2: f64 = self.data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
         let m4: f64 = self.data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
 
-        if is_constant(m2, mean) {
+        if is_constant(&self.data, m2, mean) {
             return f64::NAN;
         }
 
@@ -721,7 +722,7 @@ impl NdArray<f64> {
             self.data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / self.data.len() as f64;
 
         // One value has no degrees of freedom: scipy gives NaN.
-        if self.data.len() == 1 || is_constant(m2, mean) {
+        if self.data.len() == 1 || is_constant(&self.data, m2, mean) {
             return NdArray {
                 data: vec![f64::NAN; self.data.len()],
                 shape: self.shape.clone(),
@@ -910,6 +911,14 @@ impl NdArray<f64> {
             }
         }
 
+        // Equal values have no variance, also when their mean has a rounding error.
+        for i in 0..n_vars {
+            let row = &self.data[i * n_obs..(i + 1) * n_obs];
+            if row.iter().all(|x| *x == row[0]) {
+                cov[i * n_vars + i] = 0.0;
+            }
+        }
+
         // Compute correlation from covariance
         let mut corr = try_zeros_vec::<f64>(&[n_vars, n_vars])?;
         for i in 0..n_vars {
@@ -1059,5 +1068,24 @@ impl NdArray<f64> {
         }
 
         (counts, bin_edges)
+    }
+}
+
+#[cfg(test)]
+mod equal_values_tests {
+    use super::*;
+
+    /// The sum of many equal values has a rounding error. It is not a variance (#1648).
+    #[test]
+    fn equal_values_have_no_skew_kurtosis_zscore_or_correlation() {
+        for n in [4, 7, 1000, 100_000] {
+            let a = NdArray::new(vec![0.1; n], vec![n]).unwrap();
+            assert!(a.skew().is_nan() && a.kurtosis().is_nan(), "{n}");
+            assert!(a.zscore().data().iter().all(|z| z.is_nan()), "{n}");
+        }
+        let rows = vec![0.1, 0.1, 0.1, 1.0, 2.0, 4.0];
+        let c = NdArray::new(rows, vec![2, 3]).unwrap().corrcoef().unwrap();
+        assert!(c.data()[..3].iter().all(|v| v.is_nan()), "{c:?}");
+        assert!((c.data()[3] - 1.0).abs() < 1e-12);
     }
 }

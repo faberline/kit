@@ -2,6 +2,7 @@
 //!
 //! Implements t-tests, ANOVA, chi-square tests, and correlation tests.
 
+use super::descriptive::mean_of;
 use super::distributions::{chi2_sf, f_sf, student_t_two_sided_p, ContinuousDistribution, Normal};
 use std::cmp::Ordering;
 
@@ -60,7 +61,7 @@ pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
-    let mean: f64 = sample.iter().sum::<f64>() / n;
+    let mean = mean_of(sample);
     let var: f64 = sample.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
     let se = (var / n).sqrt();
 
@@ -98,8 +99,8 @@ pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
     let n1 = a.len() as f64;
     let n2 = b.len() as f64;
 
-    let mean1: f64 = a.iter().sum::<f64>() / n1;
-    let mean2: f64 = b.iter().sum::<f64>() / n2;
+    let mean1 = mean_of(a);
+    let mean2 = mean_of(b);
 
     let var1: f64 = a.iter().map(|&x| (x - mean1).powi(2)).sum::<f64>() / (n1 - 1.0);
     let var2: f64 = b.iter().map(|&x| (x - mean2).powi(2)).sum::<f64>() / (n2 - 1.0);
@@ -168,7 +169,9 @@ pub fn ttest_rel(a: &[f64], b: &[f64]) -> TestResult {
 /// * `groups` - Slice of group data arrays (need at least 2 groups, each with at least 2 elements)
 ///
 /// # Returns
-/// F-statistic and p-value. Returns NaN if invalid input.
+/// F-statistic and p-value. Returns NaN if invalid input. When no group has variance, the
+/// statistic is infinite and the p-value is 0 if the means differ, and both are NaN if the
+/// means are equal.
 pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
     // Validate: need at least 2 groups
     if groups.len() < 2 {
@@ -185,15 +188,15 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
     // Total sample size
     let n: f64 = groups.iter().map(|g| g.len() as f64).sum();
 
-    // Grand mean
-    let grand_sum: f64 = groups.iter().flat_map(|g| g.iter()).sum();
-    let grand_mean = grand_sum / n;
-
     // Group means
-    let group_means: Vec<f64> = groups
-        .iter()
-        .map(|g| g.iter().sum::<f64>() / g.len() as f64)
-        .collect();
+    let group_means: Vec<f64> = groups.iter().map(|g| mean_of(g)).collect();
+
+    // Grand mean
+    let grand_mean = if group_means.iter().all(|m| *m == group_means[0]) {
+        group_means[0]
+    } else {
+        groups.iter().flat_map(|g| g.iter()).sum::<f64>() / n
+    };
 
     // Between-group sum of squares
     let ss_between: f64 = groups
@@ -235,9 +238,11 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
 ///
 /// # Returns
 /// Chi-square statistic and p-value. Returns NaN for both if the table has fewer
-/// than 2 rows or fewer than 2 columns, or if a row sum or a column sum is not
-/// finite or is `<= 0`. In that case an expected frequency is 0 or NaN, and SciPy
-/// raises `ValueError`.
+/// than 2 rows or fewer than 2 columns, if a value is negative, or if a row sum or a
+/// column sum is not finite or is `<= 0`. SciPy raises `ValueError` there.
+///
+/// There is no continuity correction. For a table of 2 rows and 2 columns, SciPy uses the
+/// Yates correction by default; the result here is the one of `correction=False`.
 ///
 /// # Panics
 ///
@@ -261,6 +266,7 @@ pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResul
         .iter()
         .chain(col_sums.iter())
         .any(|&s| !s.is_finite() || s <= 0.0)
+        || observed.iter().any(|&o| o < 0.0)
     {
         return TestResult::new(f64::NAN, f64::NAN);
     }
@@ -292,6 +298,9 @@ pub fn chi2_contingency(observed: &[f64], rows: usize, cols: usize) -> TestResul
 /// # Returns
 /// Chi-square statistic and p-value. Returns NaN for both if the lengths differ,
 /// if there are fewer than 2 values, or if any expected value is NaN or `<= 0`.
+///
+/// The two sums must be equal for the p-value to have a meaning. This function does not
+/// check it; SciPy raises `ValueError` when they differ.
 pub fn chisquare(observed: &[f64], expected: &[f64]) -> TestResult {
     if observed.len() != expected.len()
         || observed.len() < 2
@@ -332,8 +341,8 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
 
     let n = x.len() as f64;
 
-    let mean_x = x.iter().sum::<f64>() / n;
-    let mean_y = y.iter().sum::<f64>() / n;
+    let mean_x = mean_of(x);
+    let mean_y = mean_of(y);
 
     // Divide the deviations by their largest absolute value, as SciPy does.
     // The squares then neither overflow nor underflow, and r does not change.
@@ -439,7 +448,7 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// normality with estimated parameters (SciPy has `goodness_of_fit` for that).
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
-    let mean: f64 = x.iter().sum::<f64>() / n;
+    let mean = mean_of(x);
     let std: f64 = (x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     // Fewer than 2 values, constant data, NaN and infinity have no valid z-scores.
     if !(std.is_finite() && std > 0.0) {
@@ -558,6 +567,29 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Equal values have no variance, also when their sum has a rounding error (#1648).
+    #[test]
+    fn samples_of_equal_values_have_no_variance() {
+        let nan = |r: TestResult| r.statistic.is_nan() && r.pvalue.is_nan();
+        let differ = |r: TestResult| r.statistic.is_infinite() && r.pvalue == 0.0;
+        let (a, b, c) = ([0.1; 3], [0.1; 6], [0.7; 6]);
+        assert!(nan(ttest_1samp(&a, 0.1)) && differ(ttest_1samp(&a, 0.2)));
+        for equal_var in [true, false] {
+            assert!(nan(ttest_ind(&a, &b, equal_var)), "{equal_var}");
+            assert!(differ(ttest_ind(&a, &c, equal_var)), "{equal_var}");
+        }
+        assert!(nan(f_oneway(&[&a, &b])) && differ(f_oneway(&[&a, &b, &c])));
+        assert!(nan(pearsonr(&a, &a)) && nan(pearsonr(&a, &[1.0, 2.0, 4.0])));
+        assert!(nan(pearsonr(&[1.0, 2.0, 4.0], &a)));
+        assert!(nan(kstest_normal(&a)) && nan(kstest_normal(&b)));
+    }
+
+    #[test]
+    fn chi2_contingency_refuses_a_negative_count() {
+        let r = chi2_contingency(&[-5.0, 10.0, 20.0, 3.0], 2, 2);
+        assert!(r.statistic.is_nan() && r.pvalue.is_nan(), "{r:?}");
+    }
 
     #[test]
     fn kolmogorov_sf_matches_scipy() {
