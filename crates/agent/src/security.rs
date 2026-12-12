@@ -318,6 +318,7 @@ impl SecurityPolicy {
     ///   not know. Some options change how the shell reads a later command:
     ///   `set -k` makes an argument `NAME=VALUE` an assignment, and history
     ///   expansion replaces a `!` word with words of an earlier line.
+    /// - `jobs` is refused with `-x`, which runs its arguments as a command.
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     /// - Parentheses (`(` and `)`) are refused. They can define a shell
@@ -713,8 +714,9 @@ fn unquote(word: &str) -> String {
 ///   change the program that runs (see `changes_the_program`).
 /// - `set` and `shopt` are refused with an option that the check does not
 ///   know (see `set_options` and `shopt_options`).
-/// - For the wrappers, the interpreters, `find`, `set`, `shopt` and the
-///   `declare` family, a
+/// - `jobs` is refused with `-x`, which runs its arguments as a command.
+/// - For the wrappers, the interpreters, `find`, `set`, `shopt`, `jobs` and
+///   the `declare` family, a
 ///   word of the name itself is refused when the shell can change it after
 ///   the check (see `is_sure`). The words of the command that a wrapper runs
 ///   get the check of that command.
@@ -779,6 +781,16 @@ fn inner_command<'a>(name: &str, args: &'a [&'a str]) -> Result<&'a [&'a str], S
             }
             "shopt" => {
                 shopt_options(&args_unquoted)?;
+                &args[args.len()..]
+            }
+            // `jobs -x` runs its arguments as a command.
+            "jobs" => {
+                if args_unquoted
+                    .iter()
+                    .any(|a| a.starts_with('-') && a.contains('x'))
+                {
+                    return Err("jobs -x runs its arguments as a command".to_string());
+                }
                 &args[args.len()..]
             }
             n if DECLARE_LIKE.contains(&n) => {
@@ -2613,6 +2625,31 @@ mod tests {
 
     /// `POSIXLY_CORRECT` starts the POSIX mode of the shell, which changes
     /// how it reads a command.
+    /// `jobs -x` runs its arguments as a command (#1626).
+    #[test]
+    fn check_command_refuses_jobs_with_the_option_that_runs_a_command() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["jobs".to_string(), "ls".to_string()])
+            .build();
+        for command in [
+            "jobs -x touch x",
+            "jobs -x ls",
+            "jobs -lx touch x",
+            "jobs '-x' touch x",
+            "jobs -\\x touch x",
+            "jobs -{x,l} touch x",
+            "jobs $X touch x",
+            "ls; jobs -x touch x",
+        ] {
+            let result = policy.check_command(command);
+            let refused = matches!(result, Err(AgentError::CommandNotAllowed(_)));
+            assert!(refused, "{command}");
+        }
+        for command in ["jobs", "jobs -l", "jobs -p", "jobs -r -s", "jobs -n; ls"] {
+            policy.check_command(command).expect(command);
+        }
+    }
+
     #[test]
     fn check_command_refuses_an_assignment_that_starts_posix_mode() {
         let policy = SecurityPolicy::builder()

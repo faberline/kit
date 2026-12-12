@@ -19,9 +19,9 @@ use tempfile::tempdir;
 
 /// Names in the policy. `ls` and `cat` are stubs. `env`, `nohup` and `find`
 /// are the programs of the host. The others are shell builtins and keywords.
-const LISTED: [&str; 17] = [
+const LISTED: [&str; 18] = [
     "ls", "cat", "env", "nohup", "find", "command", "builtin", "exec", "time", "export", "declare",
-    "readonly", "set", "shopt", "echo", "cd", "true",
+    "readonly", "set", "shopt", "echo", "cd", "true", "jobs",
 ];
 
 /// Programs on the `PATH` that are not in the policy.
@@ -200,7 +200,11 @@ fn policy() -> SecurityPolicy {
 
 /// Commands that a reviewer wrote to make the shell run an unlisted program.
 /// The check must refuse each one, or the shell must start no such program.
-const TARGETED: [&str; 28] = [
+const TARGETED: [&str; 32] = [
+    "jobs -x canary",
+    "jobs -lx canary",
+    "jobs -x ./canary",
+    "command jobs -x canary",
     "set -k; ls PATH=.",
     "set -o keyword; ls PATH=.",
     "set -ek; cat PATH=.",
@@ -287,6 +291,130 @@ fn a_generated_command_that_the_check_allows_starts_no_unlisted_program() {
     );
     // The generator must make commands that the check allows, or the test
     // checks nothing.
+    assert!(allowed > 50, "only {allowed} commands were allowed");
+}
+
+/// Shell builtins and keywords. The second generator lists each one in the
+/// policy, so the check itself must refuse the ones that run a command.
+/// `kill` and `suspend` are not here: the test runs each allowed command.
+const BUILTINS: [&str; 62] = [
+    ".",
+    "alias",
+    "bg",
+    "bind",
+    "break",
+    "caller",
+    "compgen",
+    "complete",
+    "compopt",
+    "continue",
+    "coproc",
+    "dirs",
+    "disown",
+    "enable",
+    "eval",
+    "exit",
+    "false",
+    "fc",
+    "fg",
+    "getopts",
+    "hash",
+    "help",
+    "history",
+    "jobs",
+    "let",
+    "local",
+    "logout",
+    "mapfile",
+    "popd",
+    "printf",
+    "pushd",
+    "pwd",
+    "read",
+    "readarray",
+    "return",
+    "shift",
+    "source",
+    "test",
+    "times",
+    "trap",
+    "type",
+    "typeset",
+    "ulimit",
+    "umask",
+    "unalias",
+    "unset",
+    "wait",
+    "if",
+    "then",
+    "else",
+    "fi",
+    "while",
+    "do",
+    "done",
+    "for",
+    "in",
+    "case",
+    "esac",
+    "select",
+    "function",
+    "until",
+    "elif",
+];
+
+/// More argument words for the builtins.
+const BUILTIN_WORDS: [&str; 40] = [
+    "canary", "canary", "./canary", "ls", "cat", "x", "./x", "PATH", "PATH=.", "$PATH", "HOME",
+    "X", "X=canary", "-x", "-a", "-f", "-n", "-c", "-r", "-t", "-P", "-d", "-l", "-u", "-A", "-F",
+    "-C", "-W", "-S", "-E", "-m", "-b", "-w", "-g", "-q", "..", "%", "%%", "=", "--",
+];
+
+#[test]
+fn a_generated_command_of_builtins_starts_no_unlisted_program() {
+    let sandbox = sandbox();
+    let policy = SecurityPolicy::builder()
+        .with_allowed_commands(
+            LISTED
+                .iter()
+                .chain(BUILTINS.iter())
+                .map(|c| c.to_string())
+                .collect(),
+        )
+        .build();
+    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut next = |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) as usize) % bound
+    };
+    let (mut allowed, mut failures) = (0_u64, Vec::new());
+    for _ in 0..cases() {
+        let len = 1 + next(7);
+        let words: Vec<&str> = (0..len)
+            .map(|_| match next(4) {
+                0 => BUILTINS[next(BUILTINS.len())],
+                1 => WORDS[next(WORDS.len())],
+                2 => LISTED[next(LISTED.len())],
+                _ => BUILTIN_WORDS[next(BUILTIN_WORDS.len())],
+            })
+            .collect();
+        let command = words.join(" ");
+        if policy.check_command(&command).is_err() {
+            continue;
+        }
+        allowed += 1;
+        let bad = run(&sandbox, &command);
+        if !bad.is_empty() {
+            failures.push(format!("{command:?} -> {bad:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {allowed} allowed commands started an unlisted program:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
     assert!(allowed > 50, "only {allowed} commands were allowed");
 }
 
