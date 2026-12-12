@@ -54,18 +54,23 @@ impl SseFramer {
         self.buf.extend_from_slice(bytes);
 
         let mut out = Vec::new();
-        while let Some((pos, sep_len)) = self.next_separator() {
-            if pos > self.max_event_bytes {
+        // `start` is the start of the event in `buf`. The search goes on from
+        // the end of the last separator, so each byte is scanned about once.
+        let mut start = 0;
+        let mut from = self.scanned.saturating_sub(3).min(self.buf.len());
+        while let Some((pos, sep_len)) = find_separator(&self.buf, from) {
+            if pos - start > self.max_event_bytes {
                 return self.overflow(out);
             }
-            let mut raw: Vec<u8> = self.buf.drain(..pos + sep_len).collect();
-            self.scanned = 0;
-            raw.truncate(pos);
             out.push(
-                String::from_utf8(raw)
+                String::from_utf8(self.buf[start..pos].to_vec())
                     .map_err(|_| AgentError::StreamingError("invalid UTF-8 in stream".to_string())),
             );
+            start = pos + sep_len;
+            from = start;
         }
+        // One move of the tail for all events of this push.
+        self.buf.drain(..start);
         self.scanned = self.buf.len();
         // A separator has at most 4 bytes, so the last 3 bytes can be the
         // start of one. The other bytes all belong to the next event.
@@ -83,20 +88,6 @@ impl SseFramer {
             self.max_event_bytes
         ))));
         out
-    }
-
-    /// The earliest event separator in the buffer: its start and its length.
-    /// The search starts 3 bytes before the end of the scanned part, because a
-    /// separator that has at most 4 bytes can start there.
-    fn next_separator(&self) -> Option<(usize, usize)> {
-        let from = self.scanned.saturating_sub(3).min(self.buf.len());
-        let rest = &self.buf[from..];
-        let crlf = find_bytes(rest, b"\r\n\r\n").map(|pos| (from + pos, 4));
-        let lf = find_bytes(rest, b"\n\n").map(|pos| (from + pos, 2));
-        match (crlf, lf) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (a, b) => a.or(b),
-        }
     }
 }
 
@@ -150,11 +141,26 @@ where
     .flatten()
 }
 
-/// Position of the first occurrence of `needle` in `haystack`.
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+/// The earliest event separator in `buf` that starts at or after `from`:
+/// its start and its length. One pass over the bytes finds `\n\n` and `\r\n\r\n`.
+fn find_separator(buf: &[u8], from: usize) -> Option<(usize, usize)> {
+    let mut i = from;
+    while i < buf.len() {
+        #[cfg(test)]
+        SCANNED.with(|c| c.set(c.get() + 1));
+        match buf[i] {
+            b'\n' if buf.get(i + 1) == Some(&b'\n') => return Some((i, 2)),
+            b'\r' if buf[i + 1..].starts_with(b"\n\r\n") => return Some((i, 4)),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The number of bytes that `find_separator` looked at in this thread.
+    static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -169,10 +175,26 @@ mod tests {
             .collect()
     }
 
+    /// One chunk with many events costs a few scans for each byte, not one
+    /// scan of the tail for each event (#595).
     #[test]
-    fn find_bytes_finds_first_match() {
-        assert_eq!(find_bytes(b"abc", b"c"), Some(2));
-        assert_eq!(find_bytes(b"ab", b"xyz"), None);
+    fn one_chunk_with_many_events_is_scanned_about_once() {
+        let chunk = b"data:x\n\n".repeat(10_000);
+        let mut framer = SseFramer::new(1000);
+        SCANNED.with(|c| c.set(0));
+        let got = framer.push(&chunk);
+        assert_eq!(got.len(), 10_000);
+        assert!(SCANNED.with(|c| c.get()) <= 2 * chunk.len());
+        assert!(framer.buf.is_empty());
+    }
+
+    #[test]
+    fn find_separator_finds_the_earliest_one() {
+        assert_eq!(find_separator(b"abc", 0), None);
+        assert_eq!(find_separator(b"a\r\n\r\nb\n\n", 0), Some((1, 4)));
+        assert_eq!(find_separator(b"a\n\nb\r\n\r\n", 0), Some((1, 2)));
+        assert_eq!(find_separator(b"a\n\nb", 2), None);
+        assert_eq!(find_separator(b"a\r\nb", 0), None);
     }
 
     #[test]
