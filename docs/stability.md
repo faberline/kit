@@ -53,6 +53,7 @@ Change the item, make the public API block again in the same pull request, and a
 - frame: `read_csv` returns an error for a quoted field that is not closed at the end of the file. Before, it put the rest of the file into one cell (#1525).
 - kit-http: `is_blocked_address` and `block_private_addresses` also block `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4` and `fec0::/10` (#1550). A request to these addresses now fails.
 - agent: `list_folder_summary` refuses a path that is not a regular file or a directory, such as a FIFO (#1548).
+- kit-http: `is_blocked_address` and `block_private_addresses` also block a Teredo address (`2001::/32`) whose client IPv4 address is not public, the IETF protocol assignments `2001::/23` and the documentation prefix `2001:db8::/32` (#1568). A request to these addresses now fails.
 
 ## Breaking changes in 1.0.0-rc.4
 
