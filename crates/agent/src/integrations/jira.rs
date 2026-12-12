@@ -844,6 +844,8 @@ mod tests {
                 t(" until "),
                 {"type": "date", "attrs": {"timestamp": "1769817600000"}},
                 t(" "),
+                {"type": "date", "attrs": {"timestamp": 0}},
+                t(" "),
                 {"type": "date", "attrs": {"timestamp": "soon"}},
                 t(" "),
                 link("here"),
@@ -864,7 +866,7 @@ mod tests {
         assert_eq!(
             JiraIntegration::extract_text_from_adf(&adf),
             "crit one\ncrit two\nd1\nd2\nMore\ninside\na chart\nfigure 1\n[media]\n\
-             u1 until 2026-01-31 soon here (https://example.com/3) https://example.com/3 \
+             u1 until 2026-01-31 1970-01-01 soon here (https://example.com/3) https://example.com/3 \
              https://example.com/4\nc1\nc2\nn1\n[newLeaf]\nend"
         );
     }
