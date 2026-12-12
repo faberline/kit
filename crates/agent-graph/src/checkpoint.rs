@@ -784,12 +784,7 @@ mod tests {
         }
         // The cancelled calls end on the other threads.
         let count = || std::fs::read_dir(tmp.path()).unwrap().count();
-        for _ in 0..100 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if count() == 50 {
-                break;
-            }
-        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         for n in 0..50 {
             let stored = cp.load(&format!("k{n}")).await.unwrap();
             assert_eq!(stored.as_ref(), Some(&new));

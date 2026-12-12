@@ -612,12 +612,7 @@ mod tests {
         }
         // The cancelled calls end on the other threads.
         let count = || fs::read_dir(temp.path()).unwrap().count();
-        for _ in 0..100 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if count() == 50 {
-                break;
-            }
-        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         let listed = storage.list_sessions().await.unwrap();
         assert_eq!(listed.len(), 50);
         assert!(listed.iter().all(|info| info.title == "new"));
