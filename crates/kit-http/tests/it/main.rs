@@ -28,3 +28,4 @@ mod health_test;
 mod http_exception_test;
 mod record_builders;
 mod request_response_test;
+mod sanitize_parity_test;

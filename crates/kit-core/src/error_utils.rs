@@ -1,7 +1,7 @@
 //! Error sanitization utilities for applications
 //!
-//! No other kit crate calls these functions. `kit-http` has its own copy of the
-//! same pattern.
+//! kit-http `sanitize_error_message` calls the same redaction rules. There is one
+//! implementation of the rules, in this module (#1586).
 //!
 //! # Security Features
 //! - Removes connection strings from error messages
@@ -40,11 +40,12 @@ fn connection_string_regex() -> &'static Regex {
 }
 
 /// Regex for matching the user info of a URL (`user:password@`, `token@`). The user info runs to
-/// the last '@' before '/', '?', '#' or white space, as in URL parsers. There is no `\b` before
-/// the scheme. A Unicode `\b` is false between a CJK character or `_` and a letter (#1428).
+/// the last '@' before '/' or white space. A password can hold an unencoded '?' or '#', so these
+/// do not end the user info (#1586). There is no `\b` before the scheme. A Unicode `\b` is false
+/// between a CJK character or `_` and a letter (#1428).
 fn url_user_info_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)[^/?#\s]*@").expect("valid regex"))
+    REGEX.get_or_init(|| Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s]*@").expect("valid regex"))
 }
 
 /// Regex for matching IP addresses
@@ -155,26 +156,89 @@ fn internal_ip_regex() -> &'static Regex {
     })
 }
 
-/// Regex for matching an `Authorization:` header with any scheme
-///
-/// An unquoted value is the scheme word and the comma-separated auth-params after it
-/// (`Digest username="bob", nonce="n", response="h"`) (#1175).
-fn authorization_regex() -> &'static Regex {
+/// Regex for an internal IPv4 address in the kit-http profile: private, loopback and link-local
+/// ranges, without the port. An ASCII digit next to a match is checked in `redact_ipv4`.
+fn http_internal_ipv4_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|\S+(?:\s+(?:"[^"]*"|[^\s,"])+(?:,\s*(?:"[^"]*"|[^\s,"])+)*)?)"#)
+        Regex::new(
+            r"10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2[0-9]|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+",
+        )
+        .expect("valid regex")
+    })
+}
+
+/// Regex for an internal IPv6 address in the kit-http profile: link-local (fe80::/10), unique
+/// local (fc00::/7) and loopback.
+fn http_internal_ipv6_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2})(?::[0-9a-f]{0,4}){2,7}\b|\B::1\b")
             .expect("valid regex")
     })
 }
 
+// ============================================================================
+// Shared parts of the key and value regexes
+// ============================================================================
+
+/// A quoted value: `"..."`, `\"...\"` (escaped JSON) or `'...'`, with escaped quotes inside.
+const QUOTED: &str =
+    r#"(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')"#;
+
+/// Text that touches the closing quote of a value, up to white space or a JSON delimiter. A value
+/// with a bare quote inside (`"ab"cd`) loses its end too (#1586).
+const QUOTED_TAIL: &str = r#"[^\s"',;)}\]]*"#;
+
+/// A quoted value without a closing quote. It goes to the end of the text.
+const UNCLOSED: &str = r#"(?:"(?s:.)*|\\"(?s:.)*|'(?s:.)*)"#;
+
+/// Quoted values inside wrappers: `Some("x")`, `Box::new("x")`, `("a", "x")`, and the
+/// pretty-printed `Some(\n    "x",\n)` with a comma before the closing parenthesis (#1517, #1586).
+/// The wrapper depth and the argument count have a limit, so a match attempt looks at a bounded
+/// number of wrappers past its start. Without the limit, repeated `password:( ` made the scan
+/// quadratic (#1586).
+fn wrapped_value() -> String {
+    format!(
+        r"(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*){{1,8}}{QUOTED}(?:\s*,\s*{QUOTED}){{0,16}}\s*,?\s*\)(?:\s*,?\s*\)){{0,8}}\S*"
+    )
+}
+
+/// Words that can come between a key and its value: an auth scheme or another token key
+/// (`Bearer token: X`, `token: Bearer X`, `token_id=Bearer X`). The value is the word after
+/// them (#1586).
+const AUTH_WORDS: &str = r#"(?:(?:bearer|basic|token)\b(?:\\?["'])?\s*[:=]?\s*){0,4}"#;
+
+/// A key that holds a secret and needs `:` or `=` before its value: a key that contains
+/// `password`, `passwd`, `pwd` or `secret`, or a `token` or `api_key` key with a suffix
+/// (`token_id`, `x-api-key-value`). A word that only starts with `token` (`tokens`) is not a key.
+const SECRET_KEY: &str = r"[a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|(?:token|api[_-]?key)[_-][a-z0-9_-]*)";
+
+/// Regex for matching an `Authorization:` header with any scheme
+///
+/// An unquoted value is the scheme word and the comma-separated auth-params after it
+/// (`Digest username="bob", nonce="n", response="h"`) (#1175). A param with an unclosed quote
+/// goes to the end of the text.
+fn authorization_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        let wrapped = wrapped_value();
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?(authorization)(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|\S+(?:\s+(?:"[^"]*"|"(?s:.)*|[^\s,"])+(?:,\s*(?:"[^"]*"|"(?s:.)*|[^\s,"])+)*)?)"#
+        ))
+        .expect("valid regex")
+    })
+}
+
 /// Regex for matching password and secret values (`password=...`, `secret: ...`, `secret_key=...`,
-/// `"password":"..."`, `password="two words"`)
+/// `"password":"..."`, `password="two words"`, `token_id=...`)
 fn secret_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:password|passwd|pwd|secret)[a-z0-9_-]*)(?:\\?["'])?\s*[:=]\s*(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
-        )
+        let wrapped = wrapped_value();
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?({SECRET_KEY})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
+        ))
         .expect("valid regex")
     })
 }
@@ -182,25 +246,28 @@ fn secret_value_regex() -> &'static Regex {
 /// Regex for matching auth headers and tokens
 ///
 /// An unquoted value does not start with a bracket that opens JSON (`{` or `[` followed by a quote,
-/// a bracket or white space). A JSON object or array after the key word is not a value, and the
-/// keys inside it are matched on their own (#1028). A value like `[Xk9q2` or `{s3cr3t}` is a value.
+/// a bracket or white space). A JSON object or array after a key word with `:` or `=` is redacted
+/// whole by `redact_bracket_values` (#1028). A value like `[Xk9q2` or `{s3cr3t}` is a value.
 fn auth_header_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(
-            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+)(?:(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)+(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*')(?:\s*,\s*(?:"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'))*\s*\)+\S*|"(?:[^"\\]|\\.)*"|\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\[^"])*\\"|'(?:[^'\\]|\\.)*'|"(?s:.)*|\\"(?s:.)*|'(?s:.)*|(?:[^\s{\[]|[{\[][^\s\"'{\[\]}])\S*)"#,
-        )
+        let wrapped = wrapped_value();
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?(authorization:\s*bearer|bearer|api[_-]?key|token)\b(?:\\?["'])?(?:\s*[:=]\s*|\s+){AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
+        ))
         .expect("valid regex")
     })
 }
 
-/// Regex for a secret, token or authorization key that is followed by `[` or `{` (a JSON array or object value)
+/// Regex for a key that is followed by `[` or `{` (a JSON array or object value). The key is a
+/// secret key, `token`, `api_key`, `authorization` or `bearer` with `:` or `=`, or the word `bearer`,
+/// `token` or `api_key` with only white space before the bracket (`invalid token {"v": "x"}`).
 fn bracket_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(
-            r#"(?i)(?:\\?["'])?([a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-]*|token|api[_-]?key|authorization))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{]"#,
-        )
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?({SECRET_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]"#
+        ))
         .expect("valid regex")
     })
 }
@@ -212,9 +279,10 @@ fn redact_bracket_values(text: &str) -> String {
     let mut rest = 0;
     while let Some(caps) = bracket_value_regex().captures(&text[rest..]) {
         let whole = caps.get(0).expect("group 0");
+        let key = caps.get(1).or_else(|| caps.get(2)).expect("a key group");
         let open = rest + whole.end() - 1;
         // In escaped JSON (`\"a]\"`) the quote is `\"`. Else a backslash escapes one character.
-        let escaped_json = whole.as_str().contains("\\\"");
+        let escaped_json = whole.as_str().contains("\\\"") || text[open + 1..].starts_with("\\\"");
         let mut depth = 0usize;
         let mut end = text.len();
         let mut quote: Option<char> = None;
@@ -254,7 +322,7 @@ fn redact_bracket_values(text: &str) -> String {
             }
         }
         out.push_str(&text[rest..rest + whole.start()]);
-        out.push_str(&caps[1]);
+        out.push_str(key.as_str());
         out.push_str(": [REDACTED]");
         rest = end;
     }
@@ -266,65 +334,46 @@ fn redact_bracket_values(text: &str) -> String {
 // Error Sanitization
 // ============================================================================
 
-/// Sanitizes an error message by removing sensitive information.
-///
-/// # Arguments
-/// * `error_msg` - The original error message
-/// * `debug_mode` - If true, returns the original message (for development)
-///
-/// # Returns
-/// Sanitized error message safe for production logging
-///
-/// # Security
-/// Removes:
-/// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
-/// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The scheme
-///   stays. The rest of a URL without user info stays.
-/// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). An IPv4 address
-///   is found next to a letter, `_` or CJK text too. A bare IPv6 address is found after
-///   `word:` and next to CJK text. It has no port, as `fe80::1:80` is one address.
-/// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
-///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces.
-///   A quoted value without a closing quote goes to the end of the text.
-/// - Values of `token` and `api_key` keys, bearer tokens and `Authorization:` headers,
-///   in the same forms. A word that only starts with a key word (`tokenizer`) stays.
-/// - The lower-case words `username` and `password`, anywhere in the text. They become
-///   `[USERNAME_REDACTED]` and `[PASSWORD_REDACTED]`.
-///
-/// # Example
-/// ```
-/// use kit_core::error_utils::sanitize_error;
-///
-/// let error = "Failed to connect to mongodb://user:pass@localhost:27017/mydb";
-/// let sanitized = sanitize_error(error, false);
-/// assert!(!sanitized.contains("user:pass"));
-/// assert!(!sanitized.contains("localhost"));
-/// ```
-pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
-    if debug_mode {
-        return error_msg.to_string();
-    }
+/// The caller of the shared rules. The rules for credentials and secrets are the same for both.
+/// Only the rules for addresses and plain words are different.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    /// `sanitize_error`: all IP addresses with their ports, MongoDB connection strings and the
+    /// words `username` and `password` go too.
+    Core,
+    /// kit-http `sanitize_error_message`: only internal addresses go, and the port stays.
+    Http,
+}
 
+/// The one implementation of the redaction rules (#1586).
+fn redact(error_msg: &str, profile: Profile) -> String {
     let mut sanitized = error_msg.to_string();
 
-    // Remove MongoDB connection strings
-    sanitized = connection_string_regex()
-        .replace_all(&sanitized, "[CONNECTION_STRING_REDACTED]")
-        .to_string();
+    if profile == Profile::Core {
+        // Remove MongoDB connection strings
+        sanitized = connection_string_regex()
+            .replace_all(&sanitized, "[CONNECTION_STRING_REDACTED]")
+            .to_string();
+    }
 
     // Remove URL user info (`user:password@` and `token@`), keep the scheme
     sanitized = url_user_info_regex()
         .replace_all(&sanitized, "$1[REDACTED]@")
         .to_string();
 
-    // Remove IPv6 addresses
-    sanitized = redact_ipv6(&sanitized);
-
-    // Remove internal IP addresses
-    sanitized = redact_ipv4(&sanitized, internal_ip_regex(), "[INTERNAL_IP]");
-
-    // Remove regular IP addresses
-    sanitized = redact_ipv4(&sanitized, ip_address_regex(), "[IP_REDACTED]");
+    match profile {
+        Profile::Core => {
+            sanitized = redact_ipv6(&sanitized);
+            sanitized = redact_ipv4(&sanitized, internal_ip_regex(), "[INTERNAL_IP]");
+            sanitized = redact_ipv4(&sanitized, ip_address_regex(), "[IP_REDACTED]");
+        }
+        Profile::Http => {
+            sanitized = redact_ipv4(&sanitized, http_internal_ipv4_regex(), "[INTERNAL_IP]");
+            sanitized = http_internal_ipv6_regex()
+                .replace_all(&sanitized, "[INTERNAL_IP]")
+                .to_string();
+        }
+    }
 
     // Remove JSON arrays and objects that are the value of a secret key
     sanitized = redact_bracket_values(&sanitized);
@@ -344,13 +393,64 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
         .replace_all(&sanitized, "$1: [REDACTED]")
         .to_string();
 
-    // Replace the words `username` and `password` (#1095). Other words that contain
-    // `auth` stay.
-    sanitized = sanitized
-        .replace("username", "[USERNAME_REDACTED]")
-        .replace("password", "[PASSWORD_REDACTED]");
+    if profile == Profile::Core {
+        // Replace the words `username` and `password` (#1095). Other words that contain
+        // `auth` stay.
+        sanitized = sanitized
+            .replace("username", "[USERNAME_REDACTED]")
+            .replace("password", "[PASSWORD_REDACTED]");
+    }
 
     sanitized
+}
+
+/// Sanitizes an error message by removing sensitive information.
+///
+/// # Arguments
+/// * `error_msg` - The original error message
+/// * `debug_mode` - If true, returns the original message (for development)
+///
+/// # Returns
+/// Sanitized error message safe for production logging
+///
+/// # Security
+/// kit-http `sanitize_error_message` uses the same rules for credentials and secrets.
+/// Removes:
+/// - MongoDB connection strings (`mongodb://...`, `mongodb+srv://...`)
+/// - The user info of a URL with any scheme (`user:password@host`, `token@host`). The user info
+///   runs to the last '@' before '/' or white space. The scheme stays. The rest of a URL without
+///   user info stays.
+/// - IPv4 and IPv6 addresses, and their ports (`10.0.0.1:80`, `[fd00::1]:5432`). An IPv4 address
+///   is found next to a letter, `_` or CJK text too. A bare IPv6 address is found after
+///   `word:` and next to CJK text. It has no port, as `fe80::1:80` is one address.
+/// - Values of `password`, `passwd`, `pwd` and `secret` keys (`password=...`, `secret: ...`),
+///   also in JSON form (`"password":"..."`) and when the value is quoted and has spaces.
+///   A quoted value without a closing quote goes to the end of the text.
+/// - Values of `token` and `api_key` keys (also `token_id=...`), bearer tokens and
+///   `Authorization:` headers, in the same forms. An auth scheme or another token key between
+///   the key and the value does not hide the value (`token: Bearer X`, `Bearer token: X`).
+///   A word that only starts with a key word (`tokenizer`) stays.
+/// - A quoted value inside wrappers (`Some("x")`, `Box::new("x")`), also in the pretty
+///   `{:#?}` form, and a JSON array or object or a Debug struct after a secret key.
+/// - The lower-case words `username` and `password`, anywhere in the text. They become
+///   `[USERNAME_REDACTED]` and `[PASSWORD_REDACTED]`.
+///
+/// The time is linear in the length of the text.
+///
+/// # Example
+/// ```
+/// use kit_core::error_utils::sanitize_error;
+///
+/// let error = "Failed to connect to mongodb://user:pass@localhost:27017/mydb";
+/// let sanitized = sanitize_error(error, false);
+/// assert!(!sanitized.contains("user:pass"));
+/// assert!(!sanitized.contains("localhost"));
+/// ```
+pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
+    if debug_mode {
+        return error_msg.to_string();
+    }
+    redact(error_msg, Profile::Core)
 }
 
 /// Convenience wrapper that always sanitizes (production mode).
@@ -358,6 +458,14 @@ pub fn sanitize_error(error_msg: &str, debug_mode: bool) -> String {
 /// Use this when you don't have access to a config or always want sanitization.
 pub fn sanitize_error_message(error_msg: &str) -> String {
     sanitize_error(error_msg, false)
+}
+
+/// Not public API. kit-http `sanitize_error_message` calls it. It applies the shared rules with
+/// the kit-http address rules: only internal addresses go, their port stays, and the words
+/// `username` and `password` stay.
+#[doc(hidden)]
+pub fn sanitize_error_for_kit_http(error_msg: &str) -> String {
+    redact(error_msg, Profile::Http)
 }
 
 // ============================================================================
@@ -995,5 +1103,110 @@ mod tests {
         );
         let sanitized = sanitize_error("authorization=abc123", false);
         assert!(!sanitized.contains("abc123"), "{sanitized}");
+    }
+
+    /// A key word next to the real secret must not take the place of the value (#1586).
+    #[test]
+    fn sanitize_redacts_a_bearer_token_after_another_key_word() {
+        for input in [
+            "invalid Bearer token: s3cr3tAAA",
+            "invalid bearer token s3cr3tAAA",
+            "bad token: Bearer s3cr3tAAA",
+            "token=Bearer s3cr3tAAA",
+            "X-Auth-Token: Bearer s3cr3tAAA",
+            "api_key: Bearer s3cr3tAAA",
+            "Authorization: Bearer token: s3cr3tAAA",
+        ] {
+            let out = sanitize_error(input, false);
+            assert!(!out.contains("s3cr3tAAA"), "{input} -> {out}");
+        }
+        for text in [
+            "bearers are listed in the table",
+            "tokenizer failed: unexpected EOF",
+        ] {
+            assert_eq!(sanitize_error(text, false), text);
+        }
+    }
+
+    /// The `{:#?}` form puts a comma before the closing parenthesis (#1586).
+    #[test]
+    fn sanitize_redacts_a_pretty_debug_wrapper_value() {
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        struct Config {
+            password: Option<String>,
+        }
+        let pretty = format!(
+            "{:#?}",
+            Config {
+                password: Some("hunter2".into())
+            }
+        );
+        assert!(pretty.contains("Some(\n"), "{pretty}");
+        for key in [
+            "password",
+            "secret",
+            "pwd",
+            "token",
+            "api_key",
+            "authorization",
+        ] {
+            let input = pretty.replace("password", key);
+            let out = sanitize_error(&input, false);
+            assert!(!out.contains("hunter2"), "{input} -> {out}");
+            let input = format!("{key}: Some(\"a b\",) tail");
+            let out = sanitize_error(&input, false);
+            assert!(
+                !out.contains("a b") && !out.contains(" b\""),
+                "{input} -> {out}"
+            );
+            assert!(out.ends_with(" tail"), "{input} -> {out}");
+            let input = format!("{key}: Some(\n    Some(\n        \"a b\",\n    ),\n) tail");
+            let out = sanitize_error(&input, false);
+            assert!(
+                !out.contains("a b") && !out.contains(" b\""),
+                "{input} -> {out}"
+            );
+            assert!(out.ends_with(" tail"), "{input} -> {out}");
+        }
+    }
+
+    /// An open wrapper after each key must not make the scan quadratic (#1586).
+    #[test]
+    fn sanitize_takes_linear_time_on_repeated_open_wrappers() {
+        for unit in [
+            "password:( ",
+            "token:( ",
+            "authorization:( ",
+            "secret=Some( ",
+        ] {
+            let input = unit.repeat(200_000 / unit.len());
+            let start = std::time::Instant::now();
+            let out = sanitize_error(&input, false);
+            let took = start.elapsed();
+            assert!(out.contains("[REDACTED]"), "{unit}");
+            assert!(took < std::time::Duration::from_secs(2), "{unit}: {took:?}");
+        }
+    }
+
+    /// kit-http uses the same rules for secrets. Its address and word rules differ by design.
+    #[test]
+    fn the_kit_http_profile_keeps_public_addresses_ports_and_plain_words() {
+        let input = "password at 8.8.8.8:80 via 10.0.0.7:80, fe80::1 and mongodb://u:p@h/db";
+        assert_eq!(
+            sanitize_error_for_kit_http(input),
+            "password at 8.8.8.8:80 via [INTERNAL_IP]:80, [INTERNAL_IP] and mongodb://[REDACTED]@h/db"
+        );
+        assert_eq!(
+            sanitize_error(input, false),
+            "[PASSWORD_REDACTED] at [IP_REDACTED] via [INTERNAL_IP], [IP_REDACTED] and [CONNECTION_STRING_REDACTED]"
+        );
+        for input in ["token: Bearer s3cr3tAAA", "password: Some(\"a b\",)"] {
+            assert_eq!(
+                sanitize_error_for_kit_http(input).replace("password", "[PASSWORD_REDACTED]"),
+                sanitize_error(input, false),
+                "{input}"
+            );
+        }
     }
 }
