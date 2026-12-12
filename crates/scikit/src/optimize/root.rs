@@ -155,12 +155,10 @@ where
 /// narrower than `tol + 4 * eps * |x|`, or when `f(x)` is exactly zero. An end point where
 /// `f` is exactly zero is returned at once.
 ///
-/// When `max_iter` halvings do not reach `tol`, `bisect` returns `Ok` with the
-/// midpoint of the last bracket. It does not return an error, so `brentq` and
-/// `newton` differ here (they return `ConvergenceFailed`), and so does SciPy (it
-/// raises `RuntimeError`). To detect this case, check that the bracket is
-/// narrower than your `tol`, or choose `max_iter` of at least
-/// `log2((b - a) / tol)`.
+/// When `max_iter` halvings do not reach `tol`, `bisect` returns
+/// `OptimizeError::ConvergenceFailed(max_iter)`, as `brentq` and `newton` do
+/// (SciPy raises `RuntimeError`). To avoid it, choose `max_iter` of at least
+/// `log2((b - a) / tol) + 1`.
 pub fn bisect<F>(f: F, a: f64, b: f64, tol: f64, max_iter: usize) -> Result<f64>
 where
     F: Fn(f64) -> f64,
@@ -198,7 +196,7 @@ where
         }
     }
 
-    Ok((a + b) / 2.0)
+    Err(OptimizeError::ConvergenceFailed(max_iter))
 }
 
 #[cfg(test)]
@@ -215,6 +213,28 @@ mod tests {
         let no_root = |x: f64| 1e-200 * (x * x + 1.0);
         assert!(bisect(no_root, 0.0, 1.0, 1e-12, 200).is_err());
         assert!(brentq(no_root, 0.0, 1.0, 1e-12, 200).is_err());
+    }
+
+    #[test]
+    fn bisect_errors_when_max_iter_is_used_up() {
+        let f = |x: f64| x - 0.3;
+        let r = bisect(f, 0.0, 1.0, 0.1, 3);
+        assert!(
+            matches!(r, Err(OptimizeError::ConvergenceFailed(3))),
+            "{r:?}"
+        );
+        let r = bisect(f, 0.0, 1.0, 1e-12, 0);
+        assert!(
+            matches!(r, Err(OptimizeError::ConvergenceFailed(0))),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn bisect_converging_at_the_last_iteration_is_ok() {
+        // The bracket is narrow enough in iteration 4: [0.25, 0.375].
+        let root = bisect(|x: f64| x - 0.3, 0.0, 1.0, 0.1, 4).unwrap();
+        assert_eq!(root, 0.3125);
     }
 
     #[test]
@@ -305,10 +325,11 @@ mod tests {
     }
 
     #[test]
-    fn test_bisect_returns_midpoint_of_last_bracket_when_iterations_run_out() {
-        // x^3 - 8 on [0, 5]: the brackets are [0, 2.5], [1.25, 2.5], [1.875, 2.5].
-        let root = bisect(|x| x * x * x - 8.0, 0.0, 5.0, 1e-12, 3).unwrap();
-        assert!((root - 2.1875).abs() < 1e-12);
+    fn test_bisect_reports_convergence_failure_when_iterations_run_out() {
+        // x^3 - 8 on [0, 5]: three halvings leave [1.875, 2.5], wider than tol.
+        // Before, the result was Ok(2.1875), the midpoint of the last bracket.
+        let err = bisect(|x| x * x * x - 8.0, 0.0, 5.0, 1e-12, 3).unwrap_err();
+        assert!(matches!(err, OptimizeError::ConvergenceFailed(3)));
     }
 
     #[test]
@@ -341,7 +362,10 @@ mod tests {
         assert_eq!(bisect(line, -2.0, 1.0, 1e-12, 100).unwrap(), 1.0);
         assert!((bisect(line, 0.0, 4.0, 1e-12, 100).unwrap() - 1.0).abs() < 1e-9);
         assert!(bisect(line, 2.0, 4.0, 1e-12, 100).is_err());
-        assert!((bisect(line, -3.0, 3.0, 1e-12, 1).unwrap() - 1.5).abs() < 1e-12);
+        assert!(matches!(
+            bisect(line, -3.0, 3.0, 1e-12, 1),
+            Err(OptimizeError::ConvergenceFailed(1))
+        ));
         assert!((bisect(line, 0.0, 4.0, 1e-12, 100).unwrap() - 1.0).abs() < 1e-9);
         assert!((bisect(line, 0.5, 4.0, 1e-12, 100).unwrap() - 1.0).abs() < 1e-9);
     }

@@ -94,7 +94,12 @@ mod optimize {
         assert!((r - 1.0).abs() < 1e-9, "{r}");
 
         // Three halvings: [0, 3] -> [0, 1.5] -> [0.75, 1.5] -> [0.75, 1.125].
-        assert_eq!(bisect(cubic, 0.0, 3.0, 1e-12, 3).unwrap(), 0.9375);
+        // The bracket is not narrow enough, so the result is an error.
+        let r = bisect(cubic, 0.0, 3.0, 1e-12, 3);
+        assert!(
+            matches!(r, Err(OptimizeError::ConvergenceFailed(3))),
+            "{r:?}"
+        );
     }
 
     #[test]
