@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `linprog` solves larger problems: the limit is `100 * (n + m)` steps, and not less than 1000. Before, it was 1000 for each size, so a problem with some hundred variables could end with `success = false`. A degenerate problem needs fewer steps (#1667).
+- arraykit: `det` is finite when only a partial product of the pivots is out of the `f64` range. Before, the result was infinite or 0 for some large matrices (#1667).
 - arraykit: `eigh` gives a result for a large matrix. Before, a symmetric matrix of about 400 x 400 or more could give the error `eigh did not converge` (#1665).
 - arraykit: `eig` accepts a matrix of low rank with real eigenvalues, such as a singular covariance matrix. Before, the rounding error near 0 gave the error `matrix has complex eigenvalues` for most of them from 8 x 8 (#1665).
 - arraykit: `eig` gives the right vectors when the eigenvalues have very different sizes. Before, the vectors of the small eigenvalues were a mixture of each other when the largest eigenvalue was about 1e8 times larger (#1665).
