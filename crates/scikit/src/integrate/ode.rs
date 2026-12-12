@@ -87,6 +87,20 @@ where
             nfev: 0,
         };
     }
+    solve_dyn(&f, t_span, y0, solver, max_step, rtol)
+}
+
+type Rhs<'a> = &'a dyn Fn(f64, &[f64]) -> Vec<f64>;
+
+/// The solvers take a trait object, so that each one has one instantiation.
+fn solve_dyn(
+    f: Rhs<'_>,
+    t_span: (f64, f64),
+    y0: &[f64],
+    solver: OdeSolver,
+    max_step: f64,
+    rtol: f64,
+) -> OdeResult {
     // A derivative of the wrong length sets `bad`. The wrapper returns zeros
     // so that the step functions do not panic; each solver then stops.
     let bad = std::cell::Cell::new(false);
@@ -99,6 +113,7 @@ where
             vec![0.0; y.len()]
         }
     };
+    let checked: Rhs<'_> = &checked;
     match solver {
         OdeSolver::Euler => euler_solve(&checked, t_span, y0, max_step, &bad),
         OdeSolver::RK4 => rk4_solve(&checked, t_span, y0, max_step, &bad),
