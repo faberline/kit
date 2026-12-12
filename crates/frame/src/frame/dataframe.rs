@@ -850,6 +850,9 @@ impl DataFrame {
     /// - index: column to use as new index
     /// - columns: column to use for new column headers
     /// - values: column containing values
+    ///
+    /// The rows and the new columns are in the order in which their keys first
+    /// appear. pandas sorts them; [`Self::pivot_table`] does too.
     pub fn pivot(&self, index: &str, columns: &str, values: &str) -> Result<DataFrame> {
         let idx_col = self.get(index)?;
         let col_col = self.get(columns)?;

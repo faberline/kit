@@ -12,7 +12,8 @@
 //! - Group-by drops rows whose key is null, as pandas `dropna=True`.
 //! - Join matches a null key with a null key, as `pandas.merge`.
 //! - CSV: `read_csv` reads an empty unquoted field as `Null`. A quoted empty
-//!   field (`""`) is an empty string. It reads an unquoted `NaN` (any case, any
+//!   field (`""`) is an empty string in a column of text, and `Null` in a
+//!   column of numbers or booleans. It reads an unquoted `NaN` (any case, any
 //!   sign) as `Null` in every column, as pandas does. A quoted `"NaN"` stays
 //!   the text `NaN`.
 //! - A `Value::Float(NaN)` that code puts into a column is a number, not

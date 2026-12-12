@@ -28,7 +28,9 @@ pub enum AggFunc {
 
 /// Pivot table with aggregation support.
 ///
-/// Groups by (index, columns) and aggregates values.
+/// Groups by (index, columns) and aggregates values. A Null value is skipped. A
+/// pair with no row, or with only Null values, is Null for each function. pandas
+/// gives 0 for the sum and the count of a pair with only missing values.
 pub fn pivot_table(
     df: &DataFrame,
     values: &str,

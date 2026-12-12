@@ -433,6 +433,10 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// # Returns
 /// D statistic and p-value. Both are NaN when `x` has fewer than 2 values, is
 /// constant, or holds a NaN or an infinite value.
+///
+/// The mean and the standard deviation come from the data, but the p-value is the
+/// asymptotic one for a known normal distribution. It is too large for a test of
+/// normality with estimated parameters (SciPy has `goodness_of_fit` for that).
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
     let mean: f64 = x.iter().sum::<f64>() / n;
@@ -462,9 +466,24 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
 
     // Approximate p-value (asymptotic)
     let lambda = (n.sqrt() + 0.12 + 0.11 / n.sqrt()) * d;
-    let pvalue = 2.0 * (-2.0 * lambda * lambda).exp();
+    TestResult::new(d, kolmogorov_sf(lambda))
+}
 
-    TestResult::new(d, pvalue.clamp(0.0, 1.0))
+/// Survival function of the Kolmogorov distribution:
+/// `2 * sum_{k >= 1} (-1)^(k-1) exp(-2 k^2 x^2)`.
+fn kolmogorov_sf(x: f64) -> f64 {
+    // The series converges slowly near 0, where the result is 1 to within 1e-12.
+    if x < 0.2 {
+        return 1.0;
+    }
+    let mut sum = 0.0;
+    let mut sign = 1.0;
+    for k in 1..=30 {
+        let k = k as f64;
+        sum += sign * (-2.0 * k * k * x * x).exp();
+        sign = -sign;
+    }
+    (2.0 * sum).clamp(0.0, 1.0)
 }
 
 // ============================================================================
@@ -539,6 +558,25 @@ pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kolmogorov_sf_matches_scipy() {
+        // scipy.special.kolmogorov
+        for (x, want) in [
+            (0.1, 1.0),
+            (0.25, 0.9999999731761899),
+            (0.3, 0.9999906941986655),
+            (0.5, 0.9639452436648751),
+            (0.6, 0.8642827790506042),
+            (0.8, 0.5441424115741981),
+            (1.0, 0.26999967167735456),
+            (1.5, 0.022217962616525127),
+            (3.0, 3.045995948942526e-08),
+        ] {
+            let got = kolmogorov_sf(x);
+            assert!((got - want).abs() < 1e-12, "{x}: {got} {want}");
+        }
+    }
 
     #[test]
     fn chi2_contingency_needs_two_rows_and_two_columns() {

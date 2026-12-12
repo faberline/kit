@@ -319,14 +319,14 @@ impl Series {
         self.pick(&positions)
     }
 
-    /// Get the n largest values.
+    /// Get the n largest values. A Null is never in the result, so it can be shorter than `n`.
     pub fn nlargest(&self, n: usize) -> Series {
         let sorted = self.dropna().sort(false);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();
         sorted.pick(&positions)
     }
 
-    /// Get the n smallest values.
+    /// Get the n smallest values. A Null is never in the result, so it can be shorter than `n`.
     pub fn nsmallest(&self, n: usize) -> Series {
         let sorted = self.dropna().sort(true);
         let positions: Vec<usize> = (0..n.min(sorted.len())).collect();

@@ -83,7 +83,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::duplicated | DataFrame.duplicated | partial | crates/frame/src/frame/dataframe.rs; keep is a string; any value other than first or last marks every copy |
 | DataFrame::drop_duplicates | DataFrame.drop_duplicates | partial | crates/frame/src/frame/dataframe.rs; keep is a string; any value other than first or last drops every copy |
 | DataFrame::corr | DataFrame.corr | partial | crates/frame/src/frame/dataframe.rs; Pearson only; a pair without variance gives 0.0, not NaN |
-| DataFrame::pivot | DataFrame.pivot | partial | crates/frame/src/frame/dataframe.rs; no aggregation; a repeated index and column pair keeps the last value |
+| DataFrame::pivot | DataFrame.pivot | partial | crates/frame/src/frame/dataframe.rs; no aggregation; a repeated index and column pair keeps the last value; rows and columns in order of first appearance, pandas sorts them |
 | DataFrame::melt | DataFrame.melt | partial | crates/frame/src/frame/dataframe.rs; fixed names variable and value; no var_name or value_name argument |
 | DataFrame::sample | DataFrame.sample | partial | crates/frame/src/frame/dataframe.rs; fixed seed 42; no replace, frac or weights argument |
 | DataFrame::sample_seeded | DataFrame.sample(random_state=) | partial | crates/frame/src/frame/dataframe.rs; no replace, frac or weights argument |
@@ -185,8 +185,8 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::shift | Series.shift | has | crates/frame/src/frame/series.rs |
 | Series::diff | Series.diff | partial | crates/frame/src/frame/series.rs; periods must be 0 or more |
 | Series::pct_change | Series.pct_change | partial | crates/frame/src/frame/series.rs; periods must be 0 or more; a zero previous value gives Null |
-| Series::nlargest | Series.nlargest | has | crates/frame/src/frame/series.rs |
-| Series::nsmallest | Series.nsmallest | has | crates/frame/src/frame/series.rs |
+| Series::nlargest | Series.nlargest | partial | crates/frame/src/frame/series.rs; never returns a Null; pandas fills up to n with NaN |
+| Series::nsmallest | Series.nsmallest | partial | crates/frame/src/frame/series.rs; never returns a Null; pandas fills up to n with NaN |
 | Series::clip | Series.clip | partial | crates/frame/src/frame/series.rs; numeric values only; other values and Null are kept |
 | Series::std | Series.std | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
 | Series::var | Series.var | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
@@ -258,12 +258,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| reshape::pivot_table | pd.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value |
+| reshape::pivot_table | pd.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | reshape::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | reshape::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column |
 | reshape::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; suffixes come from the first stub only; sep is the only split |
 | reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas |
-| DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value |
+| DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | DataFrame::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | DataFrame::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column |
 | DataFrame::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; suffixes come from the first stub only; sep is the only split |
@@ -298,7 +298,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
+| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); a column of integers outside `i64` is text (pandas uses `uint64` when all values fit); no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
 | read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header, quote and skip_blank_lines only; with skip_blank_lines false, a blank line in a file with more than one column gives ShapeMismatch |
 | write_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
 | write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; skip_blank_lines is a read option and write ignores it; no index |

@@ -385,7 +385,7 @@ Each row is one `pub fn` or `pub const fn` that `tools/reference/inventory.sh` l
 | scikit | scikit::stats/hypothesis::chisquare | scipy.stats.chisquare(O, expected) | 1e-9 rel | chisquare_matches_scipy | covered |
 | scikit | scikit::stats/hypothesis::f_oneway | scipy.stats.f_oneway(X, Y, Z) | 1e-9 rel | f_oneway_matches_scipy | covered |
 | scikit | scikit::stats/hypothesis::is_significant | closed form: pvalue < alpha | exact | is_significant_follows_the_pvalue_rule | covered |
-| scikit | scikit::stats/hypothesis::kstest_normal | scipy.stats.kstest(z, 'norm').statistic; scipy.stats.kstwobign.sf(...) for the p-value | 1e-9 rel (statistic); 1e-6 abs (p-value: one-term series) | kstest_normal_matches_scipy | covered |
+| scikit | scikit::stats/hypothesis::kstest_normal | scipy.stats.kstest(z, 'norm').statistic; scipy.stats.kstwobign.sf(...) for the p-value | 1e-9 rel (statistic); 1e-9 abs (p-value) | kstest_normal_matches_scipy | covered |
 | scikit | scikit::stats/hypothesis::mannwhitneyu | scipy.stats.mannwhitneyu(X, Y, use_continuity=False, method='asymptotic') | 1e-9 rel | mannwhitneyu_matches_scipy | covered |
 | scikit | scikit::stats/hypothesis::pearsonr | scipy.stats.pearsonr(X, Y) | 1e-9 rel | pearsonr_matches_scipy | covered |
 | scikit | scikit::stats/hypothesis::spearmanr | scipy.stats.spearmanr(X, Y) | 1e-9 rel | spearmanr_matches_scipy | covered |

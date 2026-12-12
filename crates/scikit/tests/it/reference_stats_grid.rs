@@ -507,9 +507,7 @@ fn mannwhitneyu_matches_scipy() {
 fn kstest_normal_matches_scipy() {
     let r = kstest_normal(&sample_x());
     assert_close(r.statistic, "ks_stat", 1e-9);
-    // scikit keeps only the first term of the Kolmogorov series; SciPy sums all terms.
-    // On this sample the difference is about 1.7e-7 (absolute), so the check is 1e-6.
-    assert_close_abs(r.pvalue, "ks_p_asym", 0.0, 1e-6);
+    assert_close_abs(r.pvalue, "ks_p_asym", 0.0, 1e-9);
 }
 
 #[test]

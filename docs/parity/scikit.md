@@ -136,7 +136,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | spatial::manhattan | scipy.spatial.distance.cityblock | has | crates/scikit/src/spatial/distance.rs |
 | spatial::chebyshev | scipy.spatial.distance.chebyshev | has | crates/scikit/src/spatial/distance.rs |
 | spatial::minkowski | scipy.spatial.distance.minkowski | has | crates/scikit/src/spatial/distance.rs |
-| spatial::cosine_distance | scipy.spatial.distance.cosine | has | crates/scikit/src/spatial/distance.rs |
+| spatial::cosine_distance | scipy.spatial.distance.cosine | partial | crates/scikit/src/spatial/distance.rs; a zero vector gives 1; SciPy gives NaN |
 | spatial::pdist | scipy.spatial.distance.pdist | partial | crates/scikit/src/spatial/distance.rs; metrics euclidean, cityblock, chebyshev and cosine only |
 | spatial::cdist | scipy.spatial.distance.cdist | partial | crates/scikit/src/spatial/distance.rs; metrics euclidean, cityblock, chebyshev and cosine only |
 | spatial::squareform | scipy.spatial.distance.squareform | partial | crates/scikit/src/spatial/distance.rs; condensed to square only |
@@ -168,7 +168,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | stats::harmonic_mean | scipy.stats.hmean | has | crates/scikit/src/stats/descriptive.rs |
 | stats::trim_mean | scipy.stats.trim_mean | has | crates/scikit/src/stats/descriptive.rs |
 | stats::sem | scipy.stats.sem | has | crates/scikit/src/stats/descriptive.rs |
-| stats::variation | scipy.stats.variation | partial | crates/scikit/src/stats/descriptive.rs; sample std with ddof 1; SciPy default ddof 0 |
+| stats::variation | scipy.stats.variation | partial | crates/scikit/src/stats/descriptive.rs; sample std with ddof 1 and divides by `abs(mean)`; SciPy default ddof 0, divides by `mean` |
 | stats::median_abs_deviation | scipy.stats.median_abs_deviation | has | crates/scikit/src/stats/descriptive.rs |
 | stats::describe | scipy.stats.describe | partial | crates/scikit/src/stats/descriptive.rs; returns a struct, not a tuple |
 | stats::DescribeResult | none (tuple in SciPy) | has | crates/scikit/src/stats/descriptive.rs |
