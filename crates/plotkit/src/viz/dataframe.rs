@@ -253,16 +253,27 @@ impl<'a, P: Plottable> DataFramePlotter<'a, P> {
     }
 
     /// Create a heatmap from a 2D grid of values (each column is a column of the matrix).
+    ///
+    /// Column `i` of `cols` is column `i` of the matrix. A name that is not a numeric column
+    /// is skipped. A column shorter than the longest one has missing cells (`f64::NAN`),
+    /// which the chart does not fill.
     pub fn heatmap(&self, cols: &[&str]) -> Option<Chart> {
-        let mut matrix = Vec::new();
-        for &col in cols {
-            if let Some(row) = self.data.get_f64_column(col) {
-                matrix.push(row);
-            }
-        }
-        if matrix.is_empty() {
+        let columns: Vec<Vec<f64>> = cols
+            .iter()
+            .filter_map(|&col| self.data.get_f64_column(col))
+            .collect();
+        let n_rows = columns.iter().map(Vec::len).max().unwrap_or(0);
+        if n_rows == 0 {
             return None;
         }
+        let matrix: Vec<Vec<f64>> = (0..n_rows)
+            .map(|r| {
+                columns
+                    .iter()
+                    .map(|c| c.get(r).copied().unwrap_or(f64::NAN))
+                    .collect()
+            })
+            .collect();
         let mut chart = Chart::new()
             .size(self.width, self.height)
             .add_series(DataSeries::heatmap(matrix));
