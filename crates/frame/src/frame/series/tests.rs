@@ -705,6 +705,9 @@ fn clip_bounds_numbers_and_keeps_text() {
         s.clip(2.0, 8.0).values(),
         &[Value::Float(2.0), Value::Float(5.0), Value::Float(8.0)]
     );
+    // pandas: pd.Series([1.0, 5.0, 10.0]).clip(8, 2)
+    assert_eq!(s.clip(8.0, 2.0).values(), s.clip(2.0, 8.0).values());
+    assert_eq!(s.clip(f64::NAN, 8.0).values()[0], Value::Float(1.0));
     let text = Series::new(vec![Value::String("x".to_string())]);
     assert_eq!(
         text.clip(0.0, 1.0).values(),
@@ -1351,6 +1354,9 @@ fn two_series_pair_their_rows_by_position() {
     // With an alignment, the correlation would be 1.
     assert!((a.corr(&sorted).unwrap() + 0.5).abs() < 1e-12);
 
+    let columns = vec![("a", a.clone()), ("s", sorted.clone())];
+    let both = crate::frame::DataFrame::from_columns(columns).unwrap();
+    assert_eq!(both.get("s").unwrap().values(), sorted.values());
     let mut df = crate::frame::DataFrame::from_columns(vec![("a", a)]).unwrap();
     df.insert("s", sorted.clone()).unwrap();
     assert_eq!(df.get("s").unwrap().values(), sorted.values());

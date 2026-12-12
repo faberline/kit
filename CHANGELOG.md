@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `solve_ivp` with RK45 estimates its first step. Before, a large `max_step` was the first step, so the solver could step over a feature and report success. An infinite `max_step` is valid for RK45 (#1686).
+- scikit: `ln_gamma` has a small relative error near 1 and 2 (#1686).
+- frame: `Series::clip` with the limits in the wrong order gives the same result as in the right order, as in pandas (#1686).
+- frame: the docs say that `DataFrame::from_columns` pairs the rows by position (#1686).
 - scikit: `solve_ivp` has the argument `atol`. Before, `rtol` was an absolute error for a state below 1, so a small state, such as a concentration of 1e-9, gave a wrong result with `success = true` (#1684).
 - frame: `min` gives NaN for data with a Float NaN, as `max` and `mean` do, also in a group, `describe` and `pivot_table`. Before, it gave a number (#1684).
 - frame: a Float NaN is after the numbers in a descending sort too. Before, it was first (#1684).

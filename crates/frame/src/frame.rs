@@ -2,8 +2,8 @@
 //!
 //! # Two series: by position
 //!
-//! The operators `+`, `-`, `*` and `/`, [`Series::corr`], [`DataFrame::insert`] and
-//! [`DataFrame::assign`] pair the first row with the first row, the second with the second, and
+//! The operators `+`, `-`, `*` and `/`, [`Series::corr`],
+//! [`DataFrame::from_columns`], [`DataFrame::insert`] and [`DataFrame::assign`] pair the first row with the first row, the second with the second, and
 //! so on. They do not look at the row labels. pandas pairs the rows with the same label. This
 //! makes a difference after a sort or a filter: a sorted column goes into a frame in its
 //! sorted order.
@@ -31,7 +31,8 @@
 //!   NaN is the same key in a group or a join. pandas treats such a NaN as missing, so use
 //!   `Value::Null` for a missing value.
 //! - The windows (`rolling`, `expanding`, `ewm`) and the cumulative functions (`cumsum`,
-//!   `cumprod`, `cummax`, `cummin`) skip such a NaN, as pandas does.
+//!   `cumprod`, `cummax`, `cummin`) skip such a NaN, as pandas does. So do `Min` and `Max` of
+//!   `resample` in the crate `scikit`.
 //! - When such a NaN changes its type, it becomes `Null`: in [`Series::astype`] to `int`,
 //!   `str` or `bool`, in a column that mixes it with text or booleans, and in a file that has
 //!   no NaN number. `write_csv` writes `NaN`, which `read_csv` reads as `Null`, and JSON gets

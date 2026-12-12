@@ -38,6 +38,10 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- scikit: `solve_ivp` with RK45 estimates its first step, and a step grows to at most 10 times its size (#1686), as in SciPy. A step is never longer than 1/10 of the span. Before, the first step was `max_step`. The points of the result and `nfev` are different. `max_step` can be infinite for RK45.
+- scikit: `solve_ivp` with RK45 gives `success = false` for an `rtol` or `atol` that is negative, NaN or infinite (#1684).
+- scikit: `ln_gamma` is exactly 0 at 1 and 2 (#1684), and has a small relative error near them (#1686). `lower_incomplete_gamma(1, inf)` is 1.
+- frame: `Series::clip` with `lower` above `upper` uses the two in the other order (#1686), as pandas does.
 - scikit: `solve_ivp` has a new last argument `atol`, the absolute error of a step in the unit of the state (#1684). The limit of a step is `atol + rtol * |y|`, as in SciPy. Before, it was `rtol` for each state below 1, so a small state gave a wrong result with `success = true`. Give 1e-6 for the default of SciPy, or a value far below the smallest state that matters.
 - frame: `Series::min`, the `min` of a group, the `min` of `describe` and `pivot_table` with `AggFunc::Min` are NaN when the data holds a Float NaN, as `max` and `mean` are (#1684).
 - frame: a sort in descending order puts a Float NaN after the numbers (#1684), as pandas does. Before, it was first. This applies to `Series::sort`, `sort_values`, `sort_values_by` and `nlargest`.

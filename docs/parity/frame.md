@@ -37,7 +37,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
 | DataFrame::new | DataFrame() | has | crates/frame/src/frame/dataframe.rs |
-| DataFrame::from_columns | DataFrame(dict) | has | crates/frame/src/frame/dataframe.rs |
+| DataFrame::from_columns | DataFrame(dict) | partial | crates/frame/src/frame/dataframe.rs; by position, pandas aligns the row labels |
 | DataFrame::from_map | DataFrame(dict of lists) | partial | crates/frame/src/frame/dataframe.rs; column order is the HashMap order |
 | DataFrame::shape | DataFrame.shape | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::nrows | DataFrame.shape[0] | has | crates/frame/src/frame/dataframe.rs |
