@@ -424,6 +424,7 @@ mod tests {
             .add_f64("b", vec![4.0, 5.0])
             .add_f64("skip", vec![0.0]);
         let plotter = DataFramePlotter::new(&data);
+        assert!(plotter.heatmap(&["missing"]).is_none());
         let chart = plotter.heatmap(&["a", "missing", "b"]).unwrap();
         match &chart.series[0] {
             DataSeries::Heatmap { data, .. } => {
