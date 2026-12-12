@@ -777,17 +777,23 @@ mod tests {
         let (old, new) = ("old ".repeat(10_000), "new".to_string());
         for n in 0..50 {
             let key = format!("k{n}");
-            assert!(futures::poll!(cp.save(&key, &old)).is_pending());
-            assert!(futures::poll!(cp.delete(&key)).is_pending());
+            // One poll starts the work. A fast disk can end it before the poll returns.
+            let _ = futures::poll!(cp.save(&key, &old));
+            let _ = futures::poll!(cp.delete(&key));
             cp.save(&key, &new).await.unwrap();
         }
         // The cancelled calls end on the other threads.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let count = || std::fs::read_dir(tmp.path()).unwrap().count();
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if count() == 50 {
+                break;
+            }
+        }
         for n in 0..50 {
             let stored = cp.load(&format!("k{n}")).await.unwrap();
             assert_eq!(stored.as_ref(), Some(&new));
         }
-        let count = || std::fs::read_dir(tmp.path()).unwrap().count();
         assert_eq!(count(), 50);
 
         // The caller stops to wait while the file is written.

@@ -604,23 +604,30 @@ mod tests {
         for n in 0..50 {
             let id = format!("s{n}");
             let old = SessionState::with_title(&id, "old ".repeat(10_000));
-            assert!(futures::poll!(storage.save_session(&old)).is_pending());
-            assert!(futures::poll!(storage.delete_session(&id)).is_pending());
+            // One poll starts the work. A fast disk can end it before the poll returns.
+            let _ = futures::poll!(storage.save_session(&old));
+            let _ = futures::poll!(storage.delete_session(&id));
             let new = SessionState::with_title(&id, "new");
             storage.save_session(&new).await.unwrap();
         }
         // The cancelled calls end on the other threads.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let count = || fs::read_dir(temp.path()).unwrap().count();
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if count() == 50 {
+                break;
+            }
+        }
         let listed = storage.list_sessions().await.unwrap();
         assert_eq!(listed.len(), 50);
         assert!(listed.iter().all(|info| info.title == "new"));
-        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 50);
+        assert_eq!(count(), 50);
 
         // The caller stops to wait while the file is written.
         let path = temp.path().join("s0.json");
         let result = write_session(&path, "s0", b"{}", &AtomicBool::new(true));
         assert!(matches!(result, Err(AgentError::Cancelled)));
-        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 50);
+        assert_eq!(count(), 50);
     }
 
     /// Two saves at the same time do not replace the session of each other (#1686).
