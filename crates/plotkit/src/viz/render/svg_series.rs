@@ -900,6 +900,13 @@ mod tests {
     }
 
     #[test]
+    fn a_histogram_without_data_or_bins_has_no_layout() {
+        assert!(histogram_layout(&[], 4).is_none());
+        assert!(histogram_layout(&[f64::NAN], 4).is_none());
+        assert!(histogram_layout(&[1.0, 2.0], 0).is_none());
+    }
+
+    #[test]
     fn histogram_bars_line_up_with_the_axis_ticks() {
         let svg = render_series(crate::viz::series_data::DataSeries::histogram(
             vec![0.5, 9.7],
