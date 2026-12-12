@@ -99,8 +99,9 @@ impl ArimaModel {
     /// # Errors
     ///
     /// Returns [`TsError::InsufficientData`] if `data` has fewer than `p + d + q + 2`
-    /// values. Returns [`TsError::ConvergenceFailed`] if the search with `q > 0`
-    /// finds no optimum.
+    /// values. With `q > 0`, returns [`TsError::InvalidParameter`] if `data` or its
+    /// differences hold a value that is not finite, and [`TsError::ConvergenceFailed`] if
+    /// the search finds no optimum.
     ///
     /// # Examples
     ///
@@ -721,9 +722,14 @@ impl ArmaCss<'_> {
 
     /// The best end of all searches, or `None` when it is not an optimum.
     fn fit(&self) -> Option<Vec<f64>> {
+        self.best_of(self.starts(), MAX_ITERATIONS)
+    }
+
+    /// [`ArmaCss::fit`] from these start points, with this limit for the second search.
+    fn best_of(&self, starts: Vec<Vec<f64>>, limit: usize) -> Option<Vec<f64>> {
         let by_css = |a: &CssFit, b: &CssFit| a.css.total_cmp(&b.css);
-        let starts = self.starts().into_iter();
         let mut coarse: Vec<_> = starts
+            .into_iter()
             .map(|s| self.search(s, COARSE_ITERATIONS, false))
             .collect();
         coarse.sort_by(by_css);
@@ -731,13 +737,7 @@ impl ArmaCss<'_> {
         coarse.dedup_by(|a, b| a.css - b.css <= 1e-9 * b.css);
         let fine = coarse.into_iter().take(3);
         let best = fine
-            .map(|c| {
-                self.search(
-                    c.params,
-                    MAX_ITERATIONS,
-                    self.p + self.q <= MAX_NEWTON_ORDER,
-                )
-            })
+            .map(|c| self.search(c.params, limit, self.p + self.q <= MAX_NEWTON_ORDER))
             .min_by(by_css)?;
         (best.converged && best.css.is_finite()).then_some(best.params)
     }
@@ -862,6 +862,11 @@ fn hannan_rissanen(data: &[f64], p: usize, q: usize) -> Option<(Vec<f64>, Vec<f6
 /// `scale` is the largest absolute value of the series before centering, as for
 /// [`yule_walker`].
 fn fit_arma_css(data: &[f64], p: usize, q: usize, scale: f64) -> Result<(Vec<f64>, Vec<f64>)> {
+    if data.iter().any(|x| !x.is_finite()) {
+        return Err(TsError::InvalidParameter(
+            "the data or the differences hold a value that is not finite".into(),
+        ));
+    }
     let n = data.len();
     let variance = data.iter().map(|x| x * x).sum::<f64>() / n as f64;
     if n <= p.max(q) || super::acf::is_constant(variance, scale, n) {
@@ -1155,6 +1160,80 @@ mod tests {
         assert_eq!(partials_from_coeffs(&[f64::NAN]), [0.0]);
     }
 
+    /// Without the second derivatives the search is slow along a flat line. It ends when
+    /// the sum does not fall any more, at the same point as the search with them.
+    #[test]
+    fn a_search_that_makes_no_progress_ends() {
+        let noise: Vec<f64> = simulate(&[], &[], 300).iter().map(|x| x - 5.0).collect();
+        let problem = ArmaCss {
+            data: &noise,
+            p: 2,
+            q: 1,
+        };
+        let slow = problem.search(vec![0.5; 3], MAX_ITERATIONS, false);
+        let fast = problem.search(vec![0.5; 3], MAX_ITERATIONS, true);
+        assert!(slow.converged && fast.converged);
+        assert!((slow.css / fast.css - 1.0).abs() < 1e-8);
+        for (a, b) in slow.params.iter().zip(&fast.params) {
+            assert!((a - b).abs() < 1e-3, "{:?} {:?}", slow.params, fast.params);
+        }
+        // With too few steps the search has no optimum.
+        assert!(!problem.search(vec![0.5; 3], 3, false).converged);
+    }
+
+    #[test]
+    fn solve_spd_refuses_a_matrix_that_is_not_positive_definite() {
+        let x = solve_spd(vec![4.0, 1.0, 1.0, 3.0], vec![1.0, 2.0]).unwrap();
+        assert!((x[0] - 1.0 / 11.0).abs() < 1e-15 && (x[1] - 7.0 / 11.0).abs() < 1e-15);
+        assert_eq!(solve_spd(vec![1.0, 2.0, 2.0, 1.0], vec![1.0, 1.0]), None);
+        assert_eq!(solve_spd(vec![0.0], vec![1.0]), None);
+    }
+
+    #[test]
+    fn the_two_step_estimate_needs_enough_values() {
+        assert_eq!(hannan_rissanen(&[1.0, -1.0, 1.0], 1, 1), None);
+        assert_eq!(hannan_rissanen(&[1.0, -1.0, 2.0, 0.5, -1.0], 1, 1), None);
+        // The fit then starts from the grid only.
+        let data = [1.0, -1.0, 2.0, 0.5, -1.0];
+        let starts = |data| ArmaCss { data, p: 1, q: 1 }.starts().len();
+        assert_eq!(starts(&data), 12);
+        assert_eq!(starts(&simulate(&[], &[], 50)), 13);
+        let model = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 1)).unwrap();
+        assert!(model.ma_coeffs()[0].abs() <= MAX_PARTIAL);
+    }
+
+    #[test]
+    fn a_step_stops_at_the_limit_of_a_parameter() {
+        let normal = |jte: &[f64], jtj: &[f64]| Normal {
+            css: 1.0,
+            jtj: jtj.to_vec(),
+            jte: jte.to_vec(),
+        };
+        let matrix = [1.0, 0.1, 0.1, 1.0];
+        // The first parameter would go to 5.0. It stops at the limit, and the step of
+        // the second one takes that into account: 0.5 - 0.1 * 0.999.
+        let at = normal(&[-5.0, -0.5], &matrix);
+        let next = damped_step(&at, &matrix, &[0.0, 0.0], 0.0).unwrap();
+        assert_eq!(next[0], MAX_PARTIAL);
+        assert!(
+            (next[1] - (0.5 - 0.1 * MAX_PARTIAL)).abs() < 1e-15,
+            "{next:?}"
+        );
+        // At the limit a parameter stays there while the sum falls outside of it.
+        let next = damped_step(&at, &matrix, &[MAX_PARTIAL, 0.0], 0.0).unwrap();
+        assert!((next[0] - MAX_PARTIAL).abs() < 1e-15 && (next[1] - 0.5).abs() < 1e-15);
+        // A parameter with no effect on the residuals does not move.
+        let at = normal(&[-0.5, 0.0], &[1.0, 0.0, 0.0, 0.0]);
+        let next = damped_step(&at, &at.jtj, &[0.0, 0.3], 0.0).unwrap();
+        assert_eq!(next, [0.5, 0.3]);
+        // A matrix of second derivatives can be indefinite: there is no step.
+        let at = normal(&[-0.5, 0.1], &matrix);
+        assert_eq!(
+            damped_step(&at, &[1.0, 2.0, 2.0, 1.0], &[0.0, 0.0], 0.0),
+            None
+        );
+    }
+
     /// A pure wave has an AR(2) part that is just not stationary.
     #[test]
     fn the_fit_stops_at_the_limit_of_a_stationary_model() {
@@ -1193,8 +1272,29 @@ mod tests {
 
     #[test]
     fn an_arma_fit_of_values_that_are_not_finite_is_an_error() {
-        let err = ArimaModel::fit(&[f64::NAN; 20], ArimaOrder::new(1, 0, 1)).unwrap_err();
-        assert!(matches!(err, TsError::ConvergenceFailed(_)), "{err:?}");
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut data = simulate(&[], &[], 20);
+            data[7] = bad;
+            let err = ArimaModel::fit(&data, ArimaOrder::new(1, 0, 1)).unwrap_err();
+            assert!(matches!(err, TsError::InvalidParameter(_)), "{err:?}");
+        }
+    }
+
+    /// The limit in `docs/limits.md`: an order above `MAX_NEWTON_ORDER` can end without
+    /// an optimum. It is an error, not a wrong model.
+    #[test]
+    fn a_fit_without_an_optimum_is_an_error() {
+        let noise = simulate(&[], &[], 300);
+        let x: Vec<f64> = noise.iter().map(|x| x - 5.0).collect();
+        let problem = ArmaCss {
+            data: &x,
+            p: 2,
+            q: 1,
+        };
+        assert!(problem.best_of(vec![vec![0.5; 3]], 0).is_none());
+        assert!(problem
+            .best_of(vec![vec![0.5; 3]], MAX_ITERATIONS)
+            .is_some());
     }
 
     #[test]

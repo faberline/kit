@@ -445,9 +445,15 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// constant, or holds a NaN or an infinite value.
 ///
 /// The mean and the standard deviation come from the data, so the p-value is the one of
-/// the test of Lilliefors. It comes from the formula of Dallal and Wilkinson (1986), and
-/// above 0.1 from the modified statistic of Stephens (1974). Both are approximations for
-/// 5 or more values. With fewer values the test tells almost nothing.
+/// the test of Lilliefors. Up to 0.1 it comes from the formula of Dallal and Wilkinson
+/// (1986), as in statsmodels `lilliefors(x, pvalmethod='approx')`. Above 0.1 it comes from
+/// the modified statistic of Stephens (1974). There statsmodels reads a table of simulated
+/// values, so its p-value is a little different.
+///
+/// Both formulas are approximations for 5 or more values. With fewer values the test tells
+/// almost nothing. The p-value is not continuous at 0.1: it can go up by some hundredths
+/// where the formula changes. For some thousand values or more, a p-value below 0.1 is too
+/// large: a true 0.05 gives 0.07 for 10,000 values.
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
     let mean = mean_of(x);
@@ -642,9 +648,38 @@ mod tests {
         // Uniform values are not normal.
         let x: Vec<f64> = (0..400).map(|_| uniform()).collect();
         assert!(kstest_normal(&x).pvalue < 0.01);
+        // Above 0.1: the 15 % point of Stephens (1974) is 0.775 for the modified statistic.
+        for n in [10.0_f64, 50.0, 1000.0] {
+            let d = 0.775 / (n.sqrt() - 0.01 + 0.85 / n.sqrt());
+            let p = lilliefors_pvalue(d, n);
+            assert!((p - 0.15).abs() < 0.005, "{n}: {p}");
+        }
         // The ends of the approximation.
         assert_eq!(lilliefors_pvalue(0.01, 100.0), 1.0);
         assert!(lilliefors_pvalue(0.9, 100.0) < 1e-100);
+    }
+
+    /// The limits in `docs/limits.md`.
+    #[test]
+    fn the_limits_of_the_lilliefors_pvalue() {
+        // The 5 % point of Stephens (1974) is 0.895 for the modified statistic.
+        for (n, want) in [(100.0_f64, 0.050), (1e4, 0.069), (1e6, 0.097)] {
+            let d = 0.895 / (n.sqrt() - 0.01 + 0.85 / n.sqrt());
+            let p = lilliefors_pvalue(d, n);
+            assert!((p - want).abs() < 0.001, "{n}: {p}");
+        }
+        // The step at 0.1.
+        let steps = (0..10_000).map(|i| lilliefors_pvalue(0.005 + f64::from(i) * 1e-6, 1e4));
+        let steps: Vec<f64> = steps.collect();
+        let up = steps.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+        assert!((0.01..0.05).contains(&up), "{up}");
+        // Two values always give the same p-value.
+        assert_eq!(
+            kstest_normal(&[1.0, 2.0]).pvalue,
+            kstest_normal(&[0.0, 9.0]).pvalue
+        );
+        assert!(kstest_normal(&[1e300, 2e300, 4e300]).pvalue.is_nan());
+        assert!(kstest_normal(&[1e-300, 2e-300, 4e-300]).pvalue.is_nan());
     }
 
     #[test]

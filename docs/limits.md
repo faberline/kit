@@ -99,12 +99,22 @@ Test: `crates/scikit/src/stats/distributions.rs::a_cdf_of_a_count_above_2_pow_53
 
 Test: `crates/frame/tests/it/value_int_float_exact.rs::a_float_result_rounds_an_int_above_2_pow_53`
 
+### scikit kstest_normal p-value
+
+- Item: `kstest_normal` (`crates/scikit/src/stats/hypothesis.rs`).
+- Input: 2 to 4 values, some thousand values or more, or values near 1e300 or 1e-300.
+- Behaviour: with 2 to 4 values the p-value is rough (statsmodels refuses fewer than 4). For a large sample a p-value below 0.1 is too large: a true 0.05 gives 0.07 for 10,000 values and 0.10 for 1,000,000. Where the formula changes, at 0.1, the p-value can go up by 0.01 to 0.05 when the statistic gets larger. The result is NaN when the squares of the values are outside the range of `f64`.
+- Reason: the formula of Dallal and Wilkinson is an approximation, and statsmodels uses the same one up to 0.1.
+
+Test: `crates/scikit/src/stats/hypothesis.rs::the_limits_of_the_lilliefors_pvalue`
+
 ### scikit ArimaModel near the limit of a stationary model
 
 - Item: `ArimaModel::fit` with `q > 0` (`crates/scikit/src/ts/arima.rs`).
 - Input: a series whose best model is not stationary or not invertible, for example a pure wave.
 - Behaviour: no partial autocorrelation of the AR or the MA part is above 0.999 in absolute value. The fit stops there. The sum of squares can have more than one minimum; the search starts at many points, but a short series can give a local minimum.
 - Reason: outside the limit the forecast can grow without end.
+- A model of a high order can end with `TsError::ConvergenceFailed`: sometimes for (4, 4) with 300 values or fewer, and often when `p + q` is above 12.
 
 Test: `crates/scikit/src/ts/arima.rs::the_fit_stops_at_the_limit_of_a_stationary_model`
 

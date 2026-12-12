@@ -216,7 +216,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | stats::chisquare | scipy.stats.chisquare | has | crates/scikit/src/stats/hypothesis.rs |
 | stats::pearsonr | scipy.stats.pearsonr | has | crates/scikit/src/stats/hypothesis.rs |
 | stats::spearmanr | scipy.stats.spearmanr | has | crates/scikit/src/stats/hypothesis.rs; fixed in issue 55 (tie-averaged ranks) |
-| stats::kstest_normal | statsmodels.stats.diagnostic.lilliefors(x) | has | crates/scikit/src/stats/hypothesis.rs; estimates mean and std from the data; the p-value of `pvalmethod='approx'`, and above 0.1 the polynomial of Stephens |
+| stats::kstest_normal | statsmodels.stats.diagnostic.lilliefors(x) | partial | crates/scikit/src/stats/hypothesis.rs; estimates mean and std from the data; a p-value up to 0.1 is the one of `pvalmethod='approx'`; above 0.1 kit uses the polynomial of Stephens and statsmodels a simulated table |
 | stats::mannwhitneyu | scipy.stats.mannwhitneyu | partial | crates/scikit/src/stats/hypothesis.rs; asymptotic p-value without continuity correction (`method='asymptotic', use_continuity=False`); fixed in issue 55 (tie-averaged ranks) |
 
 ## ts
