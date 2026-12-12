@@ -114,6 +114,7 @@ impl KdTree {
     /// Query k nearest neighbors to the given point.
     ///
     /// Returns neighbors sorted by distance (closest first).
+    /// A `k` larger than the number of points returns every point.
     ///
     /// # Panics
     ///
@@ -127,7 +128,8 @@ impl KdTree {
         );
         assert!(k > 0, "k must be > 0");
 
-        let mut best: Vec<Neighbor> = Vec::with_capacity(k + 1);
+        let mut best: Vec<Neighbor> =
+            Vec::with_capacity(k.min(self.points.len()).saturating_add(1));
         if !self.nodes.is_empty() {
             self.query_recursive(0, point, k, &mut best);
         }
@@ -281,6 +283,16 @@ mod tests {
 
     fn tree_2d() -> KdTree {
         KdTree::new(&[vec![0.0, 0.0], vec![1.0, 1.0]])
+    }
+
+    #[test]
+    fn query_accepts_a_k_larger_than_the_point_count() {
+        let t = KdTree::new(&[vec![0.0], vec![1.0]]);
+        for k in [usize::MAX, 1usize << 60] {
+            let r = t.query(&[0.4], k);
+            assert_eq!(r.len(), 2);
+            assert!(r[0].distance <= r[1].distance);
+        }
     }
 
     #[test]
