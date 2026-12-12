@@ -2,7 +2,7 @@
 
 ## Versioning
 
-kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.4`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
+kit follows Semantic Versioning. The crates are at the release candidate `1.0.0-rc.5`. A breaking change before `1.0.0` is still possible; it is listed below. From `1.0.0` no breaking change comes before `2.0.0`.
 
 ## What is public API
 
@@ -36,7 +36,9 @@ The minimum supported Rust version is `1.99.1`. It is the `rust-version` key of 
 
 Change the item, make the public API block again in the same pull request, and add a line under `Unreleased` in `CHANGELOG.md`.
 
-## Breaking changes after 1.0.0-rc.4
+## Breaking changes in 1.0.0-rc.5
+
+These changes are in the tag `v1.0.0-rc.5`. [CHANGELOG.md](../CHANGELOG.md) lists them under `1.0.0-rc.5`.
 
 - scikit: the fields of `ArimaModel` are private (#1283). Read them with `p`, `d`, `q`, `ar_coeffs`, `ma_coeffs` and `intercept`. `ar_coeffs` and `ma_coeffs` return `&[f64]`. Before, the fields were public and writable, so a caller could set `p` above the length of `ar_coeffs`, and `forecast`, `fitted_values` and `aic` then panicked with an index out of bounds.
 - scikit: the fields of `HoltWintersResult` are private (#1317). Read them with `fitted`, `params`, `level`, `trend` and `seasonal_components`. `fitted` and `seasonal_components` return `&[f64]`, and `params` returns `&HoltWintersParams`. Before, the fields were public and writable, so a caller could set `params.period` to 0 or above the length of `seasonal_components`, and `forecast` then panicked.

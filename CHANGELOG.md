@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 1.0.0-rc.5 - 2026-12-12
+
 - scikit: `solve_ivp` returns `success = false` with the points so far when `f` returns a derivative whose length is not `y0.len()`, for every solver. `euler` and `rk4` panic with `f must return y.len() values` in this case, and their docs have a `# Panics` section. Before, `rk4` and RK45 panicked with an index out of bounds, and Euler dropped state values and returned `success = true`. (#1571)
 
 - kit-http: Security fix. `is_blocked_address` now decodes the client IPv4 address of a Teredo address (`2001::/32`, the NOT of the last 32 bits) and blocks it when that address is not public. It also blocks the IPv6 IETF protocol assignments `2001::/23` and the documentation prefix `2001:db8::/32`. Before, `2001::80ff:fffe` (Teredo of 127.0.0.1) was allowed with `block_private_addresses`. (#1568)
