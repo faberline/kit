@@ -312,6 +312,26 @@ impl SecurityPolicy {
             )));
         }
 
+        if command
+            .as_bytes()
+            .windows(2)
+            .any(|w| w[0] == b'\\' && matches!(w[1], b'x' | b'u' | b'U' | b'0'..=b'9'))
+        {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "A backslash escape that can build a shell metacharacter at run time is not allowed: '{}'",
+                command
+            )));
+        }
+
+        for part in command.split([';', '&', '|', '\n']) {
+            if let Some(reason) = evaluates_variable(part) {
+                return Err(AgentError::CommandNotAllowed(format!(
+                    "{} evaluates the value of a variable as arithmetic and can run a command: '{}'",
+                    reason, command
+                )));
+            }
+        }
+
         let mut words = command
             .split([';', '&', '|', '\n'])
             .filter_map(|part| part.split([' ', '\t']).find(|word| !word.is_empty()))
@@ -405,6 +425,74 @@ fn unsafe_expansion(command: &str) -> Option<&str> {
                 !name.is_some_and(is_name)
             })
         })
+}
+
+/// Words that start a wrapper around another command. `evaluates_variable`
+/// looks past them.
+const WRAPPERS: [&str; 10] = [
+    "builtin", "command", "exec", "env", "time", "nohup", "nice", "sudo", "xargs", "timeout",
+];
+
+/// Builtins that take a variable name or value and evaluate it as arithmetic
+/// when a flag asks for it (a subscript such as `a[$(cmd)]` runs `cmd`).
+const DECLARE_LIKE: [&str; 5] = ["declare", "typeset", "local", "export", "readonly"];
+
+/// Find a builtin that evaluates the value of a variable as arithmetic in one
+/// command part. A `$(` built at run time (see the escape check in
+/// `check_command`) would run there (#1557). Quotes and backslashes do not
+/// hide the word, because the shell removes them.
+fn evaluates_variable(part: &str) -> Option<&'static str> {
+    let words: Vec<String> = part
+        .split([' ', '\t'])
+        .filter(|w| !w.is_empty())
+        .map(|w| w.replace(['\'', '"', '\\'], ""))
+        .collect();
+    let mut at = 0;
+    while words
+        .get(at)
+        .is_some_and(|w| WRAPPERS.contains(&w.as_str()))
+    {
+        at += 1;
+        while words
+            .get(at)
+            .is_some_and(|w| w.starts_with('-') || w.contains('='))
+        {
+            at += 1;
+        }
+    }
+    let name = words.get(at)?.as_str();
+    let args = &words[at + 1..];
+    // The options of a builtin end at `--` or at the first other word.
+    let options = || {
+        args.iter()
+            .take_while(|a| a.as_str() != "--")
+            .take_while(|a| a.starts_with(['-', '+', '$']))
+    };
+    match name {
+        "let" => Some("let"),
+        "read" | "mapfile" | "readarray" | "unset" => {
+            Some("A builtin that sets a variable by name")
+        }
+        n if DECLARE_LIKE.contains(&n) => options()
+            .any(|a| a.starts_with('$') || a.contains(['i', 'a', 'A', 'n']))
+            .then_some("declare with -i, -a, -A or -n"),
+        "printf" => {
+            let first_is_variable = args.first().is_some_and(|a| a.starts_with('$'));
+            (first_is_variable || options().any(|a| a.contains('v'))).then_some("printf -v")
+        }
+        "test" => {
+            let operator = |a: &String| {
+                matches!(
+                    a.as_str(),
+                    "-v" | "-R" | "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" | "-a" | "-o"
+                )
+            };
+            let variable_operator = (args.len() >= 2 && args[0].starts_with('$'))
+                || (args.len() >= 3 && args[1].starts_with('$'));
+            (args.iter().any(operator) || variable_operator).then_some("test -v or a numeric test")
+        }
+        _ => None,
+    }
 }
 
 fn is_plain_command_name(word: &str) -> bool {
@@ -1238,6 +1326,122 @@ mod tests {
                 matches!(error, AgentError::CommandNotAllowed(_)),
                 "{command}"
             );
+        }
+    }
+
+    fn refused(allowed: &[&str], command: &str) {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(allowed.iter().map(|c| c.to_string()).collect())
+            .build();
+        let error = policy.check_command(command).unwrap_err();
+        assert!(
+            matches!(error, AgentError::CommandNotAllowed(_)),
+            "{command}"
+        );
+    }
+
+    #[test]
+    fn check_command_refuses_escape_that_builds_a_metacharacter() {
+        for command in [
+            "printf -v x 'b[\\x24\\x28touch pwned\\x29]'; declare -i y=x",
+            "printf 'b[\\u0024]'",
+            "printf 'b[\\U00000024]'",
+            "printf 'b[\\044\\050]'",
+            "printf 'b[\\0440]'",
+            "printf '%b' 'a\\1b'",
+        ] {
+            refused(&["printf", "declare", "let"], command);
+        }
+    }
+
+    #[test]
+    fn check_command_refuses_arithmetic_evaluators() {
+        for command in [
+            "let x",
+            "printf -v x 1",
+            "printf -vx 1",
+            "printf $f x 1",
+            "printf '-v' x 1",
+            "declare -i y=x",
+            "declare -ai y",
+            "declare -A y",
+            "declare -n y",
+            "declare $f y",
+            "typeset -i y",
+            "local -a y",
+            "export -a y",
+            "readonly -i y",
+            "test -v a",
+            "test 1 -eq 2",
+            "test 1 -ne 2",
+            "test 1 -lt 2",
+            "test 1 -le 2",
+            "test 1 -gt 2",
+            "test 1 -ge 2",
+            "test -R a",
+            "test a -a b",
+            "test a -o b",
+            "test $op 1",
+            "test 1 $op 2",
+            "read -a x",
+            "read x",
+            "mapfile x",
+            "readarray x",
+            "unset x",
+            "echo ok; let x",
+            "command let x",
+            "builtin -- declare -i x",
+            "env A=1 let x",
+        ] {
+            refused(
+                &[
+                    "printf",
+                    "declare",
+                    "typeset",
+                    "local",
+                    "export",
+                    "readonly",
+                    "test",
+                    "read",
+                    "mapfile",
+                    "readarray",
+                    "unset",
+                    "let",
+                    "echo",
+                    "command",
+                    "builtin",
+                    "env",
+                ],
+                command,
+            );
+        }
+    }
+
+    #[test]
+    fn check_command_allows_builtins_without_an_evaluator() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(
+                ["printf", "declare", "export", "test", "echo", "command"]
+                    .map(String::from)
+                    .to_vec(),
+            )
+            .build();
+        for command in [
+            "printf '%s\\n' a b",
+            "printf '%d' 5",
+            "printf -- '%s' $x",
+            "declare -x y",
+            "declare -p",
+            "export A=1",
+            "export -p",
+            "test -f a",
+            "test a = b",
+            "test -d $dir",
+            "echo let read unset",
+            "command echo x",
+            "command -- echo x",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
         }
     }
 
