@@ -18,6 +18,9 @@ impl SvgRenderer {
         style: &ChartStyle,
     ) {
         for ann in annotations {
+            if !self.is_drawable(ann, x_info, y_info) {
+                continue;
+            }
             match ann {
                 Annotation::Text(t) => self.render_text_annotation(t, x_info, y_info),
                 Annotation::Arrow(a) => self.render_arrow_annotation(a, x_info, y_info, style),
@@ -28,6 +31,39 @@ impl SvgRenderer {
                 Annotation::Circle(c) => self.render_circle_annotation(c, x_info, y_info),
             }
         }
+    }
+
+    /// True when each position and each size of `ann` is a finite number of pixels.
+    fn is_drawable(
+        &self,
+        ann: &Annotation,
+        x_info: Option<&TickInfo>,
+        y_info: Option<&TickInfo>,
+    ) -> bool {
+        let x = |v: f64| self.resolve_x(v, false, x_info);
+        let y = |v: f64| self.resolve_y(v, false, y_info);
+        let pixels = match ann {
+            Annotation::Text(t) => vec![
+                self.resolve_x(t.x, t.pixel_coords, x_info),
+                self.resolve_y(t.y, t.pixel_coords, y_info),
+                t.font_size,
+                t.rotation.unwrap_or(0.0),
+            ],
+            Annotation::Arrow(a) => {
+                vec![x(a.x2) - x(a.x1), y(a.y2) - y(a.y1), a.width, a.head_size]
+            }
+            Annotation::ReferenceLine(r) => match r.direction {
+                RefLineDirection::Horizontal => vec![y(r.value), r.width],
+                RefLineDirection::Vertical => vec![x(r.value), r.width],
+            },
+            Annotation::Rect(r) => vec![
+                x(r.x + r.width) - x(r.x),
+                y(r.y - r.height) - y(r.y),
+                r.opacity,
+            ],
+            Annotation::Circle(c) => vec![x(c.cx), y(c.cy), c.radius, c.opacity],
+        };
+        pixels.iter().all(|v| v.is_finite())
     }
 
     fn resolve_x(&self, val: f64, pixel: bool, info: Option<&TickInfo>) -> f64 {
@@ -389,6 +425,26 @@ mod tests {
         let svg = r.build_svg();
         assert!(svg.contains("<circle"));
         assert!(svg.contains("stroke="));
+    }
+
+    #[test]
+    fn an_annotation_with_a_non_finite_position_is_not_drawn() {
+        let style = ChartStyle::default();
+        let info = nice_ticks(0.0, 10.0, 5);
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let ann = [
+                Annotation::Text(TextAnnotation::new(v, 1.0, "a")),
+                Annotation::Text(TextAnnotation::new(1.0, 1.0, "a").rotation(v)),
+                Annotation::Arrow(ArrowAnnotation::new(1.0, 1.0, v, 2.0).label("a")),
+                Annotation::ReferenceLine(ReferenceLineAnnotation::horizontal(v).label("a")),
+                Annotation::ReferenceLine(ReferenceLineAnnotation::vertical(v).label("a")),
+                Annotation::Rect(RectAnnotation::new(v, 1.0, 1.0, 1.0)),
+                Annotation::Circle(CircleAnnotation::new(1.0, v, 1.0)),
+            ];
+            let mut r = SvgRenderer::new(400.0, 300.0);
+            r.render_annotations(&ann, Some(&info), Some(&info), &style);
+            assert!(r.elements.is_empty(), "{:?}", r.elements);
+        }
     }
 
     #[test]

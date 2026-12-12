@@ -210,6 +210,9 @@ impl DataSeries {
     }
 
     /// Create a box plot from multiple data groups.
+    ///
+    /// A whisker ends at the last value within 1.5 times the interquartile
+    /// range of the box. A value outside the whiskers is not drawn.
     pub fn box_plot(data: Vec<Vec<f64>>, labels: Vec<String>) -> Self {
         DataSeries::BoxPlot {
             data,

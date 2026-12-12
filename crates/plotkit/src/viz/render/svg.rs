@@ -2,7 +2,7 @@
 
 use super::svg_series::{bar_y_ticks, box_y_ticks, finite_groups, histogram_layout};
 use crate::viz::annotation::Annotation;
-use crate::viz::axis::{format_tick, is_constant_range, TickInfo};
+use crate::viz::axis::{format_tick, fraction, TickInfo};
 use crate::viz::chart::MAX_HISTOGRAM_BINS;
 use crate::viz::error::{Result, VizError};
 use crate::viz::series_data::DataSeries;
@@ -399,19 +399,11 @@ impl SvgRenderer {
     }
 
     pub(crate) fn map_x(&self, val: f64, min: f64, max: f64) -> f64 {
-        let range = max - min;
-        if is_constant_range(min, max) {
-            return self.margin.left + self.plot_width() / 2.0;
-        }
-        self.margin.left + (val - min) / range * self.plot_width()
+        self.margin.left + fraction(val, min, max) * self.plot_width()
     }
 
     pub(crate) fn map_y(&self, val: f64, min: f64, max: f64) -> f64 {
-        let range = max - min;
-        if is_constant_range(min, max) {
-            return self.margin.top + self.plot_height() / 2.0;
-        }
-        self.margin.top + self.plot_height() - (val - min) / range * self.plot_height()
+        self.margin.top + self.plot_height() - fraction(val, min, max) * self.plot_height()
     }
 
     // SVG primitives
@@ -620,17 +612,21 @@ pub(crate) fn box_stats(data: &[f64]) -> BoxStats {
     let q3 = percentile_sorted(&sorted, 0.75);
     let iqr = q3 - q1;
 
+    // With few values, no value may lie between the box and the fence. The
+    // whisker then ends at the box, as in Matplotlib.
     let whisker_low = sorted
         .iter()
         .copied()
         .find(|&v| v >= q1 - 1.5 * iqr)
-        .unwrap_or(sorted[0]);
+        .unwrap_or(q1)
+        .min(q1);
     let whisker_high = sorted
         .iter()
         .rev()
         .copied()
         .find(|&v| v <= q3 + 1.5 * iqr)
-        .unwrap_or(sorted[n - 1]);
+        .unwrap_or(q3)
+        .max(q3);
 
     BoxStats {
         median,
