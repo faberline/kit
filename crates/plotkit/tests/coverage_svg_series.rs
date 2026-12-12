@@ -438,3 +438,39 @@ fn svg_series_render_violin_grid_off_draws_no_grid() {
     assert!(count(&svg_of(violin()), GRID_STROKE) > 0);
     assert_eq!(count(&svg_with(violin(), no_grid()), GRID_STROKE), 0);
 }
+
+/// The shape of a chart does not depend on the unit of the data (#1628).
+#[test]
+fn svg_series_shape_follows_the_scale_of_the_data() {
+    fn shapes(svg: &str) -> Vec<&str> {
+        svg.lines()
+            .flat_map(|l| l.split('<'))
+            .filter(|e| e.starts_with("path") || e.starts_with("poly") || e.starts_with("circle"))
+            .collect()
+    }
+    // Powers of ten that keep the axis ticks the same.
+    type Make = fn(f64) -> DataSeries;
+    let charts: [Make; 3] = [
+        |u| {
+            let data = [1.0, 2.0, 2.5, 3.0, 4.0].map(|v| v * u).to_vec();
+            DataSeries::violin(vec![data], vec!["g".into()])
+        },
+        |u| {
+            let data = [1.0, 2.0, 4.0].map(|v| v * u).to_vec();
+            let axes = vec!["a".into(), "b".into(), "c".into()];
+            DataSeries::polar(axes, vec![("s".into(), data)])
+        },
+        |u| {
+            let z = vec![vec![0.0, u], vec![2.0 * u, 3.0 * u]];
+            DataSeries::surface_3d(vec![0.0, 1.0], vec![0.0, 1.0], z)
+        },
+    ];
+    for (i, make) in charts.iter().enumerate() {
+        let plain = svg_of(make(1.0));
+        assert!(!shapes(&plain).is_empty(), "chart {i}");
+        for unit in [1e-20, 1e-12, 1e17] {
+            let scaled = svg_of(make(unit));
+            assert_eq!(shapes(&plain), shapes(&scaled), "chart {i}, unit {unit:e}");
+        }
+    }
+}

@@ -38,6 +38,8 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- scikit: `optimize::linprog` returns `OptimizeError::InvalidInput` for a NaN or infinite value in `c`, `a_ub` or `b_ub` (#1628). Before, it could return `success: true`.
+- arraykit: `eigh` returns an error for a matrix that is not symmetric also when its entries are small: the tolerance is 1e-12 times the largest entry (#1628). Before, entries below 1e-12 always passed.
 - agent: `SecurityPolicy::check_command` refuses `jobs` with `-x`, also when `jobs` is in the list, and refuses a word of `jobs` that the shell can change after the check (#1626). `jobs`, `jobs -l` and `jobs -p` still pass.
 - agent: `SecurityPolicy::check_command` refuses `set` and `shopt` with an option that it does not know, for example `set -k`, `set -H`, `set -o history`, `set -o posix` and `shopt -s expand_aliases` (#1624). `set -euo pipefail` and `shopt -s nullglob` still pass. It refuses `time` with a word that starts with `-` other than one `-p`, also `time -- ls`. For `env`, an option after `--`, `-` or an assignment is the command name, so `env A=1 -i ls` is refused unless `-i` is in the list. It refuses an assignment to a name that has `POSIX`.
 - agent: `BashTool` and `StreamingBashTool` set `PATH` to `/usr/bin:/bin` when the shell gets no `PATH` from the host: `with_inherited_env` without `PATH`, or a host without `PATH` (#1624). Before, the shell used its own default, which ends with `.` in some builds.

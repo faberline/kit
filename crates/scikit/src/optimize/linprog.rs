@@ -30,6 +30,10 @@ pub struct LinprogResult {
 /// * `a_ub` - Inequality constraint matrix (m × n, row-major)
 /// * `b_ub` - Inequality constraint bounds (length m, must be non-negative)
 ///
+/// # Errors
+/// Returns `OptimizeError::InvalidInput` when a length does not match, when a bound is
+/// negative, and when a value is NaN or infinite.
+///
 /// # Example
 /// ```
 /// use scikit::optimize::linprog;
@@ -55,6 +59,14 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
             m,
             n
         )));
+    }
+    if [c, a_ub, b_ub]
+        .iter()
+        .any(|v| v.iter().any(|x| !x.is_finite()))
+    {
+        return Err(OptimizeError::InvalidInput(
+            "c, a_ub and b_ub must not contain NaN or infinity".into(),
+        ));
     }
     for (i, &b) in b_ub.iter().enumerate() {
         if b < 0.0 {
@@ -158,7 +170,9 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
                 let better = match pivot_row {
                     None => true,
                     // Bland: on a tie, the basic variable with the lowest index leaves.
-                    Some(row) if bland && (ratio - min_ratio).abs() <= 1e-12 => {
+                    // The tolerance is relative: an absolute one makes a tie of two small
+                    // ratios, and the larger one breaks a constraint.
+                    Some(row) if bland && (ratio - min_ratio).abs() <= 1e-12 * min_ratio.abs() => {
                         basis[i] < basis[row]
                     }
                     Some(_) => ratio < min_ratio,
@@ -408,5 +422,27 @@ mod tests {
         let a_ub = vec![1.0]; // wrong size
         let b_ub = vec![5.0];
         assert!(linprog(&c, &a_ub, &b_ub).is_err());
+    }
+
+    /// The bounds in another unit give the same solution in that unit (#1628).
+    #[test]
+    fn small_bounds_give_a_solution_that_keeps_the_constraints() {
+        let a = [1.0, 0.0, 0.0, 1.0, 0.0, 1.0];
+        for unit in [1.0, 1e-13, 1e-200, 1e200] {
+            let b = [unit, 2.0 * unit, unit];
+            let r = linprog(&[-1.0, -1.0], &a, &b).unwrap();
+            assert!(r.success);
+            assert_eq!(r.x, [unit, unit], "{unit:e}");
+        }
+    }
+
+    #[test]
+    fn non_finite_input_is_an_error() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for (c, a, b) in [(bad, 1.0, 1.0), (-1.0, bad, 1.0), (-1.0, 1.0, bad)] {
+                let err = linprog(&[c], &[a], &[b]).unwrap_err().to_string();
+                assert!(err.contains("NaN or infinity"), "{err}");
+            }
+        }
     }
 }
