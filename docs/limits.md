@@ -138,8 +138,8 @@ Test: `crates/plotkit/src/viz/chart.rs::a_histogram_with_too_many_bins_is_refuse
 ### plotkit chart with a bar series and a line series
 
 - Item: `Chart::add_series` (`crates/plotkit/src/viz/chart.rs`) (#1659).
-- Input: one chart with series that do not share axes, such as a bar series and a line series.
-- Behaviour: each kind draws its own axes in the same place, so the scales differ. Bar series share one y axis. Line, scatter and area series share one pair of axes, and so do histograms.
+- Input: one chart with series that do not share axes, such as a bar series and a line series, or two box plot series.
+- Behaviour: they draw their own axes in the same place, so the scales differ. Bar series share one y axis. Line, scatter and area series share one pair of axes, and so do histograms. A series of each other kind has its own axes.
 - Reason: a bar series has categories on the x axis, and a line series has numbers. Use `SubplotGrid`.
 
 Test: `crates/plotkit/src/viz/chart.rs::a_bar_and_a_line_series_draw_two_sets_of_axes`

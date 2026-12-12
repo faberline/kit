@@ -125,9 +125,10 @@ impl Chart {
     /// series the same labels, because a position has the label of the first
     /// series. Histograms share one pair of axes.
     ///
-    /// Each other mix draws one set of axes for each kind, in the same place. So
-    /// do not put a bar series and a line series in one chart: their scales differ.
-    /// Use a [`SubplotGrid`](super::SubplotGrid) for that.
+    /// These three groups do not share axes with each other, and a series of each
+    /// other kind (such as a box plot) draws its own axes, all in the same place.
+    /// So do not put a bar series and a line series, or two box plot series, in one
+    /// chart: their scales differ. Use a [`SubplotGrid`](super::SubplotGrid) for that.
     pub fn add_series(mut self, series: DataSeries) -> Self {
         self.series.push(series);
         self
