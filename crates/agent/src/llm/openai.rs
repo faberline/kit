@@ -412,13 +412,7 @@ impl LLMProvider for OpenAIProvider {
             .map_err(|e| match e {
                 HttpError::Status { code, message } => api_error(code, &message, &self.api_key),
                 other => {
-                    let text = other.to_string();
-                    let text = if self.api_key.is_empty() {
-                        text
-                    } else {
-                        text.replace(&self.api_key, "[redacted]")
-                    };
-                    AgentError::ApiError(text)
+                    AgentError::HttpError(super::claude::redact(&other.to_string(), &self.api_key))
                 }
             })?;
 
@@ -1012,5 +1006,17 @@ mod tests {
         let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
         let err = provider.complete(request).await.unwrap_err();
         assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
+    }
+
+    #[tokio::test]
+    async fn complete_stream_transport_error_is_a_retriable_http_error() {
+        let provider =
+            OpenAIProvider::with_base_url("sk-secret-key", "http://127.0.0.1:1").unwrap();
+        let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o-mini");
+        let Err(err) = provider.complete_stream(request).await else {
+            panic!("a refused connection must be an error");
+        };
+        assert!(matches!(err, AgentError::HttpError(_)), "got {err:?}");
+        assert!(err.is_retriable());
     }
 }
