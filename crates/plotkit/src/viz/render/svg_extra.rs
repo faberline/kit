@@ -262,7 +262,9 @@ impl SvgRenderer {
 
         // Draw filled quads from back to front
         for row in 0..n_rows.saturating_sub(1) {
-            for col in 0..n_cols.saturating_sub(1) {
+            // A quad needs both z rows, so a short or empty row costs O(1).
+            let row_cols = n_cols.min(z[row].len()).min(z[row + 1].len());
+            for col in 0..row_cols.saturating_sub(1) {
                 // A missing cell of a short row is NaN, so its quad is skipped.
                 let cell = |r: usize, c: usize| {
                     z.get(r).and_then(|v| v.get(c)).copied().unwrap_or(f64::NAN)
@@ -413,6 +415,20 @@ mod tests {
         let all_bad = vec![vec![f64::NAN; 3], vec![f64::INFINITY; 3]];
         let mut r = SvgRenderer::new(400.0, 300.0);
         r.render_surface_3d(&x, &y, &all_bad, &style);
+        assert!(r.elements.is_empty());
+    }
+
+    #[test]
+    fn surface_3d_empty_z_rows_cost_no_cell_walk() {
+        let style = ChartStyle::default();
+        let mut r = SvgRenderer::new(400.0, 300.0);
+        let x = vec![0.0; 1_000_000];
+        let y = vec![0.0; 100_000];
+        let mut z = vec![Vec::new(); 100_000];
+        z[0] = vec![1.0];
+        let start = std::time::Instant::now();
+        r.render_surface_3d(&x, &y, &z, &style);
+        assert!(start.elapsed().as_secs() < 5);
         assert!(r.elements.is_empty());
     }
 
