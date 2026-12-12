@@ -29,8 +29,9 @@ impl SvgRenderer {
             .iter()
             .flat_map(|(_, vals)| vals.iter().copied())
             .filter(|v| v.is_finite())
-            .fold(0.0_f64, f64::max)
-            .max(1e-10);
+            .fold(0.0_f64, f64::max);
+        // Without a positive value, each value is drawn at the centre.
+        let global_max = if global_max > 0.0 { global_max } else { 1.0 };
         // A non-finite value has no radius. It is drawn at the centre.
         let scale = |val: f64| {
             if val.is_finite() {
@@ -242,7 +243,8 @@ impl SvgRenderer {
             // No finite z value: there is nothing to draw.
             return;
         }
-        let z_range = (z_max - z_min).max(1e-15);
+        // A flat surface has no range: each height is then 0.
+        let z_range = if z_max > z_min { z_max - z_min } else { 1.0 };
 
         // Simple isometric projection parameters
         let cx = self.width / 2.0;

@@ -227,8 +227,7 @@ impl NdArray<f64> {
 
         // A zero matrix has a zero shift, so the inverse iteration would always
         // meet a singular matrix. Its eigenvectors are the unit vectors.
-        let norm_a = self.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-        if norm_a == 0.0 {
+        if self.data.iter().all(|x| *x == 0.0) {
             let mut identity = vec![0.0; n * n];
             for k in 0..n {
                 identity[k * n + k] = 1.0;
@@ -241,7 +240,10 @@ impl NdArray<f64> {
 
         // Eigenvalues: reduce a copy of A to Hessenberg form, then shifted QR
         // on its unreduced blocks. V is not accumulated.
-        let mut a = self.data.clone();
+        let factor = unit_factor(&self.data);
+        let work: Vec<f64> = self.data.iter().map(|x| x * factor).collect();
+        let norm_a = work.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let mut a = work.clone();
         hessenberg(&mut a, n);
         let mut values = hessenberg_eigenvalues(&mut a, n)?;
         values.sort_by(f64::total_cmp);
@@ -257,11 +259,14 @@ impl NdArray<f64> {
                 .filter(|(mu, _)| (mu - lambda).abs() <= tol)
                 .map(|(_, v)| v.clone())
                 .collect();
-            let v = eigenvector_by_inverse_iteration(&self.data, n, lambda, &cluster)?;
+            let v = eigenvector_by_inverse_iteration(&work, n, lambda, &cluster)?;
             for (row, &x) in v.iter().enumerate() {
                 v_data[row * n + k] = x;
             }
             found.push((lambda, v));
+        }
+        for value in &mut values {
+            *value /= factor;
         }
 
         Ok(EigResult {
@@ -312,7 +317,9 @@ impl NdArray<f64> {
             });
         }
 
-        let scale = self.data.iter().fold(1.0_f64, |m, x| m.max(x.abs()));
+        // The tolerance follows the largest entry, so it does not depend on the
+        // unit of the data.
+        let scale = self.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         for i in 0..n {
             for j in (i + 1)..n {
                 if (self.data[i * n + j] - self.data[j * n + i]).abs() > 1e-12 * scale {
@@ -323,7 +330,8 @@ impl NdArray<f64> {
             }
         }
 
-        let mut a = self.data.clone();
+        let factor = unit_factor(&self.data);
+        let mut a: Vec<f64> = self.data.iter().map(|x| x * factor).collect();
         let mut v = vec![0.0; n * n];
         for i in 0..n {
             v[i * n + i] = 1.0;
@@ -389,7 +397,7 @@ impl NdArray<f64> {
             return Err(ArrayError::InvalidOperation("eigh did not converge".into()));
         }
 
-        let raw: Vec<f64> = (0..n).map(|i| a[i * n + i]).collect();
+        let raw: Vec<f64> = (0..n).map(|i| a[i * n + i] / factor).collect();
         let mut order: Vec<usize> = (0..n).collect();
         order.sort_by(|&x, &y| raw[x].total_cmp(&raw[y]));
 
@@ -876,6 +884,20 @@ fn inverse_iterate(m: &[f64], n: usize, mut v: Vec<f64>, cluster: &[Vec<f64>]) -
     Some(v)
 }
 
+/// A power of two that brings the largest entry of `data` near 1 when it is
+/// below 1e-100 or above 1e100. Otherwise the factor is 1. The eigenvalue
+/// methods square the entries, and a square of a value out of this range can
+/// underflow or overflow. A power of two makes no rounding error.
+fn unit_factor(data: &[f64]) -> f64 {
+    let max = data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if max == 0.0 || (1e-100..=1e100).contains(&max) {
+        return 1.0;
+    }
+    // 2^1023 is the largest power of two. It also brings a subnormal entry
+    // into the range.
+    2.0_f64.powi((-max.log2().floor() as i32).min(1023))
+}
+
 /// Wilkinson shift for QR iteration.
 fn wilkinson_shift(a: f64, b: f64, c: f64, d: f64) -> f64 {
     let delta = (a - d) / 2.0;
@@ -1302,5 +1324,39 @@ mod tests {
         // delta = 1 and b c = 1: 2 - 1 / (1 + sqrt(2)) = 3 - sqrt(2)
         let got = wilkinson_shift(4.0, 1.0, 1.0, 2.0);
         assert!((got - (3.0 - 2.0_f64.sqrt())).abs() < 1e-15, "{got}");
+    }
+
+    /// The eigenvalues follow the unit of the data, and the vectors do not
+    /// change (#1628).
+    #[test]
+    fn eig_and_eigh_do_not_depend_on_the_scale() {
+        let base = [2.0, 1.0, 0.0, 1.0, 3.0, 1.0, 0.0, 1.0, 4.0];
+        let at =
+            |unit: f64| NdArray::new(base.iter().map(|x| x * unit).collect(), vec![3, 3]).unwrap();
+        let (eig, eigh) = (at(1.0).eig().unwrap(), at(1.0).eigh().unwrap());
+        for unit in [1e-300, 1e-160, 1e-13, 1e13, 1e160, 1e300] {
+            let pairs = [(at(unit).eig(), &eig), (at(unit).eigh(), &eigh)];
+            for (got, want) in pairs {
+                let got = got.unwrap();
+                for (x, y) in got.values.iter().zip(&want.values) {
+                    assert!((x / unit - y).abs() < 1e-9, "{unit:e}: {x} {y}");
+                }
+                for (x, y) in got.vectors.data().iter().zip(want.vectors.data()) {
+                    assert!((x.abs() - y.abs()).abs() < 1e-7, "{unit:e}: {x} {y}");
+                }
+            }
+        }
+        // The smallest subnormal value.
+        let tiny = NdArray::new(vec![0.0, 5e-324, 5e-324, 0.0], vec![2, 2]).unwrap();
+        assert_eq!(tiny.eigh().unwrap().values, [-5e-324, 5e-324]);
+    }
+
+    #[test]
+    fn eigh_refuses_a_small_matrix_that_is_not_symmetric() {
+        for unit in [1.0, 1e-13, 1e-200] {
+            let a = NdArray::new(vec![unit, 2.0 * unit, 0.0, unit], vec![2, 2]).unwrap();
+            let err = a.eigh().err().unwrap().to_string();
+            assert!(err.contains("not symmetric"), "{unit:e}: {err}");
+        }
     }
 }

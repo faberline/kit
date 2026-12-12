@@ -625,7 +625,7 @@ impl SvgRenderer {
             // Compute kernel density estimate at N evenly spaced points
             let density = kernel_density(group, y_ticks.min, y_ticks.max, 50);
             let max_density = density.iter().copied().fold(0.0_f64, f64::max);
-            if max_density < 1e-15 {
+            if max_density == 0.0 {
                 // No spread: draw one horizontal line at the group value.
                 let mean = group.iter().sum::<f64>() / group.len() as f64;
                 let py = self.map_y(mean, y_ticks.min, y_ticks.max);
@@ -692,7 +692,12 @@ fn kernel_density(data: &[f64], min_val: f64, max_val: f64, n_points: usize) -> 
     // Silverman's rule of thumb for bandwidth
     let mean = data.iter().sum::<f64>() / n;
     let variance = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
-    let std_dev = variance.sqrt().max(1e-10);
+    // Equal values have no spread, only a rounding error of the mean. The
+    // bandwidth is then a small part of the axis.
+    let std_dev = match variance.sqrt() {
+        s if s <= f64::EPSILON * mean.abs() => 1e-10 * (max_val - min_val),
+        s => s,
+    };
     let bandwidth = 1.06 * std_dev * n.powf(-0.2);
 
     let mut density = Vec::with_capacity(n_points);
