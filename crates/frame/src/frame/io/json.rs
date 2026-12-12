@@ -130,6 +130,14 @@ pub fn read_json<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 }
 
 /// Read a JSON string into a DataFrame.
+///
+/// A nested object gives one column for each value, with a dot between the names.
+///
+/// # Errors
+///
+/// Returns [`FrameError::InvalidOperation`] for text that is not JSON, for JSON that is not
+/// a list of records or an object of columns, and for a record in which a nested name and
+/// a name with a dot are the same, as in `{"a.b": 1, "a": {"b": 2}}`.
 pub fn read_json_str(json: &str) -> Result<DataFrame> {
     let parsed: serde_json::Value =
         serde_json::from_str(json).map_err(|e| FrameError::InvalidOperation(e.to_string()))?;
@@ -164,6 +172,11 @@ fn parse_records_array(arr: &[serde_json::Value]) -> Result<DataFrame> {
         for (key, val) in pairs {
             if col_set.insert(key.clone()) {
                 col_names.push(key.clone());
+            }
+            if record.contains_key(&key) {
+                return Err(FrameError::InvalidOperation(format!(
+                    "a record has two values for the column {key:?}"
+                )));
             }
             record.insert(key, val);
         }
@@ -421,6 +434,18 @@ mod tests {
         let df = read_json_str(json).unwrap();
         assert!(df.get("meta.id").is_ok());
         assert_eq!(df.get("meta.id").unwrap().iloc(0).unwrap(), &Value::Int(1));
+    }
+
+    #[test]
+    fn two_values_for_one_column_of_a_record_are_an_error() {
+        for json in [
+            r#"[{"a.b": 1, "a": {"b": 2}}]"#,
+            r#"[{"a": {"b": 2}, "a.b": 1}]"#,
+            r#"[{"a": 1, "": {"a": 2}}]"#,
+        ] {
+            let error = read_json_str(json).unwrap_err().to_string();
+            assert!(error.contains("two values for the column"), "{error}");
+        }
     }
 
     #[test]

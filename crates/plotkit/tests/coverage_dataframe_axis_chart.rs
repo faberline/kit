@@ -271,11 +271,11 @@ fn column_data_text_as_f64_is_none_and_float_as_text_is_none() {
 }
 
 #[test]
-fn column_data_duplicate_name_first_wins() {
+fn column_data_duplicate_name_last_wins() {
     let data = ColumnData::new()
         .add_f64("v", vec![1.0])
         .add_f64("v", vec![2.0]);
-    assert_eq!(data.get_f64_column("v"), Some(vec![1.0]));
+    assert_eq!(data.get_f64_column("v"), Some(vec![2.0]));
 }
 
 // ---------------------------------------------------------------- axis.rs

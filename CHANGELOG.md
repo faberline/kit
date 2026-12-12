@@ -4,6 +4,19 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-http: Security fix. The `Debug` output of the request, response, client and configuration types hides more: bodies, path parameters, each header that is not a plain one, and each secret part of a URL. `url_for_log` follows the same rules (#1678).
+- scikit: `trim_mean` gives NaN for data with a NaN. Before, it removed the NaN when the cut was at its place (#1678).
+- scikit: `bfgs` gives an error when the gradient has the wrong length, and `ArimaModel::fit` for data that is not finite with each order. Before, they used what they got (#1678).
+- scikit: `interp1d` panics for an `x` that is not sorted. `incomplete_beta` and `lower_incomplete_gamma` give NaN outside their domain (#1678).
+- agent: the debug log lines of `ToolExecutor` and the bash tool do not hold the arguments of a tool or the text of a command (#1678).
+- frame: the workbook reader follows the rules of `read_csv` for the type of a column, the spaces around a field and blank lines. Before, a blank line before the header dropped the data of the sheet (#1678).
+- frame: `DataFrame::sample_seeded` takes one draw for each row, also when it takes all rows. Before, 5 million of 5 million rows took about 4 seconds (#1678).
+- frame: `Series::astype`, `duplicated`, `drop_duplicates` and `interpolate_method`, and `DataFrame::duplicated` and `drop_duplicates`, give an error for an unknown option name. Before, they used a default: `drop_duplicates("First")` dropped every copy, and `astype("int64")` changed nothing. `int64` and `float64` are type names now. `astype("str")` keeps a Null (#1678).
+- frame: the JSON reader gives an error for a record with two values for one column, as in `{"a.b": 1, "a": {"b": 2}}`. Before, one value was lost (#1678).
+- frame: the workbook reader gives an error for two sheets with one name and for data before the first sheet. Before, it dropped them (#1678).
+- frame: `MultiIndex::get_level_index` and `get_level_values_by_name` give an error for a name that more than one level has. Before, they used the first level (#1678).
+- scikit: `seasonal_decompose` gives an error for a multiplicative model of data that is 0 or negative. Before, it gave numbers without a meaning (#1678).
+- plotkit: `ColumnData::add_f64` and `add_string` replace a column that has the same name. Before, the charts used the old values (#1678).
 - frame: `DataFrame::sample` and `sample_seeded` mix the seed first, and each row has the same probability. Before, the samples of near seeds, such as 1 and 2, were related. Each seed gives other rows than before (#1675).
 - frame: `DataFrame::melt` gives an error for an unknown id column also when the frame has no rows or no value columns (#1675).
 - kit-http: the `Debug` output of requests, responses, the client and its configuration hides each value of a query, the secret headers of a `StreamingResponse`, and the user info and the fragment of a URL (#1675).

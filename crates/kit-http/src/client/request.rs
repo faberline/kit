@@ -6,6 +6,7 @@
 //! flat representation reqwest can consume directly.
 
 pub use crate::http::{Auth, MultipartField, Request, RequestBody};
+use crate::redact::Size;
 pub use kit_core::http::HttpMethod;
 
 use super::error::{HttpError, HttpResult};
@@ -51,8 +52,9 @@ pub struct ExtractedRequest {
     cookies: Vec<Cookie>,
 }
 
-/// Prints all fields. Secret header values, the authentication secret, the values of the
-/// query and the user info and fragment of the URL print as `[REDACTED]`.
+/// Prints all fields. The body prints as its kind and its size. The authentication secret, the
+/// values of the query, the user info and fragment of the URL, and the value of each header that
+/// is not a plain one such as `Content-Type` print as `[REDACTED]`.
 impl std::fmt::Debug for ExtractedRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExtractedRequest")
@@ -66,7 +68,7 @@ impl std::fmt::Debug for ExtractedRequest {
             )
             .field(
                 "query_params",
-                &crate::redact::Query::of(self.query_params.iter().map(|(k, v)| (k, v))),
+                &crate::redact::Params::of(self.query_params.iter().map(|(k, v)| (k, v))),
             )
             .field("body", &self.body)
             .field("auth", &self.auth)
@@ -76,7 +78,9 @@ impl std::fmt::Debug for ExtractedRequest {
 }
 
 /// Body of an [`ExtractedRequest`]. It mirrors [`RequestBody`], with form pairs in a `Vec`.
-#[derive(Debug, Clone)]
+///
+/// `Debug` prints the kind and the size of the body, not its content.
+#[derive(Clone)]
 #[non_exhaustive]
 pub enum ExtractedBody {
     /// No body.
@@ -91,6 +95,20 @@ pub enum ExtractedBody {
     Bytes(Vec<u8>),
     /// Plain text.
     Text(String),
+}
+
+impl std::fmt::Debug for ExtractedBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (kind, size) = match self {
+            Self::None => return f.write_str("None"),
+            Self::Json(value) => ("Json", Size(value.to_string().len(), "bytes")),
+            Self::Form(pairs) => ("Form", Size(pairs.len(), "fields")),
+            Self::Multipart(fields) => ("Multipart", Size(fields.len(), "fields")),
+            Self::Bytes(data) => ("Bytes", Size::bytes(data)),
+            Self::Text(text) => ("Text", Size::bytes(text.as_bytes())),
+        };
+        f.debug_tuple(kind).field(&size).finish()
+    }
 }
 
 /// Authentication of an [`ExtractedRequest`]. It mirrors [`Auth`].

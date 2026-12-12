@@ -61,7 +61,9 @@ fn ln_gamma_below_half_uses_reflection() {
 #[test]
 fn lower_incomplete_gamma_non_positive_x_is_zero() {
     assert_eq!(lower_incomplete_gamma(1.0, 0.0), 0.0);
-    assert_eq!(lower_incomplete_gamma(1.0, -1.0), 0.0);
+    // SciPy gives NaN outside the domain.
+    assert!(lower_incomplete_gamma(1.0, -1.0).is_nan());
+    assert!(lower_incomplete_gamma(-1.0, 1.0).is_nan());
 }
 
 #[test]

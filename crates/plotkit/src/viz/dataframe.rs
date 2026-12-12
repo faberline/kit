@@ -72,17 +72,21 @@ impl ColumnData {
         }
     }
 
-    /// Add a numeric column.
-    pub fn add_f64(mut self, name: &str, values: Vec<f64>) -> Self {
-        self.columns
-            .push((name.to_string(), ColumnValues::Float(values)));
-        self
+    /// Add a numeric column. It replaces a column that has the same name.
+    pub fn add_f64(self, name: &str, values: Vec<f64>) -> Self {
+        self.add(name, ColumnValues::Float(values))
     }
 
-    /// Add a string column.
-    pub fn add_string(mut self, name: &str, values: Vec<String>) -> Self {
-        self.columns
-            .push((name.to_string(), ColumnValues::Text(values)));
+    /// Add a string column. It replaces a column that has the same name.
+    pub fn add_string(self, name: &str, values: Vec<String>) -> Self {
+        self.add(name, ColumnValues::Text(values))
+    }
+
+    fn add(mut self, name: &str, values: ColumnValues) -> Self {
+        match self.columns.iter_mut().find(|(n, _)| n == name) {
+            Some(column) => column.1 = values,
+            None => self.columns.push((name.to_string(), values)),
+        }
         self
     }
 }
@@ -463,6 +467,19 @@ mod tests {
         let data = ColumnData::new();
         assert_eq!(data.n_rows(), 0);
         assert!(data.column_names().is_empty());
+    }
+
+    #[test]
+    fn a_column_replaces_the_column_with_its_name() {
+        let data = ColumnData::new()
+            .add_f64("x", vec![1.0])
+            .add_f64("y", vec![2.0])
+            .add_f64("x", vec![3.0]);
+        assert_eq!(data.column_names(), ["x", "y"]);
+        assert_eq!(data.get_f64_column("x"), Some(vec![3.0]));
+        let data = data.add_string("x", vec!["A".into()]);
+        assert_eq!(data.get_f64_column("x"), None);
+        assert_eq!(data.get_string_column("x"), Some(vec!["A".into()]));
     }
 
     #[test]

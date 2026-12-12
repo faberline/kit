@@ -23,6 +23,32 @@ pub struct Series {
     index: Index,
 }
 
+/// Mark the copies in `keys`. `keep` is as for [`Series::duplicated`].
+pub(crate) fn mark_duplicates<K: Eq + std::hash::Hash>(
+    keys: &[K],
+    keep: &str,
+) -> Result<Vec<bool>> {
+    let (mark_earlier, mark_later) = match keep {
+        "first" => (false, true),
+        "last" => (true, false),
+        "none" | "all" => (true, true),
+        _ => {
+            return Err(FrameError::InvalidOperation(format!(
+                "keep must be \"first\", \"last\" or \"none\", not {keep:?}"
+            )))
+        }
+    };
+    let mut marks = vec![false; keys.len()];
+    let mut seen = std::collections::HashMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        if let Some(earlier) = seen.insert(key, i) {
+            marks[earlier] |= mark_earlier;
+            marks[i] = mark_later;
+        }
+    }
+    Ok(marks)
+}
+
 impl Series {
     /// Build a Series from its parts. All constructors go through here.
     pub(crate) fn from_parts(name: Option<String>, data: Vec<Value>, index: Index) -> Series {
@@ -444,50 +470,25 @@ impl Series {
     }
 
     /// Check if values are duplicated.
-    pub fn duplicated(&self, keep: &str) -> Vec<bool> {
-        let mut seen = std::collections::HashMap::new();
-        let mut result = vec![false; self.len()];
-
-        match keep {
-            "first" => {
-                for (i, v) in self.values().iter().enumerate() {
-                    if seen.contains_key(v) {
-                        result[i] = true;
-                    } else {
-                        seen.insert(v.clone(), i);
-                    }
-                }
-            }
-            "last" => {
-                // First pass: mark all as duplicated
-                for (i, v) in self.values().iter().enumerate() {
-                    if let Some(&prev_idx) = seen.get(v) {
-                        result[prev_idx] = true;
-                    }
-                    seen.insert(v.clone(), i);
-                }
-            }
-            _ => {
-                // Mark all duplicates
-                let mut counts = std::collections::HashMap::new();
-                for v in self.values() {
-                    *counts.entry(v.clone()).or_insert(0) += 1;
-                }
-                for (i, v) in self.values().iter().enumerate() {
-                    if counts.get(v).map(|&c| c > 1).unwrap_or(false) {
-                        result[i] = true;
-                    }
-                }
-            }
-        }
-
-        result
+    ///
+    /// `keep` is `"first"` (mark each copy after the first one), `"last"` (mark each copy
+    /// before the last one) or `"none"` (mark every copy; `"all"` is the same).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::InvalidOperation`] for another value of `keep`.
+    pub fn duplicated(&self, keep: &str) -> Result<Vec<bool>> {
+        mark_duplicates(self.values(), keep)
     }
 
-    /// Drop duplicate values.
-    pub fn drop_duplicates(&self, keep: &str) -> Series {
-        let mask: Vec<bool> = self.duplicated(keep).iter().map(|&d| !d).collect();
-        self.pick_mask(&mask)
+    /// Drop duplicate values. `keep` is as for [`duplicated`](Self::duplicated).
+    ///
+    /// # Errors
+    ///
+    /// As [`duplicated`](Self::duplicated).
+    pub fn drop_duplicates(&self, keep: &str) -> Result<Series> {
+        let mask: Vec<bool> = self.duplicated(keep)?.iter().map(|&d| !d).collect();
+        Ok(self.pick_mask(&mask))
     }
 
     /// Check if values are in a set.
@@ -646,9 +647,18 @@ impl Series {
     // === Type conversion ===
 
     /// Convert series to a specific type.
-    pub fn astype(&self, dtype: &str) -> Series {
+    ///
+    /// `dtype` is `"int"` (or `"i64"`, `"int64"`), `"float"` (or `"f64"`, `"float64"`),
+    /// `"str"` (or `"string"`) or `"bool"`. A Null stays Null. A value that has no equal in
+    /// the type, such as the text `"a"` as an int, becomes Null; [`to_i64`](Self::to_i64)
+    /// and [`to_f64`](Self::to_f64) give an error for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::InvalidOperation`] for another type name.
+    pub fn astype(&self, dtype: &str) -> Result<Series> {
         let data: Vec<Value> = match dtype {
-            "int" | "i64" => self
+            "int" | "i64" | "int64" => self
                 .values()
                 .iter()
                 .map(|v| match v {
@@ -661,7 +671,7 @@ impl Series {
                     _ => v.as_int().map(Value::Int).unwrap_or(Value::Null),
                 })
                 .collect(),
-            "float" | "f64" => self
+            "float" | "f64" | "float64" => self
                 .values()
                 .iter()
                 .map(|v| match v {
@@ -676,7 +686,10 @@ impl Series {
             "str" | "string" => self
                 .values()
                 .iter()
-                .map(|v| Value::String(v.to_string()))
+                .map(|v| match v {
+                    Value::Null => Value::Null,
+                    _ => Value::String(v.to_string()),
+                })
                 .collect(),
             "bool" => self
                 .values()
@@ -687,10 +700,18 @@ impl Series {
                     _ => v.as_bool().map(Value::Bool).unwrap_or(Value::Null),
                 })
                 .collect(),
-            _ => self.values().to_vec(),
+            _ => {
+                return Err(FrameError::InvalidOperation(format!(
+                    "unknown dtype {dtype:?}"
+                )))
+            }
         };
 
-        Series::from_parts(self.name.clone(), data, self.index.clone())
+        Ok(Series::from_parts(
+            self.name.clone(),
+            data,
+            self.index.clone(),
+        ))
     }
 
     /// Conditional replacement: where condition is false, replace with other.

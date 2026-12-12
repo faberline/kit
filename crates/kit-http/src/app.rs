@@ -1093,7 +1093,8 @@ pub struct RequestContext;
 
 /// Metadata of a streaming response.
 ///
-/// `Debug` prints the value of a secret header as `[REDACTED]`.
+/// `Debug` prints the value of each header that is not a plain one such as `Content-Type` as
+/// `[REDACTED]`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StreamingResponse {

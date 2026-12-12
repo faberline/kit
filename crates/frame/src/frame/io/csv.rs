@@ -74,7 +74,8 @@ impl Default for CsvOptions {
 /// A data row with fewer fields than the header is an error:
 /// `FrameError::ShapeMismatch`. The reader does not pad it with null. A data
 /// row with more fields than the header is the same error, except when each extra
-/// field is empty, as after a delimiter at the end of the line.
+/// field is empty and not quoted, as after a delimiter at the end of the line. An
+/// extra `""` is an error.
 ///
 /// Each column has one type. A column is integer, float or boolean only if
 /// every non-null cell parses as such. Only `true` and `false` (any case) are
@@ -99,7 +100,8 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 /// A data row with fewer fields than the header is an error:
 /// `FrameError::ShapeMismatch`. The reader does not pad it with null. A data
 /// row with more fields than the header is the same error, except when each extra
-/// field is empty, as after a delimiter at the end of the line.
+/// field is empty and not quoted, as after a delimiter at the end of the line. An
+/// extra `""` is an error.
 pub fn read_csv_with_options<P: AsRef<Path>>(path: P, options: CsvOptions) -> Result<DataFrame> {
     let text = std::fs::read_to_string(path).map_err(|e| FrameError::IoError(e.to_string()))?;
     parse_csv(&text, &options)
@@ -344,16 +346,16 @@ fn split_records(text: &str, delimiter: char, quote: char) -> Result<Vec<String>
     Ok(records)
 }
 
-/// One field of a data row: its text and whether it was quoted.
+/// One field of a row: its text and whether it was quoted.
 #[derive(Clone)]
-struct Cell {
-    text: String,
-    quoted: bool,
+pub(super) struct Cell {
+    pub(super) text: String,
+    pub(super) quoted: bool,
 }
 
 impl Cell {
     /// The text without the spaces around an unquoted field.
-    fn value(&self) -> &str {
+    pub(super) fn value(&self) -> &str {
         if self.quoted {
             &self.text
         } else {
@@ -420,7 +422,7 @@ fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
 /// boolean only if every non-null cell parses as such. Otherwise each cell
 /// keeps its text. A quoted cell is always text. An empty unquoted cell and an
 /// unquoted `NaN` cell are null.
-fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
+pub(super) fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
     let parsed: Vec<Value> = cells
         .iter()
         .map(|c| {
@@ -461,7 +463,7 @@ fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
 }
 
 /// Parse a string value into a Value.
-fn parse_value(s: &str) -> Value {
+pub(super) fn parse_value(s: &str) -> Value {
     if s.is_empty() {
         return Value::Null;
     }

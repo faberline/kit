@@ -269,14 +269,14 @@ fn test_series_rank_all_tied() {
 #[test]
 fn test_series_duplicated() {
     let s = Series::new(vec![1, 2, 2, 3, 3, 3]);
-    let dups = s.duplicated("first");
+    let dups = s.duplicated("first").unwrap();
     assert_eq!(dups, vec![false, false, true, false, true, true]);
 }
 
 #[test]
 fn test_series_drop_duplicates() {
     let s = Series::new(vec![1, 2, 2, 3, 3, 3]);
-    let unique = s.drop_duplicates("first");
+    let unique = s.drop_duplicates("first").unwrap();
     assert_eq!(unique.len(), 3);
 }
 
@@ -341,7 +341,7 @@ fn test_series_interpolate_nearest() {
         Value::Null,
         Value::Float(10.0),
     ]);
-    let filled = s.interpolate_method("nearest");
+    let filled = s.interpolate_method("nearest").unwrap();
     // Position 1 is closer to 0 (1.0), position 2 is closer to 3 (10.0)
     assert!(filled.iloc(1).unwrap().as_float().is_some());
     assert!(filled.iloc(2).unwrap().as_float().is_some());
@@ -357,7 +357,7 @@ fn test_series_interpolate_nearest_keeps_edge_nulls() {
         Value::Float(3.0),
         Value::Null,
     ]);
-    let filled = s.interpolate_method("nearest");
+    let filled = s.interpolate_method("nearest").unwrap();
     assert!(filled.iloc(0).unwrap().is_null());
     assert_eq!(filled.iloc(1).unwrap(), &Value::Float(1.0));
     assert_eq!(filled.iloc(2).unwrap(), &Value::Float(1.0));
@@ -469,7 +469,7 @@ fn test_series_with_index() {
 #[test]
 fn test_series_astype() {
     let s = Series::new(vec![1, 2, 3]);
-    let floats = s.astype("float");
+    let floats = s.astype("float").unwrap();
     assert_eq!(floats.iloc(0).unwrap(), &Value::Float(1.0));
 }
 
@@ -737,16 +737,25 @@ fn median_odd_even_and_empty() {
 #[test]
 fn duplicated_supports_last_and_all() {
     let s = Series::new(vec![1, 2, 1, 3, 2]);
-    assert_eq!(s.duplicated("last"), vec![true, true, false, false, false]);
-    assert_eq!(s.duplicated("first"), vec![false, false, true, false, true]);
-    assert_eq!(s.duplicated("all"), vec![true, true, true, false, true]);
+    assert_eq!(
+        s.duplicated("last").unwrap(),
+        vec![true, true, false, false, false]
+    );
+    assert_eq!(
+        s.duplicated("first").unwrap(),
+        vec![false, false, true, false, true]
+    );
+    for keep in ["none", "all"] {
+        let marks = s.duplicated(keep).unwrap();
+        assert_eq!(marks, vec![true, true, true, false, true]);
+    }
 }
 
 #[test]
 fn drop_duplicates_keeps_first_occurrence() {
     let s = Series::new(vec![1, 2, 1, 3]);
     assert_eq!(
-        s.drop_duplicates("first").values(),
+        s.drop_duplicates("first").unwrap().values(),
         &[Value::Int(1), Value::Int(2), Value::Int(3)]
     );
 }
@@ -810,31 +819,78 @@ fn corr_skips_a_null_pair_and_rejects_text_in_other() {
 #[test]
 fn astype_converts_each_dtype() {
     assert_eq!(
-        Series::new(vec![Value::Int(3)]).astype("int").values(),
+        Series::new(vec![Value::Int(3)])
+            .astype("int")
+            .unwrap()
+            .values(),
         &[Value::Int(3)]
     );
     assert_eq!(
-        Series::new(vec![Value::Int(2)]).astype("f64").values(),
+        Series::new(vec![Value::Int(2)])
+            .astype("f64")
+            .unwrap()
+            .values(),
         &[Value::Float(2.0)]
     );
     assert_eq!(
-        Series::new(vec![Value::Bool(true)]).astype("f64").values(),
+        Series::new(vec![Value::Bool(true)])
+            .astype("f64")
+            .unwrap()
+            .values(),
         &[Value::Float(1.0)]
     );
     assert_eq!(
-        Series::new(vec![Value::Int(7)]).astype("str").values(),
+        Series::new(vec![Value::Int(7)])
+            .astype("str")
+            .unwrap()
+            .values(),
         &[Value::String("7".to_string())]
     );
     assert_eq!(
         Series::new(vec![Value::Bool(false)])
             .astype("bool")
+            .unwrap()
             .values(),
         &[Value::Bool(false)]
     );
-    assert_eq!(
-        Series::new(vec![Value::Int(5)]).astype("unknown").values(),
-        &[Value::Int(5)]
-    );
+    for name in ["int", "i64", "int64"] {
+        let ints = Series::new(vec![2.0]).astype(name).unwrap();
+        assert_eq!(ints.values(), &[Value::Int(2)]);
+    }
+    for name in ["float", "f64", "float64"] {
+        let floats = Series::new(vec!["2"]).astype(name).unwrap();
+        assert_eq!(floats.values(), &[Value::Float(2.0)]);
+    }
+}
+
+/// pandas: `TypeError: data type 'unknown' not understood`.
+#[test]
+fn an_unknown_option_name_is_an_error() {
+    let s = Series::new(vec![1, 1]);
+    for (error, what) in [
+        (s.astype("unknown").unwrap_err(), "unknown dtype"),
+        (s.duplicated("First").unwrap_err(), "keep must be"),
+        (s.drop_duplicates("False").unwrap_err(), "keep must be"),
+        (
+            s.interpolate_method("cubic").unwrap_err(),
+            "unknown interpolation method",
+        ),
+    ] {
+        assert!(error.to_string().contains(what), "{error}");
+    }
+    for method in ["linear", "ffill", "bfill", "nearest"] {
+        assert_eq!(s.interpolate_method(method).unwrap().values(), s.values());
+    }
+}
+
+/// pandas: `pd.Series([1.0, None]).astype(str)` gives `['1.0', nan]`.
+#[test]
+fn astype_keeps_a_null_in_each_type() {
+    let s = Series::new(vec![Value::Int(1), Value::Null]);
+    for dtype in ["int", "float", "str", "bool"] {
+        let out = s.astype(dtype).unwrap();
+        assert_eq!(out.isna(), [false, true], "{dtype}");
+    }
 }
 
 #[test]
@@ -1033,7 +1089,7 @@ fn astype_int_refuses_non_finite_floats_and_parses_strings() {
         Value::Float(-2.9),
     ]);
     assert_eq!(
-        s.astype("int").values(),
+        s.astype("int").unwrap().values(),
         &[
             Value::Null,
             Value::Null,
@@ -1049,7 +1105,7 @@ fn astype_int_refuses_non_finite_floats_and_parses_strings() {
         Value::String("x".into()),
     ]);
     assert_eq!(
-        s.astype("int").values(),
+        s.astype("int").unwrap().values(),
         &[Value::Int(5), Value::Int(-7), Value::Null]
     );
 }
@@ -1064,7 +1120,7 @@ fn astype_bool_converts_floats() {
         Value::Float(f64::NAN),
     ]);
     assert_eq!(
-        s.astype("bool").values(),
+        s.astype("bool").unwrap().values(),
         &[
             Value::Bool(true),
             Value::Bool(false),
@@ -1109,7 +1165,7 @@ fn astype_float_parses_a_numeric_string() {
         Value::String("x".into()),
     ]);
     assert_eq!(
-        s.astype("float").values(),
+        s.astype("float").unwrap().values(),
         &[Value::Float(1.5), Value::Float(2.0), Value::Null][..]
     );
 }
@@ -1147,7 +1203,7 @@ fn interpolate_finds_the_neighbours_of_each_gap() {
         .filter_map(|(i, v)| v.as_float().map(|f| (i, f)))
         .collect();
     let s = Series::new(values.clone());
-    let (linear, nearest) = (s.interpolate(), s.interpolate_method("nearest"));
+    let (linear, nearest) = (s.interpolate(), s.interpolate_method("nearest").unwrap());
     for i in 0..values.len() {
         let prev = valid.iter().rev().find(|(k, _)| *k <= i);
         let next = valid.iter().find(|(k, _)| *k >= i);
@@ -1177,7 +1233,7 @@ fn to_i64_rejects_a_float_with_no_integer_value() {
     ] {
         assert_eq!(Value::Float(f).as_int(), None, "{f}");
         assert!(Series::new(vec![1.0, f]).to_i64().is_err(), "{f}");
-        assert!(Series::new(vec![f]).astype("int").values()[0].is_null());
+        assert!(Series::new(vec![f]).astype("int").unwrap().values()[0].is_null());
     }
     let s = Series::new(vec![-9223372036854775808.0, -1.9, 2.5]);
     assert_eq!(s.to_i64().unwrap(), vec![i64::MIN, -1, 2]);

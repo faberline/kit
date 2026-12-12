@@ -1,7 +1,11 @@
 //! Request body model — tagged union covering all wire representations.
 
+use crate::redact::{Size, REDACTED};
+
 /// A single field in a multipart form upload.
-#[derive(Debug, Clone)]
+///
+/// `Debug` prints the size of the data, not its content, and hides the file name.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct MultipartField {
     /// Form field name.
@@ -12,6 +16,17 @@ pub struct MultipartField {
     pub mime_type: Option<String>,
     /// Raw content of the field.
     pub data: Vec<u8>,
+}
+
+impl std::fmt::Debug for MultipartField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MultipartField")
+            .field("name", &self.name)
+            .field("filename", &self.filename.as_ref().map(|_| REDACTED))
+            .field("mime_type", &self.mime_type)
+            .field("data", &Size::bytes(&self.data))
+            .finish()
+    }
 }
 
 impl MultipartField {
@@ -44,7 +59,9 @@ impl MultipartField {
 /// The builder helpers on [`crate::http::Request`] (`.json`, `.form`,
 /// `.multipart`, `.bytes`, `.text`) populate this and also set
 /// `Content-Type` where appropriate.
-#[derive(Debug, Clone, Default)]
+///
+/// `Debug` prints the kind and the size of the body, not its content.
+#[derive(Clone, Default)]
 #[non_exhaustive]
 pub enum RequestBody {
     #[default]
@@ -60,4 +77,18 @@ pub enum RequestBody {
     Bytes(Vec<u8>),
     /// Plain text.
     Text(String),
+}
+
+impl std::fmt::Debug for RequestBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (kind, size) = match self {
+            Self::None => return f.write_str("None"),
+            Self::Json(value) => ("Json", Size(value.to_string().len(), "bytes")),
+            Self::Form(pairs) => ("Form", Size(pairs.len(), "fields")),
+            Self::Multipart(fields) => ("Multipart", Size(fields.len(), "fields")),
+            Self::Bytes(data) => ("Bytes", Size::bytes(data)),
+            Self::Text(text) => ("Text", Size::bytes(text.as_bytes())),
+        };
+        f.debug_tuple(kind).field(&size).finish()
+    }
 }

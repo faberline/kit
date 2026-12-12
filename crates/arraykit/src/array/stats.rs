@@ -789,9 +789,13 @@ impl NdArray<f64> {
         self.data.len() as f64 / inv_sum
     }
 
-    /// Compute the trimmed mean.
+    /// Compute the trimmed mean: the mean without the fraction `proportiontocut` of the values
+    /// at each end.
+    ///
+    /// A fraction that leaves no value gives the median; SciPy raises an error there. A NaN in
+    /// the data or a NaN fraction gives NaN.
     pub fn trim_mean(&self, proportiontocut: f64) -> f64 {
-        if self.data.is_empty() {
+        if self.data.is_empty() || proportiontocut.is_nan() {
             return f64::NAN;
         }
         if self.data.iter().any(|x| x.is_nan()) {

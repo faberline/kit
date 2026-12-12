@@ -96,16 +96,17 @@ pub struct Request {
     pub path_params: Option<std::collections::HashMap<String, String>>,
 }
 
-/// Prints all fields. Secret header values, cookie values and the values of the query print as
-/// `[REDACTED]`.
+/// Prints all fields. The body prints as its size. Cookie values, the values of the query and
+/// of the path parameters, and the value of each header that is not a plain one such as
+/// `Content-Type` print as `[REDACTED]`.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field("path", &self.path)
+            .field("path", &crate::redact::url(&self.path))
             .field(
                 "query_params",
-                &self.query_params.as_ref().map(crate::redact::Query::of),
+                &self.query_params.as_ref().map(crate::redact::Params::of),
             )
             .field(
                 "headers",
@@ -114,8 +115,14 @@ impl std::fmt::Debug for Request {
                 }),
             )
             .field("cookies", &self.cookies)
-            .field("body", &self.body)
-            .field("path_params", &self.path_params)
+            .field(
+                "body",
+                &self.body.as_deref().map(crate::redact::Size::bytes),
+            )
+            .field(
+                "path_params",
+                &self.path_params.as_ref().map(crate::redact::Params::of),
+            )
             .finish()
     }
 }
@@ -163,12 +170,16 @@ pub struct Response {
     pub media_type: String,
 }
 
-/// Prints all fields. Secret header values and cookie values print as `[REDACTED]`.
+/// Prints all fields. The body prints as its size. Cookie values and the value of each header
+/// that is not a plain one such as `Content-Type` print as `[REDACTED]`.
 impl std::fmt::Debug for Response {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Response")
             .field("status_code", &self.status_code)
-            .field("body", &self.body)
+            .field(
+                "body",
+                &self.body.as_deref().map(crate::redact::Size::bytes),
+            )
             .field(
                 "headers",
                 &self.headers.as_ref().map(|h| {

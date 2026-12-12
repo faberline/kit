@@ -153,7 +153,7 @@ impl std::fmt::Debug for HttpResponseBuilder {
                     self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
                 ),
             )
-            .field("body", &self.body)
+            .field("body", &crate::redact::Size::bytes(&self.body))
             .field("latency_ms", &self.latency_ms)
             .field("final_url", &crate::redact::url(&self.final_url))
             .field("version", &self.version)

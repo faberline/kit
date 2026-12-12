@@ -42,7 +42,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| interpolate::interp1d | scipy.interpolate.interp1d | partial | crates/scikit/src/interpolate/interp.rs; x must be sorted; kinds as in InterpKind only; outside x, linear and nearest give the value at the nearest end, where SciPy raises an error |
+| interpolate::interp1d | scipy.interpolate.interp1d | partial | crates/scikit/src/interpolate/interp.rs; x must be sorted, or the function panics; kinds as in InterpKind only; outside x, linear and nearest give the value at the nearest end, where SciPy raises an error |
 | interpolate::InterpKind | none (kind argument) | has | crates/scikit/src/interpolate/interp.rs |
 | interpolate::CubicSpline | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
 | interpolate::CubicSpline::new | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
@@ -166,7 +166,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | stats::percentile | numpy.percentile | has | crates/scikit/src/stats/descriptive.rs |
 | stats::geometric_mean | scipy.stats.gmean | has | crates/scikit/src/stats/descriptive.rs |
 | stats::harmonic_mean | scipy.stats.hmean | has | crates/scikit/src/stats/descriptive.rs |
-| stats::trim_mean | scipy.stats.trim_mean | has | crates/scikit/src/stats/descriptive.rs |
+| stats::trim_mean | scipy.stats.trim_mean | partial | crates/scikit/src/stats/descriptive.rs; a fraction that leaves no value gives the median, where SciPy raises an error |
 | stats::sem | scipy.stats.sem | has | crates/scikit/src/stats/descriptive.rs |
 | stats::variation | scipy.stats.variation | partial | crates/scikit/src/stats/descriptive.rs; sample std with ddof 1 and divides by `abs(mean)`; SciPy default ddof 0, divides by `mean` |
 | stats::median_abs_deviation | scipy.stats.median_abs_deviation | has | crates/scikit/src/stats/descriptive.rs |
@@ -237,7 +237,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | ts::arima::ArimaModel::forecast | ARIMA.forecast | partial | crates/scikit/src/ts/arima.rs; the errors before the start are 0, not the Kalman filter; no intervals; fixed in issue 57 (d=2 forecast) |
 | ts::arima::ArimaModel::aic | ARIMA.aic | partial | crates/scikit/src/ts/arima.rs; from the conditional sum of squares, not the exact likelihood |
 | ts::arima::difference | numpy.diff (n times) | has | crates/scikit/src/ts/arima.rs |
-| ts::decompose::seasonal_decompose | statsmodels.tsa.seasonal.seasonal_decompose | has | crates/scikit/src/ts/decompose.rs |
+| ts::decompose::seasonal_decompose | statsmodels.tsa.seasonal.seasonal_decompose | partial | crates/scikit/src/ts/decompose.rs; a NaN is a missing value: the trend and the residual are NaN there, and the seasonal part uses the other values, where statsmodels raises an error |
 | ts::decompose::DecomposeModel | statsmodels model argument | has | crates/scikit/src/ts/decompose.rs |
 | ts::decompose::DecomposeResult | statsmodels DecomposeResult | has | crates/scikit/src/ts/decompose.rs |
 | ts::decompose::DecomposeResult::trend_strength | none (kit helper) | has | crates/scikit/src/ts/decompose.rs |

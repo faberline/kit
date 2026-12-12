@@ -17,12 +17,12 @@ fn assert_hidden(text: &str) {
 fn native_request_head_hides_secret_headers() {
     let headers = HashMap::from([
         ("authorization".to_string(), format!("Bearer {SECRET}")),
-        ("x-trace".to_string(), "visible".to_string()),
+        ("accept".to_string(), "visible".to_string()),
     ]);
     let request = NativeRequestHead::new(HttpProtocol::Http1, "GET", "/").with_headers(headers);
     let text = format!("{request:?}");
     assert_hidden(&text);
-    assert!(text.contains(r#""x-trace": "visible""#), "{text}");
+    assert!(text.contains(r#""accept": "visible""#), "{text}");
 }
 
 #[test]

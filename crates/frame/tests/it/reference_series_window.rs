@@ -342,12 +342,18 @@ fn interpolate_matches_pandas() {
 #[test]
 fn interpolate_method_matches_pandas() {
     assert_list(
-        &small().interpolate_method("linear"),
+        &small().interpolate_method("linear").unwrap(),
         "null.interpolate.small",
     );
-    assert_list(&small().interpolate_method("ffill"), "null.ffill.small");
-    assert_list(&small().interpolate_method("bfill"), "null.bfill.small");
+    assert_list(
+        &small().interpolate_method("ffill").unwrap(),
+        "null.ffill.small",
+    );
+    assert_list(
+        &small().interpolate_method("bfill").unwrap(),
+        "null.bfill.small",
+    );
     // Positions 3 and 4 only: the edges are not compared (see the spec of #265).
-    let nearest = to_vec(&small().interpolate_method("nearest"));
+    let nearest = to_vec(&small().interpolate_method("nearest").unwrap());
     assert_slice(&nearest[3..5], "null.interpolate_nearest.small");
 }

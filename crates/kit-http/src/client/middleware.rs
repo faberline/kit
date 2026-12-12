@@ -29,6 +29,7 @@
 use super::error::{HttpError, HttpErrorCategory};
 use super::request::{is_retry_safe, ExtractedAuth, ExtractedRequest};
 use super::response::HttpResponse;
+use crate::redact;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -148,7 +149,9 @@ impl Middleware for LoggingMiddleware {
 
             let start = std::time::Instant::now();
             let result = next(request).await;
-            let elapsed = start.elapsed();
+            // An event reads its fields only when a subscriber listens. Compute them here, so
+            // that the same code runs with and without one.
+            let elapsed_ms = start.elapsed().as_millis();
 
             // Log response
             match &result {
@@ -157,16 +160,17 @@ impl Middleware for LoggingMiddleware {
                         method = %method,
                         url = %url,
                         status = response.status_code,
-                        elapsed_ms = elapsed.as_millis(),
+                        elapsed_ms,
                         "HTTP Response"
                     );
                 }
                 Err(e) => {
+                    let message = e.sanitized_message();
                     tracing::error!(
                         method = %method,
                         url = %url,
-                        error = %e.sanitized_message(),
-                        elapsed_ms = elapsed.as_millis(),
+                        error = %message,
+                        elapsed_ms,
                         "HTTP Error"
                     );
                 }
@@ -184,7 +188,8 @@ impl Middleware for LoggingMiddleware {
 /// Returns `url` without its query, fragment, user name and password, for a
 /// log line. The query can hold a key or a token (#603).
 ///
-/// When `url` does not parse, the function does not guess. It returns only
+/// When `url` is not an `http` or `https` URL, or when a part of a password
+/// can look like the port, the function does not guess. It returns only
 /// the scheme followed by `://[REDACTED]`, when the text starts with a valid
 /// scheme and `://`. Otherwise it returns only `[REDACTED]`. No user name,
 /// password, host, path, query or fragment text of the input is in the
@@ -201,14 +206,14 @@ impl Middleware for LoggingMiddleware {
 /// ```
 pub fn url_for_log(url: &str) -> String {
     match url::Url::parse(url) {
-        Ok(mut parsed) => {
+        Ok(mut parsed) if redact::is_http(&parsed) && !redact::is_ambiguous(url, &parsed) => {
             parsed.set_query(None);
             parsed.set_fragment(None);
             let _ = parsed.set_password(None);
             let _ = parsed.set_username("");
             parsed.to_string()
         }
-        Err(_) => redacted(url),
+        _ => redacted(url),
     }
 }
 

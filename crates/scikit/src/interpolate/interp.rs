@@ -35,12 +35,14 @@ pub enum InterpKind {
 ///
 /// # Panics
 ///
-/// Panics if `x` and `y` differ in length, or if they hold fewer than two points.
+/// Panics if `x` and `y` differ in length, if they hold fewer than two points, or if `x` is
+/// not sorted or holds a NaN: the result would have no meaning.
 /// With `InterpKind::CubicSpline` it also panics if `x` is not finite and strictly
 /// increasing. Use [`CubicSpline::new`] to get an error instead.
 pub fn interp1d(x: &[f64], y: &[f64], x_new: &[f64], kind: InterpKind) -> Vec<f64> {
     assert_eq!(x.len(), y.len(), "x and y must have same length");
     assert!(x.len() >= 2, "need at least 2 data points");
+    assert!(x.is_sorted(), "x must be sorted and must not hold a NaN");
 
     match kind {
         InterpKind::Linear => x_new.iter().map(|&xn| linear_interp(x, y, xn)).collect(),

@@ -5,14 +5,20 @@
 //! File format:
 //!   ---SHEET:name---
 //!   `<CSV data>`
+//!   ---SHEET:other_name---
+//!   `<CSV data>`
 //!
 //! A null cell is written as `null`. A sheet name must not hold a comma or a
 //! line break; `to_string` and `save` return `FrameError::InvalidOperation` for it.
-//!   ---SHEET:other_name---
-//!   `<CSV data>`
+//! The reader refuses two sheets with one name, and data before the first sheet.
+//! It gives a column its type with the rules of `read_csv`. A row with fewer fields than
+//! the header gets null cells.
 
+use super::csv::{infer_column, parse_value, Cell};
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
+use crate::frame::series::Series;
+use crate::frame::value::Value;
 use std::fs;
 use std::path::Path;
 
@@ -75,6 +81,8 @@ impl Workbook {
     ///
     /// Returns `FrameError::ShapeMismatch` for a row with more fields than the header, when an
     /// extra field is not empty.
+    /// Returns `FrameError::InvalidOperation` for two sheets with one name, and for data before
+    /// the first sheet.
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         load_workbook(path)
     }
@@ -90,6 +98,8 @@ impl Workbook {
     ///
     /// Returns `FrameError::ShapeMismatch` for a row with more fields than the header, when an
     /// extra field is not empty.
+    /// Returns `FrameError::InvalidOperation` for two sheets with one name, and for data before
+    /// the first sheet.
     pub fn from_string(s: &str) -> Result<Self> {
         read_workbook_string(s)
     }
@@ -152,19 +162,13 @@ fn write_workbook_string(wb: &Workbook) -> Result<String> {
     Ok(output)
 }
 
-/// One field of a record. `quoted` is true when the text was inside quotes.
-struct Field {
-    text: String,
-    quoted: bool,
-}
-
 /// Split text into records of fields. Quoted fields may hold the delimiter,
 /// doubled quotes and line breaks.
 /// A quoted field that is still open at the end of the text is an error, because it
 /// would hold the rest of the sheets.
-fn split_records(s: &str) -> Result<Vec<Vec<Field>>> {
-    let mut records: Vec<Vec<Field>> = Vec::new();
-    let mut fields: Vec<Field> = Vec::new();
+fn split_records(s: &str) -> Result<Vec<Vec<Cell>>> {
+    let mut records: Vec<Vec<Cell>> = Vec::new();
+    let mut fields: Vec<Cell> = Vec::new();
     let mut text = String::new();
     let mut quoted = false;
     let mut in_quotes = false;
@@ -192,14 +196,14 @@ fn split_records(s: &str) -> Result<Vec<Vec<Field>>> {
                 quoted = true;
             }
             ',' => {
-                fields.push(Field {
+                fields.push(Cell {
                     text: std::mem::take(&mut text),
                     quoted,
                 });
                 quoted = false;
             }
             '\n' => {
-                fields.push(Field {
+                fields.push(Cell {
                     text: std::mem::take(&mut text),
                     quoted,
                 });
@@ -217,7 +221,7 @@ fn split_records(s: &str) -> Result<Vec<Vec<Field>>> {
         ));
     }
     if pending {
-        fields.push(Field { text, quoted });
+        fields.push(Cell { text, quoted });
         records.push(fields);
     }
     Ok(records)
@@ -229,7 +233,7 @@ fn read_workbook_string(s: &str) -> Result<Workbook> {
     let s = s.strip_prefix('\u{FEFF}').unwrap_or(s);
     let mut wb = Workbook::new();
     let mut current_sheet: Option<String> = None;
-    let mut current_records: Vec<Vec<Field>> = Vec::new();
+    let mut current_records: Vec<Vec<Cell>> = Vec::new();
 
     for record in split_records(s)? {
         let marker = match record.as_slice() {
@@ -242,100 +246,104 @@ fn read_workbook_string(s: &str) -> Result<Workbook> {
             _ => None,
         };
         if let Some(name) = marker {
+            if current_sheet.as_ref() == Some(&name) || wb.get_sheet(&name).is_some() {
+                return Err(FrameError::InvalidOperation(format!(
+                    "more than one sheet has the name {name:?}"
+                )));
+            }
             // Save previous sheet
             if let Some(prev) = current_sheet.take() {
-                let df = parse_records(&current_records)?;
+                let df = parse_records(std::mem::take(&mut current_records))?;
                 wb.add_sheet(&prev, df);
-                current_records.clear();
             }
             current_sheet = Some(name);
         } else if current_sheet.is_some() {
             current_records.push(record);
+        } else if !is_blank(&record) {
+            return Err(FrameError::InvalidOperation(format!(
+                "the file has data before the first {SHEET_PREFIX}name{SHEET_SUFFIX} line"
+            )));
         }
     }
 
     // Save last sheet
     if let Some(name) = current_sheet {
-        let df = parse_records(&current_records)?;
+        let df = parse_records(current_records)?;
         wb.add_sheet(&name, df);
     }
 
     Ok(wb)
 }
 
-/// Parse records into a DataFrame.
-fn parse_records(records: &[Vec<Field>]) -> Result<DataFrame> {
-    use crate::frame::series::Series;
-    use crate::frame::value::Value;
+/// True for a blank line: one unquoted field without text.
+fn is_blank(record: &[Cell]) -> bool {
+    matches!(record, [cell] if !cell.quoted && cell.value().is_empty())
+}
 
-    if records.is_empty() {
-        return Ok(DataFrame::new());
-    }
+/// Parse records into a DataFrame. The types of the columns and the spaces around a field
+/// follow the rules of `read_csv`.
+fn parse_records(records: Vec<Vec<Cell>>) -> Result<DataFrame> {
+    // A blank line is not a row. A sheet with no columns has only a blank line. A column
+    // named "" is written quoted, so the two differ.
+    let mut records = records.into_iter().filter(|record| !is_blank(record));
+    let header: Vec<String> = records
+        .next()
+        .unwrap_or_default()
+        .iter()
+        .map(|cell| cell.value().to_string())
+        .collect();
+    let mut columns: Vec<Vec<Cell>> = vec![Vec::new(); header.len()];
 
-    // A header of one unquoted empty field is the line of a sheet with no columns.
-    // A column named "" is written quoted, so the two differ.
-    if records[0].len() == 1 && !records[0][0].quoted && records[0][0].text.is_empty() {
-        return Ok(DataFrame::new());
-    }
-
-    // First record is the header
-    let header: Vec<String> = records[0].iter().map(|f| f.text.clone()).collect();
-    let mut columns: Vec<Vec<Value>> = vec![Vec::new(); header.len()];
-
-    // Data rows
-    for fields in &records[1..] {
-        // A blank line is not a row.
-        if fields.len() == 1 && !fields[0].quoted && fields[0].text.is_empty() {
-            continue;
-        }
-        let has_text = |f: &Field| f.quoted || !f.text.trim().is_empty();
+    for mut fields in records {
+        let has_text = |cell: &Cell| cell.quoted || !cell.value().is_empty();
         if fields.iter().skip(header.len()).any(has_text) {
             return Err(FrameError::ShapeMismatch {
                 expected: header.len(),
                 actual: fields.len(),
             });
         }
+        // A short row gets null cells.
+        let empty = Cell {
+            text: String::new(),
+            quoted: false,
+        };
+        fields.resize(header.len(), empty);
         for (column, field) in columns.iter_mut().zip(fields) {
-            column.push(parse_field(field));
-        }
-        // Pad missing columns
-        for col in columns.iter_mut().skip(fields.len()) {
-            col.push(Value::Null);
+            column.push(field);
         }
     }
 
-    let series_cols: Vec<(&str, Series)> = header
+    let series: Vec<(&str, Series)> = header
         .iter()
         .zip(columns)
-        .map(|(name, data)| (name.as_str(), Series::new(data)))
+        .map(|(name, cells)| (name.as_str(), Series::new(parse_column(cells))))
         .collect();
-
-    DataFrame::from_columns(series_cols)
+    DataFrame::from_columns(series)
 }
 
-/// Parse a single field value. A quoted field is always a string.
-fn parse_field(field: &Field) -> crate::frame::value::Value {
-    use crate::frame::value::Value;
-
-    if field.quoted {
-        return Value::String(field.text.clone());
+/// Give one column its values with the rules of `read_csv`, and two more: an unquoted `null`
+/// is null, and an unquoted `NaN` in a column of numbers is a NaN, because the writer keeps
+/// the two apart.
+fn parse_column(mut cells: Vec<Cell>) -> Vec<Value> {
+    let mut nan = Vec::new();
+    for (row, cell) in cells.iter_mut().enumerate() {
+        if cell.quoted {
+            continue;
+        }
+        if cell.value() == "null" {
+            cell.text.clear();
+        } else if cell.value().parse::<f64>().is_ok_and(f64::is_nan) {
+            nan.push(row);
+        }
     }
-    let s = field.text.trim();
-    if s.is_empty() || s == "null" {
-        return Value::Null;
+    let mut values = infer_column(cells);
+    let number = |v: &Value| matches!(v, Value::Null | Value::Int(_) | Value::Float(_));
+    if values.iter().all(number) {
+        for row in nan {
+            values[row] = Value::Float(f64::NAN);
+        }
     }
-    if let Ok(i) = s.parse::<i64>() {
-        return Value::Int(i);
-    }
-    if let Ok(f) = s.parse::<f64>() {
-        return Value::Float(f);
-    }
-    match s {
-        "true" => Value::Bool(true),
-        "false" => Value::Bool(false),
-        // The spaces are a part of the text, as in `read_csv`.
-        _ => Value::String(field.text.clone()),
-    }
+    values
 }
 
 /// Quote text when a plain write would not read back as the same string.
@@ -345,10 +353,7 @@ fn quote_text(s: &str) -> String {
         && !s.contains([',', '\n', '\r', '"'])
         && !s.starts_with(SHEET_PREFIX)
         && s != "null"
-        && s != "true"
-        && s != "false"
-        && s.parse::<i64>().is_err()
-        && s.parse::<f64>().is_err();
+        && matches!(parse_value(s), Value::String(_));
     if plain_reads_back {
         s.to_string()
     } else {
@@ -357,8 +362,7 @@ fn quote_text(s: &str) -> String {
 }
 
 /// Format a value for CSV output.
-fn format_value(v: &crate::frame::value::Value) -> String {
-    use crate::frame::value::Value;
+fn format_value(v: &Value) -> String {
     match v {
         Value::Null => "null".to_string(),
         Value::Bool(b) => b.to_string(),
@@ -508,9 +512,8 @@ mod tests {
     }
 
     #[test]
-    fn text_without_sheet_marker_has_no_sheets() {
-        let wb = Workbook::from_string("a,b\n1,2\n").unwrap();
-        assert_eq!(wb.nsheets(), 0);
+    fn an_empty_text_has_no_sheets() {
+        assert_eq!(Workbook::from_string("").unwrap().nsheets(), 0);
     }
 
     #[test]
@@ -550,6 +553,11 @@ mod tests {
             "crlf\r\nend",
             "007",
             "true",
+            "TRUE",
+            "False",
+            "nan",
+            "-inf",
+            "99999999999999999999",
             "null",
             "1.5",
             "",
@@ -630,6 +638,31 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_sheet_name_is_an_error() {
+        for text in [
+            "---SHEET:s---\na\n1\n---SHEET:s---\na\n2\n",
+            "---SHEET:s---\na\n1\n---SHEET:t---\na\n2\n---SHEET:s---\n",
+        ] {
+            let error = Workbook::from_string(text).unwrap_err().to_string();
+            assert!(
+                error.contains("more than one sheet has the name \"s\""),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn data_before_the_first_sheet_is_an_error() {
+        for text in ["a,b\n1,2\n", "x\n---SHEET:s---\na\n1\n", "\"\"\n"] {
+            let error = Workbook::from_string(text).unwrap_err().to_string();
+            assert!(error.contains("data before the first"), "{error}");
+        }
+        let wb = Workbook::from_string("\n  \n---SHEET:s---\na\n1\n").unwrap();
+        assert_eq!(wb.sheet_names(), ["s"]);
+        assert_eq!(Workbook::from_string("\n").unwrap().nsheets(), 0);
+    }
+
+    #[test]
     fn spaces_around_a_text_stay() {
         use crate::frame::value::Value;
         let wb = Workbook::from_string("---SHEET:s---\na,b\n x , 1 \n").unwrap();
@@ -654,5 +687,59 @@ mod tests {
         let df = wb.get_sheet("s").unwrap();
         assert_eq!(df.ncols(), 0);
         assert_eq!(df.nrows(), 0);
+    }
+
+    /// The column has one type, so a number keeps its spaces when the column is text.
+    #[test]
+    fn a_column_has_the_same_values_as_in_read_csv() {
+        let dir = std::env::temp_dir().join(format!("kit_workbook_csv_{}", std::process::id()));
+        for text in [
+            " a , b\n 1, x\n x,2\n",
+            "a,b\n1,99999999999999999999\n2,3\n",
+            "a,b\n TRUE,yes\nfalse,no\n",
+            "a,b\n true,007\nx,8 \n",
+            "a,b\n\"\",1\n 2,\"\"\n",
+            "\n  \na,b\n1,2\n   \n3,4\n",
+            "a,b\n1, \n,x\n",
+        ] {
+            std::fs::write(&dir, text).unwrap();
+            let csv = crate::frame::io::csv::read_csv(&dir).unwrap();
+            let wb = Workbook::from_string(&format!("---SHEET:s---\n{text}")).unwrap();
+            let sheet = wb.get_sheet("s").unwrap();
+            assert_eq!(sheet.columns(), csv.columns(), "{text}");
+            for name in csv.columns() {
+                let (got, want) = (sheet.get(name).unwrap(), csv.get(name).unwrap());
+                assert_eq!(got.values(), want.values(), "{text}");
+            }
+        }
+        std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn null_and_nan_stay_apart() {
+        let column = vec![Value::Float(1.5), Value::Null, Value::Float(f64::NAN)];
+        let df = DataFrame::from_columns(vec![("a", Series::new(column))]).unwrap();
+        let mut wb = Workbook::new();
+        wb.add_sheet("s", df);
+        let back = Workbook::from_string(&wb.to_string().unwrap()).unwrap();
+        let values = back
+            .get_sheet("s")
+            .unwrap()
+            .get("a")
+            .unwrap()
+            .values()
+            .to_vec();
+        assert_eq!(values[..2], [Value::Float(1.5), Value::Null]);
+        assert!(matches!(values[2], Value::Float(f) if f.is_nan()));
+        // In a column of text, `NaN` is null, as in `read_csv`.
+        let text = Workbook::from_string("---SHEET:s---\na\nx\nNaN\n").unwrap();
+        let values = text
+            .get_sheet("s")
+            .unwrap()
+            .get("a")
+            .unwrap()
+            .values()
+            .to_vec();
+        assert_eq!(values, [Value::String("x".into()), Value::Null]);
     }
 }
