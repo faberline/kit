@@ -242,25 +242,25 @@ mod tests {
 
     #[test]
     fn non_finite_residual_is_an_error() {
-        // A NaN in ydata.
-        let r = curve_fit(
-            |x, p| p[0] * x,
-            &[1.0, 2.0, 3.0],
-            &[2.0, f64::NAN, 6.0],
-            &[1.0],
-            100,
-            1e-8,
+        // One model closure for all calls: the error path and the normal path
+        // then run in the same copy of `curve_fit`.
+        let model = |x: f64, p: &[f64]| (p[0] * x).ln();
+        let x = [1.0, 2.0, 3.0];
+        // A finite start gives a fit: ln(p x) = ln(x) + ln(p), so p = 1.
+        let ok = curve_fit(
+            model,
+            &x,
+            &[0.0, 2.0_f64.ln(), 3.0_f64.ln()],
+            &[2.0],
+            200,
+            1e-10,
         );
+        assert!((ok.unwrap().params[0] - 1.0).abs() < 1e-6);
+        // A NaN in ydata.
+        let r = curve_fit(model, &x, &[0.0, f64::NAN, 1.1], &[1.0], 100, 1e-8);
         assert!(r.unwrap_err().to_string().contains("not finite"));
         // The model is NaN at p0.
-        let r = curve_fit(
-            |x, p| (p[0] * x).ln(),
-            &[1.0, 2.0, 3.0],
-            &[0.0, 0.7, 1.1],
-            &[-1.0],
-            100,
-            1e-8,
-        );
+        let r = curve_fit(model, &x, &[0.0, 0.7, 1.1], &[-1.0], 100, 1e-8);
         assert!(r.unwrap_err().to_string().contains("not finite"));
     }
 
