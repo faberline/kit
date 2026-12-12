@@ -36,7 +36,7 @@ async fn claude_complete_maps_text_usage_and_sends_headers() {
 
     let body = sent_body(&log);
     assert_eq!(body["model"], "claude-x");
-    assert_eq!(body["max_tokens"], 4096);
+    assert_eq!(body["max_tokens"], 16000);
     assert_eq!(
         body["messages"],
         json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}])
@@ -66,7 +66,7 @@ async fn claude_complete_sends_system_temperature_and_default_model() {
     assert_eq!(body["system"], "s1\n\ns2");
     assert_eq!(body["temperature"], 0.5);
     assert_eq!(body["max_tokens"], 10);
-    assert_eq!(body["model"], "claude-sonnet-4-20250514");
+    assert_eq!(body["model"], "claude-sonnet-5-5");
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
 
     let (port, log) = serve_text_reply();
@@ -109,6 +109,52 @@ async fn claude_complete_converts_every_role() {
                 {"type": "tool_result", "tool_use_id": "unknown", "content": "r"}
             ]}
         ])
+    );
+}
+
+/// An empty message is not sent, and parallel tool results share one message
+/// (#1636).
+#[tokio::test]
+async fn claude_complete_leaves_out_an_empty_message() {
+    let (port, log) = serve_text_reply();
+    let request = CompletionRequest::new(
+        vec![
+            Message::user("u"),
+            Message::assistant(""),
+            Message::tool("t1", "1"),
+            Message::tool("t2", "2"),
+        ],
+        "claude-x",
+    );
+    claude(port).complete(request).await.unwrap();
+
+    assert_eq!(
+        sent_body(&log)["messages"],
+        json!([
+            {"role": "user", "content": [{"type": "text", "text": "u"}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "1"},
+                {"type": "tool_result", "tool_use_id": "t2", "content": "2"}
+            ]}
+        ])
+    );
+}
+
+/// A refusal has no useful text, so it is an error (#1636).
+#[tokio::test]
+async fn claude_complete_refusal_is_an_error() {
+    let (port, _log) = serve(
+        200,
+        "application/json",
+        &msg_json(Some("refusal"), json!([])),
+    );
+    let err = claude(port)
+        .complete(CompletionRequest::new(vec![Message::user("u")], "claude-x"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, AgentError::ApiError(m) if m.contains("refusal")),
+        "{err:?}"
     );
 }
 
@@ -233,7 +279,7 @@ async fn claude_complete_parse_and_connect_errors() {
 
 #[tokio::test]
 async fn provider_validate_model_and_builders() {
-    claude(1).validate_model("claude-3-haiku-20240307").unwrap();
+    claude(1).validate_model("claude-haiku-5-5").unwrap();
 
     match claude(1).validate_model("nope") {
         Err(AgentError::ModelNotFound(message)) => assert_eq!(

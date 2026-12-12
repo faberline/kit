@@ -53,7 +53,7 @@ impl ClaudeProvider {
         super::base_url::check_base_url(&base_url)?;
         let config = HttpClientConfig::new()
             .base_url(base_url.clone())
-            .timeout_secs(120.0)
+            .timeout_secs(super::REQUEST_TIMEOUT_SECS)
             .follow_redirects(false)
             .retry(kit_http::client::config::RetryConfig::default());
         let stream_config = HttpClientConfig::new()
@@ -68,7 +68,7 @@ impl ClaudeProvider {
             client: Arc::new(client),
             stream_client: Arc::new(stream_client),
             api_key: api_key.into(),
-            default_model: "claude-sonnet-4-20250514".to_string(),
+            default_model: "claude-sonnet-5-5".to_string(),
             stream_idle_timeout: std::time::Duration::from_secs(60),
         })
     }
@@ -79,7 +79,9 @@ impl ClaudeProvider {
         self
     }
 
-    /// Set the longest silence allowed between two chunks of a stream.
+    /// Set the longest time without a byte from the server in a stream.
+    ///
+    /// A `ping` event counts as a byte, so a model can think for longer.
     pub fn with_stream_idle_timeout(mut self, d: std::time::Duration) -> Self {
         self.stream_idle_timeout = d;
         self
@@ -148,24 +150,42 @@ impl ClaudeProvider {
             .json_value(body)
     }
 
+    /// Split `messages` into the system text and the Claude messages.
+    ///
+    /// The results of parallel tool calls go into one user message. An empty
+    /// assistant message is left out, because Claude refuses empty content.
+    fn convert_messages(&self, messages: &[Message]) -> AgentResult<(String, Vec<ClaudeMessage>)> {
+        let mut system = String::new();
+        let mut out: Vec<ClaudeMessage> = Vec::new();
+        let mut after_tool = false;
+        for msg in messages {
+            if msg.role == Role::System {
+                if !system.is_empty() {
+                    system.push_str("\n\n");
+                }
+                system.push_str(&msg.content);
+                continue;
+            }
+            let converted = self.convert_message(msg)?;
+            if converted.content.is_empty() {
+                continue;
+            }
+            let is_tool = msg.role == Role::Tool;
+            match out.last_mut() {
+                Some(last) if is_tool && after_tool => last.content.extend(converted.content),
+                _ => out.push(converted),
+            }
+            after_tool = is_tool;
+        }
+        Ok((system, out))
+    }
+
     fn build_completion_body(
         &self,
         request: &CompletionRequest,
         model: &str,
     ) -> AgentResult<(serde_json::Value, bool)> {
-        let mut system_content = String::new();
-        let mut claude_messages = Vec::new();
-
-        for msg in &request.messages {
-            if msg.role == Role::System {
-                if !system_content.is_empty() {
-                    system_content.push_str("\n\n");
-                }
-                system_content.push_str(&msg.content);
-            } else {
-                claude_messages.push(self.convert_message(msg)?);
-            }
-        }
+        let (system_content, claude_messages) = self.convert_messages(&request.messages)?;
 
         // Build tools list; optionally inject __structured_output for schema requests.
         let mut all_tools: Vec<ClaudeTool> = request
@@ -193,7 +213,7 @@ impl ClaudeProvider {
 
         let mut body = serde_json::json!({
             "model": model,
-            "max_tokens": request.max_tokens.unwrap_or(4096),
+            "max_tokens": request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             "messages": claude_messages,
         });
 
@@ -213,10 +233,12 @@ impl ClaudeProvider {
         // Force the structured output tool when structured output is requested
         if is_structured {
             // Force the schema tool only when it is the only tool; otherwise let
-            // the model call the agent's tools too.
+            // the model call the agent's tools too. Some models refuse a forced
+            // tool: there the tool description asks for the call, and a text
+            // reply is checked against the schema like any other reply.
             let only_structured =
                 all_tools.len() == 1 && all_tools[0].name == "__structured_output";
-            body["tool_choice"] = if only_structured {
+            body["tool_choice"] = if only_structured && accepts_forced_tool(model) {
                 serde_json::json!({"type": "tool", "name": "__structured_output"})
             } else {
                 serde_json::json!({"type": "auto"})
@@ -234,15 +256,23 @@ impl LLMProvider for ClaudeProvider {
     }
 
     fn supported_models(&self) -> Vec<String> {
-        vec![
-            "claude-sonnet-4-20250514".to_string(),
-            "claude-opus-4-20250514".to_string(),
-            "claude-3-5-sonnet-20241022".to_string(),
-            "claude-3-5-sonnet-20240620".to_string(),
-            "claude-3-opus-20240229".to_string(),
-            "claude-3-sonnet-20240229".to_string(),
-            "claude-3-haiku-20240307".to_string(),
+        [
+            "claude-fable-5-2",
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-haiku-5-5",
+            "claude-haiku-4-5",
         ]
+        .map(String::from)
+        .to_vec()
     }
 
     async fn complete(&self, request: CompletionRequest) -> AgentResult<CompletionResponse> {
@@ -275,7 +305,7 @@ impl LLMProvider for ClaudeProvider {
         let response_text = response.text()?;
         let claude_response: ClaudeResponse = serde_json::from_str(&response_text)?;
 
-        Ok(map_response(claude_response, is_structured))
+        map_response(claude_response, is_structured)
     }
 
     async fn complete_stream(&self, request: CompletionRequest) -> AgentResult<StreamResponse> {
@@ -295,22 +325,7 @@ impl LLMProvider for ClaudeProvider {
 
         debug!("Claude streaming request: model={}", model);
 
-        let mut system_content = String::new();
-        let mut claude_messages = Vec::new();
-
-        for msg in &request.messages {
-            if msg.role == Role::System {
-                if !system_content.is_empty() {
-                    system_content.push_str("\n\n");
-                }
-                system_content.push_str(&msg.content);
-            } else {
-                claude_messages.push(
-                    self.convert_message(msg)
-                        .expect("system messages are filtered above"),
-                );
-            }
-        }
+        let (system_content, claude_messages) = self.convert_messages(&request.messages)?;
 
         let tools: Option<Vec<ClaudeTool>> = request
             .tools
@@ -319,7 +334,7 @@ impl LLMProvider for ClaudeProvider {
 
         let mut body = serde_json::json!({
             "model": model,
-            "max_tokens": request.max_tokens.unwrap_or(4096),
+            "max_tokens": request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             "messages": claude_messages,
             "stream": true,
         });
@@ -350,12 +365,35 @@ impl LLMProvider for ClaudeProvider {
                 other => AgentError::HttpError(redact(&other.to_string(), &self.api_key)),
             })?;
 
-        let chunk_stream = Box::pin(parse_claude_sse_stream(byte_stream));
+        let chunk_stream = Box::pin(parse_claude_sse_stream(
+            byte_stream,
+            self.stream_idle_timeout,
+        ));
         let chunk_stream = redact_stream_errors(chunk_stream, self.api_key.clone());
-        let chunk_stream = with_idle_timeout(chunk_stream, self.stream_idle_timeout);
 
         Ok(Box::pin(chunk_stream))
     }
+}
+
+/// The limit of tokens in a reply when the request sets none. Claude needs a
+/// limit, and the tokens that a model thinks with count too.
+const DEFAULT_MAX_TOKENS: u32 = 16_000;
+
+/// The error for a reply that the safety checks of Claude stopped.
+const REFUSAL: &str = "Claude refused the request: stop_reason=refusal";
+
+/// False for a model that answers HTTP 400 to a forced `tool_choice`.
+fn accepts_forced_tool(model: &str) -> bool {
+    ![
+        "fable-5-1",
+        "fable-5-2",
+        "mythos-5-1",
+        "mythos-5-2",
+        "opus-5-5",
+        "sonnet-5-5",
+    ]
+    .iter()
+    .any(|name| model.contains(name))
 }
 
 /// Send `top_p` and `stop_sequences` when the request sets them.
@@ -368,7 +406,14 @@ fn apply_sampling_options(body: &mut serde_json::Value, request: &CompletionRequ
     }
 }
 
-fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> CompletionResponse {
+fn map_response(
+    claude_response: ClaudeResponse,
+    is_structured: bool,
+) -> AgentResult<CompletionResponse> {
+    if claude_response.stop_reason.as_deref() == Some("refusal") {
+        return Err(AgentError::ApiError(REFUSAL.to_string()));
+    }
+
     // The server sends the counts. A large count must not overflow (#595).
     let input = claude_response.usage.input_tokens;
     let output = claude_response.usage.output_tokens;
@@ -409,7 +454,7 @@ fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> Complet
     }
     .to_string();
 
-    CompletionResponse {
+    Ok(CompletionResponse {
         content,
         finish_reason,
         model: claude_response.model,
@@ -424,7 +469,7 @@ fn map_response(claude_response: ClaudeResponse, is_structured: bool) -> Complet
             total_tokens: saturating_u32(input.saturating_add(output)),
         },
         metadata: HashMap::new(),
-    }
+    })
 }
 
 /// Text of an error body; an unreadable (non-UTF-8) body gives "Unknown error".
@@ -456,38 +501,13 @@ where
     })
 }
 
-/// Wrap a stream so that silence longer than `idle` ends it with one error.
-pub(super) fn with_idle_timeout<S>(
-    stream: S,
-    idle: std::time::Duration,
-) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send
-where
-    S: futures::Stream<Item = AgentResult<StreamChunk>> + Send + Unpin + 'static,
-{
-    futures::stream::unfold((stream, false), move |(mut stream, done)| async move {
-        if done {
-            return None;
-        }
-        match tokio::time::timeout(idle, stream.next()).await {
-            Ok(Some(item)) => Some((item, (stream, false))),
-            Ok(None) => None,
-            Err(_) => Some((
-                Err(AgentError::StreamingError(format!(
-                    "stream idle for {} s",
-                    idle.as_secs()
-                ))),
-                (stream, true),
-            )),
-        }
-    })
-}
-
 fn parse_claude_sse_stream(
     byte_stream: std::pin::Pin<
         Box<dyn futures::Stream<Item = Result<bytes::Bytes, kit_http::client::HttpError>> + Send>,
     >,
+    idle: std::time::Duration,
 ) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send {
-    parse_sse_stream(byte_stream, SseParser::new(), |e| {
+    parse_sse_stream(byte_stream, SseParser::new(), idle, |e| {
         AgentError::StreamingError(e.to_string())
     })
 }
@@ -596,6 +616,9 @@ impl SseParser {
             }
             "message_stop" => {
                 let finish_reason = match self.stop_reason.as_deref() {
+                    Some("refusal") => {
+                        return vec![Err(AgentError::ApiError(REFUSAL.to_string()))];
+                    }
                     Some("end_turn") | Some("stop_sequence") => "stop",
                     Some("max_tokens") => "length",
                     Some("tool_use") => "tool_calls",
@@ -782,7 +805,7 @@ mod tests {
     fn test_supported_models() {
         let provider = ClaudeProvider::new("test-key").unwrap();
         let models = provider.supported_models();
-        assert!(models.contains(&"claude-sonnet-4-20250514".to_string()));
+        assert!(models.contains(&"claude-sonnet-5-5".to_string()));
     }
 
     #[test]
@@ -1038,7 +1061,9 @@ mod tests {
         )]));
 
         let items: Vec<AgentResult<StreamChunk>> =
-            parse_claude_sse_stream(byte_stream).collect().await;
+            parse_claude_sse_stream(byte_stream, std::time::Duration::from_secs(5))
+                .collect()
+                .await;
         assert_eq!(items.len(), 1);
         let e = items[0].as_ref().expect_err("expected an error");
         assert!(matches!(e, AgentError::StreamingError(m) if m == "Network error: boom"));
@@ -1075,6 +1100,75 @@ mod tests {
         assert_eq!(body["tools"].as_array().unwrap().len(), 1);
     }
 
+    /// These models answer HTTP 400 to a forced tool (#1636).
+    #[test]
+    fn tool_choice_is_auto_for_a_model_that_refuses_a_forced_tool() {
+        let provider = ClaudeProvider::new("test-key").unwrap();
+        for (model, forced) in [
+            ("claude-opus-5-5", false),
+            ("claude-sonnet-5-5", false),
+            ("claude-fable-5-1", false),
+            ("claude-fable-5-2", false),
+            ("claude-mythos-5-2", false),
+            ("anthropic.claude-opus-5-5", false),
+            ("claude-opus-5", true),
+            ("claude-fable-5", true),
+            ("claude-haiku-5-5", true),
+            ("claude-sonnet-4-6", true),
+        ] {
+            let (body, _) = provider
+                .build_completion_body(&request(false, true), model)
+                .unwrap();
+            let expected = if forced { "tool" } else { "auto" };
+            assert_eq!(body["tool_choice"]["type"], expected, "{model}");
+        }
+    }
+
+    /// The results of parallel calls are one user message, and a message
+    /// without content is not sent (#1636).
+    #[test]
+    fn tool_results_share_a_message_and_empty_messages_are_left_out() {
+        let provider = ClaudeProvider::new("test-key").unwrap();
+        let calls = vec![
+            ToolCall::new("a", "f", serde_json::json!({})),
+            ToolCall::new("b", "f", serde_json::json!({})),
+        ];
+        let messages = [
+            Message::user("u"),
+            Message::assistant("").with_tool_calls(calls),
+            Message::tool("a", "1"),
+            Message::tool("b", "2"),
+            Message::assistant(""),
+            Message::user("again"),
+        ];
+        let (_, out) = provider.convert_messages(&messages).unwrap();
+        let out = serde_json::to_value(out).unwrap();
+        assert_eq!(out.as_array().unwrap().len(), 4);
+        assert_eq!(
+            out[2],
+            serde_json::json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "a", "content": "1"},
+                {"type": "tool_result", "tool_use_id": "b", "content": "2"}
+            ]})
+        );
+        assert_eq!(out[3]["content"][0]["text"], "again");
+    }
+
+    /// A refusal has no useful text, so it is an error and not an empty reply (#1636).
+    #[test]
+    fn a_refusal_is_an_error_in_both_calls() {
+        let raw = r#"{"id":"m","type":"message","role":"assistant","model":"x","content":[],"stop_reason":"refusal","usage":{"input_tokens":1,"output_tokens":2}}"#;
+        let err = map_response(serde_json::from_str(raw).unwrap(), false).unwrap_err();
+        assert!(matches!(err, AgentError::ApiError(m) if m == REFUSAL));
+
+        let mut parser = SseParser::new();
+        let mut out = parser
+            .push(b"event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"refusal\"}}\n\n");
+        out.extend(parser.push(b"event: message_stop\ndata: {}\n\n"));
+        assert_eq!(out.len(), 1);
+        assert!(matches!(&out[0], Err(AgentError::ApiError(m)) if m == REFUSAL));
+    }
+
     #[test]
     fn tool_choice_auto_with_tools_and_schema() {
         let provider = ClaudeProvider::new("test-key").unwrap();
@@ -1102,7 +1196,7 @@ mod tests {
     fn unknown_content_block_is_skipped() {
         let raw = r#"{"id":"m","type":"message","role":"assistant","model":"x","content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}"#;
         let resp: ClaudeResponse = serde_json::from_str(raw).unwrap();
-        let out = map_response(resp, false);
+        let out = map_response(resp, false).unwrap();
         assert_eq!(out.content, "hi");
         assert_eq!(out.finish_reason, "stop");
         assert_eq!(out.usage.total_tokens, 3);
@@ -1117,51 +1211,10 @@ mod tests {
             r#"{{"id":"m","type":"message","role":"assistant","model":"x","content":[],"stop_reason":"end_turn","usage":{{"input_tokens":{max},"output_tokens":5}}}}"#
         );
         let resp: ClaudeResponse = serde_json::from_str(&raw).unwrap();
-        let out = map_response(resp, false);
+        let out = map_response(resp, false).unwrap();
         assert_eq!(out.usage.prompt_tokens, u32::MAX);
         assert_eq!(out.usage.completion_tokens, 5);
         assert_eq!(out.usage.total_tokens, u32::MAX);
-    }
-
-    fn text_chunk(content: &str) -> StreamChunk {
-        StreamChunk {
-            content: content.to_string(),
-            tool_calls: None,
-            finish_reason: None,
-            is_final: false,
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn idle_timeout_ends_stream_with_error() {
-        use futures::StreamExt;
-
-        let inner = Box::pin(
-            futures::stream::once(async { Ok(text_chunk("a")) }).chain(futures::stream::pending()),
-        );
-        let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
-
-        assert!(matches!(stream.next().await, Some(Ok(_))));
-        let e = stream
-            .next()
-            .await
-            .expect("expected an idle error")
-            .expect_err("expected an idle error");
-        assert!(e.to_string().contains("idle"));
-        assert!(stream.next().await.is_none());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn fast_stream_passes_through() {
-        use futures::StreamExt;
-
-        let inner = futures::stream::iter(vec![Ok(text_chunk("a")), Ok(text_chunk("b"))]);
-        let stream = with_idle_timeout(inner, std::time::Duration::from_secs(5));
-
-        let items: Vec<AgentResult<StreamChunk>> = stream.collect().await;
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].as_ref().unwrap().content, "a");
-        assert_eq!(items[1].as_ref().unwrap().content, "b");
     }
 
     #[test]

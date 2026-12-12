@@ -308,6 +308,8 @@ fn tiktoken_truncate_inside_multibyte_char_gives_empty() {
 fn tokenizer_for_model_dispatch() {
     assert_eq!(count_tokens("Hello, world!", "gpt-4o"), 4);
     assert_eq!(count_tokens("abcdefgh", "claude-sonnet-4-20250514"), 2);
+    // tiktoken does not know the names after gpt-5. They use its vocabulary.
+    assert_eq!(count_tokens("Hello, world!", "gpt-6-luna"), 4);
     // Starts with `gpt-`, tiktoken refuses it, so the estimate is used.
     assert_eq!(count_tokens("abcdefgh", "gpt-not-a-model"), 2);
 }
@@ -333,7 +335,17 @@ fn truncate_function_uses_model() {
 
 #[test]
 fn estimate_cost_every_model() {
-    let cases: [(&str, f64); 12] = [
+    let cases: [(&str, f64); 22] = [
+        ("claude-fable-5-2", 48.0),
+        ("claude-opus-5-5", 24.0),
+        ("claude-opus-5", 30.0),
+        ("claude-sonnet-5-5", 12.0),
+        ("claude-haiku-5-5", 0.6),
+        ("claude-haiku-4-5", 6.0),
+        ("gpt-6-luna", 0.6),
+        ("gpt-6.2-sol", 12.0),
+        ("gemini-3.8-flash", 9.0),
+        ("gemini-3.5-flash-lite", 2.8),
         ("claude-sonnet-4-20250514", 18.0),
         ("claude-opus-4-20250514", 90.0),
         ("claude-3-5-sonnet-20241022", 18.0),

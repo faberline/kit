@@ -217,7 +217,8 @@ impl McpServer {
     }
 
     fn handle_tools_list(&self) -> Value {
-        let tools: Vec<&McpTool> = self.tools.values().map(|r| &r.spec).collect();
+        let mut tools: Vec<&McpTool> = self.tools.values().map(|r| &r.spec).collect();
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
         json!({ "tools": tools })
     }
 
@@ -296,6 +297,22 @@ mod tests {
         assert_eq!(resp["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
         assert_eq!(resp["result"]["serverInfo"]["name"], "agentkit");
         assert_eq!(resp["result"]["serverInfo"]["version"], "1.2.3");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_tool_list_is_in_name_order() {
+        let mut server = McpServer::new("agentkit", "1.0.0");
+        for name in ["d", "b", "e", "a", "c"] {
+            server.register_fn(McpTool::new(name, json!({})), empty_ok);
+        }
+        let reply = server.handle_request(req(1, "tools/list", json!({}))).await;
+        let names: Vec<&str> = reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names, ["a", "b", "c", "d", "e"]);
     }
 
     #[tokio::test(flavor = "current_thread")]
