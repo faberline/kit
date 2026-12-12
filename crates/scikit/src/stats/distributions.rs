@@ -265,8 +265,13 @@ impl ContinuousDistribution for Beta {
         if !(0.0..=1.0).contains(&x) {
             return 0.0;
         }
-        let b = beta_fn(self.alpha, self.beta);
-        x.powf(self.alpha - 1.0) * (1.0 - x).powf(self.beta - 1.0) / b
+        if x == 0.0 || x == 1.0 {
+            let b = beta_fn(self.alpha, self.beta);
+            return x.powf(self.alpha - 1.0) * (1.0 - x).powf(self.beta - 1.0) / b;
+        }
+        // Log space: the power terms and B(a, b) underflow for shapes above about 520.
+        let ln_b = ln_gamma(self.alpha) + ln_gamma(self.beta) - ln_gamma(self.alpha + self.beta);
+        ((self.alpha - 1.0) * x.ln() + (self.beta - 1.0) * (-x).ln_1p() - ln_b).exp()
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -1204,6 +1209,18 @@ mod tests {
     #[should_panic(expected = "p must be between 0 and 1")]
     fn geometric_new_panics_for_zero_p() {
         Geometric::new(0.0);
+    }
+
+    #[test]
+    fn beta_pdf_large_shapes_match_scipy() {
+        // scipy.stats.beta(540, 540).pdf(0.5) and beta(2000, 2000).pdf(0.5)
+        let a = Beta::new(540.0, 540.0).pdf(0.5);
+        assert!((a - 26.21509332401468).abs() / a < 1e-9, "{a}");
+        let b = Beta::new(2000.0, 2000.0).pdf(0.5);
+        assert!((b - 50.45949662317638).abs() / b < 1e-9, "{b}");
+        // End points keep their closed-form values: Beta(1, 2) has pdf 2 at 0 and 0 at 1.
+        assert!((Beta::new(1.0, 2.0).pdf(0.0) - 2.0).abs() < 1e-12);
+        assert_eq!(Beta::new(1.0, 2.0).pdf(1.0), 0.0);
     }
 
     #[test]
