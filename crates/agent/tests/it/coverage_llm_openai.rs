@@ -381,8 +381,8 @@ async fn openai_api_error_empty_key_keeps_body() {
     let request = CompletionRequest::new(one_user_message("hi"), "gpt-4o-mini");
 
     match provider.complete(request).await {
-        Err(AgentError::HttpError(m)) => assert_eq!(m, "OpenAI API error (400): plain"),
-        Err(_) => panic!("expected HttpError"),
+        Err(AgentError::ApiError(m)) => assert_eq!(m, "OpenAI API error (400): plain"),
+        Err(_) => panic!("expected ApiError"),
         Ok(_) => panic!("a 400 response must be an error"),
     }
 }
