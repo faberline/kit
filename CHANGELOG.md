@@ -4,6 +4,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- frame, arraykit: `Series::expanding` reads the series once. `Series::interpolate`, `DataFrame::pivot` and `NdArray::interp` find a neighbour or a key without a scan of all of them. Before, the time grew with the square of the length (#1651).
+- frame: a workbook with a quoted field that has no end is an error, and a byte order mark at the start is removed. Before, the sheets after the quote, or the first sheet, were lost with no error (#1651).
+- scikit: `fft` and `ifft` take O(n log n) time for each length. Before, a length that is not a power of two took O(n^2) time, and the error grew with the length. The p-value of `ljung_box` is correct for more than about 1 000 lags (#1651).
+- arraykit, frame, scikit: `corrcoef`, `Series::corr` and `pearsonr` never give a value outside [-1, 1]. `cholesky` is an error for a NaN. `matmul` is faster for large matrices, and `concatenate` and `vstack` are faster for many arrays, with the same result (#1651).
+- frame: `Series::to_i64` is an error, and `Value::as_int` is `None`, for a float that is NaN, infinite or outside the `i64` range. Before, NaN gave 0. `Series::round` keeps a large value for which the scaled value overflows (#1651).
 - scikit: `pdf` and `pmf` keep their digits for a huge parameter. Before, `Poisson::pmf` with a rate of 1e15 was wrong by a factor of 9. `Gamma`, `ChiSquared` and `FDistribution` give the limit of the density at 0, and 0 at infinity, as SciPy does; `Beta::pdf` does not give NaN at 0 and 1. A NaN argument gives NaN in `Uniform` and `Exponential`. `kstest_normal` gives NaN for equal values (#1649).
 - scikit, arraykit, frame: values that are all equal have no variance, also when their sum has a rounding error. Before, `ttest_ind` of two samples of 0.1 gave a p-value of 0.04, and `pearsonr` gave 1. This applies to the t-tests, `f_oneway`, `pearsonr`, `skew`, `kurtosis`, `zscore`, `corrcoef` and `Series::corr`. `chi2_contingency` gives NaN for a negative count (#1648).
 - scikit: `LinearRegression` gives the correct coefficients when the units of the columns are far apart. Before, it could set the coefficient of the smaller column to 0 (#1648).

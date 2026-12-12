@@ -926,7 +926,8 @@ impl NdArray<f64> {
                 let std_i = cov[i * n_vars + i].sqrt();
                 let std_j = cov[j * n_vars + j].sqrt();
                 if std_i > 0.0 && std_j > 0.0 {
-                    corr[i * n_vars + j] = cov[i * n_vars + j] / (std_i * std_j);
+                    // A rounding error must not give a value outside [-1, 1], as in NumPy.
+                    corr[i * n_vars + j] = (cov[i * n_vars + j] / (std_i * std_j)).clamp(-1.0, 1.0);
                 } else {
                     corr[i * n_vars + j] = f64::NAN;
                 }
@@ -1074,6 +1075,33 @@ impl NdArray<f64> {
 #[cfg(test)]
 mod equal_values_tests {
     use super::*;
+
+    /// A linear relation has a correlation of at most 1, so `sqrt(1 - r^2)` is a number (#1651).
+    #[test]
+    fn a_correlation_is_never_above_one() {
+        for n in 3..200 {
+            let x: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin() * 0.1).collect();
+            let rows: Vec<f64> = x.iter().copied().chain(x.iter().map(|v| 3.0 * v)).collect();
+            let c = NdArray::new(rows, vec![2, n]).unwrap().corrcoef().unwrap();
+            assert!(
+                c.data().iter().all(|r| *r <= 1.0 && *r > 1.0 - 1e-12),
+                "{c:?}"
+            );
+        }
+    }
+
+    /// A NaN in the lower triangle is an error, as in LAPACK.
+    #[test]
+    fn cholesky_rejects_nan() {
+        for k in [0, 2, 3] {
+            let mut a = vec![4.0, 1.0, 1.0, 3.0];
+            a[k] = f64::NAN;
+            assert!(
+                NdArray::new(a, vec![2, 2]).unwrap().cholesky().is_err(),
+                "{k}"
+            );
+        }
+    }
 
     /// The sum of many equal values has a rounding error. It is not a variance (#1648).
     #[test]

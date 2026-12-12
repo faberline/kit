@@ -366,7 +366,8 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
         var_y += dy * dy;
     }
 
-    let r = cov / (var_x * var_y).sqrt();
+    // A rounding error must not give a value outside [-1, 1], as in SciPy.
+    let r = (cov / (var_x * var_y).sqrt()).clamp(-1.0, 1.0);
 
     // Handle perfect correlation (r = ±1)
     if (r.abs() - 1.0).abs() < 1e-15 {
@@ -780,6 +781,18 @@ mod tests {
         assert_eq!(mannwhitneyu(&[0.0], &[-0.0]).statistic, 0.5);
         // SciPy ranks [-0.0, 0.0, 1.0] as 1.5, 1.5, 3.
         assert_eq!(to_ranks(&[-0.0, 0.0, 1.0]), vec![1.5, 1.5, 3.0]);
+    }
+
+    /// A linear relation has a correlation of at most 1 and a small p-value (#1651).
+    #[test]
+    fn pearsonr_is_never_above_one() {
+        for n in 3..200 {
+            let x: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin() * 0.1).collect();
+            let y: Vec<f64> = x.iter().map(|v| 3.0 * v).collect();
+            let r = pearsonr(&x, &y);
+            assert!(r.statistic <= 1.0 && r.statistic > 1.0 - 1e-12, "{n}");
+            assert!(r.pvalue < 1e-6, "{n}: {}", r.pvalue);
+        }
     }
 
     #[test]

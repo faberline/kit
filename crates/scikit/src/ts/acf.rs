@@ -222,7 +222,8 @@ fn gamma_series(a: f64, x: f64) -> f64 {
     let ln_gamma_a = ln_gamma(a);
     let mut sum = 1.0 / a;
     let mut term = 1.0 / a;
-    for n in 1..200 {
+    // The number of terms grows with the square root of `a`.
+    for n in 1..1_000_000 {
         term *= x / (a + n as f64);
         sum += term;
         if term.abs() < sum.abs() * 1e-14 {
@@ -251,7 +252,7 @@ fn gamma_cf(a: f64, x: f64) -> f64 {
     let mut d = 1.0 / b0;
     let mut f = d;
 
-    for i in 1..200 {
+    for i in 1..1_000_000 {
         let an = -(i as f64) * (i as f64 - a);
         let bn = x + (2 * i + 1) as f64 - a;
         d = bn + an * d;
@@ -465,6 +466,20 @@ mod tests {
     fn chi2_survival_is_one_for_non_positive_x() {
         assert_eq!(chi2_survival(0.0, 3.0), 1.0);
         assert_eq!(chi2_survival(-2.0, 3.0), 1.0);
+    }
+
+    /// Many lags need more than 200 terms (#1651).
+    #[test]
+    fn chi2_survival_converges_for_many_degrees_of_freedom() {
+        use crate::stats::{ChiSquared, ContinuousDistribution};
+        for df in [10.0_f64, 1e3, 1e4, 1e6] {
+            for z in [-3.0, -0.5, 0.0, 0.5, 3.0_f64] {
+                let x = df + z * (2.0 * df).sqrt();
+                let want = 1.0 - ChiSquared::new(df).cdf(x);
+                let got = chi2_survival(x, df);
+                assert!((got / want - 1.0).abs() < 1e-7, "{df} {z}: {got} {want}");
+            }
+        }
     }
 
     #[test]

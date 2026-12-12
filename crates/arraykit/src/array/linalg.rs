@@ -49,13 +49,15 @@ impl<T: LinalgOps> NdArray<T> {
         let k = k1;
         let mut result = try_zeros_vec::<T>(&[m, n])?;
 
+        // Go over `other` row by row, so the memory access is sequential. The products of
+        // one cell are added in the same order as in the definition.
         for i in 0..m {
-            for j in 0..n {
-                let mut sum = T::zero();
-                for l in 0..k {
-                    sum = sum.elem_add(self.data[i * k + l].elem_mul(other.data[l * n + j]));
+            let out = &mut result[i * n..(i + 1) * n];
+            for l in 0..k {
+                let a = self.data[i * k + l];
+                for (sum, &b) in out.iter_mut().zip(&other.data[l * n..(l + 1) * n]) {
+                    *sum = sum.elem_add(a.elem_mul(b));
                 }
-                result[i * n + j] = sum;
             }
         }
 

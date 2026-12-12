@@ -26,87 +26,97 @@ impl<'a> Expanding<'a> {
 
     /// Expanding sum.
     pub fn sum(&self) -> Series {
-        self.apply(crate::frame::value::sum_f64)
+        // `-0.0` is the start value of `Iterator::sum`, so the sum of `-0.0` keeps its sign.
+        self.scan(
+            false,
+            -0.0,
+            |sum, x, _| sum + x,
+            |sum, n| if n == 0 { 0.0 } else { sum },
+        )
     }
 
     /// Expanding mean.
     pub fn mean(&self) -> Series {
-        self.apply_with(true, |vals| vals.iter().sum::<f64>() / vals.len() as f64)
+        self.scan(true, 0.0, |sum, x, _| sum + x, |sum, n| sum / n as f64)
     }
 
     /// Expanding min.
     pub fn min(&self) -> Series {
-        self.apply_with(true, |vals| {
-            vals.iter().cloned().fold(f64::INFINITY, f64::min)
-        })
+        self.scan(
+            true,
+            f64::INFINITY,
+            |min, x, _| f64::min(min, x),
+            |min, _| min,
+        )
     }
 
     /// Expanding max.
     pub fn max(&self) -> Series {
-        self.apply_with(true, |vals| {
-            vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
-        })
+        self.scan(
+            true,
+            f64::NEG_INFINITY,
+            |max, x, _| f64::max(max, x),
+            |max, _| max,
+        )
     }
 
     /// Expanding standard deviation (sample).
     pub fn std(&self) -> Series {
-        self.apply(|vals| {
-            if vals.len() < 2 {
-                return f64::NAN;
-            }
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            let var: f64 =
-                vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64;
-            var.sqrt()
+        self.scan(false, (0.0, 0.0), add_to_variance, |s, n| {
+            sample_variance(s, n).sqrt()
         })
     }
 
     /// Expanding variance (sample).
     pub fn var(&self) -> Series {
-        self.apply(|vals| {
-            if vals.len() < 2 {
-                return f64::NAN;
-            }
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (vals.len() - 1) as f64
-        })
+        self.scan(false, (0.0, 0.0), add_to_variance, sample_variance)
     }
 
-    /// Apply a custom function to the expanding window.
-    fn apply<F>(&self, f: F) -> Series
-    where
-        F: Fn(&[f64]) -> f64,
-    {
-        self.apply_with(false, f)
-    }
-
-    /// Like `apply`. When `null_when_empty` is true, a window with no
-    /// non-null value gives Null, because the statistic has no value there.
-    fn apply_with<F>(&self, null_when_empty: bool, f: F) -> Series
-    where
-        F: Fn(&[f64]) -> f64,
-    {
-        let vals: Vec<f64> = self
+    /// Run over the series once. `add(state, x, n)` adds the non-null value `x`, the `n`-th one.
+    /// `value(state, n)` is the statistic of the `n` values up to here. When `null_when_empty`
+    /// is true, a window with no non-null value gives Null, because the statistic has no
+    /// value there.
+    fn scan<S: Copy>(
+        &self,
+        null_when_empty: bool,
+        mut state: S,
+        add: impl Fn(S, f64, usize) -> S,
+        value: impl Fn(S, usize) -> f64,
+    ) -> Series {
+        let mut count = 0;
+        let result: Vec<Value> = self
             .series
             .values()
             .iter()
-            .map(|v| v.as_float().unwrap_or(f64::NAN))
+            .map(|v| {
+                if let Some(x) = v.as_float().filter(|x| !x.is_nan()) {
+                    count += 1;
+                    state = add(state, x, count);
+                }
+                if (null_when_empty && count == 0) || count < self.min_periods {
+                    Value::Null
+                } else {
+                    Value::Float(value(state, count))
+                }
+            })
             .collect();
-
-        let n = vals.len();
-        let mut result = Vec::with_capacity(n);
-
-        for i in 0..n {
-            let window: Vec<f64> = vals[..=i].iter().filter(|x| !x.is_nan()).cloned().collect();
-
-            if (null_when_empty && window.is_empty()) || window.len() < self.min_periods {
-                result.push(Value::Null);
-            } else {
-                result.push(Value::Float(f(&window)));
-            }
-        }
-
         Series::new(result)
+    }
+}
+
+/// The update of Welford for the mean and the sum of the squared deviations.
+fn add_to_variance((mean, squares): (f64, f64), x: f64, n: usize) -> (f64, f64) {
+    let delta = x - mean;
+    let mean = mean + delta / n as f64;
+    (mean, squares + delta * (x - mean))
+}
+
+/// The sample variance of `n` values; NaN for fewer than 2.
+fn sample_variance((_, squares): (f64, f64), n: usize) -> f64 {
+    if n < 2 {
+        f64::NAN
+    } else {
+        squares / (n - 1) as f64
     }
 }
 
@@ -165,7 +175,8 @@ impl<'a> Ewm<'a> {
             halflife.is_finite() && halflife > 0.0,
             "ewm halflife must be a finite number above 0"
         );
-        let alpha = 1.0 - (-f64::ln(2.0) / halflife).exp();
+        // `exp_m1` keeps alpha above 0 for a very large halflife.
+        let alpha = -(-f64::ln(2.0) / halflife).exp_m1();
         Self {
             series,
             alpha,
@@ -361,6 +372,56 @@ impl Series {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One pass gives the same result as a new computation for each window (#1651).
+    #[test]
+    fn expanding_equals_the_statistic_of_each_prefix() {
+        let mut seed = 5u64;
+        let values: Vec<Value> = (0..300)
+            .map(|_| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                match seed >> 61 {
+                    0 => Value::Null,
+                    1 => Value::Float(f64::NAN),
+                    _ => Value::Float((seed >> 20) as f64 / 1e12 - 8.0),
+                }
+            })
+            .collect();
+        let s = Series::new(values.clone());
+        let e = s.expanding().min_periods(3);
+        let got = [e.sum(), e.mean(), e.min(), e.max(), e.var(), e.std()];
+        for i in 0..values.len() {
+            let w: Vec<f64> = values[..=i]
+                .iter()
+                .filter_map(|v| v.as_float().filter(|x| !x.is_nan()))
+                .collect();
+            if w.len() < 3 {
+                assert!(got.iter().all(|g| g.values()[i].is_null()), "{i}");
+                continue;
+            }
+            let n = w.len() as f64;
+            let sum: f64 = w.iter().sum();
+            let var = w.iter().map(|x| (x - sum / n).powi(2)).sum::<f64>() / (n - 1.0);
+            let min = w.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = w.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            for (g, want) in got.iter().zip([sum, sum / n, min, max, var, var.sqrt()]) {
+                let g = g.values()[i].as_float().unwrap();
+                assert!(
+                    (g - want).abs() <= 1e-9 * want.abs().max(1.0),
+                    "{i}: {g} {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_very_large_halflife_keeps_a_weight_for_new_values() {
+        let s = Series::new(vec![0.0, 1.0]);
+        let out = s.ewm_halflife(1e20).adjust(false).mean();
+        assert!(out.values()[1].as_float().unwrap() > 0.0);
+    }
 
     #[test]
     fn test_expanding_sum() {
