@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `quad` starts with 8 panels of different widths, so it finds a periodic integrand and a narrow peak that it missed before. It uses at least 65 evaluations. `solve_ivp` with `RK45` makes the step smaller when the derivative is NaN (#1646).
 - scikit: `linprog` finds the optimum when the rows or the columns of the constraints are in very different units, or far from 1. Before, it could return a wrong point with `success` set to true (#1643).
 - scikit: `curve_fit` fits parameters in very different units, for example an amplitude near 1e6 with a rate near 1e-6. Before, it could return wrong parameters with `success` set to true. `bfgs` follows the units of `x` and `f`, and returns the last good point when no step lowers `f` (#1645).
 - kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` redact the values of `private_key`, `access_key`, `credential`, `cookie`, `session_id` and `passphrase` keys and PEM private key blocks. Each rule now reads the same text, so every secret in a text with more than one key is redacted. `docs/threat-model.md` has the closed list of key names (#1640).

@@ -13,7 +13,7 @@ pub struct QuadResult {
 }
 
 /// Number of function evaluations after which the recursion of one
-/// [`quad`] call stops. The subintervals that wait on the stack (at most
+/// [`quad`] call stops. The subintervals and panels that wait (at most
 /// 50) use two more evaluations each, so a call uses at most
 /// `MAX_EVALS + 101` evaluations.
 ///
@@ -21,9 +21,22 @@ pub struct QuadResult {
 /// rounding error cannot meet (for example `0.0`) ends in bounded time.
 const MAX_EVALS: usize = 200_000;
 
+/// The inner ends of the panels that [`quad`] starts with, as fractions of `b - a`. The widths
+/// differ, so the samples do not meet the zeros of a periodic integrand.
+const PANELS: [f64; 7] = [0.11, 0.24, 0.35, 0.49, 0.61, 0.76, 0.87];
+
+/// The deepest recursion in one panel. With two evaluations for each waiting subinterval and
+/// each waiting panel, the limit is `MAX_EVALS + 2 * 43 + 2 * 7 + 1`.
+const MAX_DEPTH: usize = 43;
+
 /// Adaptive quadrature using recursive Simpson's rule.
 ///
 /// Integrates `f` over `[a, b]` with absolute tolerance `tol`.
+///
+/// The call starts with 8 panels of different widths and divides each one at least once, so it
+/// uses at least 65 evaluations. A feature of `f` that is narrower than about 1/50 of
+/// `b - a` can fall between these samples. Then `value` and `error` do not show it: split the
+/// interval at the feature.
 ///
 /// A subinterval also stops when its estimate changes by no more than
 /// rounding error, so `tol = 0.0` ends.
@@ -45,34 +58,42 @@ const MAX_EVALS: usize = 200_000;
 /// assert!((result.value - 1.0 / 3.0).abs() < 1e-10);
 /// ```
 pub fn quad<F: Fn(f64) -> f64>(f: F, a: f64, b: f64, tol: f64) -> QuadResult {
-    let mut neval = 0;
+    let mut ends = [a; PANELS.len() + 2];
+    for (end, fraction) in ends[1..].iter_mut().zip(PANELS) {
+        *end = a + fraction * (b - a);
+    }
+    ends[PANELS.len() + 1] = b;
+    let f_ends = ends.map(&f);
+    let f_mids: Vec<f64> = ends.windows(2).map(|w| f((w[0] + w[1]) / 2.0)).collect();
+
+    let mut neval = ends.len() + f_mids.len();
     let mut error = 0.0;
-    let value = adaptive_simpson(&f, a, b, tol, 50, &mut neval, &mut error);
+    let mut value = 0.0;
+    for (i, &fm) in f_mids.iter().enumerate() {
+        let (left, right, fa, fb) = (ends[i], ends[i + 1], f_ends[i], f_ends[i + 1]);
+        let s_whole = (right - left) / 6.0 * (fa + 4.0 * fm + fb);
+        let share = if a == b {
+            0.0
+        } else {
+            (right - left) / (b - a)
+        };
+        value += adaptive_simpson_recursive(
+            &f,
+            left,
+            right,
+            tol * share,
+            s_whole,
+            [fa, fb, fm],
+            MAX_DEPTH,
+            &mut neval,
+            &mut error,
+        );
+    }
     QuadResult {
         value,
         error,
         neval,
     }
-}
-
-fn adaptive_simpson<F: Fn(f64) -> f64>(
-    f: &F,
-    a: f64,
-    b: f64,
-    tol: f64,
-    max_depth: usize,
-    neval: &mut usize,
-    error: &mut f64,
-) -> f64 {
-    let mid = (a + b) / 2.0;
-    let fa = f(a);
-    let fb = f(b);
-    let fm = f(mid);
-    *neval += 3;
-
-    let s_whole = (b - a) / 6.0 * (fa + 4.0 * fm + fb);
-
-    adaptive_simpson_recursive(f, a, b, tol, s_whole, [fa, fb, fm], max_depth, neval, error)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -103,8 +124,8 @@ fn adaptive_simpson_recursive<F: Fn(f64) -> f64>(
     if depth == 0
         || *neval >= MAX_EVALS
         || !s_combined.is_finite()
-        || diff < 15.0 * tol
-        || diff <= 8.0 * f64::EPSILON * s_combined.abs()
+        || (depth < MAX_DEPTH
+            && (diff < 15.0 * tol || diff <= 8.0 * f64::EPSILON * s_combined.abs()))
     {
         *error += diff / 15.0;
         return s_combined + (s_combined - s_prev) / 15.0;
@@ -282,6 +303,40 @@ mod tests {
         let hard = quad(|x| (1.0 / (x + 1e-9)).sin(), 0.0, 1.0, 1e-14);
         assert!(hard.error > 1e-14, "error {}", hard.error);
         assert!(hard.neval <= 200_101, "neval {}", hard.neval);
+    }
+
+    /// With samples only at 0, 1/4, 1/2, 3/4 and 1 these integrands look like 0 (#1646).
+    #[test]
+    fn test_quad_finds_a_periodic_integrand_and_a_peak() {
+        for k in 1..=50 {
+            let r = quad(|x| (f64::from(k) * PI * x).sin().powi(2), 0.0, 1.0, 1e-9);
+            assert!((r.value - 0.5).abs() < 1e-8, "k {k}: {r:?}");
+            assert!(r.neval >= 65, "k {k}: {r:?}");
+        }
+        for centre in 5..=95 {
+            let c = f64::from(centre) / 100.0;
+            let r = quad(|x| (-((x - c) / 0.01).powi(2)).exp(), 0.0, 1.0, 1e-9);
+            assert!(
+                (r.value - 0.01 * PI.sqrt()).abs() < 1e-7,
+                "centre {c}: {r:?}"
+            );
+        }
+    }
+
+    /// `docs/limits.md` states this limit and the way around it.
+    #[test]
+    fn a_peak_between_the_samples_is_not_seen() {
+        let f = |x: f64| (-((x - 0.3) / 0.001).powi(2)).exp();
+        assert!(quad(f, 0.0, 1.0, 1e-9).value < 1e-9);
+        let split = quad(f, 0.29, 0.31, 1e-9).value;
+        assert!((split - 0.001 * PI.sqrt()).abs() < 1e-9, "{split}");
+    }
+
+    #[test]
+    fn test_quad_of_an_empty_and_a_reversed_interval() {
+        assert_eq!(quad(f64::exp, 2.0, 2.0, 1e-9).value, 0.0);
+        let r = quad(|x| x * x, 1.0, 0.0, 1e-9);
+        assert!((r.value + 1.0 / 3.0).abs() < 1e-12, "{r:?}");
     }
 
     #[test]
