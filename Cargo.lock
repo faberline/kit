@@ -692,6 +692,7 @@ dependencies = [
  "futures",
  "glob",
  "html-escape",
+ "icu_normalizer",
  "jsonschema",
  "kit-http",
  "once_cell",

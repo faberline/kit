@@ -768,20 +768,58 @@ impl<I: crate::integrations::PlatformIntegration + 'static> Tool for PostComment
 }
 
 /// Extract plain text from HTML content.
+///
+/// The page is not trusted, so each step takes linear time, also for a page
+/// with many tags that have no end (#1657).
 fn extract_text_from_html(html: &str) -> String {
-    // Remove script and style elements
-    let script_re = regex::Regex::new(r"(?is)<script[^>]*>.*?</script>").expect("Invalid regex");
-    let style_re = regex::Regex::new(r"(?is)<style[^>]*>.*?</style>").expect("Invalid regex");
-    let tag_re = regex::Regex::new(r"<[^>]+>").expect("Invalid regex");
-    let whitespace_re = regex::Regex::new(r"\s+").expect("Invalid regex");
+    let text = remove_elements(html, "script");
+    let text = remove_elements(&text, "style");
+    let text = replace_tags(&text);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    html_escape::decode_html_entities(&text).trim().to_string()
+}
 
-    let text = script_re.replace_all(html, "");
-    let text = style_re.replace_all(&text, "");
-    let text = tag_re.replace_all(&text, " ");
-    let text = whitespace_re.replace_all(&text, " ");
-    let text = html_escape::decode_html_entities(&text);
+/// Remove each `<name ...>...</name>` element. An element with no end stays.
+fn remove_elements(html: &str, name: &str) -> String {
+    // The change of case keeps the length, so a position is valid in both texts.
+    let lower = html.to_ascii_lowercase();
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
+    let find = |from: usize, what: &str| lower[from..].find(what).map(|at| from + at);
+    let next = |from: usize| {
+        let start = find(from, &open)?;
+        let body = find(start, ">")?;
+        Some((start, find(body, &close)? + close.len()))
+    };
+    let mut out = String::with_capacity(html.len());
+    let mut kept = 0;
+    // When one search finds nothing, a later one finds nothing either.
+    while let Some((start, end)) = next(kept) {
+        out.push_str(&html[kept..start]);
+        kept = end;
+    }
+    out.push_str(&html[kept..]);
+    out
+}
 
-    text.trim().to_string()
+/// Put a space in place of each tag. `<>` and a `<` with no `>` after it stay.
+fn replace_tags(html: &str) -> String {
+    let next = |text: &str| {
+        let start = text.find('<')?;
+        Some((start, start + text[start..].find('>')?))
+    };
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some((start, end)) = next(rest) {
+        if end == start + 1 {
+            out.push_str(&rest[..=end]);
+        } else {
+            out.push_str(&rest[..start]);
+            out.push(' ');
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -816,6 +854,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The scan gives the text that the regular expressions gave before (#1657).
+    #[test]
+    fn the_html_scan_agrees_with_regular_expressions() {
+        let re = |p: &str| regex::Regex::new(p).unwrap();
+        let script = re(r"(?is)<script[^>]*>.*?</script>");
+        let style = re(r"(?is)<style[^>]*>.*?</style>");
+        let (tag, space) = (re(r"<[^>]+>"), re(r"\s+"));
+        let parts = [
+            "<script>",
+            "</script>",
+            "<SCRIPT src=x>",
+            "<style",
+            "</Style>",
+            "<style>",
+            "<",
+            ">",
+            "<>",
+            "<p>",
+            "</p>",
+            " ",
+            "\n",
+            "\u{a0}",
+            "&lt;",
+            "&nbsp;",
+            "text",
+            "\u{4e2d}",
+        ];
+        let mut seed = 7u64;
+        for _ in 0..20_000 {
+            let mut html = String::new();
+            for _ in 0..12 {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                html.push_str(parts[(seed >> 33) as usize % parts.len()]);
+            }
+            let text = script.replace_all(&html, "");
+            let text = style.replace_all(&text, "");
+            let text = tag.replace_all(&text, " ");
+            let text = space.replace_all(&text, " ");
+            let want = html_escape::decode_html_entities(&text).trim().to_string();
+            assert_eq!(extract_text_from_html(&html), want, "{html:?}");
+        }
+    }
+
+    /// Tags with no end take linear time. Before, the time grew with the square (#1657).
+    #[test]
+    fn tags_with_no_end_take_linear_time() {
+        let start = std::time::Instant::now();
+        for unit in ["<", "<script", "<script>", "<style>", "<>", "<p>"] {
+            extract_text_from_html(&unit.repeat((1 << 20) / unit.len()));
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[tokio::test]
