@@ -1,45 +1,19 @@
-//! Streaming for the Gemini provider: the SSE parser and the idle timeout.
+//! Parser for the Gemini SSE stream.
 
 use super::gemini::{redact_key, GeminiPart, GeminiResponse, BLOCKED_FINISH_REASONS};
 use super::provider::StreamChunk;
 use super::sse::{parse_sse_stream, EventParser, SseFramer, MAX_SSE_EVENT_BYTES};
 use crate::error::{AgentError, AgentResult};
 use crate::types::ToolCall;
-use futures::StreamExt;
-
-/// Wrap a stream so that silence longer than `idle` ends it with one error.
-pub(super) fn with_idle_timeout<S>(
-    stream: S,
-    idle: std::time::Duration,
-) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send
-where
-    S: futures::Stream<Item = AgentResult<StreamChunk>> + Send + Unpin + 'static,
-{
-    futures::stream::unfold((stream, false), move |(mut stream, done)| async move {
-        if done {
-            return None;
-        }
-        match tokio::time::timeout(idle, stream.next()).await {
-            Ok(Some(item)) => Some((item, (stream, false))),
-            Ok(None) => None,
-            Err(_) => Some((
-                Err(AgentError::StreamingError(format!(
-                    "stream idle for {} s",
-                    idle.as_secs()
-                ))),
-                (stream, true),
-            )),
-        }
-    })
-}
 
 pub(super) fn parse_gemini_sse_stream(
     byte_stream: std::pin::Pin<
         Box<dyn futures::Stream<Item = Result<bytes::Bytes, kit_http::client::HttpError>> + Send>,
     >,
     api_key: String,
+    idle: std::time::Duration,
 ) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send {
-    parse_sse_stream(byte_stream, GeminiSseParser::new(), move |e| {
+    parse_sse_stream(byte_stream, GeminiSseParser::new(), idle, move |e| {
         AgentError::StreamingError(redact_key(&e.to_string(), &api_key))
     })
 }
@@ -196,6 +170,9 @@ impl EventParser for GeminiSseParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::StreamExt;
+
+    const IDLE: std::time::Duration = std::time::Duration::from_secs(5);
 
     fn sse(json: &str) -> String {
         format!("data: {json}\r\n\r\n")
@@ -332,38 +309,6 @@ mod tests {
         assert!(matches!(out[0], Err(AgentError::StreamingError(_))));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn gemini_idle_timeout_ends_stream_with_error() {
-        // The boxed type is the same as in the test below, so one instance
-        // of `with_idle_timeout` runs each branch.
-        let inner: futures::stream::BoxStream<'static, AgentResult<StreamChunk>> =
-            Box::pin(futures::stream::unfold(0u8, |state| async move {
-                if state == 0 {
-                    Some((
-                        Ok(StreamChunk {
-                            content: "a".to_string(),
-                            tool_calls: None,
-                            finish_reason: None,
-                            is_final: false,
-                        }),
-                        1u8,
-                    ))
-                } else {
-                    // The inner stream stays silent for ever.
-                    std::future::pending().await
-                }
-            }));
-        let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
-
-        assert!(matches!(stream.next().await, Some(Ok(_))));
-        let item = stream.next().await;
-        assert!(
-            matches!(&item, Some(Err(e)) if e.to_string().contains("idle")),
-            "expected an idle error, got {item:?}"
-        );
-        assert!(stream.next().await.is_none());
-    }
-
     fn text_json(t: &str) -> String {
         serde_json::json!({"candidates":[{"content":{"parts":[{"text":t}]}}]}).to_string()
     }
@@ -376,10 +321,13 @@ mod tests {
                 "fail key123".to_string(),
             )),
         ];
-        let out: Vec<AgentResult<StreamChunk>> =
-            parse_gemini_sse_stream(Box::pin(futures::stream::iter(items)), "key123".to_string())
-                .collect()
-                .await;
+        let out: Vec<AgentResult<StreamChunk>> = parse_gemini_sse_stream(
+            Box::pin(futures::stream::iter(items)),
+            "key123".to_string(),
+            IDLE,
+        )
+        .collect()
+        .await;
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].as_ref().expect("chunk is Ok").content, "a");
         let item = &out[1];
@@ -393,7 +341,7 @@ mod tests {
             kit_http::client::HttpError::Connection("fail key123".to_string()),
         )];
         let out: Vec<AgentResult<StreamChunk>> =
-            parse_gemini_sse_stream(Box::pin(futures::stream::iter(items)), String::new())
+            parse_gemini_sse_stream(Box::pin(futures::stream::iter(items)), String::new(), IDLE)
                 .collect()
                 .await;
         assert_eq!(out.len(), 1);
@@ -510,39 +458,5 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, vec!["call_0".to_string(), "call_1".to_string()]);
-    }
-
-    #[tokio::test]
-    async fn gemini_idle_timeout_passes_items_and_ends_with_inner() {
-        fn chunk(content: &str) -> AgentResult<StreamChunk> {
-            Ok(StreamChunk {
-                content: content.to_string(),
-                tool_calls: None,
-                finish_reason: None,
-                is_final: false,
-            })
-        }
-        let inner: futures::stream::BoxStream<'static, AgentResult<StreamChunk>> =
-            Box::pin(futures::stream::iter(vec![chunk("a"), chunk("b")]));
-        let mut stream = Box::pin(with_idle_timeout(inner, std::time::Duration::from_secs(5)));
-        assert_eq!(
-            stream
-                .next()
-                .await
-                .expect("item a")
-                .expect("chunk is Ok")
-                .content,
-            "a"
-        );
-        assert_eq!(
-            stream
-                .next()
-                .await
-                .expect("item b")
-                .expect("chunk is Ok")
-                .content,
-            "b"
-        );
-        assert!(stream.next().await.is_none());
     }
 }

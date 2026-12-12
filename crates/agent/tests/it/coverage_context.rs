@@ -13,13 +13,19 @@ use serde_json::json;
 
 /// Replies with a fixed result and records every request it receives.
 struct Mock {
+    name: &'static str,
     reply: Result<String, String>,
     seen: Mutex<Vec<CompletionRequest>>,
 }
 
 impl Mock {
     fn with(reply: Result<&str, &str>) -> Arc<Self> {
+        Self::named("mock", reply)
+    }
+
+    fn named(name: &'static str, reply: Result<&str, &str>) -> Arc<Self> {
         Arc::new(Self {
+            name,
             reply: reply.map(str::to_string).map_err(str::to_string),
             seen: Mutex::new(Vec::new()),
         })
@@ -33,7 +39,7 @@ impl Mock {
 #[async_trait]
 impl LLMProvider for Mock {
     fn provider_name(&self) -> &str {
-        "mock"
+        self.name
     }
     fn supported_models(&self) -> Vec<String> {
         vec![]
@@ -191,8 +197,8 @@ async fn context_summarization_replaces_old_messages() {
     let requests = mock.take();
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
-    assert_eq!(request.model, "claude-3-haiku-20240307");
-    assert_eq!(request.max_tokens, Some(1024));
+    assert_eq!(request.model, "claude-haiku-5-5");
+    assert_eq!(request.max_tokens, Some(4096));
     assert_eq!(request.messages.len(), 1);
     let prompt = &request.messages[0].content;
     assert!(prompt.contains("Summarize this conversation concisely"));
@@ -206,6 +212,38 @@ async fn context_summarization_replaces_old_messages() {
     let requests = other.take();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].model, "other");
+}
+
+/// Another provider does not know a Claude model, so it uses its default
+/// model, unless the caller names one (#1636).
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_names_a_model_that_the_provider_has() {
+    for (name, set, sent) in [
+        ("openai", None, ""),
+        ("google", None, ""),
+        ("openai", Some("gpt-x"), "gpt-x"),
+        ("anthropic", None, "claude-haiku-5-5"),
+    ] {
+        let mock = Mock::named(name, Ok("S"));
+        let mut ctx = ContextManager::new(100);
+        ctx.set_compact_provider(mock.clone());
+        if let Some(model) = set {
+            ctx.set_compact_model(model);
+        }
+        fill(&mut ctx, 7);
+        assert_eq!(mock.take()[0].model, sent, "{name}");
+    }
+}
+
+/// An empty summary does not replace the old messages (#1636).
+#[tokio::test(flavor = "multi_thread")]
+async fn context_summarization_with_an_empty_summary_falls_back_to_fifo() {
+    let mock = Mock::with(Ok(" "));
+    let mut ctx = ContextManager::new(100);
+    ctx.set_compact_provider(mock.clone());
+    fill(&mut ctx, 7);
+    assert_eq!(mock.take().len(), 1);
+    assert!(ctx.get_messages().iter().all(|m| m.role == Role::User));
 }
 
 #[tokio::test(flavor = "multi_thread")]

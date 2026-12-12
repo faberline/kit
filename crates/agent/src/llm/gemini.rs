@@ -1,4 +1,4 @@
-use super::gemini_stream::{parse_gemini_sse_stream, with_idle_timeout};
+use super::gemini_stream::parse_gemini_sse_stream;
 use super::provider::{
     CompletionRequest, CompletionResponse, LLMProvider, StreamResponse, ToolDefinition,
 };
@@ -57,7 +57,7 @@ impl GeminiProvider {
         super::base_url::check_base_url(&base)?;
         let config = HttpClientConfig::new()
             .base_url(&base)
-            .timeout_secs(60.0)
+            .timeout_secs(super::REQUEST_TIMEOUT_SECS)
             .follow_redirects(false)
             .retry(kit_http::client::config::RetryConfig::default());
 
@@ -73,7 +73,7 @@ impl GeminiProvider {
             client: Arc::new(client),
             stream_client: Arc::new(stream_client),
             api_key: api_key.into(),
-            default_model: "gemini-2.0-flash".to_string(),
+            default_model: "gemini-3.8-flash".to_string(),
             _base_url: base,
             stream_idle_timeout: std::time::Duration::from_secs(60),
         })
@@ -85,7 +85,7 @@ impl GeminiProvider {
         self
     }
 
-    /// Set the longest silence allowed between two chunks of a stream.
+    /// Set the longest time without a byte from the server in a stream.
     pub fn with_stream_idle_timeout(mut self, d: std::time::Duration) -> Self {
         self.stream_idle_timeout = d;
         self
@@ -137,10 +137,13 @@ impl GeminiProvider {
                         }
                     }
 
-                    contents.push(GeminiContent {
-                        role: "model".to_string(),
-                        parts,
-                    });
+                    // Gemini refuses a content without parts.
+                    if !parts.is_empty() {
+                        contents.push(GeminiContent {
+                            role: "model".to_string(),
+                            parts,
+                        });
+                    }
                 }
                 Role::Tool => {
                     let id = msg.tool_call_id.clone().unwrap_or_default();
@@ -375,12 +378,15 @@ impl LLMProvider for GeminiProvider {
     }
 
     fn supported_models(&self) -> Vec<String> {
-        vec![
-            "gemini-2.0-flash".to_string(),
-            "gemini-2.0-flash-lite".to_string(),
-            "gemini-1.5-pro".to_string(),
-            "gemini-1.5-flash".to_string(),
+        [
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-pro-preview",
         ]
+        .map(String::from)
+        .to_vec()
     }
 
     async fn complete(&self, request: CompletionRequest) -> AgentResult<CompletionResponse> {
@@ -449,8 +455,11 @@ impl LLMProvider for GeminiProvider {
             .await
             .map_err(|e| AgentError::HttpError(redact_key(&e.to_string(), &self.api_key)))?;
 
-        let chunk_stream = Box::pin(parse_gemini_sse_stream(byte_stream, self.api_key.clone()));
-        let chunk_stream = with_idle_timeout(chunk_stream, self.stream_idle_timeout);
+        let chunk_stream = Box::pin(parse_gemini_sse_stream(
+            byte_stream,
+            self.api_key.clone(),
+            self.stream_idle_timeout,
+        ));
 
         Ok(Box::pin(chunk_stream))
     }
@@ -641,7 +650,7 @@ mod tests {
     fn test_supported_models() {
         let provider = GeminiProvider::new("test-key").unwrap();
         let models = provider.supported_models();
-        assert!(models.contains(&"gemini-2.0-flash".to_string()));
+        assert!(models.contains(&"gemini-3.8-flash".to_string()));
     }
 
     #[test]

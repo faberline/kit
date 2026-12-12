@@ -133,7 +133,7 @@ async fn gemini_complete_maps_response() {
 
     assert_eq!(response.content, "Hello\nWorld");
     assert_eq!(response.finish_reason, "stop");
-    assert_eq!(response.model, "gemini-2.0-flash");
+    assert_eq!(response.model, "gemini-3.8-flash");
     assert!(response.tool_calls.is_none());
     assert_eq!(response.usage.prompt_tokens, 3);
     assert_eq!(response.usage.completion_tokens, 4);
@@ -141,7 +141,7 @@ async fn gemini_complete_maps_response() {
 
     assert_eq!(
         first_line(&log),
-        "POST /v1beta/models/gemini-2.0-flash:generateContent HTTP/1.1"
+        "POST /v1beta/models/gemini-3.8-flash:generateContent HTTP/1.1"
     );
     let raw = log.lock().unwrap()[0].to_ascii_lowercase();
     assert!(
@@ -374,11 +374,11 @@ async fn gemini_complete_sends_every_role_and_config() {
             {"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}}
         ]})
     );
-    assert_eq!(body["contents"][2], json!({"role": "model", "parts": []}));
+    // Gemini refuses a content without parts, so the empty message is not sent.
     // The three tool messages share one user content, in call order.
-    assert_eq!(body["contents"].as_array().unwrap().len(), 4);
+    assert_eq!(body["contents"].as_array().unwrap().len(), 3);
     assert_eq!(
-        body["contents"][3],
+        body["contents"][2],
         json!({"role": "user", "parts": [
             {"functionResponse": {"name": "get_weather", "response": {"result": "sunny"}}},
             {"functionResponse": {"name": "named", "response": {"result": "x"}}},

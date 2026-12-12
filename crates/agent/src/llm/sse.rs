@@ -5,6 +5,7 @@ use crate::error::{AgentError, AgentResult};
 use futures::{Stream, StreamExt};
 use kit_http::client::HttpError;
 use std::pin::Pin;
+use std::time::Duration;
 
 /// The largest SSE event that a provider stream parser keeps in memory, in
 /// bytes. It is the default `HttpClientConfig::max_body_bytes` (16 MiB).
@@ -113,9 +114,14 @@ pub(super) trait EventParser {
 /// Turn a byte stream into chunks with `parser`. A byte stream error becomes
 /// `map_err(error)`, and the stream goes on. After an event above the limit,
 /// the stream ends and reads no more bytes.
+///
+/// When no byte arrives for `idle`, the stream ends with one error. Each byte
+/// counts, also a comment or a `ping` event that gives no chunk: a server sends
+/// them while a model thinks.
 pub(super) fn parse_sse_stream<P, F>(
     byte_stream: ByteStream,
     parser: P,
+    idle: Duration,
     map_err: F,
 ) -> impl Stream<Item = AgentResult<StreamChunk>> + Send
 where
@@ -123,18 +129,24 @@ where
     F: Fn(HttpError) -> AgentError + Send + 'static,
 {
     futures::stream::unfold(
-        (byte_stream, parser, map_err),
-        |(mut byte_stream, mut parser, map_err)| async move {
-            if parser.framer().overflowed() {
+        (byte_stream, parser, map_err, false),
+        move |(mut byte_stream, mut parser, map_err, ended)| async move {
+            if ended || parser.framer().overflowed() {
                 return None;
             }
-            let chunks = match byte_stream.next().await? {
-                Ok(bytes) => parser.push(&bytes),
-                Err(e) => vec![Err(map_err(e))],
+            let (chunks, ended) = match tokio::time::timeout(idle, byte_stream.next()).await {
+                Ok(next) => match next? {
+                    Ok(bytes) => (parser.push(&bytes), false),
+                    Err(e) => (vec![Err(map_err(e))], false),
+                },
+                Err(_) => {
+                    let text = format!("stream idle for {idle:?}");
+                    (vec![Err(AgentError::StreamingError(text))], true)
+                }
             };
             Some((
                 futures::stream::iter(chunks),
-                (byte_stream, parser, map_err),
+                (byte_stream, parser, map_err, ended),
             ))
         },
     )
@@ -266,6 +278,8 @@ mod tests {
         assert!(framer.overflowed());
     }
 
+    const IDLE: Duration = Duration::from_secs(5);
+
     struct Echo(SseFramer);
 
     impl EventParser for Echo {
@@ -303,7 +317,7 @@ mod tests {
             ),
         );
 
-        let items: Vec<_> = parse_sse_stream(endless, Echo(SseFramer::new(25)), mapped)
+        let items: Vec<_> = parse_sse_stream(endless, Echo(SseFramer::new(25)), IDLE, mapped)
             .collect()
             .await;
 
@@ -316,6 +330,44 @@ mod tests {
         assert_eq!(polled.load(Ordering::SeqCst), 3);
     }
 
+    /// Silence longer than the limit ends the stream with one error.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_stream_ends_with_an_idle_error() {
+        let items: ByteStream = Box::pin(
+            futures::stream::iter(vec![Ok(bytes::Bytes::from_static(b"a\n\n"))])
+                .chain(futures::stream::pending()),
+        );
+        let mut stream = Box::pin(parse_sse_stream(
+            items,
+            Echo(SseFramer::new(25)),
+            IDLE,
+            mapped,
+        ));
+        assert_eq!(stream.next().await.unwrap().unwrap().content, "a");
+        let err = stream.next().await.unwrap().unwrap_err();
+        assert_eq!(err.to_string(), "Streaming error: stream idle for 5s");
+        assert!(stream.next().await.is_none());
+    }
+
+    /// Bytes that give no chunk, such as a `ping`, show that the server is
+    /// alive. A model can think longer than the limit (#1636).
+    #[tokio::test(start_paused = true)]
+    async fn bytes_without_a_chunk_keep_the_stream_alive() {
+        let items: ByteStream = Box::pin(futures::stream::unfold(0, |n| async move {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            match n {
+                0..=9 => Some((Ok(bytes::Bytes::from_static(b".")), n + 1)),
+                10 => Some((Ok(bytes::Bytes::from_static(b"a\n\n")), n + 1)),
+                _ => None,
+            }
+        }));
+        let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), IDLE, mapped)
+            .collect()
+            .await;
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].as_ref().unwrap().content, "..........a");
+    }
+
     #[tokio::test]
     async fn a_byte_stream_error_is_mapped_and_the_stream_goes_on() {
         let items: ByteStream = Box::pin(futures::stream::iter(vec![
@@ -323,7 +375,7 @@ mod tests {
             Ok(bytes::Bytes::from_static(b"a\n\n")),
         ]));
 
-        let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), mapped)
+        let out: Vec<_> = parse_sse_stream(items, Echo(SseFramer::new(25)), IDLE, mapped)
             .collect()
             .await;
 
