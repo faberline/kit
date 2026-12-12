@@ -263,3 +263,33 @@ fn join_int_key_matches_float_key() {
     rv.sort_by(f64::total_cmp);
     assert_list(&rv, "join.intfloat.inner.rv_sorted");
 }
+
+// pandas: an outer merge sorts by the key and puts a missing key last, in each key column.
+#[test]
+fn join_outer_puts_a_null_key_last() {
+    let l = DataFrame::from_columns(vec![
+        ("k", Series::new(vec![None, Some(3.0), Some(1.0)])),
+        ("g", Series::new(vec![Some(1.0), None, Some(2.0)])),
+    ])
+    .unwrap();
+    let r = DataFrame::from_columns(vec![
+        ("k", Series::new(vec![Some(3.0), Some(2.0)])),
+        ("g", Series::new(vec![Some(7.0), None])),
+    ])
+    .unwrap();
+    let keys = |on: &[&str], col: &str| -> Vec<Option<f64>> {
+        let out = l.join(&r, on, JoinType::Outer).unwrap();
+        let values = out.get(col).unwrap().values().to_vec();
+        values.iter().map(|v| v.as_float()).collect()
+    };
+    assert_eq!(keys(&["k"], "k"), [Some(1.0), Some(2.0), Some(3.0), None]);
+    let both = ["k", "g"];
+    assert_eq!(
+        keys(&both, "k"),
+        [Some(1.0), Some(2.0), Some(3.0), Some(3.0), None]
+    );
+    assert_eq!(
+        keys(&both, "g"),
+        [Some(2.0), None, Some(7.0), None, Some(1.0)]
+    );
+}

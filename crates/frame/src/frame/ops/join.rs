@@ -3,7 +3,8 @@
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
-use crate::frame::value::Value;
+use crate::frame::value::{cmp_nulls_last, Value};
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 /// Type of join operation.
@@ -70,7 +71,7 @@ pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> 
 
     // The row pairs of the result, as (left row, right row), in pandas order:
     // inner and left keep the left row order, right keeps the right row order,
-    // and outer sorts by the key.
+    // and outer sorts by the key with Null last.
     let key_of = |frame: &DataFrame, i: usize| -> Vec<Value> {
         on.iter()
             .map(|&col| frame.get(col).unwrap().iloc(i).unwrap().clone())
@@ -110,10 +111,24 @@ pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> 
                 }
             }
             // A stable sort by key keeps the left-major order inside one key.
-            pairs.sort_by_cached_key(|&(l, r)| match l {
-                Some(l) => key_of(left, l),
-                None => key_of(right, r.unwrap()),
+            let mut keyed: Vec<_> = pairs
+                .into_iter()
+                .map(|(l, r)| {
+                    let key = match l {
+                        Some(l) => key_of(left, l),
+                        None => key_of(right, r.unwrap()),
+                    };
+                    (key, (l, r))
+                })
+                .collect();
+            keyed.sort_by(|(a, _), (b, _)| {
+                a.iter()
+                    .zip(b)
+                    .map(|(x, y)| cmp_nulls_last(x, y, true))
+                    .find(|o| *o != Ordering::Equal)
+                    .unwrap_or(Ordering::Equal)
             });
+            pairs = keyed.into_iter().map(|(_, pair)| pair).collect();
         }
     }
     for (left_i, right_i) in pairs {

@@ -976,6 +976,8 @@ impl NdArray<f64> {
     /// so `s` is 0.5 for small `v` (as NumPy) and the bins keep a positive width for large `v`
     /// (NumPy raises an error there).
     /// `-inf` counts in the first bin and `+inf` counts in the last bin.
+    /// A bin holds the values from its left edge up to its right edge, without the right
+    /// edge; the last bin holds its right edge too. The returned edges decide, as in NumPy.
     /// The result is empty when there are no finite values or `bins` is zero.
     ///
     /// # Panics
@@ -1017,7 +1019,7 @@ impl NdArray<f64> {
         // When `max - min` overflows, work with halved values so that finite
         // input gives finite edges and correct counts.
         let wide = !(max - min).is_finite();
-        let bin_edges: Vec<f64> = if wide {
+        let mut bin_edges: Vec<f64> = if wide {
             (0..=bins)
                 .map(|i| {
                     let t = i as f64 / bins as f64;
@@ -1030,6 +1032,8 @@ impl NdArray<f64> {
         };
         let bin_width = (max - min) / bins as f64;
         let half_range = max / 2.0 - min / 2.0;
+        // The last edge is exactly the maximum, as in NumPy.
+        bin_edges[bins] = max;
 
         for &val in &self.data {
             if val.is_nan() {
@@ -1043,6 +1047,12 @@ impl NdArray<f64> {
             let mut bin_idx = pos.floor() as usize;
             if bin_idx >= bins {
                 bin_idx = bins - 1;
+            }
+            // The division can round across an edge. The returned edges decide, as in NumPy.
+            if bin_idx > 0 && val < bin_edges[bin_idx] {
+                bin_idx -= 1;
+            } else if bin_idx + 1 < bins && val >= bin_edges[bin_idx + 1] {
+                bin_idx += 1;
             }
             counts[bin_idx] += 1;
         }

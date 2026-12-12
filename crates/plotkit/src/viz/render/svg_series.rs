@@ -764,8 +764,14 @@ pub(crate) fn histogram_layout(
     let bin_width = (max_val - min_val) / bins as f64;
     let mut counts = vec![0usize; bins];
     for &val in &data {
-        let idx = ((val - min_val) / bin_width).floor() as usize;
-        counts[idx.min(bins - 1)] += 1;
+        let mut idx = (((val - min_val) / bin_width).floor() as usize).min(bins - 1);
+        // The division can round across an edge. The drawn edges decide, as in NumPy.
+        if idx > 0 && val < min_val + idx as f64 * bin_width {
+            idx -= 1;
+        } else if idx + 1 < bins && val >= min_val + (idx + 1) as f64 * bin_width {
+            idx += 1;
+        }
+        counts[idx] += 1;
     }
     let max_count = *counts.iter().max().unwrap_or(&1);
     Some((
@@ -881,6 +887,23 @@ mod tests {
             3,
         ));
         assert!(svg.matches("<rect").count() > 3, "{svg}");
+    }
+
+    #[test]
+    fn a_histogram_value_on_an_edge_is_in_the_bin_that_starts_there() {
+        // numpy.histogram([4.2, 3.8, 5.0, 4.5, 3.8, 4.1], 4)
+        let (counts, ..) = histogram_layout(&[4.2, 3.8, 5.0, 4.5, 3.8, 4.1], 4).unwrap();
+        assert_eq!(counts, [2, 2, 1, 1]);
+        // numpy.histogram([0.1, 0.3, 0.5], 6): 0.3 is one step below the edge 3
+        let (counts, ..) = histogram_layout(&[0.1, 0.3, 0.5], 6).unwrap();
+        assert_eq!(counts, [1, 0, 1, 0, 0, 1]);
+    }
+
+    #[test]
+    fn a_histogram_without_data_or_bins_has_no_layout() {
+        assert!(histogram_layout(&[], 4).is_none());
+        assert!(histogram_layout(&[f64::NAN], 4).is_none());
+        assert!(histogram_layout(&[1.0, 2.0], 0).is_none());
     }
 
     #[test]

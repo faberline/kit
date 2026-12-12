@@ -31,6 +31,15 @@ impl TestResult {
 // T-Tests
 // ============================================================================
 
+/// The t-test result for samples without variance, as in SciPy: an infinite
+/// statistic and p-value 0 when the means differ, NaN for both when they are equal.
+fn zero_variance_t(mean_diff: f64) -> TestResult {
+    if mean_diff == 0.0 || mean_diff.is_nan() {
+        return TestResult::new(f64::NAN, f64::NAN);
+    }
+    TestResult::new(f64::INFINITY.copysign(mean_diff), 0.0)
+}
+
 /// One-sample t-test.
 ///
 /// Tests whether the mean of a sample differs from a specified value.
@@ -41,6 +50,8 @@ impl TestResult {
 ///
 /// # Returns
 /// Test statistic and p-value. Returns NaN for both if sample size < 2.
+/// When the data has no variance, the statistic is infinite and the p-value is 0
+/// if the means differ, and both are NaN if the means are equal.
 pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
     let n = sample.len() as f64;
 
@@ -53,9 +64,8 @@ pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
     let var: f64 = sample.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
     let se = (var / n).sqrt();
 
-    // Handle zero variance case
     if se == 0.0 {
-        return TestResult::new(f64::NAN, f64::NAN);
+        return zero_variance_t(mean - popmean);
     }
 
     let t = (mean - popmean) / se;
@@ -77,6 +87,8 @@ pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
 ///
 /// # Returns
 /// Test statistic and p-value. Returns NaN for both if sample sizes < 2.
+/// When the data has no variance, the statistic is infinite and the p-value is 0
+/// if the means differ, and both are NaN if the means are equal.
 pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
     // Validate minimum sample sizes
     if a.len() < 2 || b.len() < 2 {
@@ -96,9 +108,8 @@ pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
         // Pooled variance
         let sp = ((n1 - 1.0) * var1 + (n2 - 1.0) * var2) / (n1 + n2 - 2.0);
         let se = (sp * (1.0 / n1 + 1.0 / n2)).sqrt();
-        // Zero variance: the statistic is undefined
-        if se == 0.0 || se.is_nan() {
-            return TestResult::new(f64::NAN, f64::NAN);
+        if se == 0.0 {
+            return zero_variance_t(mean1 - mean2);
         }
         let t = (mean1 - mean2) / se;
         let df = n1 + n2 - 2.0;
@@ -106,8 +117,8 @@ pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
     } else {
         // Welch's t-test
         let se = (var1 / n1 + var2 / n2).sqrt();
-        if se == 0.0 || se.is_nan() {
-            return TestResult::new(f64::NAN, f64::NAN);
+        if se == 0.0 {
+            return zero_variance_t(mean1 - mean2);
         }
         let t = (mean1 - mean2) / se;
 
@@ -472,6 +483,10 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
 /// U statistic of the first sample (`U1`, as SciPy returns it) and the
 /// two-sided p-value. `U1` counts the pairs in which an `x` value is above a `y`
 /// value, with a tie counting 1/2.
+///
+/// The p-value is the normal approximation with a tie correction and without a
+/// continuity correction: `method="asymptotic", use_continuity=False` in SciPy.
+/// The SciPy defaults give a different p-value, above all for small samples.
 pub fn mannwhitneyu(x: &[f64], y: &[f64]) -> TestResult {
     // A NaN has no rank. SciPy propagates it (nan_policy="propagate").
     let has_nan = x.iter().chain(y.iter()).any(|v| v.is_nan());
