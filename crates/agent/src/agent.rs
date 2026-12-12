@@ -355,6 +355,9 @@ where
     /// Without an output schema, a reply that is valid JSON for `Output` is
     /// read as JSON. So a `String` agent gets `hi` for the reply `"hi"`, with
     /// its quotes, and each other text as it is.
+    ///
+    /// A text reply that the token limit of the model cut is not an error: `run` returns the
+    /// part that came. Call [`LLMProvider::complete`] and read `finish_reason` to see a cut.
     pub async fn run(&self, input: impl Into<String>) -> AgentResult<Output> {
         self.run_with_usage(input).await.map(|(out, _usage)| out)
     }

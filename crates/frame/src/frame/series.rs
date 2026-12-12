@@ -62,6 +62,11 @@ impl Series {
         }
     }
 
+    /// A series of `data`, one value for each row of this one, with its name and its labels.
+    pub(crate) fn with_same_labels(&self, data: Vec<Value>) -> Series {
+        Series::from_parts(self.name.clone(), data, self.index.clone())
+    }
+
     /// Create a new Series from values.
     ///
     /// The index is the range `0..len`. The series has no name.

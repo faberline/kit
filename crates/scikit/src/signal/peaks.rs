@@ -52,7 +52,8 @@ impl PeakOptions {
 /// Find peaks in a 1D signal.
 ///
 /// The filters run in the order of SciPy: height, distance, prominence.
-/// A flat top counts as one peak at its middle sample.
+/// A flat top counts as one peak at its middle sample. When two peaks with the same height
+/// are nearer than `distance`, the later one stays. SciPy does not fix this choice.
 pub fn find_peaks(data: &[f64], options: &PeakOptions) -> Vec<Peak> {
     if data.len() < 3 {
         return vec![];

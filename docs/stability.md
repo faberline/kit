@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- frame: the results of `Expanding` and `Ewm` have the row labels and the name of their series (#1684). Before, they had the labels 0, 1, 2 and so on, and no name. Call `reset_index` for these labels.
 - scikit: `FDistribution::mean` is infinite for a `d2` of 2 or less, and `variance` for a `d2` of 4 or less (#1682). Before, they were NaN.
 - frame: each Float NaN is equal to each other NaN as a `Value`, and is above each number (#1682). Before, a NaN with a negative sign was a different value, below each number.
 - frame: `Series::median`, `Series::quantile`, the percentiles of `DataFrame::describe` and the median of a group are NaN when the data holds a Float NaN (#1682). `pivot_table` with `AggFunc::Max` gives NaN for such a group. Before, they gave a number.

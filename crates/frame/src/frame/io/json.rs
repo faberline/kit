@@ -223,6 +223,9 @@ fn parse_columns_object(obj: &serde_json::Map<String, serde_json::Value>) -> Res
 // ============================================================================
 
 /// Write a DataFrame to a JSON string.
+///
+/// The row labels are not written. JSON has no NaN and no infinity. Both are written as `null`, as in pandas, and read back as
+/// Null.
 pub fn write_json_str(df: &DataFrame, options: &JsonOptions) -> Result<String> {
     let jv = match options.orient {
         JsonOrient::Records => build_records(df)?,

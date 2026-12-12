@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- frame: the results of `Series::expanding` and of `ewm_span`, `ewm_alpha` and `ewm_halflife` keep the row labels and the name, as `rolling` does. Before, they had new labels from 0, so `loc` gave another row after a sort or a filter (#1684).
+- frame: the docs say that the operators on two series, `Series::corr`, `DataFrame::insert` and `DataFrame::assign` pair the rows by position, not by label as pandas does (#1684).
 - scikit: the mean of `FDistribution` with a `d2` of 2 or less, and its variance with a `d2` of 4 or less, are infinite, as in SciPy. Before, they were NaN (#1682).
 - frame: each NaN is one key in `unique`, `value_counts`, `duplicated`, `groupby` and the joins, and it sorts after the numbers. Before, the sign of a NaN, which depends on the processor, made two keys (#1682).
 - frame: `median`, `quantile` and the percentiles of `describe` give NaN for data with a Float NaN, as `mean` does. Before, they gave a number (#1682).
