@@ -82,11 +82,9 @@ async fn write_then_rename(
 
 /// True when the name of the file at `path` differs from `path`, but only in case.
 fn is_other_case(path: &Path) -> bool {
-    let Ok(real) = std::fs::canonicalize(path) else {
-        return false;
-    };
     let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
-    real.file_name() != path.file_name() && lower(&real) == lower(path)
+    std::fs::canonicalize(path)
+        .is_ok_and(|real| real.file_name() != path.file_name() && lower(&real) == lower(path))
 }
 
 /// True when the file at `path` is the session `id`. `stored` is the id in the file. It decides
@@ -643,5 +641,14 @@ mod tests {
         storage.save_session(&loaded).await.unwrap();
         storage.delete_session("ab").await.unwrap();
         assert!(!storage.session_exists("ab").await.unwrap());
+
+        // A file without an id belongs to the id of its name.
+        std::fs::write(file("Xy.json"), "{").unwrap();
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(file("Xy.json"), file("xY.json"));
+        assert!(storage.session_exists("Xy").await.unwrap());
+        assert!(!storage.session_exists("xY").await.unwrap());
+        assert!(storage.load_session("xY").await.unwrap().is_none());
+        assert!(storage.load_session("Xy").await.is_err());
     }
 }

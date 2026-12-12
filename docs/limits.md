@@ -59,6 +59,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 ## agent-graph
 
+- On a file system that does not see case, two processes that save two new keys that differ only in case, at the same moment, can replace the state of each other. In one process, the second save gives an error. `FileStorage` of agent has the same limit for session ids (`crates/agent-graph/src/checkpoint.rs`, `crates/agent/src/storage/file.rs`).
 - `FileCheckpoint::save` refuses a state that does not load back from its JSON, for example a plain `f64` that is `NaN` or infinite. It returns `AgentError::InvalidArguments` and writes no file. A non-finite `f64` inside an `Option<f64>` is stored as `null` and loads as `None` (`crates/agent-graph/src/checkpoint.rs`).
 
 ## Accepted edge limits

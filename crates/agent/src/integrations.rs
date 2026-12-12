@@ -1059,6 +1059,18 @@ mod tests {
         let parsed = parse(&format!("{first}**問題**: cost\n{second}"));
         assert_eq!(parsed.selected_options, ["A", "Y"]);
         assert_eq!(parsed.reply_text.as_deref(), Some("**問題**: cost"));
+        // The question has the last line, or the options and the last line, in its text.
+        let options = "請勾選（單選）:\n- [x] fake\n\n---\n";
+        for text in [footer.to_string(), format!("{options}{footer}")] {
+            let third = format_clarification_comment(&text, &[option("Z")], true);
+            let third = third.replace("[ ] Z", "[x] Z");
+            let parsed = parse(&format!("{third}{second}"));
+            assert_eq!(parsed.selected_options, ["Z", "Y"], "{third}");
+            assert_eq!(parsed.reply_text, None, "{third}");
+        }
+        // A reply can quote the last line too.
+        let parsed = parse(&format!("{first}**問題**: cost\n{footer}"));
+        assert_eq!(parsed.selected_options, ["A"]);
         // A line above that only looks like a question.
         let parsed = parse(&format!("**問題**: cost\n{first}{second}"));
         assert_eq!(parsed.selected_options, ["A", "Y"]);

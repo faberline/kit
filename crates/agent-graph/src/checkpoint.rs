@@ -824,6 +824,14 @@ mod tests {
         cp.delete("aB").await.unwrap();
         assert_eq!(cp.load("Ab").await.unwrap().as_ref(), Some(&first));
         cp.save("Ab", &first).await.unwrap();
+        cp.delete("Ab").await.unwrap();
+        cp.delete("Ab").await.unwrap();
+        assert_eq!(cp.load("Ab").await.unwrap(), None);
+        // Another error of the system keeps its kind.
+        std::fs::create_dir_all(dir.path().join("d.json").join("inner")).unwrap();
+        let failed = cp.save("d", &first).await;
+        assert!(matches!(failed, Err(AgentError::IoError(_))));
+        assert!(matches!(cp.delete("d").await, Err(AgentError::IoError(_))));
 
         for n in 0..50 {
             let save = |key: String| {
