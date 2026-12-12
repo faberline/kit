@@ -50,7 +50,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::col | DataFrame[name] | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::get_columns | DataFrame[list] | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::select | DataFrame.filter(items=) | partial | crates/frame/src/frame/dataframe.rs; no like or regex argument |
-| DataFrame::insert | DataFrame.insert | partial | crates/frame/src/frame/dataframe.rs; no loc argument; an existing name is replaced |
+| DataFrame::insert | DataFrame.insert | partial | crates/frame/src/frame/dataframe.rs; no loc argument; an existing name is replaced; by position, pandas aligns the row labels |
 | DataFrame::drop | DataFrame.pop | partial | crates/frame/src/frame/dataframe.rs; removes and returns one column; no axis argument |
 | DataFrame::rename | DataFrame.rename(columns=) | partial | crates/frame/src/frame/dataframe.rs; column names only |
 | DataFrame::iloc_row | DataFrame.iloc[int] | partial | crates/frame/src/frame/dataframe.rs; returns a map, not a Series |
@@ -87,7 +87,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::melt | DataFrame.melt | partial | crates/frame/src/frame/dataframe.rs; fixed names variable and value; no var_name or value_name argument |
 | DataFrame::sample | DataFrame.sample | partial | crates/frame/src/frame/dataframe.rs; fixed seed 42; no replace, frac or weights argument |
 | DataFrame::sample_seeded | DataFrame.sample(random_state=) | partial | crates/frame/src/frame/dataframe.rs; no replace, frac or weights argument |
-| DataFrame::assign | DataFrame.assign | partial | crates/frame/src/frame/dataframe.rs; takes Series, not callables; replaces existing columns |
+| DataFrame::assign | DataFrame.assign | partial | crates/frame/src/frame/dataframe.rs; takes Series, not callables; replaces existing columns; by position, pandas aligns the row labels |
 
 ## Index
 
@@ -200,13 +200,17 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::replace_map | Series.replace(dict) | has | crates/frame/src/frame/series.rs |
 | Series::to_dict | Series.to_dict | has | crates/frame/src/frame/series.rs |
 | Series::quantile | Series.quantile | partial | crates/frame/src/frame/series.rs; linear interpolation only; error on empty or all-Null input; pandas gives NaN |
-| Series::corr | Series.corr | partial | crates/frame/src/frame/series.rs; returns 0.0 when a series has no variance; pandas gives NaN |
+| Series::corr | Series.corr | partial | crates/frame/src/frame/series.rs; returns 0.0 when a series has no variance; pandas gives NaN; by position, pandas aligns the row labels |
 | Series::rolling | Series.rolling | partial | crates/frame/src/frame/series.rs; no center or closed argument |
 | Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int, float, str and bool only; text that is not a number becomes Null, pandas raises ValueError; a NaN becomes Null except as float; another dtype name is an error |
 | Series::where_cond | Series.where | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::mask | Series.mask | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::abs | Series.abs | has | crates/frame/src/frame/series.rs |
 | Series::round | Series.round | partial | crates/frame/src/frame/series.rs; rounds half away from zero; pandas rounds half to even |
+| &Series + &Series | Series + Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; the result is Float |
+| &Series - &Series | Series - Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; the result is Float |
+| &Series * &Series | Series * Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; the result is Float |
+| &Series / &Series | Series / Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; a division by zero is Null, pandas gives an infinity or NaN |
 
 ## SeriesRolling
 

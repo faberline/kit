@@ -203,7 +203,10 @@ impl DataFrame {
         self.get_columns(names)
     }
 
-    /// Add a column to the DataFrame.
+    /// Add a column to the DataFrame, or replace the column with this name.
+    ///
+    /// The values go in by position and get the row labels of the frame. The labels of `series`
+    /// have no effect. pandas puts each value at its label.
     pub fn insert(&mut self, name: &str, mut series: Series) -> Result<()> {
         series.set_name(name);
         if series.len() != self.nrows() && !self.columns.is_empty() {
@@ -977,7 +980,7 @@ impl DataFrame {
         self.iloc(&indices)
     }
 
-    /// Assign new columns.
+    /// Assign new columns, by position as in [`insert`](Self::insert).
     pub fn assign(&self, columns: Vec<(&str, Series)>) -> Result<DataFrame> {
         let mut df = self.clone();
         for (name, series) in columns {

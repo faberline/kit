@@ -572,6 +572,7 @@ impl Series {
     /// Correlation with another series.
     ///
     /// The result is 0 when the values of one series are all equal. pandas gives NaN there.
+    /// The rows are paired by position. The row labels have no effect.
     pub fn corr(&self, other: &Series) -> Result<f64> {
         if self.len() != other.len() {
             return Err(FrameError::ShapeMismatch {
@@ -802,6 +803,8 @@ impl Series {
 }
 
 // Arithmetic operations for numeric Series
+/// `a + b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
 impl std::ops::Add for &Series {
     type Output = Result<Series>;
 
@@ -828,6 +831,8 @@ impl std::ops::Add for &Series {
     }
 }
 
+/// `a - b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
 impl std::ops::Sub for &Series {
     type Output = Result<Series>;
 
@@ -854,6 +859,8 @@ impl std::ops::Sub for &Series {
     }
 }
 
+/// `a * b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
 impl std::ops::Mul for &Series {
     type Output = Result<Series>;
 
@@ -883,6 +890,9 @@ impl std::ops::Mul for &Series {
     }
 }
 
+/// `a / b` row by row, by position. The row labels of `b` have no effect, and the result
+/// has the labels of `a`. A row where one value is not a number is Null.
+/// A division by zero gives Null. pandas gives an infinity or NaN.
 impl std::ops::Div for &Series {
     type Output = Result<Series>;
 

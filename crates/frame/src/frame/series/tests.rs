@@ -1331,3 +1331,24 @@ fn a_nan_in_the_data_gives_a_nan_median_and_quantile() {
         }
     }
 }
+
+/// The row labels have no effect, also after a sort. pandas aligns them.
+#[test]
+fn two_series_pair_their_rows_by_position() {
+    let a = Series::new(vec![3.0, 1.0, 2.0]);
+    let sorted = a.sort(true);
+    assert_eq!(sorted.index().to_values(), [1, 2, 0].map(Value::Int));
+    let sum = (&a + &sorted).unwrap();
+    assert_eq!(sum.values(), [4.0, 3.0, 5.0].map(Value::Float));
+    assert_eq!(sum.index().to_values(), [0, 1, 2].map(Value::Int));
+    // With an alignment, the correlation would be 1.
+    assert!((a.corr(&sorted).unwrap() + 0.5).abs() < 1e-12);
+
+    let mut df = crate::frame::DataFrame::from_columns(vec![("a", a)]).unwrap();
+    df.insert("s", sorted.clone()).unwrap();
+    assert_eq!(df.get("s").unwrap().values(), sorted.values());
+    assert_eq!(
+        df.get("s").unwrap().index().to_values(),
+        [0, 1, 2].map(Value::Int)
+    );
+}

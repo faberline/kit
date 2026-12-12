@@ -93,6 +93,15 @@ Test: `crates/arraykit/tests/binomial_large_n.rs::binomial_above_2_pow_53_is_app
 
 Test: `crates/scikit/src/stats/distributions.rs::a_cdf_of_a_count_above_2_pow_53_is_approximate`
 
+### frame pairs the rows of two series by position
+
+- Item: `+`, `-`, `*` and `/` of two `Series`, `Series::corr`, `DataFrame::insert` and `DataFrame::assign` (`crates/frame/src/frame/series.rs`).
+- Input: two series with different row labels, for example after a sort or a filter.
+- Behaviour: the first row goes with the first row. The result has the labels of the left series or of the frame.
+- Reason: a new `Series` has only the labels 0, 1, 2 and so on. With an alignment, a new column for a filtered frame would lose values.
+
+Test: `crates/frame/src/frame/series/tests.rs::two_series_pair_their_rows_by_position`
+
 ### frame functions with a Float result above 2^53
 
 - Item: `Series::sum`, `cumsum`, `cummax`, `cummin`, `clip`, `round` and the group `sum` (`crates/frame/src/frame/series.rs`).

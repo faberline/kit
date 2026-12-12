@@ -193,6 +193,8 @@ impl<'a> GroupBy<'a> {
     /// Transform: apply a function and return result aligned with original DataFrame.
     ///
     /// Unlike aggregate, transform returns a value for each row in the original DataFrame.
+    /// `transform_fn` gives one value for each of its row positions. A row without a value, also
+    /// when the vector is too short, is Null, and more values than rows have no effect.
     ///
     /// # Example
     /// ```

@@ -1,5 +1,13 @@
 //! DataFrame module (Pandas-like).
 //!
+//! # Two series: by position
+//!
+//! The operators `+`, `-`, `*` and `/`, [`Series::corr`], [`DataFrame::insert`] and
+//! [`DataFrame::assign`] pair the first row with the first row, the second with the second, and
+//! so on. They do not look at the row labels. pandas pairs the rows with the same label. This
+//! makes a difference after a sort or a filter: a sorted column goes into a frame in its
+//! sorted order.
+//!
 //! # Null policy
 //!
 //! - Statistics (`sum`, `mean`, `std`, `var`, `median`, `quantile`, `describe`)
