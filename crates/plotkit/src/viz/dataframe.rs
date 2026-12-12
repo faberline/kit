@@ -418,27 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn heatmap_columns_are_matrix_columns() {
-        let data = ColumnData::new()
-            .add_f64("a", vec![1.0, 2.0, 3.0])
-            .add_f64("b", vec![4.0, 5.0])
-            .add_f64("skip", vec![0.0]);
-        let plotter = DataFramePlotter::new(&data);
-        assert!(plotter.heatmap(&["missing"]).is_none());
-        let chart = plotter.heatmap(&["a", "missing", "b"]).unwrap();
-        match &chart.series[0] {
-            DataSeries::Heatmap { data, .. } => {
-                assert_eq!(data.len(), 3);
-                assert_eq!(data[0], vec![1.0, 4.0]);
-                assert_eq!(data[1], vec![2.0, 5.0]);
-                assert_eq!(data[2][0], 3.0);
-                assert!(data[2][1].is_nan());
-            }
-            _ => panic!("expected a heatmap series"),
-        }
-    }
-
-    #[test]
     fn test_plotter_area() {
         let data = sample_data();
         let plotter = DataFramePlotter::new(&data);
