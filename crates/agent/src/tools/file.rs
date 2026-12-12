@@ -464,8 +464,8 @@ fn shown_path(base: &str, root: &Path, entry: &Path) -> PathBuf {
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
 /// The walk goes at most 32 levels down, visits at most 50000 entries and runs
-/// on a blocking thread. When a limit stops the walk, the result has
-/// `truncated: true`.
+/// on a blocking thread. When a limit stops the walk, or when a directory cannot
+/// be read, the result has `truncated: true`.
 pub struct GlobTool {
     max_results: usize,
     max_entries: u64,
@@ -609,11 +609,11 @@ const MAX_GREP_CONTEXT: usize = 20;
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
 /// The walk goes at most 32 levels down, visits at most 50000 entries and runs
-/// on a blocking thread. When a limit stops the walk, the result has
-/// `truncated: true`.
+/// on a blocking thread. When a limit stops the walk, or when a directory cannot
+/// be read, the result has `truncated: true`.
 ///
 /// The tool skips each file larger than `SecurityPolicy::max_file_bytes`, and each file that is
-/// not UTF-8 text.
+/// not UTF-8 text or that cannot be read. `skipped_files` of the result is the number of them.
 /// The `context` argument is clamped to 20 lines. The text of the matches and
 /// their context lines is limited to `max_file_bytes` in total; when the tool
 /// stops at this limit, the result has `truncated: true`.
@@ -667,9 +667,10 @@ impl GrepTool {
         let max_entries = self.max_entries;
         let base_path = base_path.to_string();
         let type_filter = args.file_type;
-        let (matches, truncated) = walk::blocking(move || {
+        let (matches, skipped, truncated) = walk::blocking(move || {
             let mut matches = Vec::new();
             let mut output_bytes = 0usize;
+            let mut skipped = 0usize;
             let mut truncated = false;
             let mut budget = Budget::new(max_entries);
             let walker =
@@ -686,10 +687,13 @@ impl GrepTool {
                 }
 
                 if !entry.metadata().is_ok_and(|m| m.len() <= max_bytes as u64) {
+                    skipped += 1;
                     continue;
                 }
 
-                if let Ok(content) = std::fs::read_to_string(path) {
+                let content = std::fs::read_to_string(path);
+                skipped += usize::from(content.is_err());
+                if let Ok(content) = content {
                     let lines: Vec<&str> = content.lines().collect();
 
                     for (i, line) in lines.iter().enumerate() {
@@ -733,13 +737,14 @@ impl GrepTool {
                     }
                 }
             }
-            (matches, truncated || budget.truncated)
+            (matches, skipped, truncated || budget.truncated)
         })
         .await?;
 
         Ok(serde_json::json!({
             "matches": matches,
             "count": matches.len(),
+            "skipped_files": skipped,
             "truncated": truncated
         }))
     }
@@ -1639,6 +1644,38 @@ mod tests {
         let result = read_regular_file(&path, 10, Duration::from_secs(5), "too large").await;
         chmod(&path, 0o600);
         assert_eq!(matches!(result, Err(AgentError::IoError(_))), locked);
+    }
+
+    /// A directory or a file that cannot be read must not look like an empty one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn glob_and_grep_tell_about_what_they_cannot_read() {
+        let dir = tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("in.txt"), "word").unwrap();
+        std::fs::write(dir.path().join("binary.txt"), [0xff, 0xfe]).unwrap();
+        std::fs::write(dir.path().join("ok.txt"), "word").unwrap();
+        let glob = GlobTool::new().with_policy(allow_dir(dir.path()));
+        let grep = GrepTool::new().with_policy(allow_dir(dir.path()));
+        let args = serde_json::json!({"pattern": "word", "path": dir.path()});
+        let names = serde_json::json!({"pattern": "*.txt", "path": dir.path()});
+
+        let found = grep.execute(args.clone()).await.unwrap();
+        assert_eq!(
+            (&found["count"], &found["skipped_files"]),
+            (&2.into(), &1.into())
+        );
+        assert_eq!(found["truncated"], false);
+
+        chmod(&locked, 0o000);
+        // A root user reads the directory anyway, so the check is for other users.
+        let refused = std::fs::read_dir(&locked).is_err();
+        let found = grep.execute(args).await.unwrap();
+        let listed = glob.execute(names).await.unwrap();
+        chmod(&locked, 0o700);
+        assert_eq!(found["truncated"], refused);
+        assert_eq!(listed["truncated"], refused);
     }
 
     #[cfg(unix)]

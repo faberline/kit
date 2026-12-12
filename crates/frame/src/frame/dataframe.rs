@@ -32,6 +32,9 @@ impl DataFrame {
     /// Each column is a name and a [`Series`]. The row index is the range
     /// `0..len`. An empty list gives an empty DataFrame.
     ///
+    /// The rows pair by position, and the row labels of the series are lost. pandas pairs the rows
+    /// with the same label.
+    ///
     /// # Errors
     ///
     /// Returns [`FrameError::ShapeMismatch`] if the series have different lengths.

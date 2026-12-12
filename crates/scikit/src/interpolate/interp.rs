@@ -100,6 +100,10 @@ fn linear_interp(x: &[f64], y: &[f64], xn: f64) -> f64 {
             hi = mid;
         }
     }
+    if xn == x[lo] {
+        // A data point has its own value, also when the next value is NaN or infinite.
+        return y[lo];
+    }
     let t = (xn - x[lo]) / (x[hi] - x[lo]);
     y[lo] + t * (y[hi] - y[lo])
 }
@@ -254,6 +258,17 @@ impl CubicSpline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// numpy: np.interp([1, 1.5], [0, 1, 2], [5, 3, nan]) gives [3, nan].
+    #[test]
+    fn linear_at_a_data_point_does_not_read_the_next_value() {
+        for next in [f64::NAN, f64::INFINITY] {
+            let y = [5.0, 3.0, next];
+            let out = interp1d(&[0.0, 1.0, 2.0], &y, &[1.0, 1.5], InterpKind::Linear);
+            assert_eq!(out[0], 3.0);
+            assert!(!out[1].is_finite());
+        }
+    }
 
     #[test]
     fn a_nan_query_point_gives_nan_for_each_kind() {

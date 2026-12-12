@@ -2,7 +2,8 @@
 //!
 //! The walk does not follow a symbolic link, does not go deeper than
 //! [`MAX_DEPTH`] levels and does not visit more than [`MAX_ENTRIES`] entries.
-//! A walk that stops at a limit sets [`Budget::truncated`].
+//! A walk that stops at a limit, or that cannot read a directory or a file,
+//! sets [`Budget::truncated`].
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -62,10 +63,12 @@ pub(crate) fn kind(path: &Path) -> Kind {
 
 /// The entries of `dir` whose names do not start with `.`, sorted by path.
 /// An entry that `policy.check_path` refuses (for example in `blocked_paths`)
-/// is left out. Each other entry takes one unit of `budget`.
+/// is left out. Each other entry takes one unit of `budget`. A directory that
+/// cannot be read has no entries and sets `budget.truncated`.
 pub(crate) fn entries(dir: &Path, policy: &SecurityPolicy, budget: &mut Budget) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let Ok(read) = std::fs::read_dir(dir) else {
+        budget.truncated = true;
         return out;
     };
     for entry in read.flatten() {
@@ -113,11 +116,12 @@ pub(crate) fn count(
     }
 }
 
-/// Count the lines of a file. Returns 0 for a file that cannot be opened.
-/// Returns 0 and sets `budget.truncated` for a file larger than `max_bytes`.
+/// Count the lines of a file. Returns 0 and sets `budget.truncated` for a file
+/// that cannot be opened or that is larger than `max_bytes`.
 /// The read never goes past `max_bytes`, also when the file grows.
 pub(crate) fn count_lines(path: &Path, max_bytes: usize, budget: &mut Budget) -> u64 {
     let Ok(file) = std::fs::File::open(path) else {
+        budget.truncated = true;
         return 0;
     };
     let too_large = file
@@ -156,7 +160,7 @@ fn newlines(reader: &mut dyn Read) -> u64 {
 /// The walk does not follow a symbolic link and does not go deeper than
 /// [`MAX_DEPTH`] levels. It does not visit more entries than `budget` allows.
 /// A refused entry, and the directory below it, are left out. When a limit
-/// stops the walk, `budget.truncated` is set.
+/// stops the walk, or when a directory cannot be read, `budget.truncated` is set.
 pub(crate) fn bounded<'a>(
     root: &Path,
     policy: &'a SecurityPolicy,
@@ -167,13 +171,17 @@ pub(crate) fn bounded<'a>(
         .max_depth(MAX_DEPTH as usize)
         .into_iter()
         .filter_entry(|e| policy.check_path(e.path()).is_ok())
-        .filter_map(|e| e.ok())
-        .take_while(|e| {
+        .map_while(|e| {
+            let Ok(e) = e else {
+                budget.truncated = true;
+                return Some(None);
+            };
             if e.depth() >= MAX_DEPTH as usize && e.file_type().is_dir() {
                 budget.truncated = true;
             }
-            budget.take()
+            budget.take().then_some(Some(e))
         })
+        .flatten()
 }
 
 /// Run a blocking walk off the async worker threads.
@@ -293,7 +301,7 @@ mod tests {
             count_lines(Path::new("/nonexistent-kit-walk/f.txt"), 100, &mut budget),
             0
         );
-        assert!(!budget.truncated);
+        assert!(budget.truncated);
     }
 
     #[test]
@@ -305,6 +313,7 @@ mod tests {
             &mut budget
         )
         .is_empty());
+        assert!(budget.truncated);
     }
 
     #[test]

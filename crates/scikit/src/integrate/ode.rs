@@ -35,7 +35,11 @@ pub enum OdeSolver {
 /// * `t_span` - (t0, t_final); the solvers integrate forward only
 /// * `y0` - Initial condition
 /// * `solver` - Which solver to use
-/// * `max_step` - Maximum step size (for adaptive solvers, this is the initial step); must be finite and positive
+/// * `max_step` - The step of Euler and RK4, and the largest step of RK45. It must be positive.
+///   Euler and RK4 need a finite value. RK45 estimates its first step, and
+///   `f64::INFINITY` is valid, as in SciPy. A step of RK45 is never longer than 1/10 of the span.
+///   RK45 sees `f` only at its points, so it can step over an event that is shorter than about 1/20
+///   of the span. Give a `max_step` below the length of the event
 /// * `rtol` - Relative error that one step may have (for adaptive solvers)
 /// * `atol` - Absolute error that one step may have (for adaptive solvers), in the unit of the
 ///   state. The limit for a step is `atol + rtol * |y|`, as in SciPy. Give a value far below the
@@ -45,7 +49,7 @@ pub enum OdeSolver {
 /// Euler and RK4 do not read `rtol` and `atol`.
 ///
 /// `success` is `false` (with the initial point as the only result) when
-/// `max_step` is not finite and positive, when `t_final < t0`, when a time
+/// `max_step` is not valid, when `t_final < t0`, when a time
 /// is not finite, or when `rtol` or `atol` of RK45 is negative or not finite. Euler and RK4 also
 /// give `success = false` when the step is below the spacing of `t`. Every solver gives
 /// `success = false` (with the points computed so far) when `f` returns a vector whose length is not
@@ -89,9 +93,11 @@ where
     let valid = t0.is_finite()
         && tf.is_finite()
         && tf >= t0
-        && max_step.is_finite()
         && max_step > 0.0
-        && (!matches!(solver, OdeSolver::RK45) || (tolerance(rtol) && tolerance(atol)));
+        && match solver {
+            OdeSolver::RK45 => tolerance(rtol) && tolerance(atol),
+            OdeSolver::Euler | OdeSolver::RK4 => max_step.is_finite(),
+        };
     if !valid {
         return OdeResult {
             t: vec![t0],
@@ -274,6 +280,46 @@ where
     }
 }
 
+/// The first step of RK45, from the size of the state and of its first two derivatives
+/// (Hairer, Norsett and Wanner, "Solving Ordinary Differential Equations I", II.4), as in SciPy.
+fn first_step<F>(f: &F, (t0, tf): (f64, f64), y0: &[f64], (rtol, atol): (f64, f64)) -> f64
+where
+    F: Fn(f64, &[f64]) -> Vec<f64>,
+{
+    let span = tf - t0;
+    // A step that is small also when the unit of the time makes the span small.
+    let tiny = 1e-6 * span.min(1.0);
+    let norm = |values: &[f64]| {
+        let part = |(v, y): (&f64, &f64)| match *v {
+            0.0 => 0.0,
+            v => (v / (atol + rtol * y.abs())).powi(2),
+        };
+        (values.iter().zip(y0).map(part).sum::<f64>() / y0.len().max(1) as f64).sqrt()
+    };
+    let f0 = f(t0, y0);
+    let (d0, d1) = (norm(y0), norm(&f0));
+    let h0 = if d0 < 1e-5 || d1 < 1e-5 {
+        tiny
+    } else {
+        0.01 * d0 / d1
+    };
+    let h0 = h0.min(span);
+    let y1: Vec<f64> = y0.iter().zip(&f0).map(|(y, d)| y + h0 * d).collect();
+    let change: Vec<f64> = f(t0 + h0, &y1)
+        .iter()
+        .zip(&f0)
+        .map(|(a, b)| a - b)
+        .collect();
+    let largest = d1.max(norm(&change) / h0);
+    let h1 = if largest <= 1e-15 {
+        tiny.max(h0 * 1e-3)
+    } else {
+        (0.01 / largest).powf(0.2)
+    };
+    // `min` ignores a NaN, which a derivative outside of its domain gives.
+    (100.0 * h0).min(h1).min(span)
+}
+
 fn rk45_solve<F>(
     f: &F,
     t_span: (f64, f64),
@@ -291,8 +337,6 @@ where
     let mut y_vals = vec![y0.to_vec()];
     let mut t = t0;
     let mut y = y0.to_vec();
-    let mut dt = max_step;
-    let mut nfev = 0;
 
     // Dormand-Prince coefficients (RK45)
     let a2 = 1.0 / 5.0;
@@ -304,6 +348,19 @@ where
     let mut iter = 0;
     // Time tolerance relative to the time scale of the span, not absolute.
     let eps_t = 10.0 * f64::EPSILON * t0.abs().max(tf.abs()).max(f64::MIN_POSITIVE);
+
+    let mut nfev = 0;
+    // The growth of the steps alone can go over a feature that is not narrow.
+    let max_step = max_step.min((tf - t0) / 10.0);
+    let mut dt = 0.0;
+    if tf - t0 > eps_t {
+        dt = first_step(f, t_span, y0, (rtol, atol))
+            .max(eps_t)
+            .min(max_step);
+        nfev = 2;
+    }
+    // A step after a rejected one does not grow.
+    let mut rejected = false;
 
     while t < tf - eps_t && iter < max_iter {
         iter += 1;
@@ -405,7 +462,8 @@ where
                 / (n as f64).sqrt()
         };
 
-        if err <= 1.0 {
+        let accepted = err <= 1.0;
+        if accepted {
             // Accept step
             t += dt;
             y = y_new;
@@ -418,13 +476,13 @@ where
         let factor = if err.is_nan() {
             // The step left the domain of `f`. A smaller step can stay inside.
             0.2
-        } else if err > 1e-15 {
-            safety * (1.0 / err).powf(0.2)
         } else {
-            2.0
+            // An error of 0 gives an infinite factor, and `clamp` limits it.
+            safety * (1.0 / err).powf(0.2)
         };
-        dt *= factor.clamp(0.2, 5.0);
-        dt = dt.min(max_step);
+        let largest = if rejected || !accepted { 1.0 } else { 10.0 };
+        dt = (dt * factor.clamp(0.2, largest)).min(max_step);
+        rejected = !accepted;
     }
 
     OdeResult {
@@ -444,24 +502,24 @@ mod tests {
     /// `atol` has the unit of the state: with a small one, a state of 1e-9 is as exact as 1.
     #[test]
     fn atol_sets_the_error_of_a_small_state() {
-        let end = |start: f64, atol: f64| {
+        let end = |time: f64, start: f64, atol: f64| {
             let r = solve_ivp(
                 decay,
-                (0.0, 4.0),
+                (0.0, time),
                 &[start],
                 OdeSolver::RK45,
-                4.0,
+                time,
                 1e-8,
                 atol,
             );
             assert!(r.success);
-            r.y[r.y.len() - 1][0] / start / (-4.0_f64).exp() - 1.0
+            r.y[r.y.len() - 1][0] / start / (-time).exp() - 1.0
         };
-        assert!(end(1.0, 1e-12).abs() < 1e-5);
-        assert!(end(1e-9, 1e-20).abs() < 1e-5);
-        assert!(end(1e-9, 0.0).abs() < 1e-5);
+        assert!(end(4.0, 1.0, 1e-12).abs() < 1e-5);
+        assert!(end(4.0, 1e-9, 1e-20).abs() < 1e-5);
+        assert!(end(4.0, 1e-9, 0.0).abs() < 1e-5);
         // An `atol` above the state accepts each step.
-        assert!(end(1e-9, 1e-6).abs() > 1e-2);
+        assert!(end(40.0, 1e-9, 1e-6).abs() > 1e-2);
     }
 
     /// Both estimates are infinite, so they are equal, but the step is not good.
@@ -576,13 +634,78 @@ mod tests {
         assert!((r.y.last().unwrap()[0] - (-1.0_f64).exp()).abs() < 1e-6);
     }
 
+    /// A peak with a width of 0.3 in a span of 6. The first step is small, so the solver finds it.
+    #[test]
+    fn rk45_finds_a_peak_with_a_large_or_infinite_max_step() {
+        for max_step in [0.5, 6.0, 100.0, f64::INFINITY] {
+            // Also with a time in another unit.
+            for unit in [1.0, 1e-9, 1e9] {
+                let f = |t: f64, _y: &[f64]| vec![(-50.0 * (t / unit - 3.0).powi(2)).exp() / unit];
+                let span = (0.0, 6.0 * unit);
+                let step = max_step * unit;
+                let r = solve_ivp(f, span, &[0.0], OdeSolver::RK45, step, 1e-8, 1e-12);
+                let y = r.y[r.y.len() - 1][0];
+                assert!(r.success);
+                assert!(
+                    (y - 0.25066282746310002).abs() < 1e-8,
+                    "{max_step} {unit}: {y}"
+                );
+            }
+        }
+    }
+
+    /// The limit in docs/limits.md: after a quiet time the steps are large.
+    #[test]
+    fn rk45_can_step_over_a_short_event_after_a_quiet_time() {
+        let pulse = |t: f64, _y: &[f64]| vec![f64::from(u8::from((700.0..701.0).contains(&t)))];
+        let end = |max_step: f64| {
+            let r = solve_ivp(
+                pulse,
+                (0.0, 1e3),
+                &[0.0],
+                OdeSolver::RK45,
+                max_step,
+                1e-6,
+                1e-9,
+            );
+            assert!(r.success);
+            r.y[r.y.len() - 1][0]
+        };
+        assert_eq!(end(f64::INFINITY), 0.0);
+        assert!((end(0.25) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn only_rk45_accepts_an_infinite_max_step() {
+        for solver in [OdeSolver::Euler, OdeSolver::RK4] {
+            let r = solve_ivp(decay, (0.0, 1.0), &[1.0], solver, f64::INFINITY, 1e-6, 1e-9);
+            assert!(!r.success);
+        }
+        // With no absolute tolerance, a state of 0 that changes has no scale.
+        let one = |_t: f64, _y: &[f64]| vec![1.0];
+        let r = solve_ivp(
+            one,
+            (0.0, 1.0),
+            &[0.0],
+            OdeSolver::RK45,
+            f64::INFINITY,
+            1e-6,
+            0.0,
+        );
+        assert!(r.success);
+        assert!((r.y[r.y.len() - 1][0] - 1.0).abs() < 1e-12);
+    }
+
     #[test]
     fn rk45_of_a_zero_state_has_zero_error_and_stays_at_zero() {
         // y(0) = 0 gives y(t) = 0. Each error estimate is 0, so the step
-        // grows and `max_step` limits it.
-        let r = solve_ivp(decay, (0.0, 1.0), &[0.0], OdeSolver::RK45, 0.25, 1e-8, 1e-9);
+        // grows to 10 times its size and `max_step` limits it.
+        let r = solve_ivp(decay, (0.0, 1.0), &[0.0], OdeSolver::RK45, 0.05, 1e-8, 1e-9);
         assert!(r.success);
-        assert_eq!(r.t, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+        let steps: Vec<f64> = r.t.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(steps.iter().all(|step| *step <= 0.05 + 1e-12));
+        assert!((steps[1] / steps[0] - 10.0).abs() < 1e-6);
+        assert!((steps[steps.len() - 2] - 0.05).abs() < 1e-12);
         assert!(r.y.iter().all(|y| y == &vec![0.0]));
     }
 
@@ -607,6 +730,10 @@ mod tests {
     fn a_max_step_that_is_not_positive_does_not_hang() {
         for solver in [OdeSolver::Euler, OdeSolver::RK4, OdeSolver::RK45] {
             for max_step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+                if max_step == f64::INFINITY && matches!(solver, OdeSolver::RK45) {
+                    // No limit for RK45, as in SciPy.
+                    continue;
+                }
                 let r = solve_ivp(decay, (0.0, 1.0), &[1.0], solver, max_step, 1e-6, 1e-9);
                 assert!(!r.success);
                 assert_eq!(r.t, vec![0.0]);
@@ -751,13 +878,9 @@ mod tests {
             (y_final - expected).abs() < 1e-6,
             "got {y_final}, expected {expected}"
         );
-        // Dormand-Prince uses 7 stages per attempted step.
-        assert_eq!(
-            result.nfev % 7,
-            0,
-            "nfev {} is not a multiple of 7",
-            result.nfev
-        );
+        // The estimate of the first step uses 2 calls, and Dormand-Prince 7 stages for each
+        // attempted step.
+        assert_eq!((result.nfev - 2) % 7, 0, "nfev {}", result.nfev);
         assert!(result.t.len() >= 3);
         assert!(result.nfev >= 7 * (result.t.len() - 1));
     }

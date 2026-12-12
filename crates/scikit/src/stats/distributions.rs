@@ -788,14 +788,49 @@ pub fn gamma_fn(x: f64) -> f64 {
     (2.0 * PI).sqrt() * tp * ((-t).exp() * tp) * sum
 }
 
+/// ln Γ(2 + z) for a `z` from -0.25 to 0.25: the Taylor series with the Euler constant and the
+/// values ζ(k) - 1 of the zeta function (DLMF 5.7.3).
+fn ln_gamma_near_two(z: f64) -> f64 {
+    const ONE_MINUS_EULER: f64 = 0.422_784_335_098_467_1;
+    const ZETA_MINUS_ONE: [f64; 18] = [
+        0.6449340668482264,
+        0.2020569031595943,
+        0.08232323371113819,
+        0.03692775514336993,
+        0.01734306198444914,
+        0.008349277381922827,
+        0.00407735619794434,
+        0.0020083928260822143,
+        0.0009945751278180853,
+        0.0004941886041194645,
+        0.0002460865533080483,
+        0.00012271334757848915,
+        6.124813505870483e-5,
+        3.058823630702049e-5,
+        1.528225940865187e-5,
+        7.637197637899763e-6,
+        3.81729326499984e-6,
+        1.908212716553939e-6,
+    ];
+    // Horner's rule, from the last term to the first.
+    let mut sum = 0.0;
+    for (i, zeta) in ZETA_MINUS_ONE.iter().enumerate().rev() {
+        sum = zeta / (i + 2) as f64 - z * sum;
+    }
+    z * (ONE_MINUS_EULER + z * sum)
+}
+
 /// Log gamma function ln Γ(x), finite for large x. Poles return +infinity.
 pub fn ln_gamma(x: f64) -> f64 {
     if x == f64::INFINITY || (x <= 0.0 && x == x.floor()) {
         return f64::INFINITY;
     }
-    if x == 1.0 || x == 2.0 {
-        // Exact: the approximation has a rounding error near these zeros.
-        return 0.0;
+    // The function is 0 at 1 and at 2. A series gives a small relative error near them.
+    if (x - 1.0).abs() <= 0.25 {
+        return ln_gamma_near_two(x - 1.0) - (x - 1.0).ln_1p();
+    }
+    if (x - 2.0).abs() <= 0.25 {
+        return ln_gamma_near_two(x - 2.0);
     }
 
     // Reflection: Γ(x) Γ(1 - x) = π / sin(π x)
@@ -1640,6 +1675,33 @@ mod tests {
         assert_eq!(binomial_coef(5, 5), 1.0);
         assert_eq!(binomial_coef(5, 2), 10.0);
         assert_eq!(binomial_coef(10, 3), 120.0);
+    }
+
+    /// Reference: the Taylor series with 50 digits, at the exact value of each `x`.
+    #[test]
+    fn ln_gamma_has_a_small_relative_error_near_its_zeros() {
+        for (x, want) in [
+            (1.000000001, -5.772157118381039e-10),
+            (0.999999999, 5.77215649399226e-10),
+            (2.000000001, 4.2278437040226697e-10),
+            (1.999999999, -4.227843697573328e-10),
+            (0.8, 0.15205967839983756),
+            (1.2, -0.08537409000331583),
+            (1.25, -0.09827183642181316),
+            (0.75, 0.20328095143129538),
+            (1.8, -0.07108387291437215),
+            (2.2, 0.09694746679063887),
+            (2.25, 0.1248717148923966),
+        ] {
+            let got = ln_gamma(x);
+            assert!((got / want - 1.0).abs() < 1e-14, "{x}: {got} {want}");
+        }
+        assert_eq!((ln_gamma(1.0), ln_gamma(2.0)), (0.0, 0.0));
+        // The series and the approximation meet without a step.
+        for edge in [0.75_f64, 1.25, 1.75, 2.25] {
+            let (a, b) = (ln_gamma(edge.next_down()), ln_gamma(edge.next_up()));
+            assert!((a - b).abs() < 1e-14, "{edge}: {a} {b}");
+        }
     }
 
     #[test]

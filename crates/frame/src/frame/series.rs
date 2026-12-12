@@ -375,8 +375,14 @@ impl Series {
         sorted.pick(&positions)
     }
 
-    /// Clip values to a range.
+    /// Clip values to a range. When `lower` is above `upper`, the two change places, as in pandas.
+    /// A NaN is no limit.
     pub fn clip(&self, lower: f64, upper: f64) -> Series {
+        let (lower, upper) = if lower > upper {
+            (upper, lower)
+        } else {
+            (lower, upper)
+        };
         let data: Vec<Value> = self
             .values()
             .iter()

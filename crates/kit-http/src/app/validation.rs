@@ -90,6 +90,23 @@ impl<'r> Validator<'r> {
         }
     }
 
+    /// A size keyword such as `minLength`. JSON Schema 2020-12: `2.0` is the
+    /// integer 2. A value that is not a size is an error of the schema, as a
+    /// pattern that is not valid is (#1686).
+    fn schema_size(&mut self, schema: &Value, key: &str, path: &str) -> Option<i128> {
+        let value = schema.get(key)?;
+        let size = value.as_number().and_then(|number| {
+            let is_huge = number.as_f64().is_some_and(|v| v >= 2f64.powi(127));
+            exact_int(number).or(is_huge.then_some(i128::MAX))
+        });
+        let size = size.filter(|size| *size >= 0);
+        if size.is_none() {
+            let message = format!("{path}: invalid {key} {value}: expected an integer >= 0");
+            self.push(message);
+        }
+        size
+    }
+
     fn validate_any_of_schema(&mut self, value: &Value, schema: &Value, path: &str) {
         let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) else {
             return;
@@ -148,12 +165,12 @@ impl<'r> Validator<'r> {
             self.push(format!("{path}: expected array, got {}", json_type(value)));
             return;
         };
-        if let Some(min) = schema_size(schema, "minItems") {
+        if let Some(min) = self.schema_size(schema, "minItems", path) {
             if (items.len() as i128) < min {
                 self.push(format!("{path}: expected at least {min} items"));
             }
         }
-        if let Some(max) = schema_size(schema, "maxItems") {
+        if let Some(max) = self.schema_size(schema, "maxItems", path) {
             if (items.len() as i128) > max {
                 self.push(format!("{path}: expected at most {max} items"));
             }
@@ -185,12 +202,12 @@ impl<'r> Validator<'r> {
             self.push(format!("{path}: expected string, got {}", json_type(value)));
             return;
         };
-        if let Some(min) = schema_size(schema, "minLength") {
+        if let Some(min) = self.schema_size(schema, "minLength", path) {
             if (text.chars().count() as i128) < min {
                 self.push(format!("{path}: expected at least {min} characters"));
             }
         }
-        if let Some(max) = schema_size(schema, "maxLength") {
+        if let Some(max) = self.schema_size(schema, "maxLength", path) {
             if (text.chars().count() as i128) > max {
                 self.push(format!("{path}: expected at most {max} characters"));
             }
@@ -344,11 +361,6 @@ fn write_canonical(value: &Value, out: &mut String) {
 
 fn schema_number<'a>(schema: &'a Value, key: &str) -> Option<&'a Number> {
     schema.get(key).and_then(Value::as_number)
-}
-
-/// A size keyword such as `minLength`. JSON Schema 2020-12: `2.0` is the integer 2.
-fn schema_size(schema: &Value, key: &str) -> Option<i128> {
-    exact_int(schema_number(schema, key)?).filter(|size| *size >= 0)
 }
 
 fn schema_bool(schema: &Value, key: &str) -> bool {

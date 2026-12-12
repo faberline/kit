@@ -4,6 +4,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `parse_clarification_response` gives the selected options of each template in a comment (#1686). Before, it gave only those of the last one. A reply that starts as the line above the options does not hide them.
+- agent: `FileStorage` does not replace a session whose id differs only in case when the two are saved at the same time in one process (#1686). Each id in `list_sessions` can be loaded and deleted.
+- agent-graph: `FileCheckpoint` does not replace the state of a key that differs only in case, on a file system that does not see case. `save` gives an error (#1686).
+- agent: `ContextManager` puts the user message before the first tool call also when a system message is at the start (#1686).
+- agent: a checkbox line in an acceptance criterion is an item of its own in the description of a pushed issue (#1686).
+- agent: the Jira integration shows the state of a task as `[ ]` or `[x]`, gives `[date]` for a date without a value, and puts a space between a file in a line and the word next to it (#1686).
+- kit-http: in the body check of `App::preflight_request_json`, a size such as `minLength` that is not an integer of 0 or more is an error (#1686). Before, it had no effect.
+- agent, kit-http: stronger tests of the log redaction (#1686).
+- agent: the tools `glob`, `grep`, `estimate_tokens` and `list_folder_summary` give `truncated: true` when they cannot read a directory (#1686). Before, such a directory looked empty. The result of `grep` has the new field `skipped_files`: the files that are too large, are not UTF-8 text or cannot be read.
+- agent: `GitLabIntegration::post_comment` with a numeric project ID gives a URL that opens (#1686).
+- scikit: `interp1d` with `Linear` gives the value of a data point when the next value is NaN or infinite (#1686), as `numpy.interp` does. Before, it gave NaN.
+- scikit: `solve_ivp` with RK45 estimates its first step. Before, a large `max_step` was the first step, so the solver could step over a feature and report success. An infinite `max_step` is valid for RK45 (#1686).
+- scikit: `ln_gamma` has a small relative error near 1 and 2 (#1686).
+- frame: `Series::clip` with the limits in the wrong order gives the same result as in the right order, as in pandas (#1686).
+- frame: the docs say that `DataFrame::from_columns` pairs the rows by position (#1686).
 - scikit: `solve_ivp` has the argument `atol`. Before, `rtol` was an absolute error for a state below 1, so a small state, such as a concentration of 1e-9, gave a wrong result with `success = true` (#1684).
 - frame: `min` gives NaN for data with a Float NaN, as `max` and `mean` do, also in a group, `describe` and `pivot_table`. Before, it gave a number (#1684).
 - frame: a Float NaN is after the numbers in a descending sort too. Before, it was first (#1684).

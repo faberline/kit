@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use agent::{AgentError, AgentResult};
 use async_trait::async_trait;
@@ -147,8 +147,11 @@ where
 /// letters, or 67 or more bytes outside `[A-Za-z0-9_-]`) is too long for a
 /// file name:
 /// `save`, `load` and `delete` return `AgentError::InvalidArguments`.
-/// On a file system that ignores case, keys that differ only in case share
-/// one file.
+/// On a file system that ignores case, such as those of macOS and Windows,
+/// `save` returns `AgentError::InvalidArguments` when a stored key differs
+/// only in case. `load` gives `None` for such a key and `delete` does nothing.
+/// Two processes that save such keys for the first time, at the same moment,
+/// can still replace the state of each other.
 pub struct FileCheckpoint<State> {
     root: PathBuf,
     _state: PhantomData<fn() -> State>,
@@ -251,7 +254,33 @@ async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, tokio::fs::File)> 
     }
 }
 
-/// Write `bytes` to `file`, then rename `tmp` to `path`.
+/// Held by a save or a delete from the check of the stored key to the change
+/// of the file, for all checkpoints of the process.
+static CHANGE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Runs `change` on a thread for blocking work, with the lock. When the caller
+/// stops to wait, `change` still runs to its end with the lock.
+async fn with_lock(
+    change: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+) -> std::io::Result<()> {
+    let run = move || {
+        let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        change()
+    };
+    tokio::task::spawn_blocking(run).await?
+}
+
+/// True when the file at `path` belongs to a key that differs only in case.
+fn is_other_case(path: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
+    real.file_name() != path.file_name() && lower(&real) == lower(path)
+}
+
+/// Write `bytes` to `file`, then rename `tmp` to `path`. The error kind is
+/// `AlreadyExists` when the file of another key is there.
 async fn write_then_rename(
     mut file: tokio::fs::File,
     tmp: &Path,
@@ -261,7 +290,14 @@ async fn write_then_rename(
     file.write_all(bytes).await?;
     file.sync_all().await?;
     drop(file);
-    tokio::fs::rename(tmp, path).await
+    let (tmp, path) = (tmp.to_path_buf(), path.to_path_buf());
+    with_lock(move || {
+        if is_other_case(&path) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        std::fs::rename(tmp, path)
+    })
+    .await
 }
 
 #[async_trait]
@@ -286,11 +322,19 @@ where
         if result.is_err() {
             let _ = tokio::fs::remove_file(&tmp_path).await;
         }
-        result.map_err(AgentError::IoError)
+        result.map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => AgentError::InvalidArguments(format!(
+                "checkpoint key {key:?} differs only in case from a stored key"
+            )),
+            _ => AgentError::IoError(e),
+        })
     }
 
     async fn load(&self, key: &str) -> AgentResult<Option<State>> {
         let path = self.path_for(key)?;
+        if is_other_case(&path) {
+            return Ok(None);
+        }
         match tokio::fs::read(&path).await {
             Ok(bytes) => {
                 let v: State =
@@ -320,10 +364,16 @@ where
 
     async fn delete(&self, key: &str) -> AgentResult<()> {
         let path = self.path_for(key)?;
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(AgentError::IoError(e)),
+        let deleted = with_lock(move || {
+            if is_other_case(&path) {
+                return Ok(());
+            }
+            std::fs::remove_file(&path)
+        })
+        .await;
+        match deleted {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(AgentError::IoError(e)),
+            _ => Ok(()),
         }
     }
 }
@@ -755,5 +805,50 @@ mod tests {
             assert!(cp.delete(&key).await.is_err());
         }
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
+    }
+
+    /// Two keys that differ only in case never share a file, also in two saves at the same time
+    /// (#1686).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn file_keys_that_differ_only_in_case_do_not_share_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<String> = FileCheckpoint::new(dir.path()).await.unwrap();
+        let first = "first".to_string();
+        cp.save("Ab", &first).await.unwrap();
+        // On a file system that sees the case, a link makes the same state.
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(dir.path().join("Ab.json"), dir.path().join("aB.json"));
+        let refused = cp.save("aB", &"second".to_string()).await;
+        assert!(matches!(refused, Err(AgentError::InvalidArguments(_))));
+        assert_eq!(cp.load("aB").await.unwrap(), None);
+        cp.delete("aB").await.unwrap();
+        assert_eq!(cp.load("Ab").await.unwrap().as_ref(), Some(&first));
+        cp.save("Ab", &first).await.unwrap();
+        cp.delete("Ab").await.unwrap();
+        cp.delete("Ab").await.unwrap();
+        assert_eq!(cp.load("Ab").await.unwrap(), None);
+        // Another error of the system keeps its kind.
+        std::fs::create_dir_all(dir.path().join("d.json").join("inner")).unwrap();
+        let failed = cp.save("d", &first).await;
+        assert!(matches!(failed, Err(AgentError::IoError(_))));
+        assert!(matches!(cp.delete("d").await, Err(AgentError::IoError(_))));
+
+        for n in 0..50 {
+            let save = |key: String| {
+                let root = dir.path().to_path_buf();
+                tokio::spawn(async move {
+                    let cp: FileCheckpoint<String> = FileCheckpoint::new(root).await.unwrap();
+                    (cp.save(&key, &key).await.is_ok(), cp, key)
+                })
+            };
+            let saves = [save(format!("Cc{n}")), save(format!("cC{n}"))];
+            let mut stored = 0;
+            for task in saves {
+                let (ok, cp, key) = task.await.unwrap();
+                assert_eq!(cp.load(&key).await.unwrap(), ok.then(|| key.clone()));
+                stored += usize::from(ok);
+            }
+            assert!(stored >= 1);
+        }
     }
 }

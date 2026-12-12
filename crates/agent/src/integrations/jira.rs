@@ -235,6 +235,11 @@ impl JiraIntegration {
         match kind {
             "hardBreak" => text.push('\n'),
             "date" => text.push_str(&adf_date(&attrs["timestamp"])),
+            "taskItem" => match attr("state") {
+                Some("DONE") => text.push_str("[x] "),
+                Some(_) => text.push_str("[ ] "),
+                None => {}
+            },
             _ => {
                 // These nodes hold their text in an attribute: a name, a label, a title or an
                 // address.
@@ -255,8 +260,18 @@ impl JiraIntegration {
             }
         }
 
+        let mut after_file = false;
         for child in content.into_iter().flatten() {
+            let start = text.len();
             Self::extract_text_from_node(child, text);
+            // The name of a file in a line does not touch the words next to it.
+            let is_file = child["type"] == "mediaInline";
+            let ends_word = text[..start].ends_with(|c: char| !c.is_whitespace());
+            let starts_word = |c: char| c == '[' || c.is_alphanumeric();
+            if (is_file || after_file) && ends_word && text[start..].starts_with(starts_word) {
+                text.insert(start, ' ');
+            }
+            after_file = is_file;
         }
 
         let ends_line = [
@@ -308,8 +323,11 @@ const ADF_WITHOUT_TEXT: [&str; 15] = [
 ];
 
 /// The day of a `date` node, such as `2026-01-31`. Its time stamp is in milliseconds, as text. A
-/// value that is not a time stamp stays as it is.
+/// value that is not a time stamp stays as it is. A node without one gives `[date]`.
 fn adf_date(timestamp: &serde_json::Value) -> String {
+    if timestamp.is_null() {
+        return "[date]".to_string();
+    }
     let shown = timestamp
         .as_str()
         .map_or_else(|| timestamp.to_string(), str::to_string);
@@ -865,9 +883,27 @@ mod tests {
         ]});
         assert_eq!(
             JiraIntegration::extract_text_from_adf(&adf),
-            "crit one\ncrit two\nd1\nd2\nMore\ninside\na chart\nfigure 1\n[media]\n\
+            "[ ] crit one\n[x] crit two\nd1\nd2\nMore\ninside\na chart\nfigure 1\n[media]\n\
              u1 until 2026-01-31 1970-01-01 soon here (https://example.com/3) https://example.com/3 \
              https://example.com/4\nc1\nc2\nn1\n[newLeaf]\nend"
+        );
+    }
+
+    /// A date without a time stamp, a task without a state, and a file in a line (#1686).
+    #[test]
+    fn adf_dates_tasks_and_files_are_clear() {
+        let t = |text: &str| serde_json::json!({"type": "text", "text": text});
+        let file = serde_json::json!({"type": "mediaInline", "attrs": {"id": "9"}});
+        let named = serde_json::json!({"type": "mediaInline", "attrs": {"alt": "a.png"}});
+        let adf = serde_json::json!({"type": "doc", "content": [
+            {"type": "taskItem", "content": [t("no state")]},
+            {"type": "paragraph", "content": [{"type": "date", "attrs": {}}]},
+            {"type": "paragraph", "content": [file, t("text"), named, file, t(", "), named]},
+            {"type": "paragraph", "content": [t("see "), named, t(" now")]}
+        ]});
+        assert_eq!(
+            JiraIntegration::extract_text_from_adf(&adf),
+            "no state\n[date]\n[mediaInline] text a.png [mediaInline], a.png\nsee a.png now"
         );
     }
 

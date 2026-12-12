@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent::security::{ApprovalRequest, ApprovalResponse, Approver, SecurityPolicy};
-use agent::storage::{FileStorage, Storage};
+use agent::storage::{FileStorage, SessionState, Storage};
 use agent::tools::{BashTool, Tool, ToolExecutor, ToolParameter, ToolRegistry};
 use agent::{
     Agent, AgentError, AgentResult, CompletionRequest, CompletionResponse, LLMProvider,
@@ -209,6 +209,19 @@ async fn no_event_or_span_field_holds_the_text_of_a_failure() {
     std::fs::create_dir(directory.path().join("b.json")).unwrap();
     let storage = FileStorage::new(directory.path());
     assert!(storage.list_sessions().await.unwrap().is_empty());
+    // A session that is saved, loaded and deleted, and one with the id of another file.
+    let mut session = SessionState::with_title("s1", CANARY);
+    session.add_note(CANARY, None);
+    storage.save_session(&session).await.unwrap();
+    let loaded = storage.load_session("s1").await.unwrap().unwrap();
+    assert_eq!(loaded.title, CANARY);
+    std::fs::copy(
+        directory.path().join("s1.json"),
+        directory.path().join("c.json"),
+    )
+    .unwrap();
+    assert_eq!(storage.list_sessions().await.unwrap().len(), 1);
+    storage.delete_session("s1").await.unwrap();
 
     let lines = capture.0.lock().unwrap().clone();
     let has = |text: &str| lines.iter().any(|line| line.contains(text));
@@ -223,6 +236,10 @@ async fn no_event_or_span_field_holds_the_text_of_a_failure() {
         "Executing a command of ",
         "Skipping invalid session file",
         "Failed to read session file",
+        "Saved session s1",
+        "Loaded session s1",
+        "Skipping session file",
+        "Deleted session s1",
     ] {
         assert!(has(expected), "no line has {expected:?}: {lines:#?}");
     }

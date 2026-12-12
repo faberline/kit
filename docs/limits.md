@@ -55,10 +55,11 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The MCP client and server have a stdio transport only.
 - One MCP message may hold at most 4 MiB (`MAX_MCP_MESSAGE_BYTES`, `crates/agent-tools/src/mcp_client.rs`).
 - `HttpClient` reads at most `max_body_bytes` of a response body. The default is 16 MiB (`crates/kit-http/src/client/config.rs`).
-- The `App` preflight checks a body against a subset of JSON Schema (`crates/kit-http/src/app/validation.rs`). It reads `anyOf`, a `type` that is one string, `properties`, `required`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf`. It ignores `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`, `additionalProperties`, a `type` that is an array, and `properties` in a schema with no `type`. A body that breaks an ignored keyword passes. Preflight does not check a parameter value against its `schema_json`.
+- The `App` preflight checks a body against a subset of JSON Schema (`crates/kit-http/src/app/validation.rs`). It reads `anyOf`, a `type` that is one string, `properties`, `required`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf`. It ignores `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`, `additionalProperties`, a `type` that is an array, and `properties` in a schema with no `type`. A body that breaks an ignored keyword passes. A size such as `minLength` that is not an integer of 0 or more gives an error for each body; `minimum`, `maximum` and `multipleOf` with a value that is not a number have no effect. Preflight does not check a parameter value against its `schema_json`.
 
 ## agent-graph
 
+- On a file system that does not see case, two processes that save two new keys that differ only in case, at the same moment, can replace the state of each other. In one process, the second save gives an error. `FileStorage` of agent has the same limit for session ids (`crates/agent-graph/src/checkpoint.rs`, `crates/agent/src/storage/file.rs`).
 - `FileCheckpoint::save` refuses a state that does not load back from its JSON, for example a plain `f64` that is `NaN` or infinite. It returns `AgentError::InvalidArguments` and writes no file. A non-finite `f64` inside an `Option<f64>` is stored as `null` and loads as `None` (`crates/agent-graph/src/checkpoint.rs`).
 
 ## Accepted edge limits
@@ -95,7 +96,7 @@ Test: `crates/scikit/src/stats/distributions.rs::a_cdf_of_a_count_above_2_pow_53
 
 ### frame pairs the rows of two series by position
 
-- Item: `+`, `-`, `*` and `/` of two `Series`, `Series::corr`, `DataFrame::insert` and `DataFrame::assign` (`crates/frame/src/frame/series.rs`).
+- Item: `+`, `-`, `*` and `/` of two `Series`, `Series::corr`, `DataFrame::from_columns`, `DataFrame::insert` and `DataFrame::assign` (`crates/frame/src/frame/series.rs`).
 - Input: two series with different row labels, for example after a sort or a filter.
 - Behaviour: the first row goes with the first row. The result has the labels of the left series or of the frame.
 - Reason: a new `Series` has only the labels 0, 1, 2 and so on. With an alignment, a new column for a filtered frame would lose values.
@@ -157,12 +158,21 @@ Test: `crates/scikit/src/integrate/ode.rs::a_backward_span_gives_failure`
 
 Test: `crates/scikit/src/integrate/ode.rs::atol_sets_the_error_of_a_small_state`
 
+### scikit solve_ivp can step over a short event
+
+- Item: `solve_ivp` with `OdeSolver::RK45` (`crates/scikit/src/integrate/ode.rs`).
+- Input: a derivative that does not change for a long time and then has a short event, for example a pulse of 1 at 700 in a span of 1000.
+- Behaviour: the steps grow in the quiet time, up to 1/10 of the span, and one step can go over an event shorter than about 1/20 of the span. The result does not have the event, and `success` is true.
+- Reason: the solver knows the derivative only at its points. SciPy has the same limit. Give a `max_step` below the length of the event.
+
+Test: `crates/scikit/src/integrate/ode.rs::rk45_can_step_over_a_short_event_after_a_quiet_time`
+
 ### frame windows skip a NaN
 
 - Item: `rolling`, `expanding`, `ewm`, `cumsum`, `cumprod`, `cummax` and `cummin` of a `Series`.
 - Input: a `Value::Float(NaN)` that code puts into the data.
 - Behaviour: they skip it, as pandas does. `sum`, `mean`, `min`, `max`, `median` and `quantile` of the whole series give NaN.
-- Reason: one NaN must not remove the results of all later rows. Use `Value::Null` for a missing value.
+- Reason: one NaN must not remove the results of all later rows. Use `Value::Null` for a missing value. `Min` and `Max` of `resample` in scikit skip a NaN too.
 
 Test: `crates/frame/src/frame/series/tests.rs::windows_and_cumulative_functions_skip_a_nan`
 

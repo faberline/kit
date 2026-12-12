@@ -5,6 +5,7 @@ use crate::error::{AgentError, AgentResult};
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tracing::debug;
@@ -39,17 +40,76 @@ async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
     }
 }
 
-/// Write `bytes` to `file`, then rename `tmp` to `path`.
+/// Held by a save or a delete from the check of the stored id to the change of the file. All
+/// storages of the process use it, because two of them can have the same directory.
+static CHANGE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Runs `change` on a thread for blocking work, with the lock. When the caller stops to wait,
+/// `change` still runs to its end with the lock.
+async fn with_lock<T: Send + 'static>(
+    change: impl FnOnce() -> AgentResult<T> + Send + 'static,
+) -> AgentResult<T> {
+    let run = move || {
+        let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        change()
+    };
+    let done = tokio::task::spawn_blocking(run).await;
+    done.map_err(std::io::Error::from)?
+}
+
+/// Writes `bytes` to `file`, then renames `tmp` to `path` when no other session is there.
 async fn write_then_rename(
     mut file: fs::File,
     tmp: &Path,
     path: &Path,
+    id: &str,
     bytes: &[u8],
-) -> std::io::Result<()> {
+) -> AgentResult<()> {
     file.write_all(bytes).await?;
     file.sync_all().await?;
     drop(file);
-    fs::rename(tmp, path).await
+    let (tmp, path, id) = (tmp.to_path_buf(), path.to_path_buf(), id.to_string());
+    with_lock(move || {
+        if path.exists() && !is_stored(&path, &id) {
+            return Err(AgentError::InvalidArguments(format!(
+                "session id {id:?} differs only in case from the id of a stored session"
+            )));
+        }
+        Ok(std::fs::rename(tmp, path)?)
+    })
+    .await
+}
+
+/// True when the name of the file at `path` differs from `path`, but only in case.
+fn is_other_case(path: &Path) -> bool {
+    let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
+    std::fs::canonicalize(path)
+        .is_ok_and(|real| real.file_name() != path.file_name() && lower(&real) == lower(path))
+}
+
+/// True when the file at `path` is the session `id`. `stored` is the id in the file. It decides
+/// when the two differ at most in case: an older version could write the session `ab` into the
+/// file `Ab.json`.
+fn is_session(path: &Path, id: &str, stored: Option<&str>) -> bool {
+    match stored {
+        Some(stored) if stored.eq_ignore_ascii_case(id) => stored == id,
+        _ => !is_other_case(path),
+    }
+}
+
+/// True when the session `id` is stored at `path`.
+fn is_stored(path: &Path, id: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        id: String,
+    }
+    match std::fs::read(path) {
+        Ok(content) => {
+            let stored = serde_json::from_slice::<Stored>(&content).ok();
+            is_session(path, id, stored.as_ref().map(|stored| stored.id.as_str()))
+        }
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound && !is_other_case(path),
+    }
 }
 
 /// File-based storage backend storing sessions as JSON files.
@@ -58,7 +118,9 @@ async fn write_then_rename(
 /// The file name is `{session_id}.json`.
 ///
 /// Some file systems, such as those of macOS and Windows, do not see the case of a file name. There,
-/// a save gives `InvalidArguments` when the id of a stored session differs only in case.
+/// a save gives `InvalidArguments` when the id of a stored session differs only in case. This
+/// holds for all storages of one process. Two processes that save such ids for the first time, at
+/// the same moment, can still replace the session of each other.
 #[derive(Debug, Clone)]
 pub struct FileStorage {
     directory: PathBuf,
@@ -98,18 +160,13 @@ impl FileStorage {
         Ok(self.directory.join(format!("{}.json", id)))
     }
 
-    /// True when the file at `path` belongs to an id that differs only in case.
-    async fn is_other_case(path: &Path) -> bool {
-        let Ok(real) = fs::canonicalize(path).await else {
+    /// True when the file at `path` is the one that `load_session` reads for `id`.
+    fn is_file_of(&self, path: &Path, id: &str) -> bool {
+        let Ok(own) = self.session_path(id) else {
             return false;
         };
-        let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
-        real.file_name() != path.file_name() && lower(&real) == lower(path)
-    }
-
-    /// True when the session of `path` is stored.
-    async fn is_stored(path: &Path) -> bool {
-        path.exists() && !Self::is_other_case(path).await
+        let real = |path: &Path| std::fs::canonicalize(path).ok();
+        own == path || real(&own).is_some_and(|own| Some(own) == real(path))
     }
 
     /// Ensure the storage directory exists.
@@ -128,18 +185,12 @@ impl Storage for FileStorage {
         self.ensure_directory().await?;
 
         let path = self.session_path(&state.id)?;
-        if Self::is_other_case(&path).await {
-            return Err(AgentError::InvalidArguments(format!(
-                "session id {:?} differs only in case from the id of a stored session",
-                state.id
-            )));
-        }
         let json = serde_json::to_string_pretty(state)?;
 
         // Each save has its own temporary file, so two saves of one session
         // at the same time do not write into the same file (#695).
         let (tmp_path, file) = create_tmp(&path).await?;
-        let result = write_then_rename(file, &tmp_path, &path, json.as_bytes()).await;
+        let result = write_then_rename(file, &tmp_path, &path, &state.id, json.as_bytes()).await;
         if result.is_err() {
             let _ = fs::remove_file(&tmp_path).await;
         }
@@ -152,12 +203,19 @@ impl Storage for FileStorage {
     async fn load_session(&self, id: &str) -> AgentResult<Option<SessionState>> {
         let path = self.session_path(id)?;
 
-        if !Self::is_stored(&path).await {
+        let content = match fs::read_to_string(&path).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            content => content?,
+        };
+        let state = serde_json::from_str::<SessionState>(&content);
+        if !is_session(
+            &path,
+            id,
+            state.as_ref().ok().map(|state| state.id.as_str()),
+        ) {
             return Ok(None);
         }
-
-        let content = fs::read_to_string(&path).await?;
-        let state: SessionState = serde_json::from_str(&content).map_err(|e| {
+        let state = state.map_err(|e| {
             AgentError::ConfigError(format!("Failed to parse session file {}: {}", id, e))
         })?;
 
@@ -183,8 +241,11 @@ impl Storage for FileStorage {
             match fs::read_to_string(&path).await {
                 Ok(content) => {
                     match serde_json::from_str::<SessionState>(&content) {
-                        Ok(state) => {
+                        Ok(state) if self.is_file_of(&path, &state.id) => {
                             sessions.push(SessionInfo::from(&state));
+                        }
+                        Ok(_) => {
+                            debug!("Skipping session file {path:?}: its name is not its id");
                         }
                         Err(e) => {
                             // The text of the error can quote the file, so only the place goes
@@ -209,17 +270,23 @@ impl Storage for FileStorage {
 
     async fn delete_session(&self, id: &str) -> AgentResult<()> {
         let path = self.session_path(id)?;
-
-        if Self::is_stored(&path).await {
-            fs::remove_file(&path).await?;
+        let (file, key) = (path.clone(), id.to_string());
+        let deleted = with_lock(move || {
+            let stored = is_stored(&file, &key);
+            if stored {
+                std::fs::remove_file(&file)?;
+            }
+            Ok(stored)
+        })
+        .await?;
+        if deleted {
             debug!("Deleted session {} from {:?}", id, path);
         }
-
         Ok(())
     }
 
     async fn session_exists(&self, id: &str) -> AgentResult<bool> {
-        Ok(Self::is_stored(&self.session_path(id)?).await)
+        Ok(is_stored(&self.session_path(id)?, id))
     }
 }
 
@@ -518,5 +585,70 @@ mod tests {
             "first"
         );
         storage.save_session(&first).await.unwrap();
+    }
+
+    /// Two saves at the same time do not replace the session of each other (#1686).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn saves_at_the_same_time_keep_ids_that_differ_only_in_case() {
+        let (_, temp) = create_temp_storage().await;
+        for n in 0..50 {
+            let save = |id: String| {
+                let storage = FileStorage::new(temp.path());
+                tokio::spawn(async move {
+                    let state = SessionState::with_title(&id, &id);
+                    (storage.save_session(&state).await.is_ok(), storage, id)
+                })
+            };
+            let saves = [save(format!("Cc{n}")), save(format!("cC{n}"))];
+            let mut stored = 0;
+            for task in saves {
+                let (ok, storage, id) = task.await.unwrap();
+                let loaded = storage.load_session(&id).await.unwrap();
+                assert_eq!(loaded.map(|state| state.title), ok.then(|| id.clone()));
+                stored += usize::from(ok);
+            }
+            assert!(stored >= 1);
+        }
+    }
+
+    /// An older version could write one session into the file of another id. Each id in the list
+    /// can be loaded and deleted (#1686).
+    #[tokio::test]
+    async fn each_id_in_the_list_can_be_loaded_and_deleted() {
+        let (storage, temp) = create_temp_storage().await;
+        let file = |name: &str| temp.path().join(name);
+        let old = SessionState::with_title("ab", "old");
+        std::fs::write(file("Ab.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        // On a file system that sees the case, a link makes the same state.
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(file("Ab.json"), file("ab.json"));
+        // These have the id of another file, and an id that is not valid.
+        for (name, id) in [("copy.json", "ab"), ("bad.json", "../x"), ("c.json", "d")] {
+            let state = serde_json::to_vec(&SessionState::new(id)).unwrap();
+            std::fs::write(file(name), state).unwrap();
+        }
+
+        let listed = storage.list_sessions().await.unwrap();
+        assert!(!listed.is_empty());
+        assert!(listed.iter().all(|info| info.id == "ab"), "{listed:?}");
+        assert!(storage.session_exists("ab").await.unwrap());
+        assert!(!storage.session_exists("Ab").await.unwrap());
+        assert!(storage.load_session("Ab").await.unwrap().is_none());
+        let refused = storage.save_session(&SessionState::new("Ab")).await;
+        assert!(matches!(refused, Err(AgentError::InvalidArguments(_))));
+        let loaded = storage.load_session("ab").await.unwrap().unwrap();
+        assert_eq!(loaded.title, "old");
+        storage.save_session(&loaded).await.unwrap();
+        storage.delete_session("ab").await.unwrap();
+        assert!(!storage.session_exists("ab").await.unwrap());
+
+        // A file without an id belongs to the id of its name.
+        std::fs::write(file("Xy.json"), "{").unwrap();
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(file("Xy.json"), file("xY.json"));
+        assert!(storage.session_exists("Xy").await.unwrap());
+        assert!(!storage.session_exists("xY").await.unwrap());
+        assert!(storage.load_session("xY").await.unwrap().is_none());
+        assert!(storage.load_session("Xy").await.is_err());
     }
 }
