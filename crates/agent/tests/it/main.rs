@@ -3,6 +3,7 @@ mod agent_events;
 mod agent_tool_errors;
 mod agent_tool_system;
 mod approval_enforced;
+mod bash_differential;
 mod bash_unsure_words;
 mod closed_port;
 mod config_builders;

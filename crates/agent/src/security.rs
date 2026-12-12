@@ -314,6 +314,10 @@ impl SecurityPolicy {
     ///   A word that is fully inside one pair of single quotes, such as
     ///   `'*.rs'`, is literal and passes. The words of other commands, for
     ///   example `ls *.rs`, do not change.
+    /// - `set` and `shopt` are refused with an option that the check does
+    ///   not know. Some options change how the shell reads a later command:
+    ///   `set -k` makes an argument `NAME=VALUE` an assignment, and history
+    ///   expansion replaces a `!` word with words of an earlier line.
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     /// - Parentheses (`(` and `)`) are refused. They can define a shell
@@ -707,7 +711,10 @@ fn unquote(word: &str) -> String {
 /// - `find` is refused with `-exec`, `-execdir`, `-ok`, `-okdir` or `$`.
 /// - The `declare` family is refused with `$` or with an assignment that can
 ///   change the program that runs (see `changes_the_program`).
-/// - For the wrappers, the interpreters, `find` and the `declare` family, a
+/// - `set` and `shopt` are refused with an option that the check does not
+///   know (see `set_options` and `shopt_options`).
+/// - For the wrappers, the interpreters, `find`, `set`, `shopt` and the
+///   `declare` family, a
 ///   word of the name itself is refused when the shell can change it after
 ///   the check (see `is_sure`). The words of the command that a wrapper runs
 ///   get the check of that command.
@@ -744,7 +751,15 @@ fn inner_command<'a>(name: &str, args: &'a [&'a str]) -> Result<&'a [&'a str], S
         match n {
             "command" | "builtin" => skip_options(args, &["-p", "-v", "-V"])?,
             "exec" => skip_options(args, &["-c", "-l", "-cl", "-lc"])?,
-            "time" => skip_options(args, &["-p"])?,
+            // `time` takes `-p` once, and no `--`: an old shell runs the
+            // word after it as the command name.
+            "time" => {
+                let at = usize::from(args_unquoted.first().is_some_and(|a| a == "-p"));
+                if let Some(option) = args_unquoted.get(at).filter(|a| a.starts_with('-')) {
+                    return Err(format!("the check does not know the option {option}"));
+                }
+                &args[at..]
+            }
             "nohup" => skip_options(args, &[])?,
             "env" => env_command(args)?,
             "find" => {
@@ -756,6 +771,14 @@ fn inner_command<'a>(name: &str, args: &'a [&'a str]) -> Result<&'a [&'a str], S
                         "-exec, -execdir, -ok, -okdir or a $ word can run a command".to_string()
                     );
                 }
+                &args[args.len()..]
+            }
+            "set" => {
+                set_options(&args_unquoted)?;
+                &args[args.len()..]
+            }
+            "shopt" => {
+                shopt_options(&args_unquoted)?;
                 &args[args.len()..]
             }
             n if DECLARE_LIKE.contains(&n) => {
@@ -818,7 +841,11 @@ fn skip_options<'a>(args: &'a [&'a str], known: &[&str]) -> Result<&'a [&'a str]
 
 /// Skip the options and assignments of `env` and return the command that it
 /// runs. Only `-i`, `-`, `--ignore-environment` and `--` are known options.
+/// The options come first: `--`, `-` or the first assignment ends them, as
+/// `env` reads them. A later word without `=` is the command name, also when
+/// it starts with `-` (`env A=1 -- ls` runs a program with the name `--`).
 fn env_command<'a>(args: &'a [&'a str]) -> Result<&'a [&'a str], String> {
+    let mut options = true;
     for (at, arg) in args.iter().enumerate() {
         let arg = unquote(arg);
         if arg.contains('$') {
@@ -826,18 +853,119 @@ fn env_command<'a>(args: &'a [&'a str]) -> Result<&'a [&'a str], String> {
                 "a word with $ can make an option or an assignment at run time".to_string(),
             );
         }
-        if matches!(arg.as_str(), "-i" | "-" | "--ignore-environment" | "--") {
-            continue;
-        }
-        if arg.starts_with('-') {
-            return Err(format!("the check does not know the option {arg}"));
+        if options {
+            match arg.as_str() {
+                "-i" | "--ignore-environment" => continue,
+                "--" | "-" => {
+                    options = false;
+                    continue;
+                }
+                _ if arg.starts_with('-') => {
+                    return Err(format!("the check does not know the option {arg}"));
+                }
+                _ => {}
+            }
         }
         if !arg.contains('=') {
             return Ok(&args[at..]);
         }
+        options = false;
         changes_the_program(&arg)?;
     }
     Ok(&args[args.len()..])
+}
+
+/// Option letters of `set` that do not change how the shell reads the words
+/// of a later command.
+const SET_LETTERS: &str = "abefhmnptuvxBCEPT";
+
+/// Option names of `set -o` with the same property.
+const SET_NAMES: [&str; 17] = [
+    "allexport",
+    "braceexpand",
+    "errexit",
+    "errtrace",
+    "functrace",
+    "hashall",
+    "monitor",
+    "noclobber",
+    "noexec",
+    "noglob",
+    "notify",
+    "nounset",
+    "onecmd",
+    "physical",
+    "pipefail",
+    "verbose",
+    "xtrace",
+];
+
+/// Refuse an option of `set` that the check does not know. Some options
+/// change how the shell reads the words of a later command, so the command
+/// that runs is not the command that the check read: `-k` (`keyword`) makes
+/// an argument `NAME=VALUE` an assignment for that command, and `-H`
+/// (`histexpand`) with `-o history` replaces a `!` word with words of an
+/// earlier line. `posix` changes more rules. `-o` must be the last letter of
+/// its word, and the next word is its name.
+fn set_options(args: &[String]) -> Result<(), String> {
+    let unknown = |word: &str| {
+        format!(
+            "the check does not know the option {word}, and it can change how the shell reads a command"
+        )
+    };
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let Some(letters) = word.strip_prefix(['-', '+']) else {
+            break;
+        };
+        if letters.is_empty() || letters == "-" {
+            break;
+        }
+        for (at, letter) in letters.char_indices() {
+            if letter == 'o' && at + 1 == letters.len() {
+                if let Some(name) = words.next().filter(|n| !SET_NAMES.contains(&n.as_str())) {
+                    return Err(unknown(name));
+                }
+            } else if !SET_LETTERS.contains(letter) {
+                return Err(unknown(word));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Option names of `shopt` that do not change how the shell reads the words
+/// of a later command.
+const SHOPT_NAMES: [&str; 11] = [
+    "checkwinsize",
+    "dotglob",
+    "extglob",
+    "failglob",
+    "globasciiranges",
+    "globstar",
+    "inherit_errexit",
+    "lastpipe",
+    "nocaseglob",
+    "nocasematch",
+    "nullglob",
+];
+
+/// Refuse a word of `shopt` that the check does not know. `-o` gives the
+/// option names of `set` (`history`, `histexpand`, `keyword`), and a name
+/// such as `expand_aliases` changes how the shell reads a command.
+fn shopt_options(args: &[String]) -> Result<(), String> {
+    for word in args {
+        let known = match word.strip_prefix('-') {
+            Some(letters) => letters.chars().all(|c| "supq".contains(c)),
+            None => SHOPT_NAMES.contains(&word.as_str()),
+        };
+        if !known {
+            return Err(format!(
+                "the check does not know the word {word}, and it can change how the shell reads a command"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Refuse the assignment `NAME=VALUE` (or a bare `NAME`) when `NAME` can
@@ -845,9 +973,9 @@ fn env_command<'a>(args: &'a [&'a str]) -> Result<&'a [&'a str], String> {
 /// compared without case:
 ///
 /// - `IFS` and `PS4`, and every name that has `PATH`, `ENV`, `OPT`,
-///   `COMMAND`, `PAGER`, `EDITOR`, `SHELL`, `PRELOAD`, `LIBRAR` or
-///   `STARTUP` (`PATH`, `BASH_ENV`, `ENV`, `PERL5OPT`, `GIT_SSH_COMMAND`,
-///   `DYLD_INSERT_LIBRARIES`, `PYTHONSTARTUP`);
+///   `COMMAND`, `PAGER`, `EDITOR`, `SHELL`, `PRELOAD`, `LIBRAR`, `STARTUP`
+///   or `POSIX` (`PATH`, `BASH_ENV`, `ENV`, `PERL5OPT`, `GIT_SSH_COMMAND`,
+///   `DYLD_INSERT_LIBRARIES`, `PYTHONSTARTUP`, `POSIXLY_CORRECT`);
 /// - every name that starts with `LD_`, `DYLD_`, `BASH`, `GIT_`, `PROMPT`,
 ///   `PYTHON`, `PERL`, `NODE_`, `RUBY` or `LESS`.
 ///
@@ -857,7 +985,8 @@ fn changes_the_program(assignment: &str) -> Result<(), String> {
     let name = name.trim_end_matches('+');
     let upper = name.to_ascii_uppercase();
     let has = [
-        "PATH", "ENV", "OPT", "COMMAND", "PAGER", "EDITOR", "SHELL", "PRELOAD", "LIBRAR", "STARTUP",
+        "PATH", "ENV", "OPT", "COMMAND", "PAGER", "EDITOR", "SHELL", "PRELOAD", "LIBRAR",
+        "STARTUP", "POSIX",
     ];
     let starts = [
         "LD_", "DYLD_", "BASH", "GIT_", "PROMPT", "PYTHON", "PERL", "NODE_", "RUBY", "LESS",
@@ -2367,6 +2496,149 @@ mod tests {
             "echo 'x' \"y\" z\\ w",
         ] {
             assert!(plain.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// `set` and `shopt` are refused with an option that changes how the
+    /// shell reads a later command, and with an option that the check does
+    /// not know.
+    #[test]
+    fn check_command_refuses_set_and_shopt_options_that_change_how_the_shell_reads() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(
+                ["set", "shopt", "ls", "builtin", "command"]
+                    .map(String::from)
+                    .to_vec(),
+            )
+            .build();
+        for command in [
+            "set -k",
+            "set -k; ls PATH=.",
+            "set -ek",
+            "set -H",
+            "set +H",
+            "set -o keyword",
+            "set -o history",
+            "set -o histexpand",
+            "set -o posix",
+            "set -eo keyword",
+            "set -e -o history",
+            "set -oe pipefail",
+            "set -o -k",
+            "set '-k'",
+            "set -\\k",
+            "set -e $X",
+            "set -- *",
+            "builtin set -k",
+            "command set -o history",
+            "shopt -o history",
+            "shopt -so history",
+            "shopt -s expand_aliases",
+            "shopt -s sourcepath",
+            "shopt -s unknown_name",
+            "shopt -x nullglob",
+        ] {
+            assert!(
+                matches!(
+                    policy.check_command(command),
+                    Err(AgentError::CommandNotAllowed(_))
+                ),
+                "{command}"
+            );
+        }
+        for command in [
+            "set -e",
+            "set -euo pipefail",
+            "set -eux",
+            "set +e",
+            "set -o errexit -o nounset",
+            "set -o",
+            "set",
+            "set -- a b",
+            "set - a",
+            "set a -k",
+            "shopt -s nullglob",
+            "shopt -s globstar dotglob",
+            "shopt -u nullglob",
+            "shopt -q extglob",
+            "shopt -p",
+            "shopt",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// `time` and `env` read their options only at the start. The check
+    /// takes the same word as the command name as they do.
+    #[test]
+    fn check_command_reads_the_options_of_time_and_env_as_they_do() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(["time", "env", "ls"].map(String::from).to_vec())
+            .build();
+        for (command, name) in [
+            ("env A=1 -- ls", "--"),
+            ("env A=1 - ls", "-"),
+            ("env A=1 -i ls", "-i"),
+            ("env -- -i ls", "-i"),
+            ("env -- A=1 -- ls", "--"),
+            ("env - - ls", "-"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if *m == format!("Command '{name}' is not in the allowed list")),
+                "{command:?}: {err:?}"
+            );
+        }
+        for (command, option) in [
+            ("time -- ls", "--"),
+            ("time -p -- ls", "--"),
+            ("time -p -p ls", "-p"),
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if *m == format!("Command 'time' is not allowed: the check does not know the option {option}")),
+                "{command:?}: {err:?}"
+            );
+        }
+        for command in [
+            "time ls",
+            "time -p ls",
+            "env ls",
+            "env -i ls",
+            "env - ls",
+            "env -i -- A=1 ls",
+            "env -- ls",
+            "env A=1 B=2 ls -l",
+            "env --ignore-environment A=1 ls",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// `POSIXLY_CORRECT` starts the POSIX mode of the shell, which changes
+    /// how it reads a command.
+    #[test]
+    fn check_command_refuses_an_assignment_that_starts_posix_mode() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(
+                ["export", "declare", "env", "ls"]
+                    .map(String::from)
+                    .to_vec(),
+            )
+            .build();
+        for command in [
+            "export POSIXLY_CORRECT=1",
+            "export POSIXLY_CORRECT",
+            "declare -x POSIXLY_CORRECT=1",
+            "env POSIXLY_CORRECT=1 ls",
+        ] {
+            assert!(
+                matches!(
+                    policy.check_command(command),
+                    Err(AgentError::CommandNotAllowed(m)) if m.contains("POSIXLY_CORRECT")
+                ),
+                "{command}"
+            );
         }
     }
 }
