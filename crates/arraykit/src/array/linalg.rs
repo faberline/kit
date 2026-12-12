@@ -222,11 +222,8 @@ impl NdArray<f64> {
         let Ok((lu, _piv, sign)) = self.lu_decompose_with_tol(&vec![0.0; n]) else {
             return Ok(0.0);
         };
-        let mut det = sign as f64;
-        for i in 0..n {
-            det *= lu.data[i * n + i];
-        }
-        Ok(det)
+        let pivots: Vec<f64> = (0..n).map(|i| lu.data[i * n + i]).collect();
+        Ok(sign as f64 * product(pivots))
     }
 
     /// LU decomposition with partial pivoting.
@@ -458,4 +455,29 @@ impl NdArray<f64> {
                 .powf(1.0 / ord)
         }
     }
+}
+/// Product of `factors`, none of which is 0. When a partial product is out of the
+/// range of `f64`, the factors are taken in an order that keeps it near 1. So the
+/// result is infinite or 0 only when the whole product is out of the range.
+fn product(mut factors: Vec<f64>) -> f64 {
+    let mut result = 1.0_f64;
+    if factors.iter().all(|x| {
+        result *= x;
+        result.is_normal()
+    }) {
+        return result;
+    }
+    factors.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
+    let mut rest = factors.as_slice();
+    result = 1.0;
+    while let [first, .., last] = rest {
+        if result.abs() < 1.0 {
+            result *= last;
+            rest = &rest[..rest.len() - 1];
+        } else {
+            result *= first;
+            rest = &rest[1..];
+        }
+    }
+    rest.iter().fold(result, |p, x| p * x)
 }

@@ -30,6 +30,9 @@ pub struct LinprogResult {
 /// * `a_ub` - Inequality constraint matrix (m × n, row-major)
 /// * `b_ub` - Inequality constraint bounds (length m, must be non-negative)
 ///
+/// The solver stops with `success = false` after `100 * (n + m)` steps, but not before
+/// 1000 steps.
+///
 /// # Errors
 /// Returns `OptimizeError::InvalidInput` when a length does not match, when a bound is
 /// negative, and when a value is NaN or infinite.
@@ -129,12 +132,15 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
     // Basis tracking
     let mut basis: Vec<usize> = (n..n + m).collect();
 
-    let max_iter = 1000;
+    // A larger problem needs more steps. The usual number is a few times `m + n`.
+    let max_iter = total_vars.saturating_mul(100).max(1000);
     // Dantzig's rule (most negative coefficient) can cycle on a degenerate
-    // problem. After the first degenerate pivot (a step of length 0), the
-    // solver uses Bland's rule, which cannot cycle (issue #540).
-    let mut bland = false;
+    // problem. After many degenerate pivots (steps of length 0) in a row, the
+    // solver uses Bland's rule, which cannot cycle (issue #540). Bland's rule is
+    // slow, so the next step that lowers the objective ends it.
+    let mut degenerate = 0;
     for iter in 0..max_iter {
+        let bland = degenerate > total_vars;
         // Find the entering variable.
         let mut pivot_col = None;
         let mut min_val = -1e-10 * c_scale;
@@ -207,9 +213,11 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
             }
         };
 
-        if min_ratio <= 1e-12 {
-            bland = true;
-        }
+        degenerate = if min_ratio <= 1e-12 {
+            degenerate + 1
+        } else {
+            0
+        };
 
         // Pivot operation
         let pivot_elem = tableau[idx(pivot_row, pivot_col)];
@@ -449,16 +457,41 @@ mod tests {
 
     #[test]
     fn test_linprog_reports_the_iteration_limit() {
-        // Dimension 10 needs 1023 pivots, more than the limit of 1000.
-        let (c, a, b) = klee_minty(10);
+        // Dimension 12 needs 4095 pivots, more than the limit of 100 * (12 + 12).
+        let (c, a, b) = klee_minty(12);
         let result = linprog(&c, &a, &b).unwrap();
         assert!(!result.success);
-        assert_eq!(result.nit, 1000);
+        assert_eq!(result.nit, 2400);
         assert_eq!(result.message, "Iteration limit reached.");
         // The reported point is a basic point: feasible, and fun = c^T x.
         let fun: f64 = c.iter().zip(&result.x).map(|(a, b)| a * b).sum();
         assert!((result.fun - fun).abs() < 1e-6);
         assert!(result.x.iter().all(|&v| v >= -1e-9));
+    }
+
+    /// The limit grows with the problem. Before, it was 1000 for each size (#1667).
+    #[test]
+    fn a_problem_that_needs_more_than_1000_steps_has_a_solution() {
+        let (c, a, b) = klee_minty(10);
+        let result = linprog(&c, &a, &b).unwrap();
+        assert!(result.success);
+        assert_eq!(result.nit, 1023);
+    }
+
+    /// 12 workers and 12 tasks: most steps are degenerate (#1667).
+    #[test]
+    fn a_large_degenerate_problem_has_a_solution() {
+        let n = 12;
+        // Give each worker one task. The value of worker i for task j is i * j.
+        let c: Vec<f64> = (0..n * n).map(|k| -((k / n * (k % n)) as f64)).collect();
+        let row = |r: usize, k: usize| if r < n { k / n == r } else { k % n == r - n };
+        let a: Vec<f64> = (0..2 * n * n * n)
+            .map(|k| f64::from(row(k / (n * n), k % (n * n))))
+            .collect();
+        let result = linprog(&c, &a, &vec![1.0; 2 * n]).unwrap();
+        assert!(result.success);
+        // The best is task i for worker i: the sum of i^2.
+        assert!((result.fun + 506.0).abs() < 1e-9, "{}", result.fun);
     }
 
     #[test]
