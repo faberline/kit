@@ -332,10 +332,13 @@ where
     /// [`GraphError::ConditionalPickerUnknown`] if a picker names a missing node.
     /// Returns the error of a node when a node fails.
     pub async fn run(&self, mut state: State) -> AgentResult<State> {
+        // The span reads its fields only with a subscriber, so the count is made here. Then
+        // the same lines run in each test.
+        let nodes = self.nodes.len();
         let walk_span = info_span!(
             "graph.run",
             graph.entry = tracing::field::Empty,
-            graph.nodes = self.nodes.len(),
+            graph.nodes = nodes,
             graph.max_steps = self.max_steps,
             steps = tracing::field::Empty,
         );
