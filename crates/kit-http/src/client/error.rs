@@ -164,6 +164,8 @@ impl HttpError {
 /// (`api_keys=X`, `tokenValue=X`, `apiKeyValue: X`, `clientSecret=X`). A value of a plural or
 /// camelCase token key that is only digits stays (`max_tokens: 4096`). A word that only starts
 /// with a key word (`tokenizer=bpe`) stays.
+/// The values of `private_key`, `access_key`, `credential`, `session_id`, `cookie` and
+/// `passphrase` keys and PEM private key blocks go too.
 /// kit-http has these differences:
 /// - Only internal addresses become `[INTERNAL_IP]`: private, loopback and link-local IPv4
 ///   addresses, and link-local, unique local and loopback IPv6 addresses. The port stays.
