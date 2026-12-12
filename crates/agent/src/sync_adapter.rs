@@ -97,13 +97,21 @@ impl SyncResult {
 /// global or mutable state.
 #[async_trait]
 pub trait SyncAdapter: Send + Sync {
-    /// Push an issue to the platform (create or update).
+    /// Push an issue to the platform.
+    ///
+    /// Each call creates a new issue. [`IssueProtocol::id`] is not used to
+    /// find an existing issue, so a second call with the same issue makes a
+    /// duplicate. The adapters in this crate return only [`SyncAction::Created`].
     async fn push_issue(&self, issue: &IssueProtocol) -> AgentResult<SyncResult>;
 
     /// Pull an issue from the platform by its external ID.
     async fn pull_issue(&self, external_id: &str) -> AgentResult<IssueProtocol>;
 
-    /// Push a spec to the platform (create or update).
+    /// Push a spec to the platform.
+    ///
+    /// Each call creates a new page or document. [`SpecProtocol::id`] is not
+    /// used to find an existing one. The adapters in this crate return only
+    /// [`SyncAction::Created`].
     async fn push_spec(&self, spec: &SpecProtocol) -> AgentResult<SyncResult>;
 
     /// Push a change (PR / MR) to the platform.
