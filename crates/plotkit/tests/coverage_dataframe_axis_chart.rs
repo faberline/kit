@@ -199,9 +199,13 @@ fn dataframe_heatmap_skips_missing_column() {
         .unwrap();
     match &chart.series[0] {
         DataSeries::Heatmap { data, .. } => {
-            assert_eq!(data.len(), 2);
-            assert_eq!(data[0], vec![10.0, 20.0, 15.0, 25.0, 30.0]);
-            assert_eq!(data[1], vec![5.0, 15.0, 10.0, 20.0, 25.0]);
+            // Each selected column is a column of the matrix.
+            assert_eq!(data.len(), 5);
+            assert_eq!(data[0], vec![10.0, 5.0]);
+            assert_eq!(data[1], vec![20.0, 15.0]);
+            assert_eq!(data[2], vec![15.0, 10.0]);
+            assert_eq!(data[3], vec![25.0, 20.0]);
+            assert_eq!(data[4], vec![30.0, 25.0]);
         }
         _ => panic!("not a heatmap"),
     }

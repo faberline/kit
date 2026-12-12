@@ -253,16 +253,27 @@ impl<'a, P: Plottable> DataFramePlotter<'a, P> {
     }
 
     /// Create a heatmap from a 2D grid of values (each column is a column of the matrix).
+    ///
+    /// Column `i` of `cols` is column `i` of the matrix. A name that is not a numeric column
+    /// is skipped. A column shorter than the longest one has missing cells (`f64::NAN`),
+    /// which the chart does not fill.
     pub fn heatmap(&self, cols: &[&str]) -> Option<Chart> {
-        let mut matrix = Vec::new();
-        for &col in cols {
-            if let Some(row) = self.data.get_f64_column(col) {
-                matrix.push(row);
-            }
-        }
-        if matrix.is_empty() {
+        let columns: Vec<Vec<f64>> = cols
+            .iter()
+            .filter_map(|&col| self.data.get_f64_column(col))
+            .collect();
+        let n_rows = columns.iter().map(Vec::len).max().unwrap_or(0);
+        if n_rows == 0 {
             return None;
         }
+        let matrix: Vec<Vec<f64>> = (0..n_rows)
+            .map(|r| {
+                columns
+                    .iter()
+                    .map(|c| c.get(r).copied().unwrap_or(f64::NAN))
+                    .collect()
+            })
+            .collect();
         let mut chart = Chart::new()
             .size(self.width, self.height)
             .add_series(DataSeries::heatmap(matrix));
@@ -404,6 +415,26 @@ mod tests {
         let chart = plotter.heatmap(&["col1", "col2"]).unwrap();
         let svg = chart.to_svg().unwrap();
         assert!(svg.contains("<rect"));
+    }
+
+    #[test]
+    fn heatmap_columns_are_matrix_columns() {
+        let data = ColumnData::new()
+            .add_f64("a", vec![1.0, 2.0, 3.0])
+            .add_f64("b", vec![4.0, 5.0])
+            .add_f64("skip", vec![0.0]);
+        let plotter = DataFramePlotter::new(&data);
+        let chart = plotter.heatmap(&["a", "missing", "b"]).unwrap();
+        match &chart.series[0] {
+            DataSeries::Heatmap { data, .. } => {
+                assert_eq!(data.len(), 3);
+                assert_eq!(data[0], vec![1.0, 4.0]);
+                assert_eq!(data[1], vec![2.0, 5.0]);
+                assert_eq!(data[2][0], 3.0);
+                assert!(data[2][1].is_nan());
+            }
+            _ => panic!("expected a heatmap series"),
+        }
     }
 
     #[test]
