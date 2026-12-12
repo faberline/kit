@@ -170,6 +170,11 @@ impl Series {
     }
 
     /// Convert to Vec of i64 (for integer operations).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::TypeMismatch`] for a null, for text, and for a float that is NaN,
+    /// infinite or outside the `i64` range.
     pub fn to_i64(&self) -> Result<Vec<i64>> {
         self.values()
             .iter()
@@ -628,7 +633,8 @@ impl Series {
             var_y += dy * dy;
         }
 
-        Ok(cov / (var_x.sqrt() * var_y.sqrt()))
+        // A rounding error must not give a value outside [-1, 1], as in pandas.
+        Ok((cov / (var_x.sqrt() * var_y.sqrt())).clamp(-1.0, 1.0))
     }
 
     // === Type conversion ===
@@ -640,13 +646,12 @@ impl Series {
                 .values()
                 .iter()
                 .map(|v| match v {
-                    // NaN, inf and a float outside the i64 range are missing, not 0 or i64::MAX.
-                    Value::Float(f) if !(*f >= -9.2e18 && *f <= 9.2e18) => Value::Null,
                     Value::String(s) => s
                         .trim()
                         .parse::<i64>()
                         .map(Value::Int)
                         .unwrap_or(Value::Null),
+                    // NaN, inf and a float outside the i64 range are missing, not 0 or i64::MAX.
                     _ => v.as_int().map(Value::Int).unwrap_or(Value::Null),
                 })
                 .collect(),
@@ -743,12 +748,29 @@ impl Series {
 
     /// Round values.
     pub fn round(&self, decimals: i32) -> Series {
-        let factor = 10f64.powi(decimals);
+        // Scale with a positive power of 10, which is exact up to 10^22.
+        let factor = 10f64.powi(decimals.saturating_abs());
+        let rounded = |f: f64| {
+            let r = if decimals < 0 {
+                (f / factor).round() * factor
+            } else {
+                (f * factor).round() / factor
+            };
+            // The scaled value overflows only when `f` has no digit at that position,
+            // or when the unit is larger than each f64.
+            if r.is_finite() || !f.is_finite() {
+                r
+            } else if decimals < 0 {
+                0.0
+            } else {
+                f
+            }
+        };
         let data: Vec<Value> = self
             .values()
             .iter()
             .map(|v| match v.as_float() {
-                Some(f) => Value::Float((f * factor).round() / factor),
+                Some(f) => Value::Float(rounded(f)),
                 None => v.clone(),
             })
             .collect();

@@ -380,6 +380,8 @@ impl NdArray<f64> {
     ///
     /// Returns NaN for each point when `xp` or `fp` is empty, or when `xp` and `fp`
     /// have different lengths.
+    ///
+    /// `xp` must be in ascending order, as for `numpy.interp`. The function does not check it.
     pub fn interp(x: &[f64], xp: &[f64], fp: &[f64]) -> Vec<f64> {
         x.iter()
             .map(|&xi| {
@@ -396,11 +398,9 @@ impl NdArray<f64> {
                     return fp[fp.len() - 1];
                 }
 
-                // Find bracketing indices
-                let mut i = 0;
-                while i < xp.len() - 1 && xp[i + 1] < xi {
-                    i += 1;
-                }
+                // The first knot that is not below `xi` is the right end of the interval.
+                // `xp[0] < xi < xp[last]` here, so it is between 1 and the last index.
+                let i = xp.partition_point(|&knot| knot < xi).clamp(1, xp.len() - 1) - 1;
 
                 // Linear interpolation
                 let x0 = xp[i];
