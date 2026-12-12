@@ -815,7 +815,7 @@ fn inverse_iterate(m: &[f64], n: usize, mut v: Vec<f64>, cluster: &[Vec<f64>]) -
         let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
         // A vector that lies (almost) in the span of `cluster` leaves only rounding
         // noise after the projection, so it is rejected
-        if !(norm.is_finite() && norm > 1e-12 && norm > 1e-8 * before) {
+        if !(norm.is_finite() && norm > 0.0 && norm > 1e-8 * before) {
             return None;
         }
         for x in v.iter_mut() {
