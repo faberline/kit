@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit, arraykit, frame: values that are all equal have no variance, also when their sum has a rounding error. Before, `ttest_ind` of two samples of 0.1 gave a p-value of 0.04, and `pearsonr` gave 1. This applies to the t-tests, `f_oneway`, `pearsonr`, `skew`, `kurtosis`, `zscore`, `corrcoef` and `Series::corr`. `chi2_contingency` gives NaN for a negative count (#1648).
+- scikit: `LinearRegression` gives the correct coefficients when the units of the columns are far apart. Before, it could set the coefficient of the smaller column to 0 (#1648).
 - scikit: `brentq` and `bisect` return `InvalidInput` when `f(x)` is NaN, as SciPy does. Before, they could return an end of the interval as a root. `interp1d` with `Nearest` gives NaN for a query point that is NaN, and `downsample` with `Min` or `Max` gives NaN for a group with only NaN (#1647).
 - scikit: `quad` starts with 8 panels of different widths, so it finds a periodic integrand and a narrow peak that it missed before. It uses at least 65 evaluations. `solve_ivp` with `RK45` makes the step smaller when the derivative is NaN (#1646).
 - scikit: `linprog` finds the optimum when the rows or the columns of the constraints are in very different units, or far from 1. Before, it could return a wrong point with `success` set to true (#1643).

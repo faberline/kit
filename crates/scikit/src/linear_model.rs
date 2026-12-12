@@ -89,8 +89,10 @@ fn centre(x: &NdArray<f64>, y: &NdArray<f64>, n: usize, p: usize) -> Result<Cent
             x_mean[j] += xd[i * p + j];
         }
     }
-    for m in x_mean.iter_mut() {
-        *m /= n as f64;
+    for (j, m) in x_mean.iter_mut().enumerate() {
+        // The sum of equal values has a rounding error. Their mean is the value.
+        let equal = (0..n).all(|i| xd[i * p + j] == xd[j]);
+        *m = if equal { xd[j] } else { *m / n as f64 };
     }
     let y_mean = yd.iter().sum::<f64>() / n as f64;
     let mut xc = Vec::with_capacity(n * p);
@@ -103,6 +105,34 @@ fn centre(x: &NdArray<f64>, y: &NdArray<f64>, n: usize, p: usize) -> Result<Cent
     let xc = NdArray::new(xc, vec![n, p]).map_err(linalg)?;
     let yc = NdArray::new(yc, vec![n]).map_err(linalg)?;
     Ok((xc, yc, x_mean, y_mean))
+}
+
+/// The largest ratio of the column sizes that the solver gets. Its limit for the rank is
+/// about `1e-16 * n_samples` of the largest singular value.
+const MAX_SPREAD: f64 = 1e6;
+
+/// A power of two for each column of `xc` (`[n, p]`), near its largest absolute value.
+/// All are 1 when the columns have similar sizes. A column of zeros keeps 1.
+fn column_scales(xc: &NdArray<f64>, p: usize) -> Vec<f64> {
+    let mut size = vec![0.0_f64; p];
+    for (i, v) in xc.data().iter().enumerate() {
+        size[i % p] = size[i % p].max(v.abs());
+    }
+    let used = || size.iter().filter(|s| **s > 0.0);
+    let largest = used().fold(0.0_f64, |m, s| m.max(*s));
+    let smallest = used().fold(f64::INFINITY, |m, s| m.min(*s));
+    if largest / MAX_SPREAD <= smallest {
+        return vec![1.0; p];
+    }
+    size.iter()
+        .map(|s| {
+            if *s > 0.0 {
+                s.log2().floor().exp2()
+            } else {
+                1.0
+            }
+        })
+        .collect()
 }
 
 /// Predicts `x @ coef + intercept` for a fitted model.
@@ -176,8 +206,19 @@ impl LinearRegression {
     pub fn fit(&mut self, x: &NdArray<f64>, y: &NdArray<f64>) -> Result<()> {
         let (n, p) = check_xy(x, y)?;
         let (xc, yc, x_mean, y_mean) = centre(x, y, n, p)?;
-        let sol = xc.lstsq(&yc).map_err(linalg)?;
-        let coef = sol.x.data().to_vec();
+        // The solver drops a column that is much smaller than the others. Give the columns
+        // the same size when their units are far apart.
+        let scales = column_scales(&xc, p);
+        let scaled = xc.data().iter().enumerate().map(|(i, v)| v / scales[i % p]);
+        let xs = NdArray::new(scaled.collect(), vec![n, p]).map_err(linalg)?;
+        let sol = xs.lstsq(&yc).map_err(linalg)?;
+        let coef: Vec<f64> = sol
+            .x
+            .data()
+            .iter()
+            .zip(&scales)
+            .map(|(c, s)| c / s)
+            .collect();
         self.intercept = y_mean - coef.iter().zip(&x_mean).map(|(c, m)| c * m).sum::<f64>();
         self.coef = coef;
         self.fitted = true;
@@ -285,6 +326,33 @@ impl Ridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The units of the columns do not change the prediction (#1648).
+    #[test]
+    fn the_units_of_the_columns_do_not_change_the_fit() {
+        let n = 3000;
+        for (u, v) in [(1.0, 1.0), (1e9, 1e-3), (1e-6, 1e12), (1e-150, 1e150)] {
+            // The third column is constant, so its coefficient is 0.
+            let row = |i: usize| {
+                [
+                    (i as f64 * 0.37).sin() * u,
+                    (i as f64 * 0.11).cos() * v,
+                    0.1,
+                ]
+            };
+            let x: Vec<f64> = (0..n).flat_map(row).collect();
+            let y = (0..n).map(|i| 2.0 * row(i)[0] / u + 3.0 * row(i)[1] / v + 1.0);
+            let x = NdArray::new(x, vec![n, 3]).unwrap();
+            let y = NdArray::new(y.collect(), vec![n]).unwrap();
+            let mut model = LinearRegression::new();
+            model.fit(&x, &y).unwrap();
+            let c = model.coef();
+            assert!((c[0] * u - 2.0).abs() < 1e-9, "{u} {v}: {c:?}");
+            assert!((c[1] * v - 3.0).abs() < 1e-9, "{u} {v}: {c:?}");
+            assert_eq!(c[2], 0.0);
+            assert!((model.intercept() - 1.0).abs() < 1e-9);
+        }
+    }
 
     #[test]
     fn zeroed_gram_returns_an_error_for_a_size_that_cannot_be_allocated() {

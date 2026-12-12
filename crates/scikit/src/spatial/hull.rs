@@ -4,6 +4,9 @@
 ///
 /// Returns indices of points on the hull in counter-clockwise order.
 /// Points are given as `(x, y)` pairs.
+///
+/// The coordinates must be finite. With a NaN coordinate the indices have no meaning, and
+/// [`convex_hull_area`] gives NaN. SciPy raises an error there.
 pub fn convex_hull(points: &[(f64, f64)]) -> Vec<usize> {
     let n = points.len();
     if n < 3 {
@@ -90,6 +93,15 @@ fn sq_dist_2d(a: (f64, f64), b: (f64, f64)) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_area_is_nan_when_a_coordinate_is_nan() {
+        for at in 0..5 {
+            let mut points = vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+            points.insert(at, (f64::NAN, 0.5));
+            assert!(convex_hull_area(&points).is_nan(), "{at}");
+        }
+    }
 
     #[test]
     fn test_convex_hull_square() {
