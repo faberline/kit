@@ -418,10 +418,21 @@ struct Span {
     separator: &'static str,
 }
 
+/// Regex for the text after the last `:` or `=` of a match, when the value there can go on after
+/// the match: nothing, or the start of a quoted value, also in wrappers (`Some("a`).
+fn open_value_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"^\s*(?:(?:[A-Za-z_][A-Za-z0-9_:]*)?\(\s*)*\\*(?:["']|$)"#)
+            .expect("valid regex")
+    })
+}
+
 /// Adds the matches of one rule to `spans`. Group 1 of `regex` is the key.
 ///
-/// The value of a match can be the next key (`secret:\npassword: x`). Then the search goes on at
-/// that key, so its value is found too.
+/// The value of a match can end in the next key (`secret:\npassword: x`), or in the next key and
+/// the start of its quoted value (`token=x&token="a b"`). Then the search goes on at that key, so
+/// its value is found too.
 fn find_spans(
     text: &str,
     regex: &Regex,
@@ -434,10 +445,19 @@ fn find_spans(
         let whole = caps.get(0).expect("group 0");
         let key = caps.get(1).expect("key group").range();
         at = whole.end();
-        if whole.as_str().ends_with([':', '=']) {
-            let is_key = |c: char| c.is_ascii_alphanumeric() || "_-\"'\\".contains(c);
-            let next_key = text[..at - 1].trim_end_matches(is_key).len();
-            at = next_key.max(key.end);
+        let value = &text[key.end..at];
+        // The separator of this key. A `Bearer x` match has none.
+        let own = value.len()
+            - value
+                .trim_start_matches([' ', '\t', '\r', '\n', '"', '\'', '\\'])
+                .len();
+        let own = own + usize::from(value[own..].starts_with([':', '=']));
+        if let Some(last) = value[own..].rfind([':', '=']).map(|i| own + i) {
+            if open_value_regex().is_match(&value[last + 1..]) {
+                let is_key = |c: char| c.is_ascii_alphanumeric() || "_-\"'\\".contains(c);
+                let next_key = text[..key.end + last].trim_end_matches(is_key).len();
+                at = next_key.max(key.end + own);
+            }
         }
         if !keep(text, &caps) {
             spans.push(Span {

@@ -158,6 +158,18 @@ const CASES: &[(&str, &str)] = &[
     // The value of one key is the next key.
     ("credentials:\n  password: s3cr3tAAA", "s3cr3tAAA"),
     ("secret:\npassword: s3cr3tAAA", "s3cr3tAAA"),
+    (r#"token=x&token="two s3cr3tAAA""#, "s3cr3tAAA"),
+    ("pwd=x&pwd='two s3cr3tAAA'", "s3cr3tAAA"),
+    ("pwd = Bearer x&token: s3cr3tAAA", "s3cr3tAAA"),
+    (
+        r#"pwd = Bearer x&token: Some("two s3cr3tAAA")"#,
+        "s3cr3tAAA",
+    ),
+    (
+        r#"Authorization=x&token: ["a"]", Authorization: Some("two s3cr3tAAA")"#,
+        "s3cr3tAAA",
+    ),
+    (r#"api_key=x&\"api_key\":\"two s3cr3tAAA\""#, "s3cr3tAAA"),
 ];
 
 /// Two secrets in one text: neither key hides the other.
@@ -292,6 +304,10 @@ fn both_sanitizers_take_linear_time_on_repeated_open_wrappers() {
         "passphrase: '",
         "session_id=",
         "secret:\n",
+        "token=x&token=\"a b",
+        "token='",
+        "token: Some(\"a ",
+        "Bearer x&token: ",
         "authorization: a, ",
         "-----BEGIN PRIVATE KEY-----",
         "private_key -----BEGIN PRIVATE token=",
