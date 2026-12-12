@@ -165,6 +165,20 @@ fn wide_to_long_no_matching_columns_is_error() {
 }
 
 #[test]
+fn wide_to_long_duplicate_stub_name_is_error() {
+    let w = DataFrame::from_columns(vec![
+        ("id", Series::new(vec![1i64])),
+        ("a_1", Series::new(vec![10i64])),
+    ])
+    .unwrap();
+    let err = wide_to_long(&w, &["a", "a"], "id", "j", "_").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid operation: duplicate stub name 'a'"
+    );
+}
+
+#[test]
 fn wide_to_long_empty_stub_names_is_error() {
     let w = DataFrame::from_columns(vec![
         ("id", Series::new(vec![1i64, 2])),
