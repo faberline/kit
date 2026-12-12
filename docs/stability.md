@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: `ConfluenceSyncAdapter` sends its requests to `/api/v2` below the base URL (#1663), so the token needs access to the spaces and the pages. Before, it sent them to `/rest/api/content`, which the API has no more.
 - agent: `JiraSyncAdapter::pull_issue` reads the status from the category of the Jira status (#1659). A status of the category "In Progress", for example `In Review`, is now `InProgress`. Before, a name that the adapter did not know was `Open`.
 - plotkit: the bar series of one chart share one y axis and are side by side, and the histograms of one chart share one pair of axes (#1659). Before, each series had its own scale in the same place. A histogram of equal values draws a bar. Before, it drew nothing.
 - agent: the stream of `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` gives `AgentError::StreamingError` when the server ends it before the reply is complete (#1655). Before, the stream ended with no error and no chunk with `is_final`.

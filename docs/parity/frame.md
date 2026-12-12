@@ -287,8 +287,8 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Ewm::min_periods | Series.ewm(min_periods=) | has | crates/frame/src/frame/ops/window.rs |
 | Ewm::adjust | Series.ewm(adjust=) | has | crates/frame/src/frame/ops/window.rs |
 | Ewm::mean | Series.ewm().mean | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null; result loses the name and the index |
-| Ewm::std | Series.ewm().std | partial | crates/frame/src/frame/ops/window.rs; result loses the name and the index |
-| Ewm::var | Series.ewm().var | partial | crates/frame/src/frame/ops/window.rs; result loses the name and the index |
+| Ewm::std | Series.ewm().std | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null; result loses the name and the index |
+| Ewm::var | Series.ewm().var | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null; result loses the name and the index |
 | Series::expanding | Series.expanding | has | crates/frame/src/frame/ops/window.rs |
 | Series::ewm_span | Series.ewm(span=) | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null |
 | Series::ewm_alpha | Series.ewm(alpha=) | partial | crates/frame/src/frame/ops/window.rs; with Null, acts as ignore_na=True and gives Null at the Null |

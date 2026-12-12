@@ -297,6 +297,17 @@ async fn github_pull_code_index_decodes_index_with_line_breaks() {
     );
 }
 
+/// GitHub leaves the content out for a file of more than 1 MB (#1663).
+#[tokio::test]
+async fn github_pull_code_index_refuses_a_file_without_content() {
+    let (port, _log) = serve(200, r#"{"content":"","encoding":"none"}"#);
+
+    let err = gh(port).pull_code_index("big.json").await.unwrap_err();
+
+    assert!(matches!(err, AgentError::ApiError(_)), "{err:?}");
+    assert!(err.to_string().contains("big.json: the file is too large"));
+}
+
 #[tokio::test]
 async fn github_pull_code_index_falls_back_to_minimal_entry() {
     // Base64 of "not json".

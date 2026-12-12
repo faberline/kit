@@ -136,7 +136,10 @@ impl SyncAdapter for JiraSyncAdapter {
             fields["description"] = JiraIntegration::markdown_to_adf(&issue.description);
         }
         if !issue.labels.is_empty() {
-            fields["labels"] = serde_json::json!(issue.labels);
+            // Jira refuses the whole issue when a label has a space (#1663).
+            let words = |l: &String| l.split_whitespace().collect::<Vec<_>>().join("_");
+            let labels: Vec<String> = issue.labels.iter().map(words).collect();
+            fields["labels"] = serde_json::json!(labels);
         }
         let body = serde_json::json!({ "fields": fields });
 

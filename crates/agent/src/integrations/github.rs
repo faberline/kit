@@ -107,7 +107,7 @@ impl GitHubIntegration {
         if git_ref.len() == 40 && git_ref.chars().all(|c| c.is_ascii_hexdigit()) {
             return Ok(git_ref.to_string());
         }
-        let url = self.api_url(&format!("git/refs/heads/{}", url_path::segments(git_ref)?));
+        let url = self.api_url(&format!("git/ref/heads/{}", url_path::segments(git_ref)?));
         let data: GitHubRef = self.get(&url).await?;
         Ok(data.object.sha)
     }
@@ -356,7 +356,7 @@ impl PlatformIntegration for GitHubIntegration {
     ) -> AgentResult<CreatedCommit> {
         // 1. Get the current commit SHA on the branch.
         let branch_path = url_path::segments(branch)?;
-        let ref_url = self.api_url(&format!("git/refs/heads/{}", branch_path));
+        let ref_url = self.api_url(&format!("git/ref/heads/{}", branch_path));
         let ref_data: GitHubRef = self.get(&ref_url).await?;
         let parent_sha = ref_data.object.sha.clone();
 
@@ -1283,7 +1283,7 @@ mod coverage_tests {
     fn commit_routes() -> Vec<(&'static str, u16, String)> {
         vec![
             (
-                "GET /repos/o/r/git/refs/heads/feat",
+                "GET /repos/o/r/git/ref/heads/feat",
                 200,
                 json!({"object": {"sha": "p1"}}).to_string(),
             ),
@@ -1405,7 +1405,7 @@ mod coverage_tests {
     async fn create_branch_resolves_branch_name() {
         let (port, log) = serve(vec![
             (
-                "GET /repos/o/r/git/refs/heads/main",
+                "GET /repos/o/r/git/ref/heads/main",
                 200,
                 json!({"object": {"sha": "abc"}}).to_string(),
             ),
@@ -1449,7 +1449,7 @@ mod coverage_tests {
         );
         assert_eq!(
             request_lines(&log),
-            vec![format!("GET /repos/o/r/git/refs/heads/{name} HTTP/1.1")]
+            vec![format!("GET /repos/o/r/git/ref/heads/{name} HTTP/1.1")]
         );
     }
 
@@ -1467,7 +1467,7 @@ mod coverage_tests {
         assert_eq!(
             request_lines(&log),
             vec![
-                "GET /repos/o/r/git/refs/heads/feat HTTP/1.1",
+                "GET /repos/o/r/git/ref/heads/feat HTTP/1.1",
                 "GET /repos/o/r/git/commits/p1 HTTP/1.1",
                 "POST /repos/o/r/git/blobs HTTP/1.1",
                 "POST /repos/o/r/git/trees HTTP/1.1",
@@ -1541,8 +1541,7 @@ mod coverage_tests {
 
     #[tokio::test]
     async fn create_commit_step_errors() {
-        let result =
-            commit_error(commit_routes_without("GET /repos/o/r/git/refs/heads/feat")).await;
+        let result = commit_error(commit_routes_without("GET /repos/o/r/git/ref/heads/feat")).await;
         assert!(
             matches!(&result, AgentError::ApiError(m) if m.starts_with("GitHub API error 404:")),
             "unexpected result: {result:?}"
