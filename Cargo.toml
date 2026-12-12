@@ -26,7 +26,8 @@ repository = "https://github.com/faberline/kit"
 tokio = { version = "1.40", features = ["full"] }
 futures = "0.3"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["preserve_order"] }
+# `float_roundtrip`: an `f64` that goes to JSON and back keeps each bit.
+serde_json = { version = "1.0", features = ["float_roundtrip", "preserve_order"] }
 anyhow = "1.0"
 thiserror = "2.0"
 reqwest = { version = "0.12", default-features = false, features = ["charset", "http2", "system-proxy", "rustls-tls-native-roots", "json", "cookies", "gzip", "brotli", "multipart", "stream"] }

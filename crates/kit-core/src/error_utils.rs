@@ -430,9 +430,9 @@ fn open_value_regex() -> &'static Regex {
 
 /// Adds the matches of one rule to `spans`. Group 1 of `regex` is the key.
 ///
-/// The value of a match can end in the next key (`secret:\npassword: x`), or in the next key and
-/// the start of its quoted value (`token=x&token="a b"`). Then the search goes on at that key, so
-/// its value is found too.
+/// The value of a match can end in the next key (`secret:\npassword: x`, `token=x;secret = y`), or
+/// in the next key and the start of its quoted value (`token=x&token="a b"`). Then the search goes
+/// on at that key, so its value is found too.
 fn find_spans(
     text: &str,
     regex: &Regex,
@@ -440,6 +440,7 @@ fn find_spans(
     keep: fn(&str, &regex::Captures) -> bool,
     spans: &mut Vec<Span>,
 ) {
+    let is_key = |c: char| c.is_ascii_alphanumeric() || "_-\"'\\".contains(c);
     let mut at = 0;
     while let Some(caps) = regex.captures_at(text, at) {
         let whole = caps.get(0).expect("group 0");
@@ -454,10 +455,15 @@ fn find_spans(
         let own = own + usize::from(value[own..].starts_with([':', '=']));
         if let Some(last) = value[own..].rfind([':', '=']).map(|i| own + i) {
             if open_value_regex().is_match(&value[last + 1..]) {
-                let is_key = |c: char| c.is_ascii_alphanumeric() || "_-\"'\\".contains(c);
-                let next_key = text[..key.end + last].trim_end_matches(is_key).len();
+                let before = text[..key.end + last].trim_end();
+                let next_key = before.trim_end_matches(is_key).len();
                 at = next_key.max(key.end + own);
             }
+        }
+        // The value can also take in the name of the next key only (`token=x;secret = y`).
+        if text[whole.end()..].trim_start().starts_with([':', '=']) {
+            let next_key = text[..whole.end()].trim_end_matches(is_key).len();
+            at = at.min(next_key.max(key.end + own));
         }
         if !keep(text, &caps) {
             spans.push(Span {
@@ -734,6 +740,37 @@ mod tests {
         ] {
             assert_eq!(sanitize_error(input, false), want, "{input}");
         }
+    }
+
+    /// A value can touch the name of the next key, with white space only before the `=`.
+    #[test]
+    fn sanitize_finds_a_key_that_touches_the_value_before_it() {
+        let keys = ["password", "api_key", "refreshToken", "Authorization"];
+        let keys = keys
+            .iter()
+            .chain(&["session_id", "Cookie", "client_secret"]);
+        for first in keys.clone() {
+            for second in keys.clone() {
+                for value in ["x1", "\"x1\"", "Bearer x1", "{\"a\":\"x1\"}"] {
+                    for join in [";", "&", ")", "}"] {
+                        for equals in ["=", " = ", " : ", "\n="] {
+                            let text = format!("{first}={value}{join}{second}{equals}Zq9 end");
+                            for out in [
+                                sanitize_error_message(&text),
+                                sanitize_error_for_kit_http(&text),
+                            ] {
+                                assert!(!out.contains("Zq9"), "{text:?} -> {out:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A key that is not secret keeps its value.
+        assert_eq!(
+            sanitize_error_message("token=x1;port = 80"),
+            "token: [REDACTED] = 80"
+        );
     }
 
     #[test]

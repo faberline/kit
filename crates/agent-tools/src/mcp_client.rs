@@ -228,7 +228,8 @@ impl McpClient {
                 "MCP response missing jsonrpc=\"{JSONRPC_VERSION}\""
             )));
         }
-        if let Some(err) = response.get("error") {
+        // Some servers send `"error": null` with a result.
+        if let Some(err) = response.get("error").filter(|e| !e.is_null()) {
             let message = err
                 .get("message")
                 .and_then(Value::as_str)
@@ -543,6 +544,14 @@ mod tests {
                 if msg.contains("-32601") && msg.contains("method not found")),
             "expected ToolError, got {err:?}"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_null_error_next_to_a_result_is_not_an_error() {
+        let mut reply = ok_response(1, json!({ "tools": [] }));
+        reply["error"] = Value::Null;
+        let client = McpClient::new(ScriptedTransport::new(vec![reply]));
+        assert_eq!(client.list_tools().await.unwrap(), []);
     }
 
     #[tokio::test(flavor = "current_thread")]

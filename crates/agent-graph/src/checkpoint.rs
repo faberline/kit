@@ -352,6 +352,16 @@ mod tests {
         assert_eq!(cp.load("k1").await.unwrap(), Some(s));
     }
 
+    /// A float of the state loads with the same bits (#1655).
+    #[tokio::test]
+    async fn file_checkpoint_keeps_each_bit_of_a_float() {
+        let dir = tempfile::tempdir().unwrap();
+        let cp: FileCheckpoint<Vec<f64>> = FileCheckpoint::new(dir.path()).await.unwrap();
+        let state = vec![4.285016202876846e91, 1.1427691972357605e204, 0.1 + 0.2];
+        cp.save("k", &state).await.unwrap();
+        assert_eq!(cp.load("k").await.unwrap(), Some(state));
+    }
+
     #[tokio::test]
     async fn memory_load_missing_returns_none() {
         let cp: MemoryCheckpoint<DemoState> = MemoryCheckpoint::new();

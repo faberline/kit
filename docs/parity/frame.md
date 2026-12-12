@@ -262,12 +262,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | reshape::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | reshape::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column |
 | reshape::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; suffixes come from the first stub only; sep is the only split |
-| reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas |
+| reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas; a value that is only next to a Null keeps a row or column of 0 |
 | DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | DataFrame::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | DataFrame::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column |
 | DataFrame::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; suffixes come from the first stub only; sep is the only split |
-| DataFrame::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas |
+| DataFrame::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas; a value that is only next to a Null keeps a row or column of 0 |
 
 ## Expanding and Ewm
 

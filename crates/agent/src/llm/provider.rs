@@ -100,7 +100,8 @@ pub struct StreamChunk {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finish_reason: Option<String>,
 
-    /// `true` for the last chunk of the stream.
+    /// `true` for the last chunk of the stream. A stream of the built-in providers that
+    /// ends with no such chunk gives an error: the server cut the reply.
     pub is_final: bool,
 }
 

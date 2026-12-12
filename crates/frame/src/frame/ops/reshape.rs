@@ -231,6 +231,7 @@ pub fn wide_to_long(
 ///
 /// Counts the rows of each (index value, column value) pair, as pandas `crosstab` does.
 /// A pair with no row is 0. A row with a null index or column value is not counted.
+/// A value that is only in such rows keeps its row or column, with counts of 0. pandas drops it.
 pub fn cross_tab(df: &DataFrame, index: &str, columns: &str) -> Result<DataFrame> {
     // Count the rows directly. pivot_table is not used: it sums only numbers, so it gives
     // null for text values such as the names in `columns`.
@@ -438,6 +439,17 @@ mod tests {
             error.to_string(),
             "invalid operation: duplicate stub name 'a'"
         );
+    }
+
+    #[test]
+    fn cross_tab_keeps_a_value_that_is_only_next_to_a_null() {
+        let a = Series::new(vec![Value::Null, Value::Int(2), Value::Int(3)]);
+        let b = Series::new(vec![Value::Int(1), Value::Int(2), Value::Null]);
+        let df = DataFrame::from_columns(vec![("a", a), ("b", b)]).unwrap();
+        let t = df.cross_tab("a", "b").unwrap();
+        assert_eq!(t.columns(), ["a", "1", "2"]);
+        let counts = |c: &str| t.get(c).unwrap().to_i64().unwrap();
+        assert_eq!((counts("1"), counts("2")), (vec![0, 0], vec![1, 0]));
     }
 
     #[test]

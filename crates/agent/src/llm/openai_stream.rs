@@ -186,6 +186,14 @@ impl EventParser for OpenAiSseParser {
     fn handle_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
         self.on_event(event)
     }
+
+    /// Some compatible servers send a finish reason and no `[DONE]`.
+    fn at_end(&mut self) -> Vec<AgentResult<StreamChunk>> {
+        if self.done || self.finish_reason.is_none() {
+            return Vec::new();
+        }
+        self.finish()
+    }
 }
 
 #[cfg(test)]
@@ -399,6 +407,37 @@ mod tests {
             matches!(item, Err(AgentError::StreamingError(m)) if m == "Connection error: boom"),
             "expected a StreamingError, got {item:?}"
         );
+    }
+
+    /// The finish reason ends the reply, also when the server sends no `[DONE]` or no
+    /// blank line after it. A stream without both is cut (#1655).
+    #[tokio::test]
+    async fn the_end_of_a_stream_without_done() {
+        let finish = finish_event("stop");
+        let done = format!("data: {finish}\n\ndata: [DONE]");
+        let no_done = format!("data: {finish}\n\n");
+        let no_blank_line = format!("data: {finish}");
+        for (end, complete) in [(done, true), (no_done, true), (no_blank_line, true)]
+            .into_iter()
+            .chain([(String::new(), false)])
+        {
+            let mut bytes = ev(&text_event("a"));
+            bytes.extend(end.as_bytes());
+            let items = futures::stream::iter(vec![Ok(bytes.into())]);
+            let idle = std::time::Duration::from_secs(5);
+            let out: Vec<_> = parse_openai_sse_stream(Box::pin(items), idle)
+                .collect()
+                .await;
+            assert_eq!(out.len(), 2, "{end:?}");
+            assert_eq!(out[0].as_ref().unwrap().content, "a");
+            match &out[1] {
+                Ok(chunk) => {
+                    assert!(complete && chunk.is_final, "{end:?}");
+                    assert_eq!(chunk.finish_reason.as_deref(), Some("stop"));
+                }
+                Err(e) => assert!(!complete, "{end:?}: {e}"),
+            }
+        }
     }
 
     #[test]

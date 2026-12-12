@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-tools: `McpClient` accepts a reply with a result and `"error": null`. Before, it was an error (#1655).
+- **Breaking**, agent: a stream that the server ends before the reply is complete gives `AgentError::StreamingError`. Before, it ended with no error, so a cut reply looked complete. The last event of a stream needs no blank line after it, and an OpenAI-compatible server can leave out `[DONE]` (#1655).
+- kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` redact the value of a listed key whose name directly follows the value before it (#1655).
+- frame, agent-graph, kit-http: an `f64` that goes to JSON and back keeps each bit. Before, the last digit could change in `read_json` and in a loaded checkpoint (#1655).
 - agent: `JiraIntegration` works with Jira Cloud: it reads the dates that Jira sends, and it uses the current search endpoint. Before, `get_issue`, `list_issues` and `get_comments` returned an error. The issue state does not depend on the language of the account (#1652).
 - agent: `get_comments` and `get_issue` of the GitHub, GitLab and Jira integrations read every page of comments, oldest first. Before, they read only the first page (#1652).
 - agent: the token count and `truncate` for OpenAI models take linear time. Before, a long text without spaces, such as Chinese text, could take minutes, and a very long run of spaces was a panic. The count of a word of more than 1000 characters can differ by a few tokens (#1652).

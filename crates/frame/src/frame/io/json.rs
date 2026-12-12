@@ -304,6 +304,30 @@ impl DataFrame {
 mod tests {
     use super::*;
 
+    /// The text of a float reads back as the same float (#1655).
+    #[test]
+    fn each_bit_of_a_float_survives_a_round_trip() {
+        let mut seed = 3u64;
+        let mut values = vec![4.285016202876846e91, 3.3401845055777433e226, 5e-324, 0.1];
+        while values.len() < 5000 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let f = f64::from_bits(seed ^ (seed >> 29));
+            if f.is_finite() {
+                values.push(f);
+            }
+        }
+        let df = DataFrame::from_columns(vec![("x", Series::new(values.clone()))]).unwrap();
+        let json = df.to_json(&JsonOptions::new()).unwrap();
+        let back = DataFrame::from_json(&json).unwrap();
+        let back = back.get("x").unwrap().to_f64().unwrap();
+        assert!(back
+            .iter()
+            .zip(&values)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
     #[test]
     fn test_read_records() {
         let json = r#"[{"id": 1, "val": 10}, {"id": 2, "val": 20}]"#;
