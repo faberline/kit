@@ -403,8 +403,11 @@ async fn oversize_message_gives_tool_error() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn client_stops_after_100_unrelated_messages() {
-    // Each reply has the wrong id, so the client skips it.
-    let replies = (0..100).map(|_| Ok(ok(99, json!({})))).collect::<Vec<_>>();
+    // Each reply has the wrong id, so the client skips it. A notification does not count.
+    let mut replies = vec![Ok(
+        json!({"jsonrpc": JSONRPC_VERSION, "method": "notifications/message", "params": {}}),
+    )];
+    replies.extend((0..100).map(|_| Ok(ok(99, json!({})))));
     let (transport, _sent) = fake(replies, false);
     let client = McpClient::new(transport);
     let result = client.initialize().await;

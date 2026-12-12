@@ -116,16 +116,10 @@ pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
         _ => {
             let mean = mean_by(&|x| x);
             let is_float = is_nan_like(T::empty_value());
-            if !is_float {
-                return mean;
-            }
-            let better = mean.elem_add(mean_by(&|x| x.elem_sub(mean)));
+            let better = is_float.then(|| mean.elem_add(mean_by(&|x| x.elem_sub(mean))));
             // The correction of an infinite mean is NaN.
-            if is_nan_like(better.elem_sub(better)) {
-                mean
-            } else {
-                better
-            }
+            let better = better.filter(|&m| !is_nan_like(m.elem_sub(m)));
+            better.unwrap_or(mean)
         }
     }
 }

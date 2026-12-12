@@ -492,6 +492,16 @@ mod tests {
         assert!(result.residual.iter().all(|r| r.is_nan()));
     }
 
+    /// The trend is 0 at one place, and the seasonal part of that place comes from another period.
+    #[test]
+    fn a_zero_trend_gives_a_nan_residual_not_infinity() {
+        let data = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+        let result = decompose(&data, 2, DecomposeModel::Multiplicative);
+        assert_eq!(result.trend[4], 0.0);
+        assert!(result.seasonal[4] > 0.0);
+        assert!(result.residual[4].is_nan());
+    }
+
     #[test]
     fn strengths_do_not_depend_on_the_scale_of_the_data() {
         let season = [0.5, -0.3, 0.1, -0.3];
