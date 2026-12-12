@@ -5,8 +5,9 @@
 //! file contents. An agent can use it to check the size of a component
 //! before it commits to a grouping.
 
-use crate::error::AgentResult;
+use crate::error::{AgentError, AgentResult};
 use crate::security::SecurityPolicy;
+use crate::tools::file::within;
 use crate::tools::tool::{Tool, ToolParameter};
 use crate::tools::walk::{self, Budget, Kind, MAX_DEPTH, MAX_ENTRIES};
 use async_trait::async_trait;
@@ -111,14 +112,28 @@ impl Tool for ListFolderSummaryTool {
         }
 
         if !base.is_dir() {
-            let mut budget = Budget::new(MAX_ENTRIES);
-            let line_count = walk::count_lines(&base, self.policy.max_file_bytes, &mut budget);
+            // A FIFO or a device blocks `open` without an end.
+            if walk::kind(&base) != Kind::File {
+                return Err(AgentError::InvalidArguments(
+                    "Path is not a regular file or a directory".to_string(),
+                ));
+            }
+            let max_bytes = self.policy.max_file_bytes;
+            let (line_count, truncated) = within(self.policy.file_timeout, async {
+                walk::blocking(move || {
+                    let mut budget = Budget::new(MAX_ENTRIES);
+                    let lines = walk::count_lines(&base, max_bytes, &mut budget);
+                    (lines, budget.truncated)
+                })
+                .await
+            })
+            .await?;
             return Ok(serde_json::json!({
                 "path": args.path,
                 "is_dir": false,
                 "file_count": 1,
                 "line_count": line_count,
-                "truncated": budget.truncated
+                "truncated": truncated
             }));
         }
 
@@ -210,7 +225,6 @@ fn build_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::AgentError;
     use std::fs;
     use tempfile::TempDir;
 
@@ -247,6 +261,25 @@ mod tests {
         fs::write(root.join("README.md"), "# Hello\n").unwrap();
 
         dir
+    }
+
+    /// A FIFO has no writer, so `open` on it blocks. The tool refuses it (#1543).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_fifo_path_is_refused_and_does_not_hang() {
+        let dir = TempDir::new().unwrap();
+        let fifo = dir.path().join("p");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        let tool = tool();
+        let run = tool.execute(serde_json::json!({ "path": fifo.to_string_lossy() }));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), run)
+            .await
+            .expect("the call must not hang");
+        assert!(
+            matches!(result, Err(AgentError::InvalidArguments(_))),
+            "{result:?}"
+        );
     }
 
     #[test]
