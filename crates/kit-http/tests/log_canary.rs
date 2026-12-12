@@ -1,10 +1,11 @@
-//! `LoggingMiddleware` and the retries of `HttpClient` do not log the text of an error, which can
+//! `LoggingMiddleware`, `RetryMiddleware` and the retries of `HttpClient` do not log the text of an error, which can
 //! hold the reply of the server or the URL.
 //!
 //! This is a standalone test binary with one test, so that no other test of the process can
 //! turn a callsite off before the subscriber is there.
 
 use std::fmt::Debug;
+use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use kit_http::client::error::HttpErrorCategory;
 use kit_http::client::middleware::{LoggingMiddleware, Middleware, Next};
 use kit_http::client::request::ExtractedRequest;
 use kit_http::client::{HttpClient, HttpClientConfig, HttpError};
+use kit_http::client::{RetryConfig as MiddlewareRetryConfig, RetryMiddleware};
 use kit_http::http::Request;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -89,6 +91,47 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
     let error = result.unwrap_err();
     assert_eq!(error.category(), HttpErrorCategory::Timeout, "{error:?}");
 
+    // The server says two times that it is not ready, and quotes the request.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/a?key={CANARY}", server.local_addr().unwrap());
+    let replies = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let length = CANARY.len();
+            let head = format!("HTTP/1.1 502 {CANARY}\r\nx-note: {CANARY}");
+            let reply =
+                format!("{head}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{CANARY}");
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let retry = RetryConfig::new()
+        .with_max_retries(1)
+        .with_initial_delay(Duration::from_millis(1));
+    let client = HttpClient::new(HttpClientConfig::new().retry(retry)).unwrap();
+    let response = client
+        .execute(ExtractedRequest::from(Request::get(url)))
+        .await
+        .unwrap();
+    assert_eq!(response.status_code, 502);
+    replies.join().unwrap();
+
+    // The middleware tries again after a status and after an error.
+    let config = MiddlewareRetryConfig::new()
+        .with_max_retries(1)
+        .with_initial_backoff_ms(1);
+    let retry = RetryMiddleware::new(config);
+    let next: Next = Arc::new(move |_| {
+        let response = response.clone();
+        Box::pin(async move { Ok(response) })
+    });
+    assert_eq!(
+        retry.handle(request(), next).await.unwrap().status_code,
+        502
+    );
+    let next: Next = Arc::new(|_| Box::pin(async { Err(HttpError::Timeout(CANARY.into())) }));
+    assert!(retry.handle(request(), next).await.is_err());
+
     let lines = capture.0.lock().unwrap().clone();
     for expected in [
         "error=Response",
@@ -97,6 +140,10 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
         "message=retrying request after error",
         "category=Timeout",
         "retry=1",
+        "message=retrying request",
+        "status=502",
+        "message=Retrying request",
+        "message=Retrying request after error",
     ] {
         assert!(lines.iter().any(|line| line == expected), "{lines:#?}");
     }

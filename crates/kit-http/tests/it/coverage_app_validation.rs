@@ -722,7 +722,28 @@ fn app_validation_reads_a_size_with_a_zero_fraction() {
         ok(schema, good);
         assert_eq!(errors_for(schema, bad).len(), 1, "{schema}");
     }
-    // These are not sizes, so they have no effect.
-    ok(r#"{"type":"array","maxItems":-1}"#, json!([1]));
-    ok(r#"{"type":"array","maxItems":0.5}"#, json!([1]));
+}
+
+/// A size that is not valid is an error for each body, not a limit that nothing checks (#1686).
+#[test]
+fn app_validation_a_size_that_is_not_valid_is_an_error() {
+    for (key, body) in [
+        ("minLength", json!("abc")),
+        ("maxLength", json!("abc")),
+        ("minItems", json!([1])),
+        ("maxItems", json!([1])),
+    ] {
+        let kind = if body.is_array() { "array" } else { "string" };
+        for size in ["2.5", "-1", "-1e40", "\"2\"", "null"] {
+            let schema = format!(r#"{{"type":"{kind}","{key}":{size}}}"#);
+            let errors = errors_for(&schema, body.clone());
+            assert_eq!(errors.len(), 1, "{schema}: {errors:?}");
+            let expected = format!("$: invalid {key} ");
+            assert!(errors[0].starts_with(&expected), "{errors:?}");
+        }
+        // A size that is too large for an integer type is a valid limit.
+        let schema = format!(r#"{{"type":"{kind}","{key}":1e40}}"#);
+        let errors = errors_for(&schema, body);
+        assert_eq!(errors.is_empty(), key.starts_with("max"), "{errors:?}");
+    }
 }

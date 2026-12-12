@@ -197,10 +197,13 @@ impl ContextManager {
             self.current_tokens = self.current_tokens.saturating_sub(removed_tokens);
         }
         let removed = self.messages.len() < before;
-        if removed && self.messages.first().map(|m| &m.role) == Some(&Role::Assistant) {
+        // A provider sends the system messages apart, so they do not count.
+        let first = self.messages.iter().position(|m| m.role != Role::System);
+        let first = first.filter(|&i| removed && self.messages[i].role == Role::Assistant);
+        if let Some(first) = first {
             let note = Message::user(REMOVED_NOTE);
             self.current_tokens += self.estimate_message_tokens(&note);
-            self.messages.insert(0, note);
+            self.messages.insert(first, note);
         }
     }
 
@@ -602,6 +605,24 @@ mod tests {
 
         // The tool result cannot be matched, so the chunk is only the assistant message.
         assert_eq!(ctx.paired_remove_count(0), 1);
+    }
+
+    /// A system message at the start does not hide the missing user message (#1686).
+    #[test]
+    fn fifo_puts_a_user_message_after_a_system_message() {
+        let mut ctx = ContextManager::new(1000);
+        ctx.keep_recent = 3;
+        ctx.add_user_message("word ".repeat(900));
+        ctx.add_message(Message::system("rules"));
+        let call = crate::types::ToolCall::new("t", "read", serde_json::json!({}));
+        ctx.add_message(Message::assistant("").with_tool_calls(vec![call]));
+        ctx.add_tool_result("t", "word ".repeat(200));
+        let roles: Vec<_> = ctx.get_messages().iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [Role::System, Role::User, Role::Assistant, Role::Tool]
+        );
+        assert_eq!(ctx.get_messages()[1].content, REMOVED_NOTE);
     }
 
     #[test]

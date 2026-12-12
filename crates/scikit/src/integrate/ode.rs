@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn rk45_finds_a_peak_with_a_large_or_infinite_max_step() {
         for max_step in [0.5, 6.0, 100.0, f64::INFINITY] {
-            // Also with a time in an other unit.
+            // Also with a time in another unit.
             for unit in [1.0, 1e-9, 1e9] {
                 let f = |t: f64, _y: &[f64]| vec![(-50.0 * (t / unit - 3.0).powi(2)).exp() / unit];
                 let span = (0.0, 6.0 * unit);

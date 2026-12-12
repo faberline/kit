@@ -605,7 +605,8 @@ impl App {
     /// array; `minLength`, `maxLength` and `pattern` of a string; and
     /// `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and
     /// `multipleOf` of a number. Two integers compare exactly, also above
-    /// 2^53. The check ignores every other keyword without an error. This
+    /// 2^53. A size such as `minLength` that is not an integer of 0 or more is
+    /// an error for each body. The check ignores every other keyword without an error. This
     /// includes `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`,
     /// `additionalProperties` and `patternProperties`. It also ignores a
     /// `type` that is an array, and `properties` or `items` in a schema that
