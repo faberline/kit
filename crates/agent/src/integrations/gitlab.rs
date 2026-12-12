@@ -61,6 +61,8 @@ impl GitLabIntegration {
     /// * `base_url` - GitLab instance URL (e.g., `https://gitlab.com`)
     /// * `project_id` - Project ID or path (e.g., "group/project"). A path that is
     ///   already URL-encoded (e.g., "group%2Fproject") is decoded once, so both forms work.
+    ///   GitLab does not return the URL of a comment: with a numeric ID,
+    ///   [`PostedComment::url`] is not a page that a browser can open.
     pub fn new(
         token: impl Into<String>,
         base_url: impl Into<String>,
@@ -354,10 +356,13 @@ impl PlatformIntegration for GitLabIntegration {
 
         let commit: GitLabCommitResponse = self.post(&url, body).await?;
 
-        let commit_url = format!(
-            "{}/{}/-/commit/{}",
-            self.base_url, self.project_id, commit.id
-        );
+        // The URL that GitLab returns is right for a numeric project ID too.
+        let commit_url = commit.web_url.unwrap_or_else(|| {
+            format!(
+                "{}/{}/-/commit/{}",
+                self.base_url, self.project_id, commit.id
+            )
+        });
 
         Ok(CreatedCommit {
             sha: commit.id,
@@ -461,6 +466,7 @@ struct GitLabBranch {
 #[derive(Debug, Deserialize)]
 struct GitLabCommitResponse {
     id: String,
+    web_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

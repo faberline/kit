@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- plotkit: the bar series of one chart share one y axis, and their bars are side by side. The histograms of one chart share one pair of axes. Before, each series had its own scale in the same place, so the heights could not be compared (#1659).
+- plotkit: a histogram of equal values draws one bar around the value, as NumPy does. Before, the chart was empty (#1659).
+- plotkit: each tick of an axis has a label that shows its value. Before, an axis with large values and a small range, such as Unix times or 2 000 000 to 2 050 000, had the same label at each tick (#1659).
+- agent: `ContextManager` keeps a call with its results when it removes old messages. Before, a call with many large parallel results could go while its results still arrived, and the provider refused the next request (#1659).
+- agent: `FileStorage` saves a session also when a temporary file of a stopped process is there, and does not remove that file (#1659).
+- agent: `JiraSyncAdapter::push_issue` sends the labels, and one paragraph for each line of the description. It does not send an empty description, which Jira refuses. `pull_issue` reads the status from the category, so it is right in each language: a status such as `In Review` is now `InProgress`, not `Open` (#1659).
+- agent: `create_commit` of the GitLab integration returns the URL that GitLab gives (#1659).
 - agent: Security fix. The text of an HTML page in `WebFetchTool` takes linear time. Before, the time grew with the square of the length for a page with many tags that have no end (#1657).
 - kit-http, agent: Security fix. `is_blocked_address` is true for each IPv6 address outside the global unicast range `2000::/3` (an IPv4-mapped or NAT64 address still counts as its IPv4 address) and for the documentation prefix `3fff::/20` (#1657).
 - agent: Security fix. On macOS and Windows, `SecurityPolicy::blocked_paths` ignores the case and the Unicode form of a name, also when the blocked path does not exist yet (#1657).

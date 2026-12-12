@@ -1,8 +1,8 @@
 //! Pure SVG renderer for charts — core struct, primitives, and dispatch.
 
-use super::svg_series::{bar_y_ticks, box_y_ticks, finite_groups, histogram_layout};
+use super::svg_series::{bar_group, box_y_ticks, finite_groups, histogram_axes};
 use crate::viz::annotation::Annotation;
-use crate::viz::axis::{format_tick, fraction, TickInfo};
+use crate::viz::axis::{fraction, TickInfo};
 use crate::viz::chart::MAX_HISTOGRAM_BINS;
 use crate::viz::error::{Result, VizError};
 use crate::viz::series_data::DataSeries;
@@ -139,6 +139,14 @@ impl SvgRenderer {
             self.draw_axes(&a.x.ticks, &a.y.ticks, &a.x, &a.y, style);
         }
 
+        // All bar series share one y axis, and so do all histograms.
+        let bars = bar_group(series);
+        let mut bar_slot = 0;
+        let histograms = histogram_axes(series);
+        if let Some(a) = &histograms {
+            self.draw_axes(&a.x.ticks, &a.y.ticks, &a.x, &a.y, style);
+        }
+
         // Render each series. A series without a style color takes the
         // palette color of its position in `series`.
         let palette = style.series_palette();
@@ -157,13 +165,18 @@ impl SvgRenderer {
                     style: bs,
                     ..
                 } => {
-                    self.render_bar(
-                        labels,
-                        values,
-                        &series_color(bs.color, &palette, i),
-                        bs.opacity,
-                        style,
-                    );
+                    if let Some(group) = bars.as_ref().filter(|_| !labels.is_empty()) {
+                        self.render_bar(
+                            labels,
+                            values,
+                            &series_color(bs.color, &palette, i),
+                            bs.opacity,
+                            style,
+                            group,
+                            bar_slot,
+                        );
+                        bar_slot += 1;
+                    }
                 }
                 DataSeries::Scatter {
                     x, y, style: ps, ..
@@ -185,13 +198,15 @@ impl SvgRenderer {
                     style: bs,
                     ..
                 } => {
-                    self.render_histogram(
-                        data,
-                        *bins,
-                        &series_color(bs.color, &palette, i),
-                        bs.opacity,
-                        style,
-                    );
+                    if let Some(a) = &histograms {
+                        self.render_histogram(
+                            data,
+                            *bins,
+                            &series_color(bs.color, &palette, i),
+                            bs.opacity,
+                            a,
+                        );
+                    }
                 }
                 DataSeries::BoxPlot {
                     data,
@@ -367,7 +382,7 @@ impl SvgRenderer {
             self.text(
                 px,
                 self.margin.top + self.plot_height() + 15.0,
-                &format_tick(tick),
+                &x_info.label(tick),
                 color,
                 style.font_size,
                 "middle",
@@ -390,7 +405,7 @@ impl SvgRenderer {
             self.text(
                 self.margin.left - 5.0,
                 py + 4.0,
-                &format_tick(tick),
+                &y_info.label(tick),
                 color,
                 style.font_size,
                 "end",
@@ -536,10 +551,8 @@ fn own_axes_ticks(series: &[DataSeries]) -> (Option<TickInfo>, Option<TickInfo>)
     series
         .iter()
         .find_map(|s| match s {
-            DataSeries::Bar { values, .. } => Some((None, Some(bar_y_ticks(values)))),
-            DataSeries::Histogram { data, bins, .. } => {
-                histogram_layout(data, *bins).map(|(_, x, y, _, _)| (Some(x), Some(y)))
-            }
+            DataSeries::Bar { .. } => bar_group(series).map(|g| (None, Some(g.y))),
+            DataSeries::Histogram { .. } => histogram_axes(series).map(|a| (Some(a.x), Some(a.y))),
             DataSeries::BoxPlot { data, .. } => {
                 box_y_ticks(&finite_groups(data)).map(|y| (None, Some(y)))
             }

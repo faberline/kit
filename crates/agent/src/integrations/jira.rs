@@ -165,7 +165,7 @@ impl JiraIntegration {
     }
 
     /// Convert markdown to Jira's Atlassian Document Format.
-    fn markdown_to_adf(markdown: &str) -> serde_json::Value {
+    pub(crate) fn markdown_to_adf(markdown: &str) -> serde_json::Value {
         // Simple conversion: each line becomes a paragraph
         let paragraphs: Vec<serde_json::Value> = markdown
             .lines()

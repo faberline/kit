@@ -145,6 +145,23 @@ fn clean(v: f64, step: f64) -> f64 {
     scaled.round() / p
 }
 
+impl TickInfo {
+    /// The label of a tick of this axis: [`format_tick`], or the whole value when
+    /// that text is too short for the step. Without this, each tick of an axis
+    /// from 2 000 000 to 2 050 000 has the label `2.0e6` (#1659).
+    pub(crate) fn label(&self, tick: f64) -> String {
+        let short = format_tick(tick);
+        let shown: f64 = short.parse().unwrap_or(tick);
+        if (shown - tick).abs() <= self.step.abs() * 0.01 {
+            short
+        } else if (1e-5..1e15).contains(&tick.abs()) {
+            tick.to_string()
+        } else {
+            format!("{tick:e}")
+        }
+    }
+}
+
 /// Format a tick value for display.
 ///
 /// # Examples
@@ -171,6 +188,39 @@ pub fn format_tick(val: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each tick has its own label, and the label shows the value (#1659).
+    #[test]
+    fn labels_show_the_value_of_each_tick() {
+        for (min, max) in [
+            (2e6, 2.05e6),
+            (1.7e9, 1.7e9 + 7200.0),
+            (-3.0004e7, -3e7),
+            (0.00121, 0.00124),
+            (1.0, 1.0 + 4e-7),
+            (3e20, 3.0001e20),
+            (1.00001e-9, 1.00002e-9),
+            (0.0, 100.0),
+            (0.0, 5e6),
+        ] {
+            let info = nice_ticks(min, max, 5);
+            let labels: Vec<_> = info.ticks.iter().map(|&t| info.label(t)).collect();
+            for (label, tick) in labels.iter().zip(&info.ticks) {
+                let shown: f64 = label.parse().unwrap();
+                assert!((shown - tick).abs() <= info.step * 0.01, "{labels:?}");
+            }
+            for pair in labels.windows(2) {
+                assert_ne!(pair[0], pair[1], "{labels:?}");
+            }
+        }
+        let info = nice_ticks(2e6, 2.05e6, 5);
+        assert_eq!(info.label(2.01e6), "2010000");
+        assert_eq!(nice_ticks(0.0, 5e6, 5).label(2e6), "2.0e6");
+        assert_eq!(
+            nice_ticks(3e20, 3.0001e20, 5).label(3.00002e20),
+            "3.00002e20"
+        );
+    }
 
     #[test]
     fn test_nice_ticks_basic() {

@@ -639,6 +639,9 @@ pub trait PlatformIntegration: Send + Sync {
 
     /// Create a single commit on `branch` containing all `files`.
     ///
+    /// GitHub creates or replaces each file. GitLab only creates: a file that
+    /// is on the branch already gives an error.
+    ///
     /// Default implementation returns [`AgentError::PlatformError`].
     async fn create_commit(
         &self,

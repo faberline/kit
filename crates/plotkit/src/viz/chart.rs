@@ -119,6 +119,15 @@ impl Chart {
     }
 
     /// Add a data series. The renderer draws series in the order of addition.
+    ///
+    /// Line, scatter and area series share one pair of axes. Bar series share one
+    /// y axis, and their bars at one position are side by side: give each bar
+    /// series the same labels, because a position has the label of the first
+    /// series. Histograms share one pair of axes.
+    ///
+    /// Each other mix draws one set of axes for each kind, in the same place. So
+    /// do not put a bar series and a line series in one chart: their scales differ.
+    /// Use a [`SubplotGrid`](super::SubplotGrid) for that.
     pub fn add_series(mut self, series: DataSeries) -> Self {
         self.series.push(series);
         self
@@ -248,6 +257,86 @@ mod tests {
                 "{w} {h}"
             );
         }
+    }
+
+    /// The (y, height) of each series bar. The bars of a series have its color.
+    fn bars(svg: &str, color: &str) -> Vec<(f64, f64, f64)> {
+        let number = |line: &str, name: &str| -> f64 {
+            let rest = line.split(&format!(" {name}=\"")).nth(1).unwrap();
+            rest.split('"').next().unwrap().parse().unwrap()
+        };
+        svg.lines()
+            .filter(|l| l.contains("<rect") && l.contains(color) && l.contains("opacity=\"0.5"))
+            .map(|l| (number(l, "x"), number(l, "width"), number(l, "height")))
+            .collect()
+    }
+
+    /// Two bar series have one y axis, and no bar covers another one (#1659).
+    #[test]
+    fn bar_series_share_one_axis() {
+        use crate::viz::style::BarStyle;
+        let names = || vec!["p".to_string(), "q".to_string()];
+        let series = |values, color| {
+            let mut s = DataSeries::bar(names(), values);
+            if let DataSeries::Bar { style, .. } = &mut s {
+                *style = BarStyle::default().with_color(color).with_opacity(0.5);
+            }
+            s
+        };
+        let (red, blue) = (
+            super::super::style::Color::new(255, 0, 0),
+            super::super::style::Color::new(0, 0, 255),
+        );
+        let svg = Chart::new()
+            .add_series(series(vec![10.0, 5.0], red))
+            .add_series(series(vec![100.0, 50.0], blue))
+            .to_svg()
+            .unwrap();
+        let (a, b) = (bars(&svg, "#ff0000"), bars(&svg, "#0000ff"));
+        assert_eq!((a.len(), b.len()), (2, 2), "{svg}");
+        for (a, b) in a.iter().zip(&b) {
+            assert!((b.2 / a.2 - 10.0).abs() < 0.05, "{a:?} {b:?}");
+            assert!((a.0 + a.1 - b.0).abs() < 0.2, "{a:?} {b:?}");
+        }
+        for text in [">p<", ">q<", ">100<"] {
+            assert_eq!(svg.matches(text).count(), 1, "{text}");
+        }
+    }
+
+    /// Two histograms have one pair of axes (#1659).
+    #[test]
+    fn histograms_share_one_pair_of_axes() {
+        let svg = Chart::new()
+            .add_series(DataSeries::histogram(vec![0.0, 1.0, 2.0, 2.0], 2))
+            .add_series(DataSeries::histogram(vec![50.0, 90.0, 100.0], 2))
+            .to_svg()
+            .unwrap();
+        assert_eq!(svg.matches(">100<").count(), 1, "{svg}");
+        assert_eq!(svg.matches(">20<").count(), 1, "{svg}");
+        // Six ticks on the x axis and seven on the y axis: one pair of axes.
+        assert_eq!(svg.matches("<text").count(), 13, "{svg}");
+    }
+
+    #[test]
+    fn a_histogram_without_data_does_not_change_the_other_one() {
+        let one = DataSeries::histogram(vec![0.0, 1.0, 2.0, 2.0], 2);
+        let alone = Chart::new().add_series(one.clone()).to_svg().unwrap();
+        let both = Chart::new()
+            .add_series(one)
+            .add_series(DataSeries::histogram(vec![], 2))
+            .to_svg()
+            .unwrap();
+        assert_eq!(alone, both);
+    }
+
+    #[test]
+    fn a_bar_and_a_line_series_draw_two_sets_of_axes() {
+        let svg = Chart::new()
+            .add_series(DataSeries::bar(vec!["a".into()], vec![100.0]))
+            .add_series(DataSeries::line(vec![1.0, 2.0], vec![0.0, 1000.0]))
+            .to_svg()
+            .unwrap();
+        assert!(svg.contains(">100<") && svg.contains(">1000<"), "{svg}");
     }
 
     #[test]

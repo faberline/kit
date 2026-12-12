@@ -16,13 +16,36 @@ pub const MAX_SESSION_ID_LEN: usize = 128;
 /// process.
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Write `bytes` to the new file `tmp`, then rename `tmp` to `path`.
-async fn write_then_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(tmp)
-        .await?;
+/// Most names that `create_tmp` tries before it gives up.
+const TMP_ATTEMPTS: u32 = 1000;
+
+/// Create a new, empty temporary file next to `path`. A name that exists
+/// already (a leftover, or a file of another process) is skipped, never
+/// removed (#1659).
+async fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    let mut attempt = 0;
+    loop {
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{}.{n}.tmp", std::process::id()));
+        let tmp = PathBuf::from(name);
+        attempt += 1;
+        let mut options = fs::OpenOptions::new();
+        match options.write(true).create_new(true).open(&tmp).await {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < TMP_ATTEMPTS => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Write `bytes` to `file`, then rename `tmp` to `path`.
+async fn write_then_rename(
+    mut file: fs::File,
+    tmp: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
     file.write_all(bytes).await?;
     file.sync_all().await?;
     drop(file);
@@ -92,11 +115,8 @@ impl Storage for FileStorage {
 
         // Each save has its own temporary file, so two saves of one session
         // at the same time do not write into the same file (#695).
-        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut tmp_name = path.clone().into_os_string();
-        tmp_name.push(format!(".{}.{n}.tmp", std::process::id()));
-        let tmp_path = PathBuf::from(tmp_name);
-        let result = write_then_rename(&tmp_path, &path, json.as_bytes()).await;
+        let (tmp_path, file) = create_tmp(&path).await?;
+        let result = write_then_rename(file, &tmp_path, &path, json.as_bytes()).await;
         if result.is_err() {
             let _ = fs::remove_file(&tmp_path).await;
         }
@@ -382,6 +402,32 @@ mod tests {
                 .map(|e| e.unwrap().file_name())
                 .collect();
             assert_eq!(names, vec![std::ffi::OsString::from("s1.json")]);
+        }
+    }
+
+    /// A temporary file of a process that stopped does not make a save fail,
+    /// and it stays: it can belong to a different process (#1659).
+    #[tokio::test]
+    async fn test_file_storage_save_skips_a_leftover_temp_file() {
+        let (storage, temp) = create_temp_storage().await;
+        let start = TMP_COUNTER.load(Ordering::Relaxed);
+        let leftovers: Vec<_> = (start..start + 200)
+            .map(|n| {
+                let name = format!("s1.json.{}.{n}.tmp", std::process::id());
+                temp.path().join(name)
+            })
+            .collect();
+        for path in &leftovers {
+            std::fs::write(path, b"other").unwrap();
+        }
+        storage
+            .save_session(&SessionState::with_title("s1", "New"))
+            .await
+            .unwrap();
+        let loaded = storage.load_session("s1").await.unwrap().unwrap();
+        assert_eq!(loaded.title, "New");
+        for path in &leftovers {
+            assert_eq!(std::fs::read(path).unwrap(), b"other");
         }
     }
 

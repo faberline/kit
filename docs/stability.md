@@ -38,6 +38,8 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: `JiraSyncAdapter::pull_issue` reads the status from the category of the Jira status (#1659). A status of the category "In Progress", for example `In Review`, is now `InProgress`. Before, a name that the adapter did not know was `Open`.
+- plotkit: the bar series of one chart share one y axis and are side by side, and the histograms of one chart share one pair of axes (#1659). Before, each series had its own scale in the same place. A histogram of equal values draws a bar. Before, it drew nothing.
 - agent: the stream of `ClaudeProvider`, `OpenAIProvider` and `GeminiProvider` gives `AgentError::StreamingError` when the server ends it before the reply is complete (#1655). Before, the stream ended with no error and no chunk with `is_final`.
 - frame: `Value::as_int` gives `None`, and `Series::to_i64` gives `FrameError::TypeMismatch`, for a float that is NaN, infinite or outside the `i64` range (#1651), as pandas raises an error. Before, NaN gave 0 and the other values gave the nearest end of the range.
 - kit-core, kit-http: `sanitize_error` and kit-http `sanitize_error_message` redact more (#1640). The value of a `private_key`, `access_key`, `credential`, `cookie`, `session_id` or `passphrase` key goes, with the same affixes as `token`, when `:` or `=` comes after the key. An unquoted `cookie` or `passphrase` value goes to the end of the line. A PEM private key block goes, also without a key name. Before, these values stayed. When the values of two keys touch, one `[REDACTED]` takes the place of both, and the key name of the second can go. The list of key names is closed; `docs/threat-model.md` has it.
