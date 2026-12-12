@@ -29,3 +29,4 @@ mod http_exception_test;
 mod pool_idle_timeout_test;
 mod record_builders;
 mod request_response_test;
+mod sanitize_parity_test;

@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | `lib` | Crate root: small error, error-sanitizing and HTTP scalar types; only kit-http depends on it | none | not a duplicate | Crate root only; the role table has no shared-utility crate. |
 | `error` | Error types for kit | none | not a duplicate | The role table has no crate for kit error types. |
-| `error_utils` | Error sanitization for applications; no other kit crate calls it | none | not a duplicate | Sanitization is not the `{error, message}` envelope of `service-http`. |
+| `error_utils` | Error sanitization for applications; kit-http calls its rules for `sanitize_error_message` | none | not a duplicate | Sanitization is not the `{error, message}` envelope of `service-http`. |
 | `http` | Shared HTTP types for the kit ecosystem | none | not a duplicate | The role table has no crate for shared HTTP types. |
 | `utils` | String validation utilities | none | not a duplicate | The role table has no string-utility crate. |
 
