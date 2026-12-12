@@ -353,11 +353,11 @@ async fn openai_complete_stream_connection_refused_redacts_key() {
     let request = CompletionRequest::new(one_user_message("hi"), "gpt-4o-mini");
 
     match provider.complete_stream(request).await {
-        Err(AgentError::ApiError(m)) => {
+        Err(AgentError::HttpError(m)) => {
             assert!(!m.is_empty(), "message must not be empty");
             assert!(!m.contains("test-key"), "message: {m}");
         }
-        Err(_) => panic!("expected ApiError"),
+        Err(_) => panic!("expected HttpError"),
         Ok(_) => panic!("a refused connection must be an error"),
     }
 }
@@ -368,8 +368,8 @@ async fn openai_complete_stream_connection_refused_empty_key() {
     let request = CompletionRequest::new(one_user_message("hi"), "gpt-4o-mini");
 
     match provider.complete_stream(request).await {
-        Err(AgentError::ApiError(m)) => assert!(!m.is_empty(), "message must not be empty"),
-        Err(_) => panic!("expected ApiError"),
+        Err(AgentError::HttpError(m)) => assert!(!m.is_empty(), "message must not be empty"),
+        Err(_) => panic!("expected HttpError"),
         Ok(_) => panic!("a refused connection must be an error"),
     }
 }
