@@ -163,6 +163,10 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
         aug[i * (n + 1) + n] = b[i];
     }
 
+    // A pivot is negligible only relative to the scale of the matrix.
+    let scale = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let tiny = f64::EPSILON * scale * n as f64;
+
     // Forward elimination
     for k in 0..n {
         let mut max_idx = k;
@@ -180,7 +184,7 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
             }
         }
         let pivot = aug[k * (n + 1) + k];
-        if pivot.abs() < 1e-14 {
+        if pivot.abs() <= tiny {
             continue;
         }
         for i in k + 1..n {
@@ -195,7 +199,7 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
     let mut x = vec![0.0; n];
     for i in (0..n).rev() {
         let pivot = aug[i * (n + 1) + i];
-        if pivot.abs() < 1e-14 {
+        if pivot.abs() <= tiny {
             continue;
         }
         x[i] = aug[i * (n + 1) + n];
@@ -209,6 +213,22 @@ fn solve_linear(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_scale_jacobian_converges() {
+        // x of 1e-8 gives J^T J near 1e-15, below the old absolute pivot limit.
+        let r = curve_fit(
+            |x, p| p[0] * x,
+            &[1e-8, 2e-8, 3e-8],
+            &[1.0, 2.0, 3.0],
+            &[0.0],
+            1000,
+            1e-10,
+        )
+        .unwrap();
+        assert!(r.success);
+        assert!((r.params[0] - 1e8).abs() < 1e2, "{:?}", r.params);
+    }
+
     use super::*;
 
     #[test]
