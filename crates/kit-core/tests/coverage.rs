@@ -191,3 +191,19 @@ fn sanitize_error_redacts_every_wrapper_form() {
         }
     }
 }
+
+#[test]
+fn sanitize_error_redacts_a_debug_struct_value_after_a_secret_key() {
+    let inputs = [
+        r#"config: Credentials { password: Password { value: "hunter2" } } keep"#,
+        r#"x { secret: Secret { inner: "hunter2" } } keep"#,
+        r#"x { token: Token { raw: "hunter2" } } keep"#,
+        r#"x { api_key: ApiKey { raw: "hunter2" } } keep"#,
+        r#"x { password: Some(Secret { value: "hunter2" }) } keep"#,
+    ];
+    for input in inputs {
+        let out = sanitize_error(input, false);
+        assert!(!out.contains("hunter2"), "{input} -> {out}");
+        assert!(out.ends_with(" keep"), "{input} -> {out}");
+    }
+}
