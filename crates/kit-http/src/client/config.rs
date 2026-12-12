@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// Configuration for HTTP client
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct HttpClientConfig {
     /// Base URL for all requests (for example `https://api.example.com`)
@@ -70,6 +70,42 @@ pub struct HttpClientConfig {
     /// used, so that the client itself connects to the checked address.
     /// Default `false` (#607).
     pub block_private_addresses: bool,
+}
+
+/// Prints all fields. The user info, query values and fragment of the base URL print as
+/// `[REDACTED]`.
+impl std::fmt::Debug for HttpClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpClientConfig")
+            .field(
+                "base_url",
+                &self.base_url.as_deref().map(crate::redact::url),
+            )
+            .field("timeout", &self.timeout)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("read_timeout", &self.read_timeout)
+            .field("pool_max_idle_per_host", &self.pool_max_idle_per_host)
+            .field("pool_idle_timeout", &self.pool_idle_timeout)
+            .field("follow_redirects", &self.follow_redirects)
+            .field("max_redirects", &self.max_redirects)
+            .field("max_body_bytes", &self.max_body_bytes)
+            .field("truncate_body", &self.truncate_body)
+            .field("user_agent", &self.user_agent)
+            .field(
+                "danger_accept_invalid_certs",
+                &self.danger_accept_invalid_certs,
+            )
+            .field(
+                "danger_accept_invalid_hostnames",
+                &self.danger_accept_invalid_hostnames,
+            )
+            .field("gzip", &self.gzip)
+            .field("brotli", &self.brotli)
+            .field("protocol_policy", &self.protocol_policy)
+            .field("retry", &self.retry)
+            .field("block_private_addresses", &self.block_private_addresses)
+            .finish()
+    }
 }
 
 impl Default for HttpClientConfig {

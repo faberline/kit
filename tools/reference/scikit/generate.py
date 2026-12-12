@@ -697,14 +697,14 @@ def hw_multiplicative(y, alpha, beta, gamma, m):
     level = fa
     trend = (sa - fa) / m
     seas = list(y[:m] / fa)
-    fitted = [(level + trend) * seas[0]]
+    fitted = [level * seas[0]]
     for i in range(1, n):
         prev = level
         k = i % m
+        fitted.append((level + trend) * seas[k])
         level = alpha * (y[i] / seas[k]) + (1 - alpha) * (prev + trend)
         trend = beta * (level - prev) + (1 - beta) * trend
         seas[k] = gamma * (y[i] / level) + (1 - gamma) * seas[k]
-        fitted.append((level + trend) * seas[(i + 1) % m])
     forecast = [(level + trend * h) * seas[(n + h - 1) % m] for h in range(1, 15)]
     return fitted, [level, trend], forecast
 
@@ -965,7 +965,7 @@ def ts_rows():
     # smoothing: y = ts_y(60)
     y60 = ts_y(60)
     ses = SimpleExpSmoothing(y60, initialization_method="known", initial_level=float(y60[0])).fit(smoothing_level=0.3, optimized=False)
-    put(vec_rows("ses_a0p3_fitted", np.asarray(ses.level, dtype=float), "statsmodels.tsa.holtwinters.SimpleExpSmoothing(y, initialization_method='known', initial_level=y[0]).fit(smoothing_level=0.3, optimized=False).level"))
+    put(vec_rows("ses_a0p3_fitted", np.asarray(ses.fittedvalues, dtype=float), "statsmodels.tsa.holtwinters.SimpleExpSmoothing(y, initialization_method='known', initial_level=y[0]).fit(smoothing_level=0.3, optimized=False).fittedvalues"))
     add("ses_a0p3_level", float(ses.level[-1]), "statsmodels: .level[-1]")
     put(vec_rows("ses_a0p3_forecast3", np.asarray(ses.forecast(3), dtype=float), "statsmodels: .forecast(3)"))
 
@@ -975,8 +975,8 @@ def ts_rows():
         initial_level=float(y60[0]),
         initial_trend=float(y60[1] - y60[0]),
     ).fit(smoothing_level=0.5, smoothing_trend=0.2, optimized=False)
-    holt_fitted = np.r_[y60[0], np.asarray(holt_fit.level, dtype=float) + np.asarray(holt_fit.trend, dtype=float)]
-    put(vec_rows("holt_a0p5_b0p2_fitted", holt_fitted, "y[0], then statsmodels Holt(y[1:]) .level + .trend"))
+    holt_fitted = np.r_[y60[0], np.asarray(holt_fit.fittedvalues, dtype=float)]
+    put(vec_rows("holt_a0p5_b0p2_fitted", holt_fitted, "y[0], then statsmodels Holt(y[1:]) .fittedvalues"))
     add("holt_a0p5_b0p2_state", [float(holt_fit.level[-1]), float(holt_fit.trend[-1])], "statsmodels Holt(y[1:]): [.level[-1], .trend[-1]]")
     put(vec_rows("holt_a0p5_b0p2_forecast5", np.asarray(holt_fit.forecast(5), dtype=float), "statsmodels Holt(y[1:]): .forecast(5)"))
 
@@ -994,8 +994,8 @@ def ts_rows():
         initial_trend=(sa - fa) / m,
         initial_seasonal=s0,
     ).fit(smoothing_level=0.4, smoothing_trend=0.1, smoothing_seasonal=0.3 * (1 - 0.4), optimized=False)
-    hw_fitted = np.r_[y60[0] + (sa - fa) / m, np.asarray(hw.fittedvalues, dtype=float)[1:], np.asarray(hw.forecast(1), dtype=float)]
-    put(vec_rows("hw_add_fitted", hw_fitted, "statsmodels ExponentialSmoothing(additive, known start, smoothing_seasonal=gamma*(1-alpha)).fittedvalues, with y[0] first"))
+    hw_fitted = np.r_[y60[0], np.asarray(hw.fittedvalues, dtype=float)]
+    put(vec_rows("hw_add_fitted", hw_fitted, "y[0], then statsmodels ExponentialSmoothing(y[1:], additive, known start, smoothing_seasonal=gamma*(1-alpha)).fittedvalues"))
     add("hw_add_state", [float(hw.level[-1]), float(hw.trend[-1])], "statsmodels ExponentialSmoothing: [.level[-1], .trend[-1]]")
     hw_forecast = [float(hw.level[-1] + hw.trend[-1] * h + hw.season[-12 + (h - 1) % 12]) for h in range(1, 15)]
     put(vec_rows("hw_add_forecast14", hw_forecast, "closed form from statsmodels states: level + trend*h + season[-12 + (h-1)%12]"))

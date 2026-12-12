@@ -308,15 +308,25 @@ impl DataFrame {
     }
 
     /// Get row by label (loc).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no row or more than one row has the label. Use
+    /// [`loc`](Self::loc) to get all rows of a repeated label.
     pub fn loc_row(&self, label: &Value) -> Result<HashMap<String, Value>> {
         let pos = self.index.get_loc(label)?;
         self.iloc_row(pos)
     }
 
     /// Get rows by labels (loc).
+    ///
+    /// A label that more than one row has gives all these rows, as in pandas.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no row has one of the labels.
     pub fn loc(&self, labels: &[Value]) -> Result<DataFrame> {
-        let positions: Result<Vec<_>> = labels.iter().map(|l| self.index.get_loc(l)).collect();
-        self.iloc(&positions?)
+        self.iloc(&self.index.positions(labels)?)
     }
 
     // === Filtering ===
@@ -905,6 +915,10 @@ impl DataFrame {
     /// - id_vars: columns to keep as identifiers
     /// - value_vars: columns to unpivot
     pub fn melt(&self, id_vars: &[&str], value_vars: &[&str]) -> Result<DataFrame> {
+        // Without rows or value columns, the loop below does not look at these columns.
+        for &id_name in id_vars {
+            self.get(id_name)?;
+        }
         let value_cols: Vec<&str> = if value_vars.is_empty() {
             self.column_names
                 .iter()
@@ -951,6 +965,8 @@ impl DataFrame {
     }
 
     /// Sample n distinct rows. The same seed gives the same rows in the same order.
+    /// Each row has the same probability, and near seeds, such as 1 and 2, give samples that
+    /// are not related.
     /// If n is larger than the row count, all rows are returned.
     /// If n is 0, the result has no rows and keeps the columns.
     pub fn sample_seeded(&self, n: usize, seed: u64) -> Result<DataFrame> {
@@ -962,7 +978,10 @@ impl DataFrame {
             return self.head(0);
         }
 
+        // The generator adds a constant to its state, so without this step two seeds that
+        // differ by that constant would give the same rows, one place apart.
         let mut state = seed;
+        state = next_random(&mut state);
         let mut seen: HashSet<usize> = HashSet::new();
         let mut indices: Vec<usize> = Vec::with_capacity(n);
         while indices.len() < n {
@@ -984,26 +1003,25 @@ impl DataFrame {
     }
 }
 
-/// Draw one row position below `nrows` from the generator `state`.
-///
-/// One step of the generator gives 31 bits. A frame of more than 2^31 rows
-/// needs more bits to reach every row, so the draw takes more steps.
+/// Draw one row position below `nrows`, each with the same probability. `nrows` is not 0.
 fn sample_position(state: &mut u64, nrows: u64) -> u64 {
-    let mut bits = ((step_state(state) >> 33) as u128, 1u128 << 31);
-    while bits.1 < nrows as u128 {
-        bits = (
-            (bits.0 << 31) | (step_state(state) >> 33) as u128,
-            bits.1 << 31,
-        );
+    // The last `2^64 % nrows` values would make the first rows more likely.
+    let excess = (u64::MAX % nrows + 1) % nrows;
+    loop {
+        let value = next_random(state);
+        if value <= u64::MAX - excess {
+            return value % nrows;
+        }
     }
-    (bits.0 % nrows as u128) as u64
 }
 
-fn step_state(state: &mut u64) -> u64 {
-    *state = state
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    *state
+/// One step of SplitMix64. A change of one bit of the state changes about half of the bits
+/// of the result.
+fn next_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let x = (*state ^ (*state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }
 
 impl Default for DataFrame {

@@ -62,20 +62,23 @@ pub struct Request {
     pub timeout: Option<Duration>,
 }
 
-/// Prints all fields. Secret header values, cookie values and the
-/// authentication secret print as `[REDACTED]`.
+/// Prints all fields. Secret header values, cookie values, the authentication secret, the
+/// values of the query and the user info and fragment of the URL print as `[REDACTED]`.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field("url", &self.url)
+            .field("url", &crate::redact::url(&self.url))
             .field(
                 "headers",
                 &crate::redact::Headers::of(
                     self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
                 ),
             )
-            .field("query_params", &self.query_params)
+            .field(
+                "query_params",
+                &crate::redact::Query::of(&self.query_params),
+            )
             .field("cookies", &self.cookies)
             .field("body", &self.body)
             .field("path_params", &self.path_params)

@@ -70,6 +70,11 @@ impl Workbook {
     }
 
     /// Read workbook from a multi-sheet CSV file.
+    ///
+    /// # Errors
+    ///
+    /// Returns `FrameError::ShapeMismatch` for a row with more fields than the header, when an
+    /// extra field is not empty.
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         load_workbook(path)
     }
@@ -80,6 +85,11 @@ impl Workbook {
     }
 
     /// Read from a string.
+    ///
+    /// # Errors
+    ///
+    /// Returns `FrameError::ShapeMismatch` for a row with more fields than the header, when an
+    /// extra field is not empty.
     pub fn from_string(s: &str) -> Result<Self> {
         read_workbook_string(s)
     }
@@ -278,10 +288,15 @@ fn parse_records(records: &[Vec<Field>]) -> Result<DataFrame> {
         if fields.len() == 1 && !fields[0].quoted && fields[0].text.is_empty() {
             continue;
         }
-        for (i, field) in fields.iter().enumerate() {
-            if i < header.len() {
-                columns[i].push(parse_field(field));
-            }
+        let has_text = |f: &Field| f.quoted || !f.text.trim().is_empty();
+        if fields.iter().skip(header.len()).any(has_text) {
+            return Err(FrameError::ShapeMismatch {
+                expected: header.len(),
+                actual: fields.len(),
+            });
+        }
+        for (column, field) in columns.iter_mut().zip(fields) {
+            column.push(parse_field(field));
         }
         // Pad missing columns
         for col in columns.iter_mut().skip(fields.len()) {
@@ -318,7 +333,8 @@ fn parse_field(field: &Field) -> crate::frame::value::Value {
     match s {
         "true" => Value::Bool(true),
         "false" => Value::Bool(false),
-        _ => Value::String(s.to_string()),
+        // The spaces are a part of the text, as in `read_csv`.
+        _ => Value::String(field.text.clone()),
     }
 }
 
@@ -599,11 +615,28 @@ mod tests {
     }
 
     #[test]
-    fn a_row_longer_than_the_header_drops_the_extra_fields() {
-        let wb = Workbook::from_string("---SHEET:s---\na\n1,2\n").unwrap();
+    fn a_row_longer_than_the_header_is_an_error() {
+        let error = Workbook::from_string("---SHEET:s---\na\n1,2\n").unwrap_err();
+        assert!(matches!(
+            error,
+            FrameError::ShapeMismatch {
+                expected: 1,
+                actual: 2
+            }
+        ));
+        // A delimiter at the end of a line adds no value.
+        let wb = Workbook::from_string("---SHEET:s---\na\n1,\n").unwrap();
+        assert_eq!(wb.get_sheet("s").unwrap().shape(), (1, 1));
+    }
+
+    #[test]
+    fn spaces_around_a_text_stay() {
+        use crate::frame::value::Value;
+        let wb = Workbook::from_string("---SHEET:s---\na,b\n x , 1 \n").unwrap();
         let df = wb.get_sheet("s").unwrap();
-        assert_eq!(df.ncols(), 1);
-        assert_eq!(df.nrows(), 1);
+        let cell = |name: &str| df.get(name).unwrap().iloc(0).unwrap().clone();
+        assert_eq!(cell("a"), Value::String(" x ".into()));
+        assert_eq!(cell("b"), Value::Int(1));
     }
 
     #[test]

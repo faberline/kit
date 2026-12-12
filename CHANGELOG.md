@@ -4,6 +4,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- frame: `DataFrame::sample` and `sample_seeded` mix the seed first, and each row has the same probability. Before, the samples of near seeds, such as 1 and 2, were related. Each seed gives other rows than before (#1675).
+- frame: `DataFrame::melt` gives an error for an unknown id column also when the frame has no rows or no value columns (#1675).
+- kit-http: the `Debug` output of requests, responses, the client and its configuration hides each value of a query, the secret headers of a `StreamingResponse`, and the user info and the fragment of a URL (#1675).
+- scikit: `ses`, `holt` and `holt_winters` give the one-step prediction of each point in `fitted`. Before, the values were one place off (#1675).
+- frame: `DataFrame::loc` gives all rows of a repeated index label, and the functions that give one row or one value return an error for it. Before, they used the first row only. `MultiIndex::get_locs` gives no row for a key with more values than levels. Before, it ignored the extra values (#1675).
+- frame: `read_csv` and the workbook reader give an error for a row with more fields than the header, and both keep the spaces around an unquoted text. Before, they dropped the extra fields and the spaces (#1675).
 - arraykit: `KitRng::with_stream` gives independent sequences. Before, the first value was almost the same for each stream of one seed, and `KitRng::new(0)` started with a value close to 0. Each seed gives other values than before (#1673).
 - arraykit: `KitRng::randint`, `choice` and `shuffle` are uniform for each range. Before, some values came up to twice as often when the range was close to 2^64 (#1673).
 - frame: `wide_to_long` gives the column `score_adj_1` to the stub `score_adj`, not also to `score`. It has a row for each suffix of any stub and keeps the other columns. Before, the result had extra rows with wrong values, or rows and columns were not in it (#1673).

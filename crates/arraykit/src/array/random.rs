@@ -181,6 +181,9 @@ impl KitRng {
     }
 
     /// Generate a random integer in [low, high).
+    ///
+    /// An empty range (`low >= high`) is not an error, unlike in NumPy: the result is `low`,
+    /// which is not less than `high`. Check the range first when it comes from data.
     pub fn randint(&mut self, low: i64, high: i64) -> i64 {
         if low >= high {
             return low;
@@ -398,7 +401,8 @@ pub trait RandomExt {
     /// Create an array of normal random values.
     fn rand_normal(rng: &mut KitRng, mean: f64, std: f64, shape: impl Into<Shape>) -> NdArray<f64>;
 
-    /// Create an array of random integers in [low, high).
+    /// Create an array of random integers in [low, high). If `low >= high`, each value is
+    /// `low`, as for [`KitRng::randint`].
     fn rand_int(rng: &mut KitRng, low: i64, high: i64, shape: impl Into<Shape>) -> NdArray<f64>;
 
     /// Create an array of random binomial samples.

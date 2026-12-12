@@ -55,7 +55,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::rename | DataFrame.rename(columns=) | partial | crates/frame/src/frame/dataframe.rs; column names only |
 | DataFrame::iloc_row | DataFrame.iloc[int] | partial | crates/frame/src/frame/dataframe.rs; returns a map, not a Series |
 | DataFrame::iloc | DataFrame.iloc[list] | has | crates/frame/src/frame/dataframe.rs |
-| DataFrame::loc_row | DataFrame.loc[label] | partial | crates/frame/src/frame/dataframe.rs; returns a map, not a Series |
+| DataFrame::loc_row | DataFrame.loc[label] | partial | crates/frame/src/frame/dataframe.rs; returns a map, not a Series; a repeated label is an error |
 | DataFrame::loc | DataFrame.loc[list] | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::filter | DataFrame.loc[bool mask] | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::query | DataFrame.query | partial | crates/frame/src/frame/dataframe.rs; takes a closure, not an expression string |
@@ -98,7 +98,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Index::string | Index(object) | has | crates/frame/src/frame/index.rs |
 | Index::len | len(Index) | has | crates/frame/src/frame/index.rs |
 | Index::is_empty | Index.empty | has | crates/frame/src/frame/index.rs |
-| Index::get_loc | Index.get_loc | partial | crates/frame/src/frame/index.rs; one label only; no slice or bool mask |
+| Index::get_loc | Index.get_loc | partial | crates/frame/src/frame/index.rs; one label only; a repeated label is an error, no slice or bool mask |
 | Index::get_label | Index[pos] | has | crates/frame/src/frame/index.rs |
 | Index::to_values | Index.tolist | has | crates/frame/src/frame/index.rs |
 | Index::to_map | none (kit helper) | has | crates/frame/src/frame/index.rs |
@@ -118,7 +118,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | MultiIndex::get_level_index | MultiIndex._get_level_number | has | crates/frame/src/frame/multi_index.rs |
 | MultiIndex::get_level_values_by_name | MultiIndex.get_level_values(name) | has | crates/frame/src/frame/multi_index.rs |
 | MultiIndex::get_tuple | MultiIndex[pos] | has | crates/frame/src/frame/multi_index.rs |
-| MultiIndex::get_locs | MultiIndex.get_locs | partial | crates/frame/src/frame/multi_index.rs; prefix match only; no slice or list |
+| MultiIndex::get_locs | MultiIndex.get_locs | partial | crates/frame/src/frame/multi_index.rs; prefix match only; no slice or list; a key that is too long gives no row, pandas raises KeyError |
 | MultiIndex::select_level | MultiIndex.xs(value, level=) | partial | crates/frame/src/frame/multi_index.rs; returns row positions, not a frame |
 | MultiIndex::swaplevel | MultiIndex.swaplevel | has | crates/frame/src/frame/multi_index.rs |
 | MultiIndex::droplevel | MultiIndex.droplevel | has | crates/frame/src/frame/multi_index.rs |
@@ -261,12 +261,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | reshape::pivot_table | pd.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | reshape::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | reshape::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column; a repeated index and variable pair is an error |
-| reshape::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; the suffix is text and can be any text (pandas: numbers by default, set with suffix=); a column belongs to the longest stub that fits; `i` is one column |
+| reshape::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; the suffix is text and can be any text (pandas: numbers by default, set with suffix=); a column belongs to the longest stub that fits; `i` is one column and can have repeated values, where pandas raises an error |
 | reshape::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas; a value that is only next to a Null keeps a row or column of 0 |
 | DataFrame::pivot_table | DataFrame.pivot_table | partial | crates/frame/src/frame/ops/reshape.rs; one aggregate function; numeric values only; no margins or fill_value; a pair with only Null values is Null, pandas gives 0 for sum and count |
 | DataFrame::stack | DataFrame.stack | partial | crates/frame/src/frame/ops/reshape.rs; melts to long rows; no MultiIndex result |
 | DataFrame::unstack | DataFrame.unstack | partial | crates/frame/src/frame/ops/reshape.rs; calls pivot; one value column; a repeated index and variable pair is an error |
-| DataFrame::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; the suffix is text and can be any text (pandas: numbers by default, set with suffix=); a column belongs to the longest stub that fits; `i` is one column |
+| DataFrame::wide_to_long | pd.wide_to_long | partial | crates/frame/src/frame/ops/reshape.rs; the suffix is text and can be any text (pandas: numbers by default, set with suffix=); a column belongs to the longest stub that fits; `i` is one column and can have repeated values, where pandas raises an error |
 | DataFrame::cross_tab | pd.crosstab | partial | crates/frame/src/frame/ops/reshape.rs; two column names only; no margins or normalize; counts are Int and a pair with no row is 0, as in pandas; a value that is only next to a Null keeps a row or column of 0 |
 
 ## Expanding and Ewm
@@ -298,7 +298,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); a column of integers outside `i64` is text (pandas uses `uint64` when all values fit); no dtype, index_col or na_values argument; a row shorter than the header is ShapeMismatch, not null padding |
+| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); a column of integers outside `i64` is text (pandas uses `uint64` when all values fit); no dtype, index_col or na_values argument; the words `NA`, `null` and `None` stay text; a quoted number stays text; a row shorter than the header is ShapeMismatch, not null padding |
 | read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header, quote and skip_blank_lines only; with skip_blank_lines false, a blank line in a file with more than one column gives ShapeMismatch |
 | write_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
 | write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; skip_blank_lines is a read option and write ignores it; no index |

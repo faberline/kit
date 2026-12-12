@@ -127,6 +127,10 @@ impl Series {
     }
 
     /// Get value by label (loc).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no value or more than one value has the label.
     pub fn loc(&self, label: &Value) -> Result<&Value> {
         let pos = self.index.get_loc(label)?;
         Ok(&self.values()[pos])

@@ -42,7 +42,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| interpolate::interp1d | scipy.interpolate.interp1d | partial | crates/scikit/src/interpolate/interp.rs; x must be sorted; kinds as in InterpKind only |
+| interpolate::interp1d | scipy.interpolate.interp1d | partial | crates/scikit/src/interpolate/interp.rs; x must be sorted; kinds as in InterpKind only; outside x, linear and nearest give the value at the nearest end, where SciPy raises an error |
 | interpolate::InterpKind | none (kind argument) | has | crates/scikit/src/interpolate/interp.rs |
 | interpolate::CubicSpline | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
 | interpolate::CubicSpline::new | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
