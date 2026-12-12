@@ -301,11 +301,21 @@ impl IssueFilter {
         self
     }
 
-    /// Maximum results.
+    /// Maximum results. An integration reads one page of at most 100 issues.
     pub fn with_limit(mut self, limit: usize) -> Self {
         self.limit = Some(limit);
         self
     }
+}
+
+/// Pages of 100 comments that `get_comments` reads at most.
+const MAX_COMMENT_PAGES: usize = 100;
+
+fn too_many_comments() -> AgentError {
+    AgentError::ApiError(format!(
+        "the issue has more than {} comments",
+        MAX_COMMENT_PAGES * 100
+    ))
 }
 
 /// Result of posting a comment.
@@ -603,7 +613,8 @@ pub trait PlatformIntegration: Send + Sync {
     /// List issues matching a filter.
     async fn list_issues(&self, filter: &IssueFilter) -> AgentResult<Vec<IssueSummary>>;
 
-    /// Get comments for an issue.
+    /// Get comments for an issue. The integrations of this crate read every
+    /// page, and return an error for an issue with more than 10 000 comments.
     async fn get_comments(&self, issue_id: &str) -> AgentResult<Vec<IssueComment>>;
 
     /// Post a comment to an issue.

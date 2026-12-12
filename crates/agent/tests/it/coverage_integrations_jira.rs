@@ -83,8 +83,8 @@ fn issue_json(key: &str, category: &str) -> serde_json::Value {
             "labels": ["l1", "l2"],
             "reporter": {"displayName": "Rita"},
             "assignee": {"displayName": "Al"},
-            "created": "2024-01-02T03:04:05.000Z",
-            "updated": "2024-01-03T03:04:05.000Z"
+            "created": "2024-01-02T03:04:05.000+0000",
+            "updated": "2024-01-03T03:04:05.000+0000"
         }
     })
 }
@@ -101,13 +101,13 @@ fn comments_json() -> serde_json::Value {
                     "content": [{"type": "text", "text": "Hi"}]
                 }]
             },
-            "created": "2024-02-01T00:00:00.000Z"
+            "created": "2024-02-01T00:00:00.000+0000"
         }]
     })
 }
 
 fn search_json(issues: serde_json::Value) -> String {
-    json!({"issues": issues, "total": 1}).to_string()
+    json!({"issues": issues, "isLast": true}).to_string()
 }
 
 // PlatformIntegration
@@ -281,7 +281,7 @@ async fn get_comments_maps_fields() {
 #[tokio::test]
 async fn list_issues_builds_jql_from_every_filter() {
     let (port, log) = serve(vec![(
-        "/rest/api/3/search",
+        "/rest/api/3/search/jql",
         200,
         search_json(json!([issue_json("PRJ-2", "To Do")])),
     )]);
@@ -310,11 +310,19 @@ async fn list_issues_builds_jql_from_every_filter() {
         "{line}"
     );
     assert!(line.contains("maxResults=100"), "{line}");
+    assert!(
+        line.contains("&fields=summary,status,labels,created "),
+        "{line}"
+    );
 }
 
 #[tokio::test]
 async fn list_issues_empty_filter_default_limit() {
-    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let (port, log) = serve(vec![(
+        "/rest/api/3/search/jql",
+        200,
+        search_json(json!([])),
+    )]);
 
     let issues = jira(port, None)
         .list_issues(&IssueFilter::new())
@@ -323,13 +331,20 @@ async fn list_issues_empty_filter_default_limit() {
 
     assert!(issues.is_empty());
     let line = &decoded(&log)[0];
-    assert!(line.contains("jql=ORDER BY created DESC"), "{line}");
+    assert!(
+        line.contains("jql=created >= \"1970-01-01\" ORDER BY created DESC&"),
+        "{line}"
+    );
     assert!(line.contains("maxResults=50"), "{line}");
 }
 
 #[tokio::test]
 async fn list_issues_state_mapping() {
-    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let (port, log) = serve(vec![(
+        "/rest/api/3/search/jql",
+        200,
+        search_json(json!([])),
+    )]);
     let client = jira(port, None);
 
     client
@@ -357,7 +372,11 @@ async fn list_issues_state_mapping() {
 
 #[tokio::test]
 async fn list_issues_state_without_a_status_category_is_not_supported() {
-    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let (port, log) = serve(vec![(
+        "/rest/api/3/search/jql",
+        200,
+        search_json(json!([])),
+    )]);
     let client = jira(port, None);
 
     for state in [IssueState::Resolved, IssueState::Wontfix] {
@@ -412,7 +431,7 @@ async fn parse_state_by_category_name() {
 
 #[tokio::test]
 async fn list_issues_error_exact() {
-    let (port, _log) = serve(vec![("/rest/api/3/search", 500, "boom".to_string())]);
+    let (port, _log) = serve(vec![("/rest/api/3/search/jql", 500, "boom".to_string())]);
 
     match jira(port, None).list_issues(&IssueFilter::new()).await {
         Err(AgentError::ApiError(m)) => assert_eq!(m, "Jira API error 500: boom"),
@@ -515,7 +534,7 @@ async fn tool_get_issue_executes() {
 #[tokio::test]
 async fn tool_list_issues_status_aliases() {
     let (port, log) = serve(vec![(
-        "/rest/api/3/search",
+        "/rest/api/3/search/jql",
         200,
         search_json(json!([issue_json("PRJ-2", "To Do")])),
     )]);
@@ -561,7 +580,11 @@ async fn tool_list_issues_status_aliases() {
 
 #[tokio::test]
 async fn tool_list_issues_rejects_unknown_status() {
-    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let (port, log) = serve(vec![(
+        "/rest/api/3/search/jql",
+        200,
+        search_json(json!([])),
+    )]);
     let tools = tools_of(port);
 
     for status in ["resolved", "all", "in progress", "weird"] {
@@ -576,7 +599,11 @@ async fn tool_list_issues_rejects_unknown_status() {
 
 #[tokio::test]
 async fn tool_list_issues_labels_assignee_limit() {
-    let (port, log) = serve(vec![("/rest/api/3/search", 200, search_json(json!([])))]);
+    let (port, log) = serve(vec![(
+        "/rest/api/3/search/jql",
+        200,
+        search_json(json!([])),
+    )]);
     let tools = tools_of(port);
 
     tools[1]
@@ -595,7 +622,7 @@ async fn tool_list_issues_labels_assignee_limit() {
 #[tokio::test]
 async fn tool_search_default_and_explicit_limit() {
     let (port, log) = serve(vec![(
-        "/rest/api/3/search",
+        "/rest/api/3/search/jql",
         200,
         search_json(json!([issue_json("PRJ-4", "To Do")])),
     )]);
@@ -621,11 +648,85 @@ async fn tool_search_default_and_explicit_limit() {
 
 #[tokio::test]
 async fn tool_error_propagates() {
-    let (port, _log) = serve(vec![("/rest/api/3/search", 500, "boom".to_string())]);
+    let (port, _log) = serve(vec![("/rest/api/3/search/jql", 500, "boom".to_string())]);
     let tools = tools_of(port);
 
     match tools[2].execute(json!({"query": "q"})).await {
         Err(AgentError::ApiError(m)) => assert_eq!(m, "Jira API error 500: boom"),
         other => panic!("unexpected result: {other:?}"),
     }
+}
+
+/// The search gives only the fields that the request names (#1652).
+#[tokio::test]
+async fn list_issues_reads_an_issue_with_only_the_requested_fields() {
+    let issue = json!({
+        "id": "10002",
+        "key": "PRJ-5",
+        "fields": {
+            "summary": "Sum",
+            // An account in a different language: only the key is fixed.
+            "status": {"name": "完成", "statusCategory": {"key": "done", "name": "完成"}},
+            "labels": [],
+            "created": "2021-01-17T12:34:00.000+0000"
+        }
+    });
+    let (port, _log) = serve(vec![(
+        "/rest/api/3/search/jql",
+        200,
+        search_json(json!([issue])),
+    )]);
+
+    let issues = jira(port, None)
+        .list_issues(&IssueFilter::new())
+        .await
+        .unwrap();
+
+    assert_eq!(issues[0].state, IssueState::Closed);
+    assert_eq!(issues[0].created_at.unix_timestamp(), 1_610_886_840);
+}
+
+fn comment_page(count: usize, total: usize) -> String {
+    let comment = json!({
+        "id": "c",
+        "body": {"type": "doc", "content": []},
+        "created": "2024-02-01T00:00:00.000+0000"
+    });
+    json!({"comments": vec![comment; count], "total": total}).to_string()
+}
+
+/// Before, only the first page was read (#1652).
+#[tokio::test]
+async fn get_comments_reads_each_page() {
+    let (port, log) = serve(vec![
+        ("startAt=0&", 200, comment_page(100, 130)),
+        ("startAt=100&", 200, comment_page(30, 130)),
+    ]);
+
+    let comments = jira(port, None).get_comments("PRJ-1").await.unwrap();
+
+    assert_eq!(comments.len(), 130);
+    // A comment of an account that no longer exists has no author.
+    assert_eq!(comments[0].author, "");
+    assert_eq!(decoded(&log).len(), 2);
+}
+
+#[tokio::test]
+async fn get_comments_stops_at_an_empty_page_and_at_the_limit() {
+    let (port, log) = serve(vec![
+        ("startAt=0&", 200, comment_page(1, 9)),
+        ("startAt=1&", 200, comment_page(0, 9)),
+    ]);
+    let comments = jira(port, None).get_comments("PRJ-1").await.unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(decoded(&log).len(), 2);
+
+    let (port, log) = serve(vec![("startAt=", 200, comment_page(1, 999))]);
+    match jira(port, None).get_comments("PRJ-1").await {
+        Err(AgentError::ApiError(m)) => {
+            assert_eq!(m, "the issue has more than 10000 comments");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+    assert_eq!(decoded(&log).len(), 100);
 }

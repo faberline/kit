@@ -1,8 +1,9 @@
 //! GitHub integration for issue tracking.
 
 use super::{
-    CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest, Issue, IssueComment, IssueFilter,
-    IssueState, IssueSummary, PlatformIntegration, PostedComment, PullRequestParams,
+    too_many_comments, CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest, Issue,
+    IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
+    PullRequestParams, MAX_COMMENT_PAGES,
 };
 use crate::error::{AgentError, AgentResult};
 use crate::tools::{Tool, ToolParameter};
@@ -265,7 +266,7 @@ impl PlatformIntegration for GitHubIntegration {
                 "closed" => IssueState::Closed,
                 _ => IssueState::Open,
             },
-            author: gh_issue.user.login,
+            author: gh_issue.user.map(|u| u.login).unwrap_or_default(),
             labels: gh_issue.labels.into_iter().map(|l| l.name).collect(),
             assignees: gh_issue.assignees.into_iter().map(|a| a.login).collect(),
             created_at: gh_issue.created_at,
@@ -294,17 +295,22 @@ impl PlatformIntegration for GitHubIntegration {
             "issues/{}/comments",
             url_path::issue_number(issue_id)?
         ));
-        let comments: Vec<GitHubComment> = self.get(&url).await?;
-
-        Ok(comments
-            .into_iter()
-            .map(|c| IssueComment {
+        let mut comments = Vec::new();
+        for page in 1..=MAX_COMMENT_PAGES {
+            let items: Vec<GitHubComment> =
+                self.get(&format!("{url}?per_page=100&page={page}")).await?;
+            let last = items.len() < 100;
+            comments.extend(items.into_iter().map(|c| IssueComment {
                 id: c.id.to_string(),
-                author: c.user.login,
-                body: c.body,
+                author: c.user.map(|u| u.login).unwrap_or_default(),
+                body: c.body.unwrap_or_default(),
                 created_at: c.created_at,
-            })
-            .collect())
+            }));
+            if last {
+                return Ok(comments);
+            }
+        }
+        Err(too_many_comments())
     }
 
     async fn post_comment(&self, issue_id: &str, body: &str) -> AgentResult<PostedComment> {
@@ -448,7 +454,8 @@ struct GitHubIssue {
     title: String,
     body: Option<String>,
     state: String,
-    user: GitHubUser,
+    /// Null when the account no longer exists.
+    user: Option<GitHubUser>,
     labels: Vec<GitHubLabel>,
     assignees: Vec<GitHubUser>,
     milestone: Option<GitHubMilestone>,
@@ -480,8 +487,9 @@ struct GitHubMilestone {
 #[derive(Debug, Deserialize)]
 struct GitHubComment {
     id: u64,
-    user: GitHubUser,
-    body: String,
+    /// Null when the account no longer exists.
+    user: Option<GitHubUser>,
+    body: Option<String>,
     #[serde(with = "crate::timestamp")]
     created_at: OffsetDateTime,
 }
@@ -946,6 +954,66 @@ mod coverage_tests {
             crate::timestamp::format(comments[0].created_at),
             "2024-02-01T00:00:00Z"
         );
+    }
+
+    /// Serves `pages[n - 1]` for a request with `page=n`, and the last page after it.
+    fn serve_pages(pages: Vec<String>) -> (u16, Log) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let log_thread = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let request = String::from_utf8_lossy(&read_request(&mut stream)).to_string();
+                let (_, rest) = request.split_once("&page=").unwrap();
+                let page: usize = rest.split(' ').next().unwrap().parse().unwrap();
+                log_thread.lock().unwrap().push(request);
+                let body = &pages[page.min(pages.len()) - 1];
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (port, log)
+    }
+
+    /// Before, only the first page was read (#1652).
+    #[tokio::test]
+    async fn get_comments_reads_each_page() {
+        // A comment of an account that no longer exists has no user.
+        let comment = json!({
+            "id": 5,
+            "user": null,
+            "body": null,
+            "created_at": "2024-02-01T00:00:00Z"
+        });
+        let page = |count: usize| json!(vec![comment.clone(); count]).to_string();
+
+        let (port, log) = serve_pages(vec![page(100), page(3)]);
+        let comments = gh(port).get_comments("1").await.unwrap();
+        assert_eq!(comments.len(), 103);
+        assert_eq!(
+            (comments[0].author.as_str(), comments[0].body.as_str()),
+            ("", "")
+        );
+        assert_eq!(
+            request_lines(&log),
+            [
+                "GET /repos/o/r/issues/1/comments?per_page=100&page=1 HTTP/1.1",
+                "GET /repos/o/r/issues/1/comments?per_page=100&page=2 HTTP/1.1",
+            ]
+        );
+
+        let (port, log) = serve_pages(vec![page(100)]);
+        let err = gh(port).get_comments("1").await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            AgentError::ApiError("the issue has more than 10000 comments".into()).to_string()
+        );
+        assert_eq!(request_lines(&log).len(), 100);
     }
 
     #[tokio::test]

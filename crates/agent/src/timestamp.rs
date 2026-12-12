@@ -37,8 +37,20 @@ pub(crate) fn format(value: OffsetDateTime) -> String {
 }
 
 /// Parses RFC 3339 text with any offset and converts it to UTC.
+///
+/// The offset can also have no colon (`+0000`), as in the Jira API.
 pub(crate) fn parse(text: &str) -> Result<OffsetDateTime, time::error::Parse> {
-    OffsetDateTime::parse(text, &Rfc3339).map(|value| value.to_offset(UtcOffset::UTC))
+    let no_colon = text.len().checked_sub(5).is_some_and(|at| {
+        let tail = &text.as_bytes()[at..];
+        matches!(tail[0], b'+' | b'-') && tail[1..].iter().all(u8::is_ascii_digit)
+    });
+    let value = if no_colon {
+        let (head, minutes) = text.split_at(text.len() - 2);
+        OffsetDateTime::parse(&format!("{head}:{minutes}"), &Rfc3339)
+    } else {
+        OffsetDateTime::parse(text, &Rfc3339)
+    };
+    value.map(|value| value.to_offset(UtcOffset::UTC))
 }
 
 /// Serializes `value` as RFC 3339 text in UTC.
@@ -119,6 +131,21 @@ mod tests {
         );
         let value = parse("2026-01-02T11:04:05.5+08:00").unwrap();
         assert_eq!(value.offset(), UtcOffset::UTC);
+    }
+
+    #[test]
+    fn timestamp_with_an_offset_without_a_colon_converts_to_utc() {
+        assert_eq!(
+            round_trip("2026-01-02T03:04:05.000+0000"),
+            "\"2026-01-02T03:04:05Z\""
+        );
+        assert_eq!(
+            round_trip("2026-01-01T21:34:05.120-0530"),
+            "\"2026-01-02T03:04:05.120Z\""
+        );
+        for bad in ["+0000", "2026-0102", "2026-01-02T03:04:05+00", "é0000"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

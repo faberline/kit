@@ -243,6 +243,42 @@ impl<Deps, Output> Default for AgentBuilder<Deps, Output> {
     }
 }
 
+/// What a run has done so far. It stays when a limit drops the run.
+#[derive(Default)]
+struct RunProgress {
+    started: bool,
+    turns_used: u32,
+    revisions: u32,
+    usage: TokenUsage,
+}
+
+impl RunProgress {
+    /// Records the outcome in the span of the run and gives the last event. A
+    /// run that did not start has no event.
+    fn end(&self, span: &tracing::Span, error: Option<&AgentError>) -> Option<AgentEvent> {
+        let (turns_used, revisions) = (self.turns_used, self.revisions);
+        span.record("turns_used", turns_used);
+        span.record("revisions", revisions);
+        match error {
+            None => {
+                span.record("outcome", "ok");
+                Some(AgentEvent::RunCompleted {
+                    turns_used,
+                    revisions,
+                })
+            }
+            Some(e) => {
+                span.record("outcome", tracing::field::display(e));
+                self.started.then(|| AgentEvent::RunFailed {
+                    turns_used,
+                    revisions,
+                    error: e.to_string(),
+                })
+            }
+        }
+    }
+}
+
 impl<Deps, Output> Agent<Deps, Output>
 where
     Deps: Clone + Send + Sync + 'static,
@@ -338,12 +374,18 @@ where
             revisions = tracing::field::Empty,
             outcome = tracing::field::Empty,
         );
-        let mut usage = TokenUsage::default();
+        let mut progress = RunProgress::default();
         let result = self
-            .with_limits(self.run_inner(input.into(), &mut usage))
-            .instrument(span)
+            .with_limits(self.run_inner(input.into(), &mut progress))
+            .instrument(span.clone())
             .await;
-        result.map(|out| (out, usage))
+
+        // A cancel or a timeout drops `run_inner`, so the end of the run is
+        // reported here.
+        if let Some(event) = progress.end(&span, result.as_ref().err()) {
+            self.emit(event);
+        }
+        result.map(|out| (out, progress.usage))
     }
 
     /// Bound a whole run by the configured cancellation token and timeout.
@@ -377,8 +419,8 @@ where
         }
     }
 
-    async fn run_inner(&self, input: String, usage: &mut TokenUsage) -> AgentResult<Output> {
-        let span = tracing::Span::current();
+    async fn run_inner(&self, input: String, progress: &mut RunProgress) -> AgentResult<Output> {
+        progress.started = true;
         self.emit(AgentEvent::run_started(self.model.clone()));
         let mut messages: Vec<Message> = Vec::new();
         if let Some(prompt) = &self.system_prompt {
@@ -390,30 +432,25 @@ where
         }
         messages.push(Message::user(input));
 
-        let mut revisions: u32 = 0;
-        let mut turns_used: u32 = 0;
-        let result: AgentResult<Output> = 'outer: loop {
+        loop {
             // Tool-dispatch loop: keep calling the LLM until it returns a
             // reply with no tool_calls. `turns_used` is cumulative across
             // revision rounds — total LLM calls are bounded by max_turns.
             let content = loop {
-                if turns_used >= self.max_turns {
-                    break 'outer Err(AgentError::MaxTurnsReached(self.max_turns));
+                if progress.turns_used >= self.max_turns {
+                    return Err(AgentError::MaxTurnsReached(self.max_turns));
                 }
-                turns_used += 1;
+                progress.turns_used += 1;
 
                 self.emit(AgentEvent::LlmCallStarted {
-                    turn: turns_used,
+                    turn: progress.turns_used,
                     message_count: messages.len(),
                 });
-                let response = match self.call_llm(&messages).await {
-                    Ok(r) => r,
-                    Err(e) => break 'outer Err(e),
-                };
-                usage.add(&response.usage);
+                let response = self.call_llm(&messages).await?;
+                progress.usage.add(&response.usage);
                 let tool_calls = response.tool_calls.clone().unwrap_or_default();
                 self.emit(AgentEvent::LlmCallCompleted {
-                    turn: turns_used,
+                    turn: progress.turns_used,
                     tool_calls: tool_calls.len(),
                 });
                 if tool_calls.is_empty() {
@@ -423,7 +460,7 @@ where
                 // A reply that the token limit cut can hold half a call, for
                 // example half of a file to write. Do not run it.
                 if response.finish_reason == "length" {
-                    break 'outer Err(AgentError::MalformedLLMResponse(
+                    return Err(AgentError::MalformedLLMResponse(
                         "the token limit cut the reply in a tool call".into(),
                     ));
                 }
@@ -462,7 +499,7 @@ where
             };
 
             match self.finalize(&content) {
-                Ok(out) => break Ok(out),
+                Ok(out) => return Ok(out),
                 // `finalize` fails only with ValidationFailed or
                 // MalformedLLMResponse, so every error here is bounced back
                 // to the LLM through the revision loop.
@@ -471,19 +508,19 @@ where
                     // original error instead of a synthetic budget-exceeded.
                     if self.max_revisions == 0 {
                         self.emit(AgentEvent::ValidationFailed {
-                            revision: revisions,
+                            revision: progress.revisions,
                             error: err.to_string(),
                         });
-                        break Err(err);
+                        return Err(err);
                     }
-                    if revisions >= self.max_revisions {
-                        break Err(AgentError::MaxRevisionsExceeded(self.max_revisions));
+                    if progress.revisions >= self.max_revisions {
+                        return Err(AgentError::MaxRevisionsExceeded(self.max_revisions));
                     }
                     self.emit(AgentEvent::ValidationFailed {
-                        revision: revisions,
+                        revision: progress.revisions,
                         error: err.to_string(),
                     });
-                    revisions += 1;
+                    progress.revisions += 1;
                     let feedback = format!(
                         "Your previous reply could not be used: {err}. Reply with JSON that matches the response schema exactly — no prose, no code fences."
                     );
@@ -491,28 +528,7 @@ where
                     messages.push(Message::user(feedback));
                 }
             }
-        };
-
-        span.record("turns_used", turns_used);
-        span.record("revisions", revisions);
-        match &result {
-            Ok(_) => {
-                span.record("outcome", "ok");
-                self.emit(AgentEvent::RunCompleted {
-                    turns_used,
-                    revisions,
-                });
-            }
-            Err(e) => {
-                span.record("outcome", tracing::field::display(e));
-                self.emit(AgentEvent::RunFailed {
-                    turns_used,
-                    revisions,
-                    error: e.to_string(),
-                });
-            }
         }
-        result
     }
 
     async fn call_llm(&self, messages: &[Message]) -> AgentResult<CompletionResponse> {

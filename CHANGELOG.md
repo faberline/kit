@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `JiraIntegration` works with Jira Cloud: it reads the dates that Jira sends, and it uses the current search endpoint. Before, `get_issue`, `list_issues` and `get_comments` returned an error. The issue state does not depend on the language of the account (#1652).
+- agent: `get_comments` and `get_issue` of the GitHub, GitLab and Jira integrations read every page of comments, oldest first. Before, they read only the first page (#1652).
+- agent: the token count and `truncate` for OpenAI models take linear time. Before, a long text without spaces, such as Chinese text, could take minutes, and a very long run of spaces was a panic. The count of a word of more than 1000 characters can differ by a few tokens (#1652).
+- agent: a run that a timeout or a cancel stops emits `RunFailed` and records its outcome in the span. Before, it had no final event (#1652).
 - frame, arraykit: `Series::expanding` reads the series once. `Series::interpolate`, `DataFrame::pivot` and `NdArray::interp` find a neighbour or a key without a scan of all of them. Before, the time grew with the square of the length (#1651).
 - frame: a workbook with a quoted field that has no end is an error, and a byte order mark at the start is removed. Before, the sheets after the quote, or the first sheet, were lost with no error (#1651).
 - scikit: `fft` and `ifft` take O(n log n) time for each length. Before, a length that is not a power of two took O(n^2) time, and the error grew with the length. The p-value of `ljung_box` is correct for more than about 1 000 lags (#1651).

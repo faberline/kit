@@ -2,10 +2,11 @@
 //! to every subscriber attached via `AgentBuilder::events`.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agent::{
-    Agent, AgentError, AgentEvent, AgentResult, CompletionRequest, CompletionResponse, EventBus,
-    LLMProvider, Schema, StreamResponse, ToolCall, ToolSpec,
+    Agent, AgentError, AgentEvent, AgentResult, CancellationToken, CompletionRequest,
+    CompletionResponse, EventBus, LLMProvider, Schema, StreamResponse, ToolCall, ToolSpec,
 };
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -174,4 +175,72 @@ async fn validation_failure_emits_run_failed_event() {
         .iter()
         .any(|e| matches!(e, AgentEvent::ValidationFailed { revision: 0, .. })));
     assert!(matches!(events.last(), Some(AgentEvent::RunFailed { .. })));
+}
+
+/// Asks for a tool in the first turn, and never answers the second one.
+struct StuckProvider;
+
+#[async_trait]
+impl LLMProvider for StuckProvider {
+    fn provider_name(&self) -> &str {
+        "stuck"
+    }
+    fn supported_models(&self) -> Vec<String> {
+        vec!["test-model".into()]
+    }
+    async fn complete(&self, req: CompletionRequest) -> AgentResult<CompletionResponse> {
+        if req.messages.len() > 1 {
+            std::future::pending::<()>().await;
+        }
+        Ok(reply_with_tool("missing", serde_json::json!({}), "call_1"))
+    }
+    async fn complete_stream(&self, _req: CompletionRequest) -> AgentResult<StreamResponse> {
+        Err(AgentError::NotSupported("stream".into()))
+    }
+}
+
+fn last_event(events: &[AgentEvent]) -> (u32, &str) {
+    match events.last() {
+        Some(AgentEvent::RunFailed {
+            turns_used, error, ..
+        }) => (*turns_used, error),
+        other => panic!("last event must be RunFailed, got: {other:?}"),
+    }
+}
+
+/// Before, a run that a limit stopped had no final event (#1652).
+#[tokio::test(start_paused = true)]
+async fn a_timeout_or_a_cancel_emits_run_failed() {
+    let bus: Arc<EventBus<AgentEvent>> = Arc::new(EventBus::new());
+    let mut sub = bus.subscribe();
+    let token = CancellationToken::new();
+    let builder = || {
+        Agent::<(), String>::builder()
+            .provider(Arc::new(StuckProvider))
+            .model("test-model")
+            .deps(())
+            .events(bus.clone())
+    };
+
+    let agent = builder().timeout(Duration::from_secs(1)).build().unwrap();
+    let err = agent.run("wait").await.unwrap_err();
+    assert!(matches!(err, AgentError::Timeout(_)), "{err:?}");
+    let events = sub.try_drain();
+    assert!(matches!(events[0], AgentEvent::RunStarted { .. }));
+    assert_eq!(last_event(&events), (2, err.to_string().as_str()));
+
+    let agent = builder().cancellation_token(token.clone()).build().unwrap();
+    let cancel = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        token.cancel();
+    };
+    let (result, ()) = tokio::join!(agent.run("wait"), cancel);
+    let err = result.unwrap_err();
+    assert!(matches!(err, AgentError::Cancelled), "{err:?}");
+    assert_eq!(last_event(&sub.try_drain()), (2, err.to_string().as_str()));
+
+    // A run that never started has no events.
+    let err = agent.run("wait").await.unwrap_err();
+    assert!(matches!(err, AgentError::Cancelled), "{err:?}");
+    assert!(sub.try_drain().is_empty());
 }
