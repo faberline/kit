@@ -62,8 +62,10 @@ pub struct Request {
     pub timeout: Option<Duration>,
 }
 
-/// Prints all fields. Secret header values, cookie values, the authentication secret, the
-/// values of the query and the user info and fragment of the URL print as `[REDACTED]`.
+/// Prints all fields. The body prints as its kind and its size. Cookie values, the
+/// authentication secret, the values of the query and of the path parameters, the user info and
+/// fragment of the URL, and the value of each header that is not a plain one such as
+/// `Content-Type` print as `[REDACTED]`.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Request")
@@ -77,11 +79,11 @@ impl std::fmt::Debug for Request {
             )
             .field(
                 "query_params",
-                &crate::redact::Query::of(&self.query_params),
+                &crate::redact::Params::of(&self.query_params),
             )
             .field("cookies", &self.cookies)
             .field("body", &self.body)
-            .field("path_params", &self.path_params)
+            .field("path_params", &crate::redact::Params::of(&self.path_params))
             .field("auth", &self.auth)
             .field("timeout", &self.timeout)
             .finish()

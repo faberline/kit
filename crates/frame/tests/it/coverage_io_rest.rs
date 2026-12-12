@@ -201,9 +201,8 @@ fn workbook_default_is_empty() {
 }
 
 #[test]
-fn workbook_from_string_without_sheet_marker_is_empty() {
-    let wb = Workbook::from_string("a,b\n1,2\n").unwrap();
-    assert_eq!(wb.nsheets(), 0);
+fn workbook_from_string_without_sheet_marker_is_an_error() {
+    assert!(Workbook::from_string("a,b\n1,2\n").is_err());
 }
 
 #[test]
@@ -282,7 +281,7 @@ fn abs_negative_float_becomes_positive() {
 fn interpolate_linear_with_one_number_fills_forward() {
     // pandas: pd.Series([nan, 2.0, nan]).interpolate() -> [nan, 2.0, 2.0]
     let s = Series::new(vec![Value::Null, Value::Float(2.0), Value::Null]);
-    let out = s.interpolate_method("linear");
+    let out = s.interpolate_method("linear").unwrap();
     assert_eq!(
         out.values(),
         &[Value::Null, Value::Float(2.0), Value::Float(2.0)]
@@ -292,7 +291,7 @@ fn interpolate_linear_with_one_number_fills_forward() {
 #[test]
 fn interpolate_linear_leading_null_stays_null() {
     let s = Series::new(vec![Value::Null, Value::Float(1.0), Value::Float(3.0)]);
-    let out = s.interpolate_method("linear");
+    let out = s.interpolate_method("linear").unwrap();
     assert_eq!(
         out.values(),
         &[Value::Null, Value::Float(1.0), Value::Float(3.0)]
@@ -302,6 +301,6 @@ fn interpolate_linear_leading_null_stays_null() {
 #[test]
 fn interpolate_nearest_all_null_is_unchanged() {
     let s = Series::new(vec![Value::Null, Value::Null]);
-    let out = s.interpolate_method("nearest");
+    let out = s.interpolate_method("nearest").unwrap();
     assert_eq!(out.values(), &[Value::Null, Value::Null]);
 }

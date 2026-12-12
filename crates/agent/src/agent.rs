@@ -364,10 +364,13 @@ where
         &self,
         input: impl Into<String>,
     ) -> AgentResult<(Output, TokenUsage)> {
+        // A span reads its fields only when a subscriber listens. Compute them outside, so that
+        // the same code runs with and without one.
+        let tools = self.tools.len();
         let span = info_span!(
             "agent.run",
             agent.model = %self.model,
-            agent.tools = self.tools.len(),
+            agent.tools = tools,
             agent.max_turns = self.max_turns,
             agent.max_revisions = self.max_revisions,
             turns_used = tracing::field::Empty,
@@ -532,11 +535,12 @@ where
     }
 
     async fn call_llm(&self, messages: &[Message]) -> AgentResult<CompletionResponse> {
+        let (message_count, tool_count) = (messages.len(), self.tools.len());
         let span = info_span!(
             "llm.call",
             llm.model = %self.model,
-            llm.message_count = messages.len(),
-            llm.tool_count = self.tools.len(),
+            llm.message_count = message_count,
+            llm.tool_count = tool_count,
         );
         async move {
             let mut request = CompletionRequest::new(messages.to_vec(), self.model.clone());

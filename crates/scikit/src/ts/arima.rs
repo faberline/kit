@@ -99,9 +99,9 @@ impl ArimaModel {
     /// # Errors
     ///
     /// Returns [`TsError::InsufficientData`] if `data` has fewer than `p + d + q + 2`
-    /// values. With `q > 0`, returns [`TsError::InvalidParameter`] if `data` or its
-    /// differences hold a value that is not finite, and [`TsError::ConvergenceFailed`] if
-    /// the search finds no optimum.
+    /// values, and [`TsError::InvalidParameter`] if `data` or its differences hold a value
+    /// that is not finite. With `q > 0`, returns [`TsError::ConvergenceFailed`] if the
+    /// search finds no optimum.
     ///
     /// # Examples
     ///
@@ -137,6 +137,11 @@ impl ArimaModel {
         let scale = diffed.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         let unit = if scale > 0.0 { scale } else { 1.0 };
         let centered: Vec<f64> = diffed.iter().map(|x| (x - mean) / unit).collect();
+        if centered.iter().any(|x| !x.is_finite()) {
+            return Err(TsError::InvalidParameter(
+                "the data or the differences hold a value that is not finite".into(),
+            ));
+        }
 
         // Step 2: Yule-Walker for a pure AR model, and a joint CSS fit with an MA part.
         let (ar_coeffs, ma_coeffs) = match (order.p, order.q) {
@@ -862,11 +867,6 @@ fn hannan_rissanen(data: &[f64], p: usize, q: usize) -> Option<(Vec<f64>, Vec<f6
 /// `scale` is the largest absolute value of the series before centering, as for
 /// [`yule_walker`].
 fn fit_arma_css(data: &[f64], p: usize, q: usize, scale: f64) -> Result<(Vec<f64>, Vec<f64>)> {
-    if data.iter().any(|x| !x.is_finite()) {
-        return Err(TsError::InvalidParameter(
-            "the data or the differences hold a value that is not finite".into(),
-        ));
-    }
     let n = data.len();
     let variance = data.iter().map(|x| x * x).sum::<f64>() / n as f64;
     if n <= p.max(q) || super::acf::is_constant(variance, scale, n) {
@@ -967,6 +967,21 @@ mod tests {
         assert_eq!(model.ar_coeffs().len(), 2);
         assert_eq!(model.ma_coeffs().len(), 1);
         assert!(model.intercept().is_finite());
+    }
+
+    #[test]
+    fn data_that_is_not_finite_is_an_error_for_each_order() {
+        for (p, d, q) in [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 1)] {
+            for value in [f64::NAN, f64::INFINITY] {
+                let mut data: Vec<f64> = (0..20).map(|i| (i as f64).sin()).collect();
+                data[4] = value;
+                let fit = ArimaModel::fit(&data, ArimaOrder::new(p, d, q));
+                assert!(
+                    matches!(fit, Err(TsError::InvalidParameter(_))),
+                    "{p} {d} {q}"
+                );
+            }
+        }
     }
 
     #[test]

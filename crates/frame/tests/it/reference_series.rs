@@ -176,14 +176,14 @@ fn clip_matches_pandas() {
 #[test]
 fn drop_duplicates_matches_pandas() {
     assert_close(
-        small().drop_duplicates("first").len() as f64,
+        small().drop_duplicates("first").unwrap().len() as f64,
         "series.drop_duplicates.small.len",
     );
 }
 
 #[test]
 fn duplicated_matches_pandas() {
-    let dup = small().duplicated("first");
+    let dup = small().duplicated("first").unwrap();
     assert_close(
         dup.iter().filter(|&&b| b).count() as f64,
         "series.duplicated.small.count",

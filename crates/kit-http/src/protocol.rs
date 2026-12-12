@@ -30,7 +30,8 @@ pub enum BodyMode {
 
 /// The normalized head of a request: protocol, method, path, query and headers.
 ///
-/// `Debug` prints the value of a secret header and each value of the query as `[REDACTED]`.
+/// `Debug` prints each value of the query as `[REDACTED]`, and so the value of each header
+/// that is not a plain one such as `Content-Type`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NativeRequestHead {
@@ -51,7 +52,7 @@ impl std::fmt::Debug for NativeRequestHead {
         f.debug_struct("NativeRequestHead")
             .field("protocol", &self.protocol)
             .field("method", &self.method)
-            .field("path", &self.path)
+            .field("path", &crate::redact::url(&self.path))
             .field(
                 "query_string",
                 &self
@@ -122,7 +123,8 @@ impl NativeRequestHead {
 
 /// The normalized head of a response: status code, headers and body mode.
 ///
-/// `Debug` prints the value of a secret header as `[REDACTED]`.
+/// `Debug` prints the value of each header that is not a plain one such as `Content-Type` as
+/// `[REDACTED]`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NativeResponseHead {

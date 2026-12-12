@@ -164,6 +164,11 @@ where
 /// `success = true` when the length of the gradient is below `tol`. It stops with
 /// `success = false` after `max_iter` iterations, or when no step along the search
 /// direction lowers `f`.
+///
+/// # Errors
+///
+/// Returns [`OptimizeError::InvalidInput`] for an empty `x0`, and when `grad` returns a vector
+/// whose length is not the length of `x0`.
 pub fn bfgs<F, G>(f: F, grad: G, x0: &[f64], max_iter: usize, tol: f64) -> Result<MinimizeResult>
 where
     F: Fn(&[f64]) -> f64,
@@ -175,7 +180,18 @@ where
     }
 
     let mut x = x0.to_vec();
-    let mut g = grad(&x);
+    let checked_grad = |x: &[f64]| {
+        let g = grad(x);
+        if g.len() == n {
+            Ok(g)
+        } else {
+            Err(OptimizeError::InvalidInput(format!(
+                "grad returned {} values for {n} variables",
+                g.len()
+            )))
+        }
+    };
+    let mut g = checked_grad(&x)?;
 
     // Initialize inverse Hessian as identity
     let mut h_inv = vec![vec![0.0; n]; n];
@@ -237,7 +253,7 @@ where
         x = x_new;
 
         // Update gradient
-        let g_new = grad(&x);
+        let g_new = checked_grad(&x)?;
         let y: Vec<f64> = g_new
             .iter()
             .zip(g.iter())
@@ -490,5 +506,24 @@ mod tests {
         assert_eq!(result.nit, 3);
         assert_eq!(result.fun, f(&result.x));
         assert!(result.fun < f(&[-1.2, 1.0]));
+    }
+
+    #[test]
+    fn bfgs_refuses_a_gradient_of_the_wrong_length() {
+        let f = |p: &[f64]| p.iter().map(|v| v * v).sum::<f64>();
+        let short = |p: &[f64]| vec![2.0 * p[0]];
+        let later = |p: &[f64]| {
+            let all: Vec<f64> = p.iter().map(|v| 2.0 * v).collect();
+            all[..if p[0] == 1.0 { 2 } else { 1 }].to_vec()
+        };
+        type Value<'a> = &'a dyn Fn(&[f64]) -> f64;
+        type Gradient<'a> = &'a dyn Fn(&[f64]) -> Vec<f64>;
+        for grad in [&short as Gradient, &later as Gradient] {
+            let error = bfgs(&f as Value, grad, &[1.0, 1.0], 20, 1e-8).unwrap_err();
+            assert!(
+                error.to_string().contains("1 values for 2 variables"),
+                "{error}"
+            );
+        }
     }
 }

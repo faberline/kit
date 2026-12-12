@@ -80,8 +80,8 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::from_records | DataFrame.from_records | partial | crates/frame/src/frame/dataframe.rs; column names sorted; a missing value is Null; no index argument |
 | DataFrame::to_records | DataFrame.to_dict(orient='records') | partial | crates/frame/src/frame/dataframe.rs; returns maps, not ordered records |
 | DataFrame::to_dict | DataFrame.to_dict(orient='list') | has | crates/frame/src/frame/dataframe.rs |
-| DataFrame::duplicated | DataFrame.duplicated | partial | crates/frame/src/frame/dataframe.rs; keep is a string; any value other than first or last marks every copy |
-| DataFrame::drop_duplicates | DataFrame.drop_duplicates | partial | crates/frame/src/frame/dataframe.rs; keep is a string; any value other than first or last drops every copy |
+| DataFrame::duplicated | DataFrame.duplicated | partial | crates/frame/src/frame/dataframe.rs; keep is first, last or none; none is keep=False |
+| DataFrame::drop_duplicates | DataFrame.drop_duplicates | partial | crates/frame/src/frame/dataframe.rs; keep is first, last or none; none is keep=False |
 | DataFrame::corr | DataFrame.corr | partial | crates/frame/src/frame/dataframe.rs; Pearson only; a pair without variance gives 0.0, not NaN |
 | DataFrame::pivot | DataFrame.pivot | partial | crates/frame/src/frame/dataframe.rs; no aggregation; a repeated index and column pair is an error, as in pandas; rows and columns in order of first appearance, pandas sorts them |
 | DataFrame::melt | DataFrame.melt | partial | crates/frame/src/frame/dataframe.rs; fixed names variable and value; no var_name or value_name argument |
@@ -192,8 +192,8 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::var | Series.var | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
 | Series::median | Series.median | partial | crates/frame/src/frame/series.rs; error on empty or all-Null input; pandas gives NaN |
 | Series::rank | Series.rank | partial | crates/frame/src/frame/series.rs; average method, ascending only; a Null stays Null, as pandas gives NaN |
-| Series::duplicated | Series.duplicated | partial | crates/frame/src/frame/series.rs; keep is a string; any value other than first or last marks every copy |
-| Series::drop_duplicates | Series.drop_duplicates | partial | crates/frame/src/frame/series.rs; keep is a string; any value other than first or last drops every copy |
+| Series::duplicated | Series.duplicated | partial | crates/frame/src/frame/series.rs; keep is first, last or none; none is keep=False |
+| Series::drop_duplicates | Series.drop_duplicates | partial | crates/frame/src/frame/series.rs; keep is first, last or none; none is keep=False |
 | Series::isin | Series.isin | has | crates/frame/src/frame/series.rs |
 | Series::between | Series.between | has | crates/frame/src/frame/series.rs |
 | Series::replace | Series.replace(a, b) | has | crates/frame/src/frame/series.rs |
@@ -202,7 +202,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::quantile | Series.quantile | partial | crates/frame/src/frame/series.rs; linear interpolation only; error on empty or all-Null input; pandas gives NaN |
 | Series::corr | Series.corr | partial | crates/frame/src/frame/series.rs; returns 0.0 when a series has no variance; pandas gives NaN |
 | Series::rolling | Series.rolling | partial | crates/frame/src/frame/series.rs; no center or closed argument |
-| Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int, float, str and bool only; another name keeps the data |
+| Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int, float, str and bool only; text that is not a number becomes Null, pandas raises ValueError |
 | Series::where_cond | Series.where | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::mask | Series.mask | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::abs | Series.abs | has | crates/frame/src/frame/series.rs |

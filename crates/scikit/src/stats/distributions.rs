@@ -815,9 +815,13 @@ pub fn beta_fn(a: f64, b: f64) -> f64 {
 
 /// Lower incomplete gamma function γ(s, x).
 ///
-/// Series expansion with at most 10_000 terms. Returns NaN when it does not converge.
+/// Series expansion with at most 10_000 terms. Returns NaN when it does not converge, and for
+/// a negative `s` or `x`, as SciPy does.
 pub fn lower_incomplete_gamma(s: f64, x: f64) -> f64 {
-    if x <= 0.0 {
+    if s < 0.0 || x < 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
         return 0.0;
     }
 
@@ -980,8 +984,12 @@ fn beta_series(a: f64, b: f64, x: f64) -> f64 {
 /// uses a power series instead of the continued fraction.
 ///
 /// The result is NaN when the continued fraction does not converge. That needs an `a` or a `b`
-/// above about 1e16.
+/// above about 1e16. The result is also NaN for a negative `a` or `b` and for an `x` outside 0
+/// to 1, as in SciPy.
 pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
+    if a < 0.0 || b < 0.0 || !(0.0..=1.0).contains(&x) {
+        return f64::NAN;
+    }
     incomplete_beta_xy(a, b, x, 1.0 - x)
 }
 
@@ -1885,5 +1893,20 @@ mod tests {
         close(f_sf(2.0, 2.0, 1.0), 0.5);
         assert_eq!(f_sf(2.0, 2.0, f64::INFINITY), 0.0);
         assert_eq!(f_sf(2.0, 2.0, 0.0), 1.0);
+    }
+
+    /// SciPy: `betainc` and `gammainc` give NaN outside the domain.
+    #[test]
+    fn incomplete_functions_give_nan_outside_the_domain() {
+        let nan = f64::NAN;
+        for (a, b, x) in [(1.0, 2.0, 2.0), (1.0, 2.0, -0.1), (1.0, 2.0, nan)] {
+            assert!(incomplete_beta(a, b, x).is_nan(), "{a} {b} {x}");
+        }
+        for (a, b) in [(-1.0, 2.0), (1.0, -2.0)] {
+            assert!(incomplete_beta(a, b, 0.0).is_nan(), "{a} {b}");
+        }
+        assert!(lower_incomplete_gamma(1.0, -2.0).is_nan());
+        assert!(lower_incomplete_gamma(-1.0, 0.0).is_nan());
+        assert_eq!(lower_incomplete_gamma(1.0, 0.0), 0.0);
     }
 }

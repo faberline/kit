@@ -154,10 +154,14 @@ impl HttpClient {
                 Ok(response) => response,
                 Err(err) => match self.error_retry_delay(&err, &request, retries_done) {
                     Some(delay) => {
+                        // Computed outside of the event, so that the same code runs with and
+                        // without a subscriber.
+                        let (category, retry) = (err.category(), retries_done + 1);
+                        let delay_ms = delay.as_millis() as u64;
                         tracing::warn!(
-                            category = ?err.category(),
-                            retry = retries_done + 1,
-                            delay_ms = delay.as_millis() as u64,
+                            category = ?category,
+                            retry,
+                            delay_ms,
                             "retrying request after error"
                         );
                         tokio::time::sleep(delay).await;
@@ -182,10 +186,11 @@ impl HttpClient {
                     && is_retry_safe(request.method)
                 {
                     let delay = cfg.delay_for(retries_done, retry_after(&response));
+                    let (retry, delay_ms) = (retries_done + 1, delay.as_millis() as u64);
                     tracing::warn!(
                         status = response.status_code,
-                        retry = retries_done + 1,
-                        delay_ms = delay.as_millis() as u64,
+                        retry,
+                        delay_ms,
                         "retrying request"
                     );
                     tokio::time::sleep(delay).await;

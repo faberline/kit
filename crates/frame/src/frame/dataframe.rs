@@ -2,7 +2,7 @@
 
 use super::error::{FrameError, Result};
 use super::index::Index;
-use super::series::Series;
+use super::series::{mark_duplicates, Series};
 use super::value::{cmp_nulls_last, Value};
 use std::collections::HashMap;
 
@@ -748,69 +748,33 @@ impl DataFrame {
     }
 
     /// Check for duplicate rows.
+    ///
+    /// `subset` names the columns to compare, or `None` for all columns. `keep` is as for
+    /// [`Series::duplicated`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::ColumnNotFound`] for an unknown column, and
+    /// [`FrameError::InvalidOperation`] for an unknown value of `keep`.
     pub fn duplicated(&self, subset: Option<&[&str]>, keep: &str) -> Result<Vec<bool>> {
         let cols = match subset {
-            Some(names) => {
-                let cols: Result<Vec<_>> = names.iter().map(|&n| self.get(n)).collect();
-                cols?
-            }
+            Some(names) => names
+                .iter()
+                .map(|&n| self.get(n))
+                .collect::<Result<Vec<_>>>()?,
             None => self.columns.iter().collect(),
         };
-
-        let mut seen: HashMap<Vec<Value>, usize> = HashMap::new();
-        let mut result = vec![false; self.nrows()];
-
-        match keep {
-            "first" => {
-                for (i, slot) in result.iter_mut().enumerate() {
-                    let key: Vec<Value> = cols
-                        .iter()
-                        .map(|c| c.iloc(i).cloned().unwrap_or(Value::Null))
-                        .collect();
-                    if let std::collections::hash_map::Entry::Vacant(e) = seen.entry(key) {
-                        e.insert(i);
-                    } else {
-                        *slot = true;
-                    }
-                }
-            }
-            "last" => {
-                for i in 0..self.nrows() {
-                    let key: Vec<Value> = cols
-                        .iter()
-                        .map(|c| c.iloc(i).cloned().unwrap_or(Value::Null))
-                        .collect();
-                    if let Some(&prev_idx) = seen.get(&key) {
-                        result[prev_idx] = true;
-                    }
-                    seen.insert(key, i);
-                }
-            }
-            _ => {
-                let mut counts: HashMap<Vec<Value>, usize> = HashMap::new();
-                for i in 0..self.nrows() {
-                    let key: Vec<Value> = cols
-                        .iter()
-                        .map(|c| c.iloc(i).cloned().unwrap_or(Value::Null))
-                        .collect();
-                    *counts.entry(key).or_insert(0) += 1;
-                }
-                for (i, slot) in result.iter_mut().enumerate() {
-                    let key: Vec<Value> = cols
-                        .iter()
-                        .map(|c| c.iloc(i).cloned().unwrap_or(Value::Null))
-                        .collect();
-                    if counts.get(&key).map(|&c| c > 1).unwrap_or(false) {
-                        *slot = true;
-                    }
-                }
-            }
-        }
-
-        Ok(result)
+        let rows: Vec<Vec<&Value>> = (0..self.nrows())
+            .map(|i| cols.iter().map(|c| &c.values()[i]).collect())
+            .collect();
+        mark_duplicates(&rows, keep)
     }
 
-    /// Drop duplicate rows.
+    /// Drop duplicate rows. `subset` and `keep` are as for [`duplicated`](Self::duplicated).
+    ///
+    /// # Errors
+    ///
+    /// As [`duplicated`](Self::duplicated).
     pub fn drop_duplicates(&self, subset: Option<&[&str]>, keep: &str) -> Result<DataFrame> {
         let mask: Vec<bool> = self.duplicated(subset, keep)?.iter().map(|&d| !d).collect();
         self.filter(&mask)
@@ -970,7 +934,7 @@ impl DataFrame {
     /// If n is larger than the row count, all rows are returned.
     /// If n is 0, the result has no rows and keeps the columns.
     pub fn sample_seeded(&self, n: usize, seed: u64) -> Result<DataFrame> {
-        use std::collections::HashSet;
+        use std::collections::HashMap;
 
         let nrows = self.nrows();
         let n = n.min(nrows);
@@ -982,13 +946,19 @@ impl DataFrame {
         // differ by that constant would give the same rows, one place apart.
         let mut state = seed;
         state = next_random(&mut state);
-        let mut seen: HashSet<usize> = HashSet::new();
+        // The first n steps of a Fisher-Yates shuffle of the row positions: n draws for each n.
+        // The map holds only the places whose position changed.
+        let mut moved: HashMap<usize, usize> = HashMap::new();
         let mut indices: Vec<usize> = Vec::with_capacity(n);
-        while indices.len() < n {
-            let idx = sample_position(&mut state, nrows as u64) as usize;
-            if seen.insert(idx) {
-                indices.push(idx);
-            }
+        for place in 0..n {
+            let other = place + sample_position(&mut state, (nrows - place) as u64) as usize;
+            let here = moved.remove(&place).unwrap_or(place);
+            let drawn = if other == place {
+                here
+            } else {
+                moved.insert(other, here).unwrap_or(other)
+            };
+            indices.push(drawn);
         }
         self.iloc(&indices)
     }

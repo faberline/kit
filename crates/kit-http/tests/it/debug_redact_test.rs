@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use kit_http::client::request::{ExtractedAuth, ExtractedBody, ExtractedRequest};
 use kit_http::client::response::HttpResponseBuilder;
 use kit_http::client::{AuthMiddleware, HttpClient, HttpClientConfig};
-use kit_http::http::{Auth, Cookie, HttpMethod, Request, Response};
+use kit_http::http::{Auth, Cookie, HttpMethod, MultipartField, Request, RequestBody, Response};
 use kit_http::protocol::{HttpProtocol, NativeRequestHead};
 use kit_http::request_response;
 
@@ -142,7 +142,7 @@ fn extracted_request_hides_auth_and_secret_headers() {
 fn schema_request_and_response_hide_secrets() {
     let headers = HashMap::from([
         ("cookie".to_string(), format!("session={SECRET}")),
-        ("x-trace".to_string(), "abc".to_string()),
+        ("accept".to_string(), "abc".to_string()),
     ]);
     let cookie = request_response::Cookie::new(
         "session".into(),
@@ -169,7 +169,7 @@ fn schema_request_and_response_hide_secrets() {
     req.path_params = None;
     let text = format!("{req:?}");
     assert_hidden(&text);
-    assert!(text.contains(r#""x-trace": "abc""#), "{text}");
+    assert!(text.contains(r#""accept": "abc""#), "{text}");
 
     let mut res = request_response::Response::new(
         200,
@@ -253,10 +253,123 @@ fn urls_and_query_values_are_hidden() {
 fn streaming_response_hides_secret_headers() {
     let res = kit_http::app::StreamingResponse::new(200).with_headers(HashMap::from([
         ("set-cookie".to_string(), format!("session={SECRET}")),
-        ("x-trace".to_string(), "abc".to_string()),
+        ("accept".to_string(), "abc".to_string()),
     ]));
     let text = format!("{res:?}");
     assert_hidden(&text);
-    assert!(text.contains(r#""x-trace": "abc""#), "{text}");
+    assert!(text.contains(r#""accept": "abc""#), "{text}");
     assert!(text.contains("status_code: 200"), "{text}");
+}
+
+#[test]
+fn bodies_show_the_kind_and_the_size_only() {
+    let field = || {
+        MultipartField::new("file", SECRET.into())
+            .with_filename(SECRET)
+            .with_mime_type("text/plain")
+    };
+    let pair = || (SECRET.to_string(), SECRET.to_string());
+    let json = || serde_json::json!({ "password": SECRET });
+    for (body, extracted, shown) in [
+        (RequestBody::None, ExtractedBody::None, "None"),
+        (
+            RequestBody::Json(json()),
+            ExtractedBody::Json(json()),
+            "Json(27 bytes)",
+        ),
+        (
+            RequestBody::Form(HashMap::from([pair()])),
+            ExtractedBody::Form(vec![pair()]),
+            "Form(1 fields)",
+        ),
+        (
+            RequestBody::Multipart(vec![field()]),
+            ExtractedBody::Multipart(vec![field()]),
+            "Multipart(1 fields)",
+        ),
+        (
+            RequestBody::Bytes(SECRET.into()),
+            ExtractedBody::Bytes(SECRET.into()),
+            "Bytes(12 bytes)",
+        ),
+        (
+            RequestBody::Text(SECRET.into()),
+            ExtractedBody::Text(SECRET.into()),
+            "Text(12 bytes)",
+        ),
+    ] {
+        assert_eq!(format!("{body:?}"), shown);
+        assert_eq!(format!("{extracted:?}"), shown);
+    }
+    assert_eq!(
+        format!("{:?}", field()),
+        r#"MultipartField { name: "file", filename: Some("[REDACTED]"), mime_type: Some("text/plain"), data: 12 bytes }"#
+    );
+}
+
+#[test]
+fn requests_and_responses_hide_the_body_and_the_path_parameters() {
+    let params = HashMap::from([("id".to_string(), SECRET.to_string())]);
+    let shown = r#"{"id": "[REDACTED]"}"#;
+
+    let mut req = Request::new(HttpMethod::Post, "/x").text(SECRET);
+    req.path_params = params.clone();
+    let text = format!("{req:?}");
+    assert_hidden(&text);
+    assert!(text.contains("body: Text(12 bytes)"), "{text}");
+    assert!(text.contains(&format!("path_params: {shown}")), "{text}");
+
+    let res = Response::new(200).with_body(SECRET.into());
+    let builder = HttpResponseBuilder::new().body(SECRET.into());
+    for text in [format!("{res:?}"), format!("{builder:?}")] {
+        assert!(!text.contains(SECRET), "{text}");
+        assert!(text.contains("body: 12 bytes"), "{text}");
+    }
+
+    let req = request_response::Request::new(
+        "POST".into(),
+        format!("/x?key={SECRET}"),
+        HashMap::new(),
+        HashMap::new(),
+        Vec::new(),
+        SECRET.into(),
+        params,
+    )
+    .expect("valid request");
+    let text = format!("{req:?}");
+    assert_hidden(&text);
+    assert!(text.contains(r#"path: "/x?key=[REDACTED]""#), "{text}");
+    assert!(text.contains("body: Some(12 bytes)"), "{text}");
+    assert!(
+        text.contains(&format!("path_params: Some({shown})")),
+        "{text}"
+    );
+
+    let res = request_response::Response::new(
+        200,
+        SECRET.into(),
+        HashMap::new(),
+        Vec::new(),
+        "text/plain".into(),
+    )
+    .expect("valid response");
+    let text = format!("{res:?}");
+    assert!(!text.contains(SECRET), "{text}");
+    assert!(text.contains("body: Some(12 bytes)"), "{text}");
+}
+
+#[test]
+fn a_header_that_is_not_plain_is_hidden() {
+    for name in [
+        "Location",
+        "X-Amz-Security-Token",
+        "X-CSRF-Token",
+        "X-Hub-Signature-256",
+        "X-Unknown",
+    ] {
+        assert_hidden(&format!(
+            "{:?}",
+            Response::new(200).with_header(name, SECRET)
+        ));
+    }
 }

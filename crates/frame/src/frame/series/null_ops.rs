@@ -1,5 +1,6 @@
 //! Null handling for Series (pandas-style).
 
+use super::super::error::{FrameError, Result};
 use super::super::value::Value;
 use super::Series;
 
@@ -110,7 +111,7 @@ impl Series {
     /// assert_eq!(filled.iloc(1).unwrap(), &Value::Float(2.0));
     /// ```
     pub fn interpolate(&self) -> Series {
-        self.interpolate_method("linear")
+        self.interpolate_linear()
     }
 
     /// Interpolate missing values using the specified method.
@@ -120,12 +121,19 @@ impl Series {
     /// - "ffill": Forward fill (same as ffill())
     /// - "bfill": Backward fill (same as bfill())
     /// - "nearest": Use nearest valid value
-    pub fn interpolate_method(&self, method: &str) -> Series {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrameError::InvalidOperation`] for another method name.
+    pub fn interpolate_method(&self, method: &str) -> Result<Series> {
         match method {
-            "ffill" => self.ffill(),
-            "bfill" => self.bfill(),
-            "nearest" => self.interpolate_nearest(),
-            _ => self.interpolate_linear(),
+            "linear" => Ok(self.interpolate_linear()),
+            "ffill" => Ok(self.ffill()),
+            "bfill" => Ok(self.bfill()),
+            "nearest" => Ok(self.interpolate_nearest()),
+            _ => Err(FrameError::InvalidOperation(format!(
+                "unknown interpolation method {method:?}"
+            ))),
         }
     }
 

@@ -272,7 +272,8 @@ impl ToolExecutor {
         tool_name: &str,
         arguments: serde_json::Value,
     ) -> AgentResult<serde_json::Value> {
-        debug!("Executing tool: {} with args: {:?}", tool_name, arguments);
+        // The arguments can hold a secret, so they do not go into the log.
+        debug!("Executing tool: {tool_name}");
 
         let tool = self
             .registry
@@ -303,13 +304,10 @@ impl ToolExecutor {
                     return Ok(output);
                 }
                 Err(e) if tool.is_idempotent() && attempt < self.max_retries => {
-                    warn!(
-                        "Tool {} execution failed (attempt {}): {}. Retrying...",
-                        tool_name,
-                        attempt + 1,
-                        e
-                    );
                     attempt += 1;
+                    warn!(
+                        "Tool {tool_name} execution failed (attempt {attempt}): {e}. Retrying..."
+                    );
                 }
                 Err(e) => {
                     error!("Tool {} execution failed: {}", tool_name, e);

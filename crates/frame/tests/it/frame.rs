@@ -340,14 +340,14 @@ mod series_tests {
     #[test]
     fn test_series_duplicated() {
         let s = Series::new(vec![1, 2, 2, 3, 3, 3]);
-        let dups = s.duplicated("first");
+        let dups = s.duplicated("first").unwrap();
         assert_eq!(dups, vec![false, false, true, false, true, true]);
     }
 
     #[test]
     fn test_series_drop_duplicates() {
         let s = Series::new(vec![1, 2, 2, 3, 3, 3]);
-        let unique = s.drop_duplicates("first");
+        let unique = s.drop_duplicates("first").unwrap();
         assert_eq!(unique.len(), 3);
     }
 
@@ -412,7 +412,7 @@ mod series_tests {
             Value::Null,
             Value::Float(10.0),
         ]);
-        let filled = s.interpolate_method("nearest");
+        let filled = s.interpolate_method("nearest").unwrap();
         // Position 1 is closer to 0 (1.0), position 2 is closer to 3 (10.0)
         assert!(filled.iloc(1).unwrap().as_float().is_some());
         assert!(filled.iloc(2).unwrap().as_float().is_some());
@@ -522,7 +522,7 @@ mod series_tests {
     #[test]
     fn test_series_astype() {
         let s = Series::new(vec![1, 2, 3]);
-        let floats = s.astype("float");
+        let floats = s.astype("float").unwrap();
         assert_eq!(floats.iloc(0).unwrap(), &Value::Float(1.0));
     }
 

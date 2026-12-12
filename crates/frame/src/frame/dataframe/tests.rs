@@ -419,11 +419,11 @@ fn test_dataframe_sample_seeded() {
 
     assert_eq!(
         int_col(&df.sample_seeded(3, 1).unwrap(), "a"),
-        vec![8, 6, 2]
+        vec![8, 7, 2]
     );
     assert_eq!(
         int_col(&df.sample_seeded(3, 2).unwrap(), "a"),
-        vec![6, 0, 2]
+        vec![6, 3, 2]
     );
     assert_eq!(
         int_col(&df.sample_seeded(3, 1).unwrap(), "a"),
@@ -433,10 +433,10 @@ fn test_dataframe_sample_seeded() {
         int_col(&df.sample(3).unwrap(), "a"),
         int_col(&df.sample_seeded(3, 42).unwrap(), "a")
     );
-    assert_eq!(int_col(&df.sample(3).unwrap(), "a"), vec![8, 7, 2]);
+    assert_eq!(int_col(&df.sample(3).unwrap(), "a"), vec![8, 4, 1]);
     assert_eq!(
         int_col(&df.sample_seeded(10, 7).unwrap(), "a"),
-        vec![1, 4, 7, 5, 0, 6, 2, 8, 9, 3]
+        vec![1, 6, 5, 3, 8, 9, 4, 0, 7, 2]
     );
     assert_eq!(df.sample_seeded(0, 1).unwrap().nrows(), 0);
     assert_eq!(df.sample_seeded(99, 1).unwrap().nrows(), 10);

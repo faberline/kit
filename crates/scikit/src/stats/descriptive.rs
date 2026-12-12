@@ -255,9 +255,14 @@ pub fn harmonic_mean(data: &[f64]) -> f64 {
     data.len() as f64 / inv_sum
 }
 
-/// Calculate the trimmed mean (removing a fraction of extreme values).
+/// Calculate the trimmed mean: the mean without the fraction `proportiontocut` of the values at
+/// each end.
+///
+/// A fraction that leaves no value gives the median; SciPy raises an error there. A NaN in the
+/// data or a NaN fraction gives NaN.
 pub fn trim_mean(data: &[f64], proportiontocut: f64) -> f64 {
-    if data.is_empty() {
+    // A NaN sorts to an end, so the cut could remove it without a trace.
+    if data.is_empty() || proportiontocut.is_nan() || data.iter().any(|x| x.is_nan()) {
         return f64::NAN;
     }
 
@@ -579,5 +584,19 @@ mod tests {
         let mad = median_abs_deviation(&data);
         // Median = 2, deviations = [1, 1, 0, 0, 2, 4, 7], median of deviations = 1
         assert!((mad - 1.0).abs() < 1e-10);
+    }
+
+    /// SciPy: NaN, also when the cut takes the place of the NaN.
+    #[test]
+    fn trim_mean_of_data_with_a_nan_is_nan() {
+        for place in 0..5 {
+            let mut data = [1.0, 2.0, 3.0, 4.0, 5.0];
+            data[place] = f64::NAN;
+            assert!(trim_mean(&data, 0.2).is_nan(), "{place}");
+        }
+        assert!(trim_mean(&[1.0, 2.0], f64::NAN).is_nan());
+        assert_eq!(trim_mean(&[1.0, 2.0, 3.0, 4.0, 90.0], 0.2), 3.0);
+        assert_eq!(trim_mean(&[1.0, 2.0, 3.0], 0.6), 2.0);
+        assert!(trim_mean(&[], 0.1).is_nan());
     }
 }

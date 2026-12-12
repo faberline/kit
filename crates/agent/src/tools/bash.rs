@@ -169,7 +169,9 @@ impl BashTool {
 
         let timeout_duration = self.time_limit(args.timeout);
 
-        debug!("Executing command: {}", args.command);
+        // The command can hold a secret, so its text does not go into the log.
+        let length = args.command.len();
+        debug!("Executing a command of {length} bytes");
 
         let mut child = self
             .shell_command(&args.command)

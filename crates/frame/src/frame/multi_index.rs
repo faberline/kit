@@ -84,14 +84,27 @@ impl MultiIndex {
     }
 
     /// Get level index by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns `FrameError::LabelNotFound` if no level has the name, and
+    /// `FrameError::InvalidOperation` if more than one level has it.
     pub fn get_level_index(&self, name: &str) -> Result<usize> {
-        self.names
-            .iter()
-            .position(|n| n == name)
-            .ok_or_else(|| FrameError::LabelNotFound(name.to_string()))
+        let mut found = (0..self.nlevels()).filter(|&level| self.names[level] == name);
+        match (found.next(), found.next()) {
+            (Some(level), None) => Ok(level),
+            (None, _) => Err(FrameError::LabelNotFound(name.to_string())),
+            (Some(_), Some(_)) => Err(FrameError::InvalidOperation(format!(
+                "more than one level has the name {name}"
+            ))),
+        }
     }
 
     /// Get values at a specific level by name.
+    ///
+    /// # Errors
+    ///
+    /// As [`get_level_index`](Self::get_level_index).
     pub fn get_level_values_by_name(&self, name: &str) -> Result<&[Value]> {
         let idx = self.get_level_index(name)?;
         self.get_level_values(idx)
@@ -327,6 +340,22 @@ mod tests {
             t,
             vec![Value::String("east".into()), Value::String("b".into()),]
         );
+    }
+
+    /// pandas: `ValueError: The name a occurs multiple times, use a level number`.
+    #[test]
+    fn a_repeated_level_name_is_an_error() {
+        let column = || vec![Value::Int(1)];
+        let mi = MultiIndex::new(vec![("a", column()), ("b", column()), ("a", column())]).unwrap();
+        assert_eq!(mi.get_level_index("b").unwrap(), 1);
+        let not_found = mi.get_level_index("c").unwrap_err();
+        assert!(matches!(not_found, FrameError::LabelNotFound(_)));
+        for error in [
+            mi.get_level_index("a").map(|_| ()).unwrap_err(),
+            mi.get_level_values_by_name("a").map(|_| ()).unwrap_err(),
+        ] {
+            assert!(matches!(error, FrameError::InvalidOperation(_)), "{error}");
+        }
     }
 
     #[test]

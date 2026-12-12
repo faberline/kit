@@ -36,6 +36,15 @@ pub struct DecomposeResult {
 ///
 /// `period` is the seasonal period (e.g. 12 for monthly data with yearly cycle).
 /// Uses centered moving average for trend extraction.
+///
+/// A NaN in `data` is a missing value. The trend and the residual are NaN at each point whose
+/// window has it, and the seasonal component is the mean of the other points.
+///
+/// # Errors
+///
+/// - [`TsError::InvalidParameter`] when `period` is less than 2, and when a multiplicative
+///   model gets a value that is 0 or less: such a model has no meaning for it.
+/// - [`TsError::InsufficientData`] when `data` has fewer than two periods.
 pub fn seasonal_decompose(
     data: &[f64],
     period: usize,
@@ -50,6 +59,17 @@ pub fn seasonal_decompose(
     if n < need {
         return Err(TsError::InsufficientData { need, got: n });
     }
+    if model == DecomposeModel::Multiplicative && data.iter().any(|&x| x <= 0.0) {
+        return Err(TsError::InvalidParameter(
+            "multiplicative seasonality requires positive data".into(),
+        ));
+    }
+    Ok(decompose(data, period, model))
+}
+
+/// The decomposition of data that [`seasonal_decompose`] has checked.
+fn decompose(data: &[f64], period: usize, model: DecomposeModel) -> DecomposeResult {
+    let n = data.len();
 
     // Step 1: Extract trend via centered moving average
     let trend = centered_moving_average(data, period);
@@ -66,14 +86,14 @@ pub fn seasonal_decompose(
     // Step 4: Compute residual
     let residual = compute_residual(data, &trend, &seasonal, model);
 
-    Ok(DecomposeResult {
+    DecomposeResult {
         observed: data.to_vec(),
         trend,
         seasonal,
         residual,
         model,
         period,
-    })
+    }
 }
 
 /// Centered moving average for trend extraction.
@@ -314,6 +334,19 @@ mod tests {
         }
     }
 
+    /// statsmodels: `ValueError: Multiplicative seasonality is not appropriate for zero and
+    /// negative values`.
+    #[test]
+    fn multiplicative_decompose_needs_positive_data() {
+        for bad in [0.0, -1.0] {
+            let mut data = vec![1.0, 2.0, 1.0, 2.0, 1.0, 2.0];
+            data[3] = bad;
+            let error = seasonal_decompose(&data, 2, DecomposeModel::Multiplicative).unwrap_err();
+            assert!(matches!(error, TsError::InvalidParameter(_)), "{error}");
+            assert!(seasonal_decompose(&data, 2, DecomposeModel::Additive).is_ok());
+        }
+    }
+
     #[test]
     fn seasonal_decompose_returns_an_error_for_a_huge_period() {
         let data = vec![1.0; 10];
@@ -402,7 +435,7 @@ mod tests {
         // The trend of an all-zero series is 0 where it exists (index 1 and 2
         // for period 2), so detrending and the residual divide by zero. The
         // functions return NaN there, and the seasonal pattern stays 0.
-        let result = seasonal_decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative).unwrap();
+        let result = decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative);
         assert!(result.trend[0].is_nan());
         assert_eq!(result.trend[1], 0.0);
         assert_eq!(result.trend[2], 0.0);
@@ -431,7 +464,7 @@ mod tests {
 
     #[test]
     fn strengths_are_zero_when_no_valid_residual_exists() {
-        let result = seasonal_decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative).unwrap();
+        let result = decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative);
         assert_eq!(result.trend_strength(), 0.0);
         assert_eq!(result.seasonal_strength(), 0.0);
     }

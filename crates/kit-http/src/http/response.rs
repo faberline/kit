@@ -54,8 +54,9 @@ pub struct Response {
     pub version: String,
 }
 
-/// Prints all fields. Secret header values, cookie values and the user info, query values and
-/// fragment of the URL print as `[REDACTED]`.
+/// Prints all fields. The body prints as its size. Cookie values, the user info, query values
+/// and fragment of the URL, and the value of each header that is not a plain one such as
+/// `Content-Type` print as `[REDACTED]`.
 impl std::fmt::Debug for Response {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Response")
@@ -66,7 +67,7 @@ impl std::fmt::Debug for Response {
                     self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
                 ),
             )
-            .field("body", &self.body)
+            .field("body", &crate::redact::Size::bytes(&self.body))
             .field("cookies", &self.cookies)
             .field("media_type", &self.media_type)
             .field("latency_ms", &self.latency_ms)
