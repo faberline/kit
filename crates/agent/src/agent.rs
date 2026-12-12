@@ -252,6 +252,33 @@ struct RunProgress {
     usage: TokenUsage,
 }
 
+impl RunProgress {
+    /// Records the outcome in the span of the run and gives the last event. A
+    /// run that did not start has no event.
+    fn end(&self, span: &tracing::Span, error: Option<&AgentError>) -> Option<AgentEvent> {
+        let (turns_used, revisions) = (self.turns_used, self.revisions);
+        span.record("turns_used", turns_used);
+        span.record("revisions", revisions);
+        match error {
+            None => {
+                span.record("outcome", "ok");
+                Some(AgentEvent::RunCompleted {
+                    turns_used,
+                    revisions,
+                })
+            }
+            Some(e) => {
+                span.record("outcome", tracing::field::display(e));
+                self.started.then(|| AgentEvent::RunFailed {
+                    turns_used,
+                    revisions,
+                    error: e.to_string(),
+                })
+            }
+        }
+    }
+}
+
 impl<Deps, Output> Agent<Deps, Output>
 where
     Deps: Clone + Send + Sync + 'static,
@@ -355,34 +382,10 @@ where
 
         // A cancel or a timeout drops `run_inner`, so the end of the run is
         // reported here.
-        let RunProgress {
-            started,
-            turns_used,
-            revisions,
-            usage,
-        } = progress;
-        span.record("turns_used", turns_used);
-        span.record("revisions", revisions);
-        match &result {
-            Ok(_) => {
-                span.record("outcome", "ok");
-                self.emit(AgentEvent::RunCompleted {
-                    turns_used,
-                    revisions,
-                });
-            }
-            Err(e) => {
-                span.record("outcome", tracing::field::display(e));
-                if started {
-                    self.emit(AgentEvent::RunFailed {
-                        turns_used,
-                        revisions,
-                        error: e.to_string(),
-                    });
-                }
-            }
+        if let Some(event) = progress.end(&span, result.as_ref().err()) {
+            self.emit(event);
         }
-        result.map(|out| (out, usage))
+        result.map(|out| (out, progress.usage))
     }
 
     /// Bound a whole run by the configured cancellation token and timeout.
