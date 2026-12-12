@@ -93,7 +93,165 @@ const CASES: &[(&str, &str)] = &[
     (r#"api_keys: ["k1", "s3cr3tAAA"]"#, "s3cr3tAAA"),
     ("tokenValue=Bearer s3cr3tAAA", "s3cr3tAAA"),
     (r#"apiKeys=Some("hun ter2") tail"#, "ter2"),
+    // The closed list of other secret keys.
+    ("private_key=s3cr3tAAA", "s3cr3tAAA"),
+    ("privateKey: s3cr3tAAA", "s3cr3tAAA"),
+    ("private-keys: s3cr3tAAA", "s3cr3tAAA"),
+    ("access_key=s3cr3tAAA", "s3cr3tAAA"),
+    ("awsAccessKeyValue=s3cr3tAAA", "s3cr3tAAA"),
+    ("credential=s3cr3tAAA", "s3cr3tAAA"),
+    ("credentials: Basic s3cr3tAAA", "s3cr3tAAA"),
+    (r#"{"dbCredentials": "two s3cr3tAAA"}"#, "s3cr3tAAA"),
+    (r#"{\"credentials\": \"two s3cr3tAAA\"}"#, "s3cr3tAAA"),
+    (
+        r#"credentials: Creds { user: "a", v: "s3cr3tAAA" }"#,
+        "s3cr3tAAA",
+    ),
+    (r#"access_keys: ["k1", "s3cr3tAAA"]"#, "s3cr3tAAA"),
+    (r#"private_key: Some("two s3cr3tAAA")"#, "s3cr3tAAA"),
+    ("session_id=90210443", "90210443"),
+    ("sessionId: 90210443", "90210443"),
+    ("X-Session-ID: s3cr3tAAA", "s3cr3tAAA"),
+    ("passphrase: correct horse s3cr3tAAA", "s3cr3tAAA"),
+    (r#"{"keyPassphrase": "two s3cr3tAAA"}"#, "s3cr3tAAA"),
+    // A cookie value has spaces and semicolons.
+    ("Cookie: a=1; b=s3cr3tAAA", "s3cr3tAAA"),
+    (
+        "Set-Cookie: a=1; Path=/; b=s3cr3tAAA\r\nHost: h",
+        "s3cr3tAAA",
+    ),
+    ("cookies=a=1; b=s3cr3tAAA", "s3cr3tAAA"),
+    (r#"Cookie: a="x y"; b=s3cr3tAAA"#, "s3cr3tAAA"),
+    (r#"Cookie: "x"; b=s3cr3tAAA"#, "s3cr3tAAA"),
+    (r#"Cookie: {"a": 1}; b=s3cr3tAAA"#, "s3cr3tAAA"),
+    (r#"Cookie: {"a": 1}c; b=s3cr3tAAA"#, "s3cr3tAAA"),
+    (r#"{"cookie": "a=1; b=s3cr3tAAA"}"#, "s3cr3tAAA"),
+    (r#"{"set-cookie": ["a=1; x", "b=s3cr3tAAA"]}"#, "s3cr3tAAA"),
+    (r#"cookie: Some("a=1; b=s3cr3tAAA")"#, "s3cr3tAAA"),
+    ("cookie: 'a=1; b=s3cr3tAAA", "s3cr3tAAA"),
+    ("cookie:\n  a=1; b=s3cr3tAAA", "s3cr3tAAA"),
+    // A PEM private key, with and without a key name.
+    (
+        "private_key: -----BEGIN PRIVATE KEY-----\nMIIs3cr3t\nAAAs3cr3t\n-----END PRIVATE KEY-----",
+        "s3cr3t",
+    ),
+    (
+        "bad key -----BEGIN RSA PRIVATE KEY-----\nMIIs3cr3t\n-----END RSA PRIVATE KEY----- in file",
+        "s3cr3t",
+    ),
+    (
+        r#"{"private_key": "-----BEGIN EC PRIVATE KEY-----\nMIIs3cr3t\n-----END EC PRIVATE KEY-----\n"}"#,
+        "s3cr3t",
+    ),
+    (
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\ns3cr3t\n-----END PGP PRIVATE KEY BLOCK-----",
+        "s3cr3t",
+    ),
+    (
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn\ns3cr3t",
+        "s3cr3t",
+    ),
+    (
+        "-----BEGIN PRIVATE KEY-----\nAAA\n-----END CERTIFICATE-----\ns3cr3t",
+        "s3cr3t",
+    ),
+    // The value of one key is the next key.
+    ("credentials:\n  password: s3cr3tAAA", "s3cr3tAAA"),
+    ("secret:\npassword: s3cr3tAAA", "s3cr3tAAA"),
 ];
+
+/// Two secrets in one text: neither key hides the other.
+#[test]
+fn both_sanitizers_remove_each_of_two_secrets() {
+    let keys = [
+        "Authorization: Bearer ",
+        "Authorization: ",
+        "password: ",
+        "secret=",
+        "token: ",
+        "X-Api-Key: ",
+        "apiKeys: ",
+        "bearer ",
+        "private_key=",
+        "accessKey: ",
+        "credentials: ",
+        "Cookie: ",
+        "Set-Cookie: a=1; b=",
+        "X-Session-Id: ",
+        "passphrase: ",
+    ];
+    for first in keys {
+        for second in keys {
+            for between in ["\n", "\r\n  ", ", ", " ", "; ", ",\n  "] {
+                let input = format!("{first}S1aaa{between}{second}S2bbb tail");
+                for out in [
+                    sanitize_error(&input, false),
+                    sanitize_error_message(&input),
+                ] {
+                    assert!(
+                        !out.contains("S1aaa") && !out.contains("S2bbb"),
+                        "{input:?} -> {out:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The text around a secret stays, so the message is still useful.
+#[test]
+fn both_sanitizers_keep_the_text_around_a_listed_secret() {
+    for (input, expected) in [
+        ("access_key=x failed", "access_key=[REDACTED] failed"),
+        ("credentials: x failed", "credentials=[REDACTED] failed"),
+        (
+            "Cookie: a=1; b=2\r\nHost: h.example",
+            "Cookie: [REDACTED]\r\nHost: h.example",
+        ),
+        (
+            r#"{"cookies": ["a=1"], "name": "bob"}"#,
+            r#"{cookies: [REDACTED], "name": "bob"}"#,
+        ),
+        (
+            "read -----BEGIN PRIVATE KEY-----\nAAA\n-----END PRIVATE KEY----- from disk",
+            "read [REDACTED] from disk",
+        ),
+        (
+            "Authorization: x\nX-Session-Id: y\nHost: h.example",
+            "Authorization: [REDACTED]\nHost: h.example",
+        ),
+    ] {
+        assert_eq!(sanitize_error(input, false), expected, "{input}");
+        assert_eq!(sanitize_error_message(input), expected, "{input}");
+    }
+}
+
+/// Key names that are not secret, and prose without `:` or `=`.
+#[test]
+fn both_sanitizers_keep_names_outside_the_list() {
+    for text in [
+        "key: abc",
+        "session: abc",
+        "access: denied",
+        "public_key: abc",
+        "publicKey=abc",
+        "primary_key=id",
+        "foreign_key: users.id",
+        "key_id=42",
+        "cookieless=1",
+        "invalid credentials",
+        "credentials were refused by the host",
+        "cookie expired",
+        "wrong passphrase, try again",
+        "no private_key in the file",
+        "the session_id is missing",
+        "-----BEGIN PUBLIC KEY-----\nAAA\n-----END PUBLIC KEY-----",
+        "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----",
+    ] {
+        assert_eq!(sanitize_error(text, false), text);
+        assert_eq!(sanitize_error_message(text), text);
+    }
+}
 
 #[test]
 fn both_sanitizers_remove_every_secret_in_the_table() {
@@ -122,7 +280,22 @@ fn both_sanitizers_keep_counts_and_words_that_only_start_with_a_key_word() {
 
 #[test]
 fn both_sanitizers_take_linear_time_on_repeated_open_wrappers() {
-    for unit in ["password:( ", "token:( ", "authorization:( ", "apiKeys:( "] {
+    for unit in [
+        "password:( ",
+        "token:( ",
+        "authorization:( ",
+        "apiKeys:( ",
+        "credentials:( ",
+        "cookie:( ",
+        "cookie:\n",
+        "cookie: \"",
+        "passphrase: '",
+        "session_id=",
+        "secret:\n",
+        "authorization: a, ",
+        "-----BEGIN PRIVATE KEY-----",
+        "private_key -----BEGIN PRIVATE token=",
+    ] {
         let input = unit.repeat(200_000 / unit.len());
         for (name, run) in [
             (

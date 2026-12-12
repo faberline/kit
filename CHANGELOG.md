@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-core, kit-http: Security fix. `sanitize_error` and `sanitize_error_message` redact the values of `private_key`, `access_key`, `credential`, `cookie`, `session_id` and `passphrase` keys and PEM private key blocks. Each rule now reads the same text, so every secret in a text with more than one key is redacted. `docs/threat-model.md` has the closed list of key names (#1640).
 - plotkit: a box plot of few values keeps the box inside the axis. A whisker never ends inside the box, as in Matplotlib (#1634).
 - plotkit: values near the `f64` limit give finite coordinates. An annotation at a position that is not finite is not drawn (#1634).
 - kit-http: the request preflight compares an integer above 2^53 that is written as a float, such as `1e20`, exactly (#1634).

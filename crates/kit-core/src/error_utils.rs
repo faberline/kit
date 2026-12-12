@@ -222,6 +222,51 @@ const SECRET_KEY: &str = r"[a-z0-9_-]*(?:(?:password|passwd|pwd|secret)[a-z0-9_-
 const NAMED_KEY: &str =
     r"[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer)(?:s?(?:[_-]|(?-i:[A-Z]))[a-z0-9_-]*|s)";
 
+/// The closed list of other secret keys, with the affixes of `NAMED_KEY` (`aws_access_key`,
+/// `sessionId`, `credentials`, `privateKeyPem`). A digit value goes too. `docs/threat-model.md`
+/// has the list. A key name that is not in it is a known limit.
+const LISTED_KEY: &str = r"[a-z0-9_-]*(?:private[_-]?key|access[_-]?key|credential|session[_-]?id)(?:s?(?:[_-]|(?-i:[A-Z]))[a-z0-9_-]*|s)?";
+
+/// The listed keys whose value can hold spaces (`Cookie: a=1; b=2`, `passphrase: two words`).
+const LINE_KEY: &str = r"[a-z0-9_-]*(?:cookie|passphrase)(?:s?(?:[_-]|(?-i:[A-Z]))[a-z0-9_-]*|s)?";
+
+/// Regex for a PEM private key block. A block without its END line goes to the end of the text.
+fn pem_private_key_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r"(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)",
+        )
+        .expect("valid regex")
+    })
+}
+
+/// Regex for matching the value of a `LISTED_KEY` key
+fn listed_value_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        let wrapped = wrapped_value();
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?({LISTED_KEY})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
+        ))
+        .expect("valid regex")
+    })
+}
+
+/// Regex for matching the value of a `LINE_KEY` key. A quoted value ends at its quote, and an
+/// unquoted value goes to the end of the line. A value that `redact_bracket_values` replaced
+/// ends there, but more cookies after it go too (`cookie: {"a":1}; b=2`).
+fn line_value_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        let wrapped = wrapped_value();
+        Regex::new(&format!(
+            r#"(?i)(?:\\?["'])?({LINE_KEY})(?:\\?["'])?\s*[:=]\s*(?:\[REDACTED\](?:[ \t]*;[^\r\n]*|[^\s,)}}\]][^\r\n]*)?|{wrapped}|{QUOTED}(?:[ \t]*[;=][^\r\n]*|{QUOTED_TAIL})|{UNCLOSED}|[^\s{{\[][^\r\n]*|[{{\[][^\s\"'{{\[\]}}][^\r\n]*)"#
+        ))
+        .expect("valid regex")
+    })
+}
+
 /// Regex for matching an `Authorization:` header with any scheme
 ///
 /// An unquoted value is the scheme word and the comma-separated auth-params after it
@@ -264,27 +309,17 @@ fn named_value_regex() -> &'static Regex {
     })
 }
 
-/// Redacts the value of a `NAMED_KEY` key. A count stays: a value that is only ASCII digits,
-/// with JSON delimiters after it (`max_tokens: 4096`, `"total_tokens": 12}`). A digit value
-/// after an auth word (`tokens: Bearer 123`) goes.
-fn redact_named_values(text: &str) -> String {
-    named_value_regex()
-        .replace_all(text, |caps: &regex::Captures| {
-            let whole = caps.get(0).expect("group 0");
-            let key_end = caps.get(1).expect("key group").end();
-            let value = caps.get(2).expect("value group");
-            let between = &text[key_end..value.start()];
-            let digits = value.as_str().trim_end_matches([',', ';', ')', '}', ']']);
-            let is_count = !between.bytes().any(|b| b.is_ascii_alphabetic())
-                && !digits.is_empty()
-                && digits.bytes().all(|b| b.is_ascii_digit());
-            if is_count {
-                whole.as_str().to_string()
-            } else {
-                format!("{}=[REDACTED]", &caps[1])
-            }
-        })
-        .to_string()
+/// True for a match of `named_value_regex` whose value is a count: only ASCII digits, with JSON
+/// delimiters after it (`max_tokens: 4096`, `"total_tokens": 12}`). A digit value after an auth
+/// word (`tokens: Bearer 123`) is not a count.
+fn is_count(text: &str, caps: &regex::Captures) -> bool {
+    let key_end = caps.get(1).expect("key group").end();
+    let value = caps.get(2).expect("value group");
+    let between = &text[key_end..value.start()];
+    let digits = value.as_str().trim_end_matches([',', ';', ')', '}', ']']);
+    !between.bytes().any(|b| b.is_ascii_alphabetic())
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Regex for matching auth headers and tokens
@@ -304,14 +339,14 @@ fn auth_header_regex() -> &'static Regex {
 }
 
 /// Regex for a key that is followed by `[` or `{` (a JSON array or object value). The key is a
-/// secret key, a `NAMED_KEY` key, or `token`, `api_key`, `authorization` or `bearer` with `:` or
+/// secret key, a `NAMED_KEY`, `LISTED_KEY` or `LINE_KEY` key, or `token`, `api_key`, `authorization` or `bearer` with `:` or
 /// `=`, or the word `bearer`, `token` or `api_key` with only white space before the bracket
 /// (`invalid token {"v": "x"}`).
 fn bracket_value_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(&format!(
-            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]"#
+            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|{LISTED_KEY}|{LINE_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]"#
         ))
         .expect("valid regex")
     })
@@ -375,6 +410,76 @@ fn redact_bracket_values(text: &str) -> String {
     out
 }
 
+/// A part of the text to redact: the key stays, and `[REDACTED]` takes the place of the rest.
+struct Span {
+    start: usize,
+    end: usize,
+    key: std::ops::Range<usize>,
+    separator: &'static str,
+}
+
+/// Adds the matches of one rule to `spans`. Group 1 of `regex` is the key.
+///
+/// The value of a match can be the next key (`secret:\npassword: x`). Then the search goes on at
+/// that key, so its value is found too.
+fn find_spans(
+    text: &str,
+    regex: &Regex,
+    separator: &'static str,
+    keep: fn(&str, &regex::Captures) -> bool,
+    spans: &mut Vec<Span>,
+) {
+    let mut at = 0;
+    while let Some(caps) = regex.captures_at(text, at) {
+        let whole = caps.get(0).expect("group 0");
+        let key = caps.get(1).expect("key group").range();
+        at = whole.end();
+        if whole.as_str().ends_with([':', '=']) {
+            let is_key = |c: char| c.is_ascii_alphanumeric() || "_-\"'\\".contains(c);
+            let next_key = text[..at - 1].trim_end_matches(is_key).len();
+            at = next_key.max(key.end);
+        }
+        if !keep(text, &caps) {
+            spans.push(Span {
+                start: whole.start(),
+                end: whole.end(),
+                key,
+                separator,
+            });
+        }
+    }
+}
+
+/// Redacts the values of all secret keys. Each rule reads the same text, and the matches that
+/// overlap become one. So the value of one key cannot hide the next key from its rule
+/// (`Authorization: x\nX-Api-Key: y`).
+fn redact_key_values(text: &str) -> String {
+    let all = |_: &str, _: &regex::Captures| false;
+    let mut spans = Vec::new();
+    // For matches with the same start, the first rule gives the key and the separator.
+    find_spans(text, authorization_regex(), ": ", all, &mut spans);
+    find_spans(text, secret_value_regex(), "=", all, &mut spans);
+    find_spans(text, named_value_regex(), "=", is_count, &mut spans);
+    find_spans(text, listed_value_regex(), "=", all, &mut spans);
+    find_spans(text, line_value_regex(), ": ", all, &mut spans);
+    find_spans(text, auth_header_regex(), ": ", all, &mut spans);
+    spans.sort_by_key(|s| s.start);
+
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for span in &spans {
+        if span.start >= done {
+            out.push_str(&text[done..span.start]);
+            out.push_str(&text[span.key.clone()]);
+            out.push_str(span.separator);
+            out.push_str("[REDACTED]");
+        }
+        done = done.max(span.end);
+    }
+    out.push_str(&text[done..]);
+    out
+}
+
 // ============================================================================
 // Error Sanitization
 // ============================================================================
@@ -392,7 +497,10 @@ enum Profile {
 
 /// The one implementation of the redaction rules (#1586).
 fn redact(error_msg: &str, profile: Profile) -> String {
-    let mut sanitized = error_msg.to_string();
+    // Remove PEM private keys first: a block has many lines, and it needs no key name
+    let mut sanitized = pem_private_key_regex()
+        .replace_all(error_msg, "[REDACTED]")
+        .to_string();
 
     if profile == Profile::Core {
         // Remove MongoDB connection strings
@@ -423,23 +531,8 @@ fn redact(error_msg: &str, profile: Profile) -> String {
     // Remove JSON arrays and objects that are the value of a secret key
     sanitized = redact_bracket_values(&sanitized);
 
-    // Remove Authorization headers with any scheme (Basic, Bearer, ...)
-    sanitized = authorization_regex()
-        .replace_all(&sanitized, "$1: [REDACTED]")
-        .to_string();
-
-    // Remove password and secret values
-    sanitized = secret_value_regex()
-        .replace_all(&sanitized, "$1=[REDACTED]")
-        .to_string();
-
-    // Remove values of plural and camelCase token keys (`api_keys=...`, `tokenValue=...`)
-    sanitized = redact_named_values(&sanitized);
-
-    // Remove auth headers and tokens
-    sanitized = auth_header_regex()
-        .replace_all(&sanitized, "$1: [REDACTED]")
-        .to_string();
+    // Remove the values of secret keys, and auth headers and tokens
+    sanitized = redact_key_values(&sanitized);
 
     if profile == Profile::Core {
         // Replace the words `username` and `password` (#1095). Other words that contain
@@ -482,6 +575,14 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 ///   `access_tokens=X`, `tokenValue=X`, `apiKeyValue: X`, `refreshTokens: X`). A value of such a
 ///   key that is only digits stays (`max_tokens: 4096`, `total_tokens=12`).
 ///   A word that only starts with a key word (`tokenizer=bpe`) stays.
+/// - Values of keys that contain `private_key`, `access_key`, `credential`, `session_id`,
+///   `cookie` (also `Set-Cookie`) or `passphrase`, with `:` or `=` after the key, and the same
+///   suffixes and prefixes (`sessionId=X`, `aws-access-key: X`). An unquoted `cookie` or
+///   `passphrase` value goes to the end of the line. This list is closed: the value of another
+///   key name stays. The keys `key`, `session`, `access`, `public_key`, `primary_key`,
+///   `foreign_key` and `key_id` are not secret keys.
+/// - A PEM private key block, also without a key name. A block without its END line goes to the
+///   end of the text.
 /// - A quoted value inside wrappers (`Some("x")`, `Box::new("x")`), also in the pretty
 ///   `{:#?}` form, and a JSON array or object or a Debug struct after a secret key.
 /// - The lower-case words `username` and `password`, anywhere in the text. They become

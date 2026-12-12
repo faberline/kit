@@ -182,6 +182,19 @@ const KEY_WORDS: &[&str] = &[
     "pwd",
     "authorization",
     "bearer",
+    "private_key",
+    "privateKey",
+    "PRIVATE-KEY",
+    "access_key",
+    "accessKey",
+    "credential",
+    "Credential",
+    "cookie",
+    "Set-Cookie",
+    "session_id",
+    "sessionId",
+    "SESSION_ID",
+    "passphrase",
 ];
 const SUFFIXES: &[&str] = &[
     "", "s", "_id", "-value", "Value", "Id", "ID", "s_used", "sUsed", "s-list", "_value_2",
@@ -224,7 +237,7 @@ fn no_secret_that_rc5_removed_stays_and_every_generated_secret_goes() {
             }
         }
     }
-    assert_eq!(compared, 9 * 17 * 11 * 7 * 3 * 4);
+    assert_eq!(compared, 9 * 30 * 11 * 7 * 3 * 4);
     assert!(
         rc5_removed > 0 && rc5_removed < compared,
         "{rc5_removed} of {compared}"
