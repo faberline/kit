@@ -158,6 +158,16 @@ async fn jira_pull_issue_maps_every_field() {
 }
 
 #[tokio::test]
+async fn jira_pull_issue_reads_the_whole_description() {
+    let body = r#"{"key":"PROJ-1","fields":{"summary":"s","status":{"name":"To Do"},"labels":[],"description":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"First "},{"type":"text","text":"bold","marks":[{"type":"strong"}]}]},{"type":"paragraph","content":[{"type":"text","text":"Second paragraph"}]}]}}}"#;
+    let (port, _log) = serve(200, body);
+
+    let issue = jira(port).pull_issue("PROJ-1").await.unwrap();
+
+    assert_eq!(issue.description, "First bold\nSecond paragraph");
+}
+
+#[tokio::test]
 async fn jira_pull_issue_status_mapping() {
     let cases = [
         ("Closed", IssueStatus::Resolved),

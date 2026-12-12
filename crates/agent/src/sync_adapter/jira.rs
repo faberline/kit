@@ -5,6 +5,7 @@
 
 use super::{SyncAdapter, SyncResult};
 use crate::error::{AgentError, AgentResult};
+use crate::integrations::JiraIntegration;
 use crate::protocols::{
     ChangeProtocol, CodeIndexProtocol, IssuePriority, IssueProtocol, IssueStatus, SpecProtocol,
 };
@@ -153,15 +154,8 @@ impl SyncAdapter for JiraSyncAdapter {
         let description = jira
             .fields
             .description
-            .and_then(|d| {
-                d.get("content")
-                    .and_then(|c| c.get(0))
-                    .and_then(|p| p.get("content"))
-                    .and_then(|c| c.get(0))
-                    .and_then(|t| t.get("text"))
-                    .and_then(|t| t.as_str())
-                    .map(|s| s.to_string())
-            })
+            .as_ref()
+            .map(JiraIntegration::extract_text_from_adf)
             .unwrap_or_default();
 
         let status = match jira.fields.status.name.as_str() {

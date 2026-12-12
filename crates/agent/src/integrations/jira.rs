@@ -195,7 +195,7 @@ impl JiraIntegration {
     }
 
     /// Extract plain text from Jira's Atlassian Document Format.
-    fn extract_text_from_adf(adf: &serde_json::Value) -> String {
+    pub(crate) fn extract_text_from_adf(adf: &serde_json::Value) -> String {
         let mut text = String::new();
 
         if let Some(content) = adf.get("content").and_then(|v| v.as_array()) {
