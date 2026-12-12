@@ -101,7 +101,9 @@ impl ClaudeProvider {
             Role::Assistant => {
                 let mut content = vec![];
 
-                if !msg.content.is_empty() {
+                // Claude can write only a line break before a tool call, but refuses a request that
+                // has a text of white space.
+                if !msg.content.trim().is_empty() {
                     content.push(ClaudeContent::Text {
                         text: msg.content.clone(),
                     });
@@ -152,8 +154,8 @@ impl ClaudeProvider {
 
     /// Split `messages` into the system text and the Claude messages.
     ///
-    /// The results of parallel tool calls go into one user message. An empty
-    /// assistant message is left out, because Claude refuses empty content.
+    /// The results of parallel tool calls go into one user message. An assistant message that is
+    /// empty or only white space is left out, because Claude refuses such content.
     fn convert_messages(&self, messages: &[Message]) -> AgentResult<(String, Vec<ClaudeMessage>)> {
         let mut system = String::new();
         let mut out: Vec<ClaudeMessage> = Vec::new();
@@ -1135,15 +1137,18 @@ mod tests {
         ];
         let messages = [
             Message::user("u"),
-            Message::assistant("").with_tool_calls(calls),
+            // Claude refuses a text of white space (#1688).
+            Message::assistant("\n\n").with_tool_calls(calls),
             Message::tool("a", "1"),
             Message::tool("b", "2"),
             Message::assistant(""),
+            Message::assistant(" \n"),
             Message::user("again"),
         ];
         let (_, out) = provider.convert_messages(&messages).unwrap();
         let out = serde_json::to_value(out).unwrap();
         assert_eq!(out.as_array().unwrap().len(), 4);
+        assert_eq!(out[1]["content"].as_array().unwrap().len(), 2);
         assert_eq!(
             out[2],
             serde_json::json!({"role": "user", "content": [

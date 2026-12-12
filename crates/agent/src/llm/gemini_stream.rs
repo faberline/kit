@@ -1,6 +1,7 @@
 //! Parser for the Gemini SSE stream.
 
-use super::gemini::{finish_error, redact_key, GeminiPart, GeminiResponse};
+use super::claude::redact_stream_errors;
+use super::gemini::{finish_error, GeminiPart, GeminiResponse};
 use super::provider::StreamChunk;
 use super::sse::{parse_sse_stream, EventParser, SseFramer, MAX_SSE_EVENT_BYTES};
 use crate::error::{AgentError, AgentResult};
@@ -13,9 +14,10 @@ pub(super) fn parse_gemini_sse_stream(
     api_key: String,
     idle: std::time::Duration,
 ) -> impl futures::Stream<Item = AgentResult<StreamChunk>> + Send {
-    parse_sse_stream(byte_stream, GeminiSseParser::new(), idle, move |e| {
-        AgentError::StreamingError(redact_key(&e.to_string(), &api_key))
-    })
+    let chunks = parse_sse_stream(byte_stream, GeminiSseParser::new(), idle, |e| {
+        AgentError::StreamingError(e.to_string())
+    });
+    redact_stream_errors(chunks, api_key)
 }
 
 /// Stateful parser for the Gemini SSE stream.
@@ -84,7 +86,15 @@ impl GeminiSseParser {
                         "Gemini blocked the prompt: blockReason={reason}"
                     )))]
                 }
-                None => Vec::new(),
+                None => {
+                    // The status of the response is 200, so an error can only come as an event.
+                    let json: serde_json::Value =
+                        serde_json::from_str(&payload).unwrap_or_default();
+                    let message = json["error"]["message"].as_str();
+                    let error =
+                        |text| AgentError::StreamingError(format!("Gemini stream error: {text}"));
+                    message.map(|text| Err(error(text))).into_iter().collect()
+                }
             };
         };
 
@@ -196,6 +206,18 @@ mod tests {
         assert_eq!(chunks[2].content, "");
         assert!(chunks[2].is_final);
         assert_eq!(chunks[2].finish_reason.as_deref(), Some("stop"));
+    }
+
+    /// An error event gives its message, without the key (#1688).
+    #[tokio::test]
+    async fn gemini_sse_error_event_is_an_error() {
+        let event = sse(r#"{"error":{"code":503,"message":"overloaded, key test-key"}}"#);
+        let bytes = futures::stream::iter([Ok(bytes::Bytes::from(event))]);
+        let stream = parse_gemini_sse_stream(Box::pin(bytes), "test-key".into(), IDLE);
+        let out: Vec<_> = stream.collect().await;
+        assert_eq!(out.len(), 1, "{out:?}");
+        let error = out[0].as_ref().unwrap_err().to_string();
+        assert!(error.contains("overloaded, key [redacted]"), "{error}");
     }
 
     #[test]

@@ -46,6 +46,9 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `GitLabIntegration::post_comment` with a numeric project ID gives another URL, which opens (#1686).
 - agent: `ContextManager` puts its note about removed messages after the system messages at the start (#1686).
 - agent: the result of `grep` has the new field `skipped_files` (#1686).
+- agent-tools: `McpClient` skips up to 100,000 notifications while it waits for one response (#1688). Before, 100 of them were an error.
+- agent: `ClaudeProvider` leaves out an assistant text that is only white space (#1688), because Claude refuses it.
+- agent-tools: an `McpServer` handler gets `{}` for `"arguments": null` (#1688), as for a call without arguments. Before, it got `null`.
 - scikit: `solve_ivp` with Euler or RK4 gives `success = false` when it needs more than 10 million steps (#1688). Before, it took all memory.
 - scikit: `ArimaModel::fit` with `q > 0` starts its search at more points, so some series give other coefficients with a smaller sum of squares (#1688).
 - scikit, frame, arraykit: the mean of floats has no rounding error of the sum (#1688). The last digits of a mean, a variance and the statistics made from them can differ.

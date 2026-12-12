@@ -188,7 +188,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 ### Controls (code path)
 
 - `McpClient` in `crates/agent-tools/src/mcp_client.rs` checks the `jsonrpc` version of each reply. An error reply becomes a `ToolError`.
-- The client stops after 100 unrelated messages (`too many unrelated messages`) and after too many result pages (`too many pages`).
+- The client stops after 100 unrelated messages, or after 100,000 notifications, during one request (`too many unrelated messages`) and after too many result pages (`too many pages`).
 - `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
 - The stdio transport (`crates/agent-tools/src/stdio.rs`) reads at most `MAX_MCP_MESSAGE_BYTES` of one line (`with_max_line_bytes` changes it). A longer line is an error before the rest is read, and every later `recv` gives the same error (issue #519).
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` sends a fixed message for each handler error. `InvalidArguments`, `ValidationFailed` and `InvalidRequest` give `-32602` with `invalid params`. `ToolNotFound` gives `-32601` with the tool name of the request. Every other error gives `-32603` with `INTERNAL_ERROR_MESSAGE`. The error text of the handler stays on the server (#599, #785). A notification gets no reply.

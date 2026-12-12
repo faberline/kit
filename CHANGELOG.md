@@ -4,6 +4,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent-tools: `McpClient` gives the result of a call during which the server sends more than 100 log or progress messages. Before, it gave an error (#1688).
+- agent: `ClaudeProvider` sends no text of only white space. Claude can write one before a tool call, and then refused the next request (#1688).
+- agent: `GeminiProvider` gives the message of an error event in a stream (#1688). Before, the error said only that the stream ended.
 - agent: `parse_clarification_response` never loses a selected option. Before, an option could be lost when someone removed the line above the options (#1688). The docs give its rules, and a random test compares it with a model.
 - agent: `web_fetch` reads pages in Big5, Shift_JIS, Latin-1 and the other encodings of the web. Before, it gave an error for a page that is not UTF-8 (#1688).
 - agent: an error of a GitHub, GitLab, Jira, Confluence or Google Docs call shows a reply that is not UTF-8. Before, the text was empty (#1688).

@@ -57,6 +57,14 @@ pub const MAX_MCP_TOOL_LIST_BYTES: usize = 4 * 1024 * 1024;
 /// Most pages that [`McpClient::list_tools`] follows.
 pub const MAX_MCP_TOOL_PAGES: usize = 100;
 
+/// Most notifications that [`McpClient`] skips while it waits for one response. A server can send
+/// its log and the progress of a long tool call as notifications.
+const MAX_MCP_NOTIFICATIONS: usize = 100_000;
+
+/// Most other messages that [`McpClient`] skips while it waits for one response, for example the
+/// responses to requests that the caller cancelled.
+const MAX_MCP_UNRELATED: usize = 100;
+
 /// Transport for an MCP session.
 ///
 /// Implementations move framed JSON-RPC envelopes between the client
@@ -183,7 +191,7 @@ impl McpClient {
         });
         self.transport.send(envelope).await?;
 
-        let mut skipped = 0usize;
+        let (mut notifications, mut skipped) = (0usize, 0usize);
         let response = loop {
             let msg = self.transport.recv().await?;
             if serde_json::to_vec(&msg)
@@ -215,8 +223,12 @@ impl McpClient {
             if !unrelated {
                 break msg;
             }
-            skipped += 1;
-            if skipped >= 100 {
+            if msg.get("method").is_some() && msg.get("id").is_none() {
+                notifications += 1;
+            } else {
+                skipped += 1;
+            }
+            if skipped >= MAX_MCP_UNRELATED || notifications >= MAX_MCP_NOTIFICATIONS {
                 return Err(AgentError::InvalidRequest(
                     "MCP: too many unrelated messages".into(),
                 ));
@@ -632,10 +644,22 @@ mod tests {
     async fn too_many_unrelated_messages_is_an_error() {
         let notification =
             json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": {} });
-        let transport = ScriptedTransport::new(vec![notification; 101]);
+        let transport = ScriptedTransport::new(vec![notification; MAX_MCP_NOTIFICATIONS + 1]);
         let client = McpClient::new(transport);
         let err = client.initialize().await.unwrap_err();
         assert!(matches!(err, AgentError::InvalidRequest(_)));
+    }
+
+    /// A server can send many log lines during one call (#1688).
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_call_with_many_notifications_gives_its_result() {
+        let notification =
+            json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": {} });
+        let mut messages = vec![notification; 5000];
+        messages.push(ok_response(1, json!({ "content": [], "isError": false })));
+        let client = McpClient::new(ScriptedTransport::new(messages));
+        let result = client.call_tool("build", json!({})).await.unwrap();
+        assert!(!result.is_error);
     }
 
     #[tokio::test(flavor = "current_thread")]
