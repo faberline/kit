@@ -134,6 +134,9 @@ fn sample_variance((_, squares): (f64, f64), n: usize) -> f64 {
 }
 
 /// Exponentially Weighted Moving (EWM) window.
+///
+/// A Null gives Null at its place and does not change the weights of the other values, as pandas
+/// does with `ignore_na=True`. The default of pandas is `ignore_na=False`.
 pub struct Ewm<'a> {
     series: &'a Series,
     /// Smoothing factor (0 < alpha <= 1). Higher = more weight on recent values.
