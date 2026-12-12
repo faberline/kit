@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- **Breaking**, frame: `read_csv` keeps a column of integers as text when a value is outside the `i64` range, so a long identifier keeps each digit. Before, the column became float. A column that also has a float stays float, as in pandas (#1632).
+- **Breaking**, frame: `read_csv` reads a quoted empty field as Null in a column of numbers or booleans, as pandas. Before, one such field made the whole column text, also after `write_csv` of a one-column frame with a Null at the end (#1632).
+- frame: `write_csv` quotes a name or text that starts with a byte order mark, so it survives a round trip. The docs list how `pivot`, `pivot_table`, `nlargest` and `nsmallest` differ from pandas (#1632).
+- scikit: `kstest_normal` uses the whole series of the Kolmogorov distribution for its p-value. Before, it used the first term, so a p-value near 0.9 could be 0.14 too large. The docs of `kstest_normal`, `variation` and `cosine_distance` state how they differ from SciPy (#1632).
 - **Breaking**, arraykit, plotkit: `NdArray::histogram` and the histogram chart count each value in the bin that the bin edges give, as NumPy. Before, a value on an edge could count in the bin before it. The last edge is exactly the maximum (#1630).
 - **Breaking**, frame: an outer join puts rows with a Null key last, as pandas. Before, they came first (#1630).
 - **Breaking**, scikit: `ttest_1samp`, `ttest_ind` and `ttest_rel` return an infinite statistic and the p-value 0 for samples without variance and with different means, as SciPy. Before, they returned NaN (#1630).

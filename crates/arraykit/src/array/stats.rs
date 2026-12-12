@@ -821,7 +821,8 @@ impl NdArray<f64> {
         self.std() / n.sqrt()
     }
 
-    /// Compute the coefficient of variation.
+    /// Compute the coefficient of variation: the sample standard deviation (ddof 1)
+    /// divided by the absolute value of the mean.
     pub fn coefficient_of_variation(&self) -> f64 {
         if self.data.is_empty() {
             return f64::NAN;

@@ -79,7 +79,9 @@ impl Default for CsvOptions {
 /// every non-null cell parses as such. Only `true` and `false` (any case) are
 /// boolean; `yes` and `no` stay text, as in pandas. Otherwise each cell stays
 /// text, as written: `007` stays `007`. A quoted field is always text and keeps its
-/// spaces. An empty unquoted field is null.
+/// spaces, but a quoted empty field in a column of numbers or booleans is null, as in
+/// pandas. An empty unquoted field is null. A column of integers with a value outside
+/// the `i64` range stays text, so no digit is lost.
 pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
     read_csv_with_options(path, CsvOptions::default())
 }
@@ -192,7 +194,8 @@ fn parse_csv(text: &str, options: &CsvOptions) -> Result<DataFrame> {
 ///
 /// A null is an empty field. In a frame with one column, a null at the end of
 /// the column is a quoted empty field (`""`), because the reader drops blank
-/// records at the end of a file. `read_csv` reads that field as empty text.
+/// records at the end of a file. `read_csv` reads that field as null in a column
+/// of numbers or booleans, and as empty text in a column of text.
 pub fn write_csv<P: AsRef<Path>>(df: &DataFrame, path: P) -> Result<()> {
     write_csv_with_options(df, path, CsvOptions::default())
 }
@@ -419,11 +422,22 @@ fn infer_column(cells: Vec<Cell>) -> Vec<Value> {
             }
         })
         .collect();
-    let non_null = || parsed.iter().filter(|v| !v.is_null());
-    let numeric = non_null().all(|v| matches!(v, Value::Int(_) | Value::Float(_)));
-    let boolean = non_null().all(|v| matches!(v, Value::Bool(_)));
-    if numeric || boolean {
-        return parsed;
+    // A quoted empty cell does not make a column of numbers or booleans text.
+    let empty_text = |v: &Value| matches!(v, Value::String(s) if s.is_empty());
+    let typed = || parsed.iter().filter(|v| !v.is_null() && !empty_text(v));
+    let numeric = typed().all(|v| matches!(v, Value::Int(_) | Value::Float(_)));
+    let boolean = typed().all(|v| matches!(v, Value::Bool(_)));
+    // An integer that does not fit i64 would lose digits as a float. A column
+    // of integers only, such as long identifiers, stays text.
+    let integer = |c: &&Cell| !c.quoted && is_integer_text(&c.text);
+    let long_integers = numeric
+        && cells.iter().filter(integer).count() == typed().count()
+        && typed().any(|v| matches!(v, Value::Float(_)));
+    if typed().next().is_some() && (numeric || boolean) && !long_integers {
+        return parsed
+            .into_iter()
+            .map(|v| if empty_text(&v) { Value::Null } else { v })
+            .collect();
     }
     cells
         .into_iter()
@@ -483,7 +497,12 @@ fn format_csv_value(value: &Value, delimiter: char, quote: char) -> String {
 /// Quote a field that contains the delimiter, the quote character, `\n` or
 /// `\r`. A quote character in the field becomes two quote characters.
 fn quote_field(s: &str, delimiter: char, quote: char) -> String {
-    if s.is_empty() || s.contains([delimiter, quote, '\n', '\r']) || s != s.trim() {
+    // The reader removes a byte order mark at the start of the file.
+    if s.is_empty()
+        || s.contains([delimiter, quote, '\n', '\r'])
+        || s != s.trim()
+        || s.starts_with('\u{FEFF}')
+    {
         format!(
             "{}{}{}",
             quote,
@@ -493,6 +512,12 @@ fn quote_field(s: &str, delimiter: char, quote: char) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// True for an optional sign and decimal digits only.
+fn is_integer_text(s: &str) -> bool {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Quote a text value. A text that would not read back as the same text
@@ -726,13 +751,59 @@ mod tests {
             std::fs::read_to_string(output.path()).unwrap(),
             "n\n1\n\n3\n\"\"\n"
         );
-        assert_eq!(read_csv(output.path()).unwrap().shape(), (4, 1));
+        assert_eq!(
+            read_csv(output.path()).unwrap().get("n").unwrap().values(),
+            df.get("n").unwrap().values()
+        );
 
         let all_null =
             DataFrame::from_columns(vec![("n", Series::new(vec![Value::Null, Value::Null]))])
                 .unwrap();
         write_csv(&all_null, output.path()).unwrap();
         assert_eq!(read_csv(output.path()).unwrap().shape(), (2, 1));
+    }
+
+    #[test]
+    fn a_quoted_empty_field_in_a_typed_column_is_null() {
+        let temp = temp_csv("a,b,c\n\"\",true,\"\"\n5,\"\",\n");
+        let df = read_csv(temp.path()).unwrap();
+        let column = |name: &str| df.get(name).unwrap().values().to_vec();
+        assert_eq!(column("a"), [Value::Null, Value::Int(5)]);
+        assert_eq!(column("b"), [Value::Bool(true), Value::Null]);
+        assert_eq!(column("c"), [Value::String(String::new()), Value::Null]);
+    }
+
+    #[test]
+    fn a_column_of_integers_outside_i64_keeps_each_digit() {
+        // pandas.read_csv gives text for the column a and float64 for b.
+        let temp = temp_csv("a,b,c\n12345678901234567890,12345678901234567890,1\n-1,1.5,+2\n,,\n");
+        let df = read_csv(temp.path()).unwrap();
+        let column = |name: &str| df.get(name).unwrap().values().to_vec();
+        assert_eq!(
+            column("a"),
+            [
+                Value::String("12345678901234567890".into()),
+                Value::String("-1".into()),
+                Value::Null
+            ]
+        );
+        assert_eq!(
+            column("b"),
+            [
+                Value::Float(12345678901234567890.0),
+                Value::Float(1.5),
+                Value::Null
+            ]
+        );
+        assert_eq!(column("c"), [Value::Int(1), Value::Int(2), Value::Null]);
+    }
+
+    #[test]
+    fn a_column_name_that_starts_with_a_byte_order_mark_survives() {
+        let df = DataFrame::from_columns(vec![("\u{FEFF}a", Series::new(vec![1i64]))]).unwrap();
+        let output = NamedTempFile::new().unwrap();
+        write_csv(&df, output.path()).unwrap();
+        assert_eq!(read_csv(output.path()).unwrap().columns(), df.columns());
     }
 
     #[test]

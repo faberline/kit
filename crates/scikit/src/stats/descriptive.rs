@@ -276,7 +276,9 @@ pub fn sem(data: &[f64]) -> f64 {
     std / n.sqrt()
 }
 
-/// Calculate the coefficient of variation.
+/// Calculate the coefficient of variation: the sample standard deviation (ddof 1)
+/// divided by the absolute value of the mean. The result is never negative;
+/// `scipy.stats.variation` divides by the mean and keeps its sign.
 pub fn variation(data: &[f64]) -> f64 {
     if data.is_empty() {
         return f64::NAN;

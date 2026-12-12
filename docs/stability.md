@@ -38,6 +38,8 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- frame: `read_csv` keeps a column of integers as text when a value is outside the `i64` range (#1632). Before, the column became float and lost digits.
+- frame: `read_csv` reads a quoted empty field as Null in a column of numbers or booleans (#1632). Before, the whole column became text. In a column of text it is still an empty string.
 - arraykit, plotkit: `NdArray::histogram` and the histogram chart count a value on a bin edge in the bin that starts there (#1630). Before, rounding could put it in the bin before. The last edge is exactly the maximum.
 - frame: an outer join puts rows with a Null key last (#1630). Before, they came first.
 - scikit: `ttest_1samp`, `ttest_ind` and `ttest_rel` return an infinite statistic and the p-value 0 for samples without variance and with different means (#1630). Before, they returned NaN for both. Equal means still give NaN.
