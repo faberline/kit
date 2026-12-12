@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `interp1d` with `Linear` gives the value of a data point when the next value is NaN or infinite (#1686), as `numpy.interp` does. Before, it gave NaN.
 - scikit: `solve_ivp` with RK45 estimates its first step. Before, a large `max_step` was the first step, so the solver could step over a feature and report success. An infinite `max_step` is valid for RK45 (#1686).
 - scikit: `ln_gamma` has a small relative error near 1 and 2 (#1686).
 - frame: `Series::clip` with the limits in the wrong order gives the same result as in the right order, as in pandas (#1686).
