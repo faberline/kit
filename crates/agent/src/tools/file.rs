@@ -47,7 +47,7 @@ pub(crate) async fn read_regular_file(
 }
 
 /// End `operation` with [`AgentError::Timeout`] when it runs longer than `timeout`.
-async fn within<T>(
+pub(crate) async fn within<T>(
     timeout: Duration,
     operation: impl std::future::Future<Output = AgentResult<T>>,
 ) -> AgentResult<T> {
