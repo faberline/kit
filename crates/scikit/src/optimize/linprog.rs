@@ -198,7 +198,7 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
                 continue;
             }
             let factor = tableau[idx(i, pivot_col)];
-            if factor.abs() > 1e-14 {
+            if factor != 0.0 {
                 for j in 0..cols {
                     tableau[idx(i, j)] -= factor * tableau[idx(pivot_row, j)];
                 }
@@ -238,6 +238,19 @@ fn scale_of(v: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scaled_rows_give_the_same_optimum_as_unscaled_rows() {
+        // Maximize x + y with x <= 1 and x + y <= 3; every row is scaled by 1e-15.
+        let scaled = linprog(&[-1.0, -1.0], &[1e-15, 0.0, 1e-15, 1e-15], &[1e-15, 3e-15]).unwrap();
+        let plain = linprog(&[-1.0, -1.0], &[1.0, 0.0, 1.0, 1.0], &[1.0, 3.0]).unwrap();
+        assert!(scaled.success && plain.success);
+        for r in [&scaled, &plain] {
+            assert!((r.x[0] - 1.0).abs() < 1e-9, "{:?}", r.x);
+            assert!((r.x[1] - 2.0).abs() < 1e-9, "{:?}", r.x);
+            assert!((r.fun + 3.0).abs() < 1e-9, "{}", r.fun);
+        }
+    }
 
     #[test]
     fn small_row_coefficient_is_not_unbounded() {
