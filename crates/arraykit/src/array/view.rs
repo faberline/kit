@@ -176,14 +176,16 @@ impl<'a, T: ArrayElement> ArrayView<'a, T> {
                 ));
             }
             let stride = self.strides()[axis];
+            // A non-empty view stays inside the buffer, so these products cannot
+            // saturate. An empty view reads no element: saturate instead of overflow.
             if norm.output_len > 0 {
-                offset += norm.start * stride;
+                offset = offset.saturating_add(norm.start.saturating_mul(stride));
             }
             if !norm.is_index {
                 dims.push(norm.output_len);
                 // One element never uses its stride: skip the product, it can overflow.
                 strides.push(if norm.output_len > 1 {
-                    stride * norm.step as usize
+                    stride.saturating_mul(norm.step as usize)
                 } else {
                     stride
                 });
