@@ -29,6 +29,10 @@ pub const DEFAULT_INHERITED_ENV: &[&str] = &[
     "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR",
 ];
 
+/// The `PATH` of the shell when the host gives none: the list does not have
+/// `PATH`, or the host does not set it. It holds only system directories.
+const FALLBACK_PATH: &str = "/usr/bin:/bin";
+
 impl BashTool {
     /// Create the tool with a 120 second timeout, a 100000 byte output limit per stream, the shell `/bin/bash`, and the default [`SecurityPolicy`].
     pub fn new() -> Self {
@@ -46,7 +50,9 @@ impl BashTool {
     }
 
     /// Set the names of the host environment variables that the shell gets.
-    /// The shell gets no other variable. The default is [`DEFAULT_INHERITED_ENV`].
+    /// The shell gets no other variable from the host. The default is
+    /// [`DEFAULT_INHERITED_ENV`]. When the shell gets no `PATH` from the
+    /// host, its `PATH` is `/usr/bin:/bin`.
     ///
     /// # Examples
     ///
@@ -76,10 +82,18 @@ impl BashTool {
         let mut cmd = Command::new(&self.shell);
         cmd.arg("-c").arg(command);
         cmd.env_clear();
+        let mut has_path = false;
         for name in &self.inherited_env {
             if let Some(value) = std::env::var_os(name) {
+                has_path |= name == "PATH";
                 cmd.env(name, value);
             }
+        }
+        // Without `PATH` the shell uses a default of its own. The default of
+        // some builds ends with `.`, so a file in the working directory
+        // would run for a listed name that is in no system directory.
+        if !has_path {
+            cmd.env("PATH", FALLBACK_PATH);
         }
         if let Some(ref dir) = self.working_dir {
             cmd.current_dir(dir);
@@ -728,13 +742,20 @@ mod tests {
 
         let names = names(out["stdout"].as_str().unwrap());
         assert!(names.iter().any(|n| n == "HOME"), "{names:?}");
-        assert!(!names.iter().any(|n| n == "PATH"), "{names:?}");
+        // `PATH` is not from the host: it is the fixed fallback.
         for name in &names {
             assert!(
-                name == "HOME" || SET_BY_BASH.contains(&name.as_str()),
+                name == "HOME" || name == "PATH" || SET_BY_BASH.contains(&name.as_str()),
                 "the shell got {name} from the host"
             );
         }
+        let out = BashTool::new()
+            .with_policy(Arc::new(SecurityPolicy::permissive()))
+            .with_inherited_env(["HOME"])
+            .execute(serde_json::json!({ "command": "echo $PATH" }))
+            .await
+            .unwrap();
+        assert_eq!(out["stdout"].as_str().unwrap().trim(), FALLBACK_PATH);
     }
 
     #[cfg(unix)]

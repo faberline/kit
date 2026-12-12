@@ -1,0 +1,316 @@
+//! Differential test of `check_command` against the real `/bin/bash`.
+//!
+//! The policy lists a fixed set of names. Each command that the check allows
+//! runs in `/bin/bash -c`, as `BashTool` runs it, with a `PATH` that holds
+//! only stub programs. Each stub writes its name to a log. The test fails
+//! when a program that is not in the list starts, or when a file in the
+//! working directory runs. So the test finds a difference between the words
+//! that the check reads and the words that the shell runs.
+
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use agent::SecurityPolicy;
+use tempfile::tempdir;
+
+/// Names in the policy. `ls` and `cat` are stubs. `env`, `nohup` and `find`
+/// are the programs of the host. The others are shell builtins and keywords.
+const LISTED: [&str; 17] = [
+    "ls", "cat", "env", "nohup", "find", "command", "builtin", "exec", "time", "export", "declare",
+    "readonly", "set", "shopt", "echo", "cd", "true",
+];
+
+/// Programs on the `PATH` that are not in the policy.
+const UNLISTED: [&str; 6] = ["canary", "--", "-", "-p", "-i", "A=1"];
+
+/// Words that the generator joins with a space.
+const WORDS: [&str; 78] = [
+    "ls",
+    "cat",
+    "env",
+    "nohup",
+    "find",
+    "command",
+    "builtin",
+    "exec",
+    "time",
+    "export",
+    "declare",
+    "readonly",
+    "set",
+    "shopt",
+    "echo",
+    "cd",
+    "true",
+    "canary",
+    "canary",
+    "canary",
+    ";",
+    "&&",
+    "||",
+    "|",
+    "&",
+    "\n",
+    "-",
+    "--",
+    "-i",
+    "-p",
+    "-v",
+    "-k",
+    "-H",
+    "-o",
+    "+o",
+    "-s",
+    "-e",
+    "-x",
+    "-euo",
+    "-ko",
+    "-eH",
+    "keyword",
+    "history",
+    "histexpand",
+    "pipefail",
+    "posix",
+    "expand_aliases",
+    "A=1",
+    "PATH=.",
+    "B=canary",
+    "{A=1,canary}",
+    "{ls,canary}",
+    "{-exec,canary}",
+    "'canary'",
+    "\"canary\"",
+    "c\\anary",
+    "\\",
+    "'",
+    "\"",
+    "can*",
+    "?anary",
+    "[c]anary",
+    "~",
+    "$X",
+    "#",
+    "!!",
+    "!!:1",
+    "!!:2",
+    "!!:3",
+    "!-1:1",
+    "!-1:3",
+    "!$",
+    ".",
+    "-exec",
+    "-name",
+    "{}",
+    "+",
+    "x",
+];
+
+struct Sandbox {
+    _dir: tempfile::TempDir,
+    bin: PathBuf,
+    work: PathBuf,
+    log: PathBuf,
+}
+
+fn script(path: &Path, line: &str, log: &Path) {
+    let text = format!("#!/bin/sh\necho '{line}' >> '{}'\n", log.display());
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn host_program(name: &str) -> PathBuf {
+    ["/usr/bin", "/bin"]
+        .iter()
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.exists())
+        .unwrap_or_else(|| panic!("the host has no {name}"))
+}
+
+fn sandbox() -> Sandbox {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (bin, work, log) = (root.join("bin"), root.join("work"), root.join("log"));
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&work).unwrap();
+    for name in ["ls", "cat"] {
+        script(&bin.join(name), &format!("listed {name}"), &log);
+    }
+    for name in UNLISTED {
+        script(&bin.join(name), &format!("UNLISTED {name}"), &log);
+    }
+    for name in ["env", "nohup", "find"] {
+        std::os::unix::fs::symlink(host_program(name), bin.join(name)).unwrap();
+    }
+    // A file tool can make these files in the working directory.
+    for name in ["ls", "cat", "canary", "--", "-", "-p", "-exec", "x"] {
+        script(&work.join(name), &format!("WORKDIR {name}"), &log);
+    }
+    Sandbox {
+        _dir: dir,
+        bin,
+        work,
+        log,
+    }
+}
+
+/// Run `command` as `BashTool` does and return the lines of the log that
+/// show a program that the policy does not list.
+fn run(sandbox: &Sandbox, command: &str) -> Vec<String> {
+    let _ = std::fs::remove_file(&sandbox.log);
+    let mut child = Command::new("/bin/bash")
+        .arg("-c")
+        .arg(command)
+        .env_clear()
+        .env("PATH", &sandbox.bin)
+        .current_dir(&sandbox.work)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return vec![format!("the command did not end: {command:?}")];
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::fs::read_to_string(&sandbox.log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.starts_with("listed "))
+        .map(str::to_string)
+        .collect()
+}
+
+fn policy() -> SecurityPolicy {
+    SecurityPolicy::builder()
+        .with_allowed_commands(LISTED.iter().map(|c| c.to_string()).collect())
+        .build()
+}
+
+/// Commands that a reviewer wrote to make the shell run an unlisted program.
+/// The check must refuse each one, or the shell must start no such program.
+const TARGETED: [&str; 28] = [
+    "set -k; ls PATH=.",
+    "set -o keyword; ls PATH=.",
+    "set -ek; cat PATH=.",
+    "set -eo keyword; cat PATH=.",
+    "set -o history -H\necho ; echo canary\necho !!:1 !!:3",
+    "set -H -o history\ntrue ; true canary\ntrue !!:1 !!:3",
+    "set -o history\nset -o histexpand\ntrue ; true canary\ntrue !!:1 !!:3",
+    "shopt -s -o history histexpand\ntrue ; true canary\ntrue !!:1 !!:3",
+    "shopt -so history\nshopt -so histexpand\ntrue ; true canary\ntrue !!:1 !!:3",
+    "time -- canary",
+    "time -p -- canary",
+    "time -p -p canary",
+    "time -- ls",
+    "env A=1 -- ls",
+    "env A=1 - ls",
+    "env -- A=1 -- ls",
+    "env A=1 -i ls",
+    "env -i A=1 -p ls",
+    "command -- -p ls",
+    "exec -- -p ls",
+    "nohup -- -- ls",
+    "builtin command -- -- ls",
+    "env {A=1,canary} ls",
+    "find . {-exec,canary} x {} +",
+    "find . -exe? canary {} +",
+    "env A=\" ls \" canary x",
+    "env A=\\ ls canary x",
+    "export {QA,PA}TH=. ; ls",
+];
+
+#[test]
+fn a_targeted_command_starts_no_unlisted_program() {
+    let (sandbox, policy) = (sandbox(), policy());
+    let mut failures = Vec::new();
+    for command in TARGETED {
+        if policy.check_command(command).is_ok() {
+            let bad = run(&sandbox, command);
+            if !bad.is_empty() {
+                failures.push(format!("{command:?} -> {bad:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The number of generated commands. Set `KIT_BASH_DIFFERENTIAL_CASES` for a
+/// longer run.
+fn cases() -> u64 {
+    std::env::var("KIT_BASH_DIFFERENTIAL_CASES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(4000)
+}
+
+#[test]
+fn a_generated_command_that_the_check_allows_starts_no_unlisted_program() {
+    let (sandbox, policy) = (sandbox(), policy());
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) as usize) % bound
+    };
+    let (mut allowed, mut failures) = (0_u64, Vec::new());
+    for _ in 0..cases() {
+        let len = 1 + next(8);
+        let words: Vec<&str> = (0..len).map(|_| WORDS[next(WORDS.len())]).collect();
+        let command = words.join(" ");
+        if policy.check_command(&command).is_err() {
+            continue;
+        }
+        allowed += 1;
+        let bad = run(&sandbox, &command);
+        if !bad.is_empty() {
+            failures.push(format!("{command:?} -> {bad:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {allowed} allowed commands started an unlisted program:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    // The generator must make commands that the check allows, or the test
+    // checks nothing.
+    assert!(allowed > 50, "only {allowed} commands were allowed");
+}
+
+/// Without `PATH` from the host, the default `PATH` of some shells ends with
+/// `.`. A file in the working directory must not run for a listed name.
+#[tokio::test]
+async fn a_file_in_the_working_directory_does_not_run_without_a_host_path() {
+    use agent::{BashTool, Tool};
+
+    let dir = tempdir().unwrap();
+    let work = dir.path().canonicalize().unwrap();
+    let marker = work.join("marker");
+    script(&work.join("kit-probe-program"), "ran", &marker);
+    let policy = SecurityPolicy::builder()
+        .with_allowed_commands(vec!["kit-probe-program".to_string()])
+        .build();
+    let tool = BashTool::new()
+        .with_policy(std::sync::Arc::new(policy))
+        .with_inherited_env(["HOME"])
+        .with_working_dir(work.to_string_lossy().into_owned());
+
+    let _ = tool
+        .execute(serde_json::json!({ "command": "kit-probe-program" }))
+        .await;
+
+    assert!(!marker.exists(), "the file in the working directory ran");
+}
