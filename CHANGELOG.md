@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `WebSearchTool` returns an `HttpError` when the search site answers with a status other than 200. Before, it reported zero results. A title with inline tags is kept, and a result URL is the target page and not the redirect of the search site (#1637).
 - plotkit: a box plot of few values keeps the box inside the axis. A whisker never ends inside the box, as in Matplotlib (#1634).
 - plotkit: values near the `f64` limit give finite coordinates. An annotation at a position that is not finite is not drawn (#1634).
 - kit-http: the request preflight compares an integer above 2^53 that is written as a float, such as `1e20`, exactly (#1634).
