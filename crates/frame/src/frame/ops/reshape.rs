@@ -127,7 +127,8 @@ pub fn stack(df: &DataFrame, columns_to_stack: &[&str]) -> Result<DataFrame> {
 /// Unstack: pivot rows into columns (long -> wide).
 ///
 /// Takes a "variable" column and a "value" column and creates separate
-/// columns for each unique variable value.
+/// columns for each unique variable value. Two rows with the same index and variable
+/// are an error, as in [`DataFrame::pivot`].
 pub fn unstack(df: &DataFrame, index: &str, variable: &str, value: &str) -> Result<DataFrame> {
     df.pivot(index, variable, value)
 }
@@ -140,8 +141,17 @@ fn duplicate_stub(stub: &str) -> FrameError {
 /// Wide to long format conversion.
 ///
 /// Converts columns with a common prefix (e.g., "score_1", "score_2")
-/// into long format with a suffix column and value column. A repeated name in
-/// `stub_names` is an error: `FrameError::InvalidOperation`.
+/// into long format with a suffix column and value column. The suffix is text.
+///
+/// - A column belongs to the longest stub name that fits: with the stubs "score" and
+///   "score_adj", the column "score_adj_1" is the suffix "1" of "score_adj".
+/// - The result has a block of rows for each suffix of any stub. A stub without a column
+///   for that suffix is Null there.
+/// - A column that belongs to no stub stays in the result and is repeated for each suffix.
+///
+/// The columns of the result are `i`, `j`, the other columns, then the stubs. These are
+/// errors (`FrameError::InvalidOperation`): a repeated name in `stub_names`, no matching
+/// column, and a name that the result would have twice.
 pub fn wide_to_long(
     df: &DataFrame,
     stub_names: &[&str],
@@ -154,74 +164,70 @@ pub fn wide_to_long(
     if let Some(stub) = stub_names.iter().find(|s| !seen.insert(**s)) {
         return Err(duplicate_stub(stub));
     }
-    // Identify columns matching each stub
-    let mut stub_cols: HashMap<&str, Vec<String>> = HashMap::new();
-    for stub in stub_names {
-        let matching: Vec<String> = df
-            .columns()
-            .iter()
-            .filter(|c| c.starts_with(stub) && c.len() > stub.len())
-            .cloned()
-            .collect();
-        stub_cols.insert(stub, matching);
+    if stub_names.is_empty() {
+        return Err(FrameError::InvalidOperation(
+            "stub_names must not be empty".into(),
+        ));
     }
 
-    // Determine suffixes from the first stub
-    let first_stub = stub_names
-        .first()
-        .ok_or_else(|| FrameError::InvalidOperation("stub_names must not be empty".into()))?;
-    let suffixes: Vec<String> = stub_cols
-        .get(first_stub)
-        .unwrap_or(&vec![])
-        .iter()
-        .filter_map(|c| {
-            let prefix = format!("{}{}", first_stub, sep);
-            c.strip_prefix(&prefix).map(String::from)
-        })
-        .collect();
-
-    if suffixes.is_empty() {
+    // The column of each (stub position, suffix), and the columns of no stub.
+    let mut members: Vec<(usize, &str, &Series)> = Vec::new();
+    let mut others: Vec<(&str, &Series)> = Vec::new();
+    for name in df.columns().iter().filter(|name| *name != i) {
+        let column = df.get(name)?;
+        let owner = stub_names
+            .iter()
+            .enumerate()
+            .filter_map(|(k, stub)| Some((k, name.strip_prefix(stub)?.strip_prefix(sep)?)))
+            .filter(|(_, suffix)| !suffix.is_empty())
+            .min_by_key(|(_, suffix)| suffix.len());
+        match owner {
+            Some((k, suffix)) => members.push((k, suffix, column)),
+            None => others.push((name, column)),
+        }
+    }
+    if members.is_empty() {
         return Err(FrameError::InvalidOperation(
             "no matching columns found for stub names".into(),
         ));
     }
 
-    // ID column
-    let id_col = df.get(i)?;
-    let n_rows = df.nrows();
-    let n_suffixes = suffixes.len();
-    let total_rows = n_rows * n_suffixes;
-
-    // Build output
-    let mut id_data: Vec<Value> = Vec::with_capacity(total_rows);
-    let mut j_data: Vec<Value> = Vec::with_capacity(total_rows);
-    let mut stub_data: HashMap<&str, Vec<Value>> = HashMap::new();
-    for stub in stub_names {
-        stub_data.insert(stub, Vec::with_capacity(total_rows));
-    }
-
-    for suffix in &suffixes {
-        for row in 0..n_rows {
-            id_data.push(id_col.iloc(row).cloned().unwrap_or(Value::Null));
-            j_data.push(Value::String(suffix.clone()));
-
-            for stub in stub_names {
-                let col_name = format!("{}{}{}", stub, sep, suffix);
-                let val = df
-                    .get(&col_name)
-                    .ok()
-                    .and_then(|s| s.iloc(row).cloned().ok())
-                    .unwrap_or(Value::Null);
-                stub_data.get_mut(stub).unwrap().push(val);
-            }
+    // The suffixes in the order of the first stub, then the new ones of the next stubs.
+    members.sort_by_key(|(k, _, _)| *k);
+    let mut suffixes: Vec<&str> = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    for (_, suffix, _) in &members {
+        if known.insert(*suffix) {
+            suffixes.push(suffix);
         }
+    }
+    let by_key: HashMap<(usize, &str), &Series> = members
+        .iter()
+        .map(|&(k, suffix, column)| ((k, suffix), column))
+        .collect();
+
+    let n_rows = df.nrows();
+    let repeated = |column: &Series| Series::new(vec![column.values(); suffixes.len()].concat());
+    let mut suffix_data: Vec<Value> = Vec::with_capacity(n_rows * suffixes.len());
+    for suffix in &suffixes {
+        let value = Value::String(suffix.to_string());
+        suffix_data.resize(suffix_data.len() + n_rows, value);
     }
 
     let mut result_cols: Vec<(&str, Series)> =
-        vec![(i, Series::new(id_data)), (j, Series::new(j_data))];
-    for stub in stub_names {
-        let data = stub_data.remove(stub).unwrap();
-        result_cols.push((*stub, Series::new(data)));
+        vec![(i, repeated(df.get(i)?)), (j, Series::new(suffix_data))];
+    for (name, column) in others {
+        result_cols.push((name, repeated(column)));
+    }
+    for (k, stub) in stub_names.iter().enumerate() {
+        let mut data: Vec<Value> = Vec::with_capacity(n_rows * suffixes.len());
+        for suffix in &suffixes {
+            match by_key.get(&(k, *suffix)) {
+                Some(column) => data.extend_from_slice(column.values()),
+                None => data.resize(data.len() + n_rows, Value::Null),
+            }
+        }
+        result_cols.push((stub, Series::new(data)));
     }
 
     DataFrame::from_columns(result_cols)
@@ -425,6 +431,62 @@ mod tests {
         assert!(long.get("id").is_ok());
         assert!(long.get("suffix").is_ok());
         assert!(long.get("score").is_ok());
+    }
+
+    fn wide(columns: &[&str]) -> DataFrame {
+        let data = (0..).map(|k| Series::new(vec![Value::Int(10 * k + 1), Value::Int(10 * k + 2)]));
+        DataFrame::from_columns(columns.iter().copied().zip(data).collect()).unwrap()
+    }
+
+    fn show(df: &DataFrame, column: &str) -> Vec<String> {
+        let values = df.get(column).unwrap().values();
+        values.iter().map(|v| v.to_string()).collect()
+    }
+
+    /// pandas: the numeric suffix keeps `score_adj_1` out of the stub `score`.
+    #[test]
+    fn wide_to_long_gives_a_column_to_the_longest_stub() {
+        let columns = ["id", "score_1", "score_2", "score_adj_1", "score_adj_2"];
+        for stubs in [["score", "score_adj"], ["score_adj", "score"]] {
+            let long = wide(&columns).wide_to_long(&stubs, "id", "t", "_").unwrap();
+            assert_eq!(long.columns(), ["id", "t", stubs[0], stubs[1]]);
+            assert_eq!(show(&long, "id"), ["1", "2", "1", "2"]);
+            assert_eq!(show(&long, "t"), ["1", "1", "2", "2"]);
+            assert_eq!(show(&long, "score"), ["11", "12", "21", "22"]);
+            assert_eq!(show(&long, "score_adj"), ["31", "32", "41", "42"]);
+        }
+    }
+
+    /// `pd.wide_to_long(T, ["a", "b"], i="id", j="t", sep="_")` has the same rows.
+    #[test]
+    fn wide_to_long_keeps_each_suffix_and_each_other_column() {
+        let columns = ["name", "a_1", "id", "b_1", "b_2", "a_"];
+        let long = wide(&columns)
+            .wide_to_long(&["a", "b"], "id", "t", "_")
+            .unwrap();
+        assert_eq!(long.columns(), ["id", "t", "name", "a_", "a", "b"]);
+        assert_eq!(show(&long, "id"), ["21", "22", "21", "22"]);
+        assert_eq!(show(&long, "t"), ["1", "1", "2", "2"]);
+        assert_eq!(show(&long, "name"), ["1", "2", "1", "2"]);
+        assert_eq!(show(&long, "a_"), ["51", "52", "51", "52"]);
+        assert_eq!(show(&long, "a"), ["11", "12", "null", "null"]);
+        assert_eq!(show(&long, "b"), ["31", "32", "41", "42"]);
+    }
+
+    #[test]
+    fn wide_to_long_rejects_names_that_do_not_work() {
+        let error = |columns: &[&str], stubs: &[&str]| {
+            let result = wide(columns).wide_to_long(stubs, "id", "t", "_");
+            result.unwrap_err().to_string()
+        };
+        let empty = "invalid operation: stub_names must not be empty";
+        assert_eq!(error(&["id", "a_1"], &[]), empty);
+        let none = "invalid operation: no matching columns found for stub names";
+        assert_eq!(error(&["id", "a_1"], &["b"]), none);
+        assert_eq!(error(&["x", "a_1"], &["a"]), "column not found: id");
+        let twice = "invalid operation: duplicate column name: ";
+        assert_eq!(error(&["id", "a", "a_1"], &["a"]), format!("{twice}a"));
+        assert_eq!(error(&["id", "t", "a_1"], &["a"]), format!("{twice}t"));
     }
 
     #[test]

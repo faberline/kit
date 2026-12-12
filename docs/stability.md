@@ -38,6 +38,9 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- arraykit: `KitRng` gives other values for each seed and stream (#1673), because the seed and the stream go through a mixing function first. Before, the first value was almost the same for each stream of one seed.
+- frame: `DataFrame::pivot`, `DataFrame::unstack` and `reshape::unstack` return `FrameError::InvalidOperation` when two rows have the same index and column (#1673), as pandas does. Before, the result had only the last row. `pivot_table` combines such rows.
+- frame: `wide_to_long` gives a column to the longest stub name that fits, has a row for each suffix of any stub, and keeps the columns that belong to no stub (#1673). Before, a stub that is a prefix of another one got wrong rows, and the other columns were not in the result.
 - scikit: `ArimaModel::fit` with `q > 0` gives other coefficients, so `fitted_values`, `forecast` and `aic` change too (#1669). One fit gives the AR and the MA coefficients together. Before, the AR part came from Yule-Walker without the MA part, and each MA coefficient was at most 0.99, so a long series did not give the true coefficients. `fit` returns `TsError::ConvergenceFailed` when the search finds no optimum, and `TsError::InvalidParameter` for a value that is not finite. A model with `q = 0` does not change.
 - scikit: `kstest_normal` gives the p-value of the Lilliefors test, because the mean and the standard deviation come from the data (#1669). Before, the p-value was far too large: at the level 0.05 the test refused 1 of 5000 normal samples.
 - agent: `ConfluenceSyncAdapter` sends its requests to `/api/v2` below the base URL (#1663), so the token needs access to the spaces and the pages. Before, it sent them to `/rest/api/content`, which the API has no more.

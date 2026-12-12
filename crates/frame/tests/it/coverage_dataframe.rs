@@ -134,10 +134,9 @@ fn default_is_empty() {
 #[test]
 fn pivot_with_nan_in_index_column() {
     // Index keys: 1.0 (rows 0 and 2) and NaN (row 1). Column keys: "x" and "y".
-    // Row 2 overwrites row 0 for ("1.0", "x"), so "x" at index 1.0 is 3.0.
     let df = DataFrame::from_columns(vec![
         ("i", Series::new(vec![1.0, f64::NAN, 1.0])),
-        ("c", Series::new(vec!["x", "y", "x"])),
+        ("c", Series::new(vec!["x", "y", "y"])),
         ("v", Series::new(vec![2.0, 5.0, 3.0])),
     ])
     .unwrap();
@@ -151,12 +150,26 @@ fn pivot_with_nan_in_index_column() {
     );
     assert_eq!(
         out.col("x").unwrap().values(),
-        &[Value::Float(3.0), Value::Null]
+        &[Value::Float(2.0), Value::Null]
     );
     assert_eq!(
         out.col("y").unwrap().values(),
-        &[Value::Null, Value::Float(5.0)]
+        &[Value::Float(3.0), Value::Float(5.0)]
     );
+}
+
+/// pandas: `ValueError: Index contains duplicate entries, cannot reshape`.
+#[test]
+fn pivot_with_two_rows_for_one_place_is_an_error() {
+    let df = DataFrame::from_columns(vec![
+        ("i", Series::new(vec![1.0, f64::NAN, 1.0])),
+        ("c", Series::new(vec!["x", "y", "x"])),
+        ("v", Series::new(vec![2.0, 5.0, 3.0])),
+    ])
+    .unwrap();
+    let message = "invalid operation: pivot: more than one row for i = 1 and c = x";
+    assert_eq!(df.pivot("i", "c", "v").unwrap_err().to_string(), message);
+    assert_eq!(df.unstack("i", "c", "v").unwrap_err().to_string(), message);
 }
 
 #[test]

@@ -853,6 +853,10 @@ impl DataFrame {
     ///
     /// The rows and the new columns are in the order in which their keys first
     /// appear. pandas sorts them; [`Self::pivot_table`] does too.
+    ///
+    /// Two rows with the same index key and column key are an error
+    /// (`FrameError::InvalidOperation`), as in pandas: the result has one place for them.
+    /// [`Self::pivot_table`] combines such rows.
     pub fn pivot(&self, index: &str, columns: &str, values: &str) -> Result<DataFrame> {
         let idx_col = self.get(index)?;
         let col_col = self.get(columns)?;
@@ -872,10 +876,17 @@ impl DataFrame {
         let mut result_data: Vec<Vec<Value>> =
             vec![vec![Value::Null; unique_idx.len()]; unique_cols.len()];
 
+        let mut filled = std::collections::HashSet::new();
         for i in 0..self.nrows() {
             // Each key of the columns is in its map.
             let row_idx = idx_map[idx_col.iloc(i)?];
             let col_idx = col_map[col_col.iloc(i)?];
+            if !filled.insert((row_idx, col_idx)) {
+                return Err(FrameError::InvalidOperation(format!(
+                    "pivot: more than one row for {} = {} and {} = {}",
+                    index, unique_idx[row_idx], columns, unique_cols[col_idx]
+                )));
+            }
             result_data[col_idx][row_idx] = val_col.iloc(i)?.clone();
         }
 

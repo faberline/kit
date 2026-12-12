@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- arraykit: `KitRng::with_stream` gives independent sequences. Before, the first value was almost the same for each stream of one seed, and `KitRng::new(0)` started with a value close to 0. Each seed gives other values than before (#1673).
+- arraykit: `KitRng::randint`, `choice` and `shuffle` are uniform for each range. Before, some values came up to twice as often when the range was close to 2^64 (#1673).
+- frame: `wide_to_long` gives the column `score_adj_1` to the stub `score_adj`, not also to `score`. It has a row for each suffix of any stub and keeps the other columns. Before, the result had extra rows with wrong values, or rows and columns were not in it (#1673).
+- frame: `pivot` and `unstack` give an error when two rows have the same index and column. Before, the result had only the last row (#1673).
 - scikit: `ArimaModel::fit` with `q > 0` estimates the AR and the MA coefficients together, and returns `TsError::ConvergenceFailed` when it finds no optimum. Before, the AR coefficients were wrong for a model with both parts, for example ARIMA(1,1,1), also for a long series (#1669).
 - scikit: `kstest_normal` gives the p-value of the Lilliefors test. Before, the p-value was far too large (#1669).
 - frame: `Series::diff`, `+` and `-` of two integers are exact before the result becomes a `Float`, and `between` compares the exact integer. Before, an integer above 2^53, for example a time in nanoseconds, was rounded first (#1669).

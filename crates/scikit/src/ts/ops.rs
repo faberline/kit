@@ -65,7 +65,7 @@ pub fn ewma(data: &[f64], alpha: f64) -> Vec<f64> {
 
 /// Compute EWMA from a span parameter.
 ///
-/// `span` corresponds to pandas `ewm(span=N)`: `alpha = 2 / (span + 1)`.
+/// `span` corresponds to pandas `ewm(span=N, adjust=False)`: `alpha = 2 / (span + 1)`.
 ///
 /// # Panics
 ///

@@ -13,7 +13,7 @@ Releases are annotated git tags only. Nothing is published to crates.io, and eac
 
 Reference tests compare the numeric functions of `arraykit`, `frame` and `scikit` with NumPy, pandas, SciPy and statsmodels. CI runs them in the job "test: reference fixtures". [docs/reference-coverage.md](docs/reference-coverage.md) lists each function. `plotkit`, `agent`, `kit-http` and `kit-core` have no reference test.
 
-Tests reach each line of the crates with all features, except the lines that [docs/coverage.md](docs/coverage.md) lists with a reason.
+Tests reach each line of the crates with all features. [docs/coverage.md](docs/coverage.md) tells how CI measures this.
 
 See [docs/parity.md](docs/parity.md) for how each crate compares with its reference library.
 

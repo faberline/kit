@@ -80,26 +80,37 @@ fn stirling_tail(x: f64) -> f64 {
     (1.0 / 12.0 - (1.0 / 360.0 - t2 / 1260.0) * t2) * t
 }
 
+/// The output function of SplitMix64: a bijection that changes about half of the bits
+/// of the result when one bit of `x` changes.
+fn mix64(x: u64) -> u64 {
+    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
 impl KitRng {
     /// Default multiplier for PCG.
     const MULTIPLIER: u128 = 6364136223846793005;
 
-    /// Create a new generator with the given seed.
+    /// Create a new generator with the given seed. It is stream 0 of [`Self::with_stream`].
     pub fn new(seed: u64) -> Self {
-        let mut rng = KitRng { state: 0, inc: 1 };
-        // Initialize state
-        rng.state = rng.state.wrapping_add(seed as u128);
-        rng.advance();
-        rng
+        Self::with_stream(seed, 0)
     }
 
     /// Create with both seed and stream (increment).
+    ///
+    /// Each pair of a seed and a stream gives its own sequence. The seed and the stream
+    /// go through a mixing function first, so near values, such as 1 and 2, do not give
+    /// related sequences.
     pub fn with_stream(seed: u64, stream: u64) -> Self {
-        let inc = (stream as u128) << 1 | 1; // Must be odd
-        let mut rng = KitRng { state: 0, inc };
-        rng.state = rng.state.wrapping_add(seed as u128);
-        rng.advance();
-        rng
+        let high = mix64(seed);
+        // Not symmetric: (seed 0, stream 3) and (seed 3, stream 0) need other low bits.
+        let low = mix64(high.wrapping_add(stream));
+        KitRng {
+            state: (high as u128) << 64 | low as u128,
+            inc: (mix64(stream) as u128) << 1 | 1, // Must be odd
+        }
     }
 
     /// Advance internal state.
@@ -157,6 +168,18 @@ impl KitRng {
         mean + std * self.normal_standard()
     }
 
+    /// A value in `0..range`, each with the same probability. `range` is not 0.
+    fn below(&mut self, range: u64) -> u64 {
+        // The last `2^64 % range` values would make the first ones more likely.
+        let excess = (u64::MAX % range + 1) % range;
+        loop {
+            let value = self.next_u64();
+            if value <= u64::MAX - excess {
+                return value % range;
+            }
+        }
+    }
+
     /// Generate a random integer in [low, high).
     pub fn randint(&mut self, low: i64, high: i64) -> i64 {
         if low >= high {
@@ -164,7 +187,7 @@ impl KitRng {
         }
         // Wrapping math keeps ranges wider than i64::MAX in bounds.
         let range = high.wrapping_sub(low) as u64;
-        low.wrapping_add((self.next_u64() % range) as i64)
+        low.wrapping_add(self.below(range) as i64)
     }
 
     /// Generate a Bernoulli trial (true with probability p).
@@ -349,7 +372,7 @@ impl KitRng {
                 "choice from an empty range".into(),
             ));
         }
-        Ok((self.next_u64() % n as u64) as usize)
+        Ok(self.below(n as u64) as usize)
     }
 
     /// Shuffle a mutable slice in-place (Fisher-Yates).
@@ -421,6 +444,63 @@ impl RandomExt for NdArray<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The correlation of two sequences of uniform values, in standard errors.
+    fn z_score(a: &[f64], b: &[f64]) -> f64 {
+        let sum: f64 = a.iter().zip(b).map(|(x, y)| (x - 0.5) * (y - 0.5)).sum();
+        12.0 * sum / (a.len() as f64).sqrt()
+    }
+
+    fn draws(mut rng: KitRng) -> Vec<f64> {
+        (0..20_000).map(|_| rng.next_f64()).collect()
+    }
+
+    #[test]
+    fn the_first_value_depends_on_the_seed_and_on_the_stream() {
+        let first = |seed, stream| KitRng::with_stream(seed, stream).next_f64();
+        for make in [|k| (42, k), |k| (k, 0), |k| (k, k), |k| (0, k)] {
+            let mut values: Vec<f64> = (0..1000).map(make).map(|(s, t)| first(s, t)).collect();
+            let mean = values.iter().sum::<f64>() / 1000.0;
+            assert!((mean - 0.5).abs() < 0.04, "mean {mean}");
+            values.sort_by(f64::total_cmp);
+            // 1000 uniform values: the chance of a gap under 1e-9 is 0.1 %.
+            assert!(values.windows(2).all(|w| w[1] - w[0] > 1e-9));
+        }
+        for k in 1..1000 {
+            assert!((first(0, k) - first(k, 0)).abs() > 1e-5, "{k}");
+        }
+        assert_eq!(first(7, 0), KitRng::new(7).next_f64());
+    }
+
+    #[test]
+    fn seeds_and_streams_that_differ_in_one_bit_are_not_related() {
+        let base = draws(KitRng::with_stream(1, 1));
+        for bit in 0..64 {
+            let seed = draws(KitRng::with_stream(1 ^ (1 << bit), 1));
+            let stream = draws(KitRng::with_stream(1, 1 ^ (1 << bit)));
+            for other in [seed, stream] {
+                let z = z_score(&base, &other);
+                assert!(z.abs() < 4.5, "bit {bit}: {z}");
+            }
+        }
+    }
+
+    #[test]
+    fn randint_is_uniform_for_a_range_that_does_not_divide_2_pow_64() {
+        // 3 * 2^62 values. Without a rejection, the first quarter of 2^64 comes twice as often:
+        // half of the draws in place of a third.
+        let mut rng = KitRng::new(5);
+        let low = i64::MIN;
+        let third = low + (1 << 62);
+        let n = 30_000;
+        let count = (0..n).filter(|_| rng.randint(low, 1 << 62) < third).count();
+        let share = count as f64 / n as f64;
+        assert!((share - 1.0 / 3.0).abs() < 0.015, "{share}");
+        // Each value of a small range, and a range of one value.
+        let seen: std::collections::BTreeSet<i64> = (0..200).map(|_| rng.randint(-2, 3)).collect();
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [-2, -1, 0, 1, 2]);
+        assert_eq!(rng.randint(9, 10), 9);
+    }
 
     #[test]
     fn test_kitrng_reproducibility() {
