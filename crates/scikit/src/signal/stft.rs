@@ -267,7 +267,7 @@ fn stft_core(x: &[f64], fs: f64, plan: &Plan) -> StftResult {
     let mut spectrogram = Vec::new();
 
     let mut start = 0;
-    while start + nperseg <= data.len() {
+    while start <= data.len() - nperseg {
         times.push((half + start as f64) / fs - shift);
 
         let windowed: Vec<Complex> = (0..nperseg)
@@ -282,7 +282,8 @@ fn stft_core(x: &[f64], fs: f64, plan: &Plan) -> StftResult {
             .collect();
         spectrogram.push(row);
 
-        start += nstep;
+        // A hop that overflows saturates at usize::MAX, which ends the loop.
+        start = start.saturating_add(nstep);
     }
 
     StftResult {
@@ -296,6 +297,12 @@ fn stft_core(x: &[f64], fs: f64, plan: &Plan) -> StftResult {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn test_stft_huge_hop_returns_one_frame() {
+        let r = stft(&[0.0; 4], 2, usize::MAX, 1.0);
+        assert_eq!(r.times.len(), 1);
+    }
 
     #[test]
     fn test_stft_dimensions() {
