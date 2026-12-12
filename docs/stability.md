@@ -38,6 +38,9 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: `JiraIntegration::list_issues` returns `AgentError::NotSupported` for the filter states `Resolved` and `Wontfix` (#1613). Before, it sent no state clause and returned issues of every state.
+- agent: `GitHubIntegration::list_issues` and `GitLabIntegration::list_issues` return `AgentError::NotSupported` for the filter states `InProgress`, `Resolved` and `Wontfix` (#1613). Before, they sent `state=all` and returned issues of every state. The tool value `all` still lists every state.
+- agent: the tool `jira_list_issues` returns `AgentError::InvalidArguments` for a `status` that is not `todo`, `open`, `inprogress`, `in_progress`, `done` or `closed` (#1612). Before, it listed the To Do issues.
 - scikit: `seasonal_decompose` with `DecomposeModel::Multiplicative` does not depend on the scale of the data (#1582). Before, a trend, a seasonal mean or a trend times seasonal value below 1e-15 gave NaN or skipped the normalisation, so data near 1e-16 returned a zero seasonal pattern and NaN residuals. Now only an exact zero gives NaN.
 - scikit: `signal::butter` panics with `order must be <= 65536` for an order above 65536 (#1581). Before, a huge order overflowed in a debug build and allocated without limit in a release build. The `# Panics` section lists the cap.
 - plotkit: `DataFramePlotter::heatmap` makes each selected column a column of the matrix (#1594). Before, each column was a row, so the chart was the transpose of the documented matrix. A column shorter than the longest one has missing cells that the chart does not fill.
