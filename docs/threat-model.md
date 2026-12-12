@@ -22,7 +22,16 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - The default policy is deny by default: `SecurityPolicy::default` allows no command. `SecurityPolicy::permissive()` is the explicit opt-out.
 - A blocked pattern is refused in every case. The match ignores case, and each run of whitespace counts as one space (#517).
 - Unless the policy allows all commands, `check_command` splits the command on `;`, `&`, `|` and newline, and the first word of each part must be allowed. Command substitution (`$(`, backtick) and redirection (`<`, `>`) are refused (#517). Parentheses are refused too, because `ls () ( cat x ); ls` defines a shell function with the name of an allowed command (#1282).
-- Unless the policy allows all commands, `check_command` refuses every `$` that is not a plain `$NAME` or `${NAME}`. It refuses `${x:=...}`, `${x-y}`, `$'...'`, `$"..."`, `$[...]`, `$((...))`, `$1`, `$?` and `$$`. It refuses `[` in a word that has a `$`, because an arithmetic subscript runs the command substitution in the value of a variable (#1445).
+- Unless the policy allows all commands, `check_command` refuses every `$` that is not a plain `$NAME` or `${NAME}`. It refuses `${x:=...}`, `${x-y}`, `$'...'`, `$"..."`, `$[...]`, `$((...))`, `$1`, `$?` and `$$`. It refuses `[` in a word that has a `$`. This closes an arithmetic subscript that holds a literal `$(`. It does not close a `$(` that the command builds at run time, which the next two rules close (#1445, #1557).
+- Unless the policy allows all commands, `check_command` refuses a backslash followed by `x`, `u`, `U` or a digit, in any word. `printf` and `echo -e` use these escapes (`\x24`, `$`, `\044`) to build `$`, `(`, `)` or a backtick at run time, which the text check cannot see (#1557).
+- Unless the policy allows all commands, `check_command` refuses the builtins that evaluate the value of a variable as arithmetic, because a subscript such as `a[$(cmd)]` runs `cmd` (#1557). It looks at the first word of each part, also after a wrapper (`builtin`, `command`, `env`, `time`, `nohup`, `nice`, `xargs`, `timeout`), and ignores quotes and backslashes. The rule covers:
+  - `let`.
+  - `read`, `mapfile`, `readarray` and `unset`, which use a variable name.
+  - `declare`, `typeset`, `local`, `export` and `readonly` with an option that has `i`, `a`, `A` or `n`, or an option that starts with `$`.
+  - `printf` with an option that has `v` (`printf -v x` and `printf -v 'a[x]'`), or a first word that starts with `$`.
+  - `test` with `-v`, `-R`, `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`, `-a` or `-o`, or an operator word that starts with `$`.
+  - `((`, `[`, `[[` and `$((` are refused by the other rules.
+  - Bash 3.2 and bash 5 evaluate in the same way, so one rule covers both.
 - Unless the policy allows all commands, `check_command` refuses a character that is not printable ASCII (other than tab and newline), splits words only on space and tab, and requires each first word to be a plain command name without `/` (#587).
 - The timeout kills the child process, and `kill_on_drop` is set (issue #68). On Unix the shell leads its own process group, and the timeout kills the whole group, so a background child such as `sleep 30 &` ends too (#635).
 - The tool returns soon after the shell exits (`EXIT_DRAIN`), also when a background process keeps the output pipes open (#623, #635).
@@ -36,6 +45,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - An allowed command can run another command through its arguments, for example `find -exec`, `xargs`, `env` or `sh -c`. Allow only commands that cannot do this.
 - With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
 - The working directory is not a sandbox. A command can read or write any path that the host user can reach.
+- The arithmetic rule is a list of builtin names. An allowed command that is not in the list but evaluates a variable value as arithmetic is not covered. A `$(` can also come from a file or from the environment that an allowed command reads. Allow only commands that do not do this.
 - No issue for these gaps: they are limits of a text check, not defects. A real sandbox is out of scope for kit 1.0.
 - When the shell exits before the time limit, a background child of the command keeps running. A process can also leave the group (`setsid`). Use a sandbox when this matters.
 

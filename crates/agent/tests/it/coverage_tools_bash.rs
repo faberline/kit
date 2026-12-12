@@ -367,3 +367,24 @@ async fn bash_execute_refuses_expansion_that_runs_a_command() {
     );
     assert!(!dir.path().join("pwned").exists());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bash_execute_refuses_payload_built_at_run_time() {
+    let dir = tempdir().unwrap();
+    let tool = BashTool::new()
+        .with_policy(allow(&["printf", "declare", "let"]))
+        .with_working_dir(dir.path().to_string_lossy().into_owned());
+    for command in [
+        "printf -v x 'b[\\x24\\x28touch pwned\\x29]'; declare -i y=x",
+        "printf -v x 'b[\\x24\\x28touch pwned\\x29]'; let x",
+    ] {
+        let result = tool.execute(json!({ "command": command })).await;
+
+        assert!(
+            matches!(result, Err(AgentError::CommandNotAllowed(_))),
+            "got {result:?}"
+        );
+        assert!(!dir.path().join("pwned").exists());
+    }
+}
