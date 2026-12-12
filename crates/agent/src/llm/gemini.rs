@@ -192,10 +192,19 @@ impl GeminiProvider {
         vec![GeminiTool {
             function_declarations: tools
                 .iter()
-                .map(|t| GeminiFunctionDeclaration {
-                    name: t.name.clone(),
-                    description: t.description.clone(),
-                    parameters: t.parameters.clone(),
+                .map(|t| {
+                    let schema = Some(t.parameters.clone());
+                    let (parameters, parameters_json_schema) = if is_gemini_schema(&t.parameters) {
+                        (schema, None)
+                    } else {
+                        (None, schema)
+                    };
+                    GeminiFunctionDeclaration {
+                        name: t.name.clone(),
+                        description: t.description.clone(),
+                        parameters,
+                        parameters_json_schema,
+                    }
                 })
                 .collect(),
         }]
@@ -243,14 +252,15 @@ impl GeminiProvider {
                 "responseMimeType".to_string(),
                 serde_json::json!("application/json"),
             );
-            generation_config.insert("responseSchema".to_string(), schema.clone());
+            generation_config.insert(response_schema_key(schema).to_string(), schema.clone());
         } else {
             // Fallback: check extras injected by complete_structured helper
             if let Some(mime_type) = request.extras.get("response_mime_type") {
                 generation_config.insert("responseMimeType".to_string(), mime_type.clone());
             }
             if let Some(resp_schema) = request.extras.get("response_schema") {
-                generation_config.insert("responseSchema".to_string(), resp_schema.clone());
+                let key = response_schema_key(resp_schema);
+                generation_config.insert(key.to_string(), resp_schema.clone());
             }
         }
 
@@ -263,6 +273,60 @@ impl GeminiProvider {
         }
 
         Ok(body)
+    }
+}
+
+/// The keys of the `Schema` type of the Gemini API that hold no schema.
+const GEMINI_SCHEMA_KEYS: [&str; 17] = [
+    "default",
+    "description",
+    "example",
+    "format",
+    "maxItems",
+    "maxLength",
+    "maxProperties",
+    "maximum",
+    "minItems",
+    "minLength",
+    "minProperties",
+    "minimum",
+    "nullable",
+    "pattern",
+    "propertyOrdering",
+    "required",
+    "title",
+];
+
+/// True when `schema` uses only the part of JSON Schema that the `Schema` type
+/// of the Gemini API has. Gemini refuses a request with any other key in that
+/// type, such as `$schema`, `additionalProperties` or `$ref`. Such a schema goes
+/// into `parametersJsonSchema` or `responseJsonSchema` (#1661).
+fn is_gemini_schema(schema: &serde_json::Value) -> bool {
+    let Some(map) = schema.as_object() else {
+        return false;
+    };
+    map.iter().all(|(key, value)| match key.as_str() {
+        "type" => value.is_string(),
+        "enum" => value
+            .as_array()
+            .is_some_and(|values| values.iter().all(|v| v.is_string())),
+        "items" => is_gemini_schema(value),
+        "anyOf" => value
+            .as_array()
+            .is_some_and(|schemas| schemas.iter().all(is_gemini_schema)),
+        "properties" => value
+            .as_object()
+            .is_some_and(|schemas| schemas.values().all(is_gemini_schema)),
+        other => GEMINI_SCHEMA_KEYS.contains(&other),
+    })
+}
+
+/// The field of `generationConfig` that takes `schema`.
+fn response_schema_key(schema: &serde_json::Value) -> &'static str {
+    if is_gemini_schema(schema) {
+        "responseSchema"
+    } else {
+        "responseJsonSchema"
     }
 }
 
@@ -530,7 +594,13 @@ struct GeminiTool {
 struct GeminiFunctionDeclaration {
     name: String,
     description: String,
-    parameters: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parameters: Option<serde_json::Value>,
+    #[serde(
+        rename = "parametersJsonSchema",
+        skip_serializing_if = "Option::is_none"
+    )]
+    parameters_json_schema: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -772,6 +842,66 @@ mod tests {
         assert_eq!(calls[0].arguments, serde_json::json!({"city": "Paris"}));
         assert_eq!(response.finish_reason, "stop");
         assert_eq!(response.usage.total_tokens, 3);
+    }
+
+    /// A schema outside the `Schema` type of Gemini goes into the JSON Schema
+    /// fields, and each other schema stays where it was (#1661).
+    #[test]
+    fn a_full_json_schema_goes_into_the_json_schema_fields() {
+        let provider = GeminiProvider::new("k").unwrap();
+        let body = |schema: &serde_json::Value| {
+            let tool = ToolDefinition {
+                name: "t".to_string(),
+                description: "d".to_string(),
+                parameters: schema.clone(),
+            };
+            let mut request = CompletionRequest::new(vec![Message::user("hi")], "gemini");
+            request.tools = Some(vec![tool]);
+            let with_tool = provider.build_body(&request).unwrap();
+            request.tools = None;
+            request.response_schema = Some(schema.clone());
+            let with_schema = provider.build_body(&request).unwrap();
+            // The path of `complete_structured` gives the same fields.
+            request.response_schema = None;
+            let (request, _) =
+                crate::structured::inject_schema_for_provider(request, schema, "google");
+            let injected = provider.build_body(&request).unwrap();
+            assert_eq!(
+                injected["generationConfig"],
+                with_schema["generationConfig"]
+            );
+            (
+                with_tool["tools"][0]["functionDeclarations"][0].clone(),
+                with_schema["generationConfig"].clone(),
+            )
+        };
+        let object = |prop: serde_json::Value| serde_json::json!({"type": "object", "properties": {"a": prop}});
+        for schema in [
+            object(serde_json::json!({"type": "string", "enum": ["x"], "minLength": 1})),
+            object(serde_json::json!({"type": "array", "items": {"type": "integer"}})),
+            object(serde_json::json!({"anyOf": [{"type": "string"}, {"type": "null"}]})),
+        ] {
+            let (tool, config) = body(&schema);
+            assert_eq!(tool["parameters"], schema);
+            assert!(tool.get("parametersJsonSchema").is_none());
+            assert_eq!(config["responseSchema"], schema);
+            assert!(config.get("responseJsonSchema").is_none());
+        }
+        for schema in [
+            serde_json::json!({"$schema": "x", "type": "object"}),
+            serde_json::json!({"type": "object", "additionalProperties": false}),
+            serde_json::json!({"type": "object", "properties": {"a": true}}),
+            object(serde_json::json!({"type": ["string", "null"]})),
+            object(serde_json::json!({"enum": [1, 2]})),
+            object(serde_json::json!({"items": {"$ref": "#/$defs/X"}})),
+            object(serde_json::json!({"anyOf": [{"const": 1}]})),
+        ] {
+            let (tool, config) = body(&schema);
+            assert_eq!(tool["parametersJsonSchema"], schema);
+            assert!(tool.get("parameters").is_none());
+            assert_eq!(config["responseJsonSchema"], schema);
+            assert!(config.get("responseSchema").is_none());
+        }
     }
 
     /// A function with no parameters comes without `args`. It is still a tool call.

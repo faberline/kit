@@ -4,6 +4,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- scikit: `Poisson::cdf` ends for a `lambda` above 2^53, and `Binomial::cdf` and `Poisson::cdf` take constant time for a variance of 1e12 or more. Before, the sum of terms did not end or needed up to 1e10 steps (#1661).
+- scikit: `nelder_mead` gives the best vertex when it stops at `max_iter`. Before, it could give the second best one (#1661).
+- scikit: `find_peaks` finds the prominences in linear time. Before, a long signal with many peaks of the same height cost quadratic time, also without a prominence filter (#1661).
+- scikit: `KdTree::query` keeps its candidates sorted, so a large `k` costs less time. The result is the same (#1661).
+- agent: `GeminiProvider` sends a tool schema or a response schema with keys that the Gemini `Schema` type does not have, such as `$schema`, `additionalProperties` or `$ref`, in `parametersJsonSchema` or `responseJsonSchema`. Before, Gemini refused the whole request. Many MCP servers give such a schema (#1661).
+- agent: `OpenAIProvider` sends `strict: true` only for a response schema that strict mode accepts. A schema with another keyword or format, such as `uniqueItems`, `default` or `uint32`, or with a root that is not an object, goes out unchanged with `strict: false`. Before, OpenAI refused the whole request (#1661).
+- agent: `ClaudeProvider` gives the finish reason `length` when the context window cuts a reply, so `Agent` does not run a half tool call. Before, the reason was `unknown` (#1661).
+- agentkit-tools: `McpBridgeTool::input_schema` adds `type` and `properties` when the MCP schema has none. Before, a provider could refuse each request that had a tool without parameters (#1661).
+- agentkit-tools: `McpBridgeTool` cuts the text of a JSON-RPC error to `MAX_BRIDGE_OUTPUT_BYTES`, as for a tool error (#1661).
+- agent: the line count of `EstimateTokensTool` and `ListFolderSummaryTool` ends at a read error. Before, a file that always fails could hold it without end (#1661).
 - plotkit: the bar series of one chart share one y axis, and their bars are side by side. The histograms of one chart share one pair of axes. Before, each series had its own scale in the same place, so the heights could not be compared (#1659).
 - plotkit: a histogram of equal values draws one bar around the value, as NumPy does. Before, the chart was empty (#1659).
 - plotkit: each tick of an axis has a label that shows its value. Before, an axis with large values and a small range, such as Unix times or 2 000 000 to 2 050 000, had the same label at each tick (#1659).

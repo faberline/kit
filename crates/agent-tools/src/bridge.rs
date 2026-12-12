@@ -172,20 +172,30 @@ impl Tool for McpBridgeTool {
 
     /// The MCP `input_schema` as the server gives it, so the model sees
     /// `items`, `enum`, nested objects and the other keywords (#662). Each
-    /// `description` is cut to [`MAX_BRIDGE_DESCRIPTION_BYTES`]. `None` when
+    /// `description` is cut to [`MAX_BRIDGE_DESCRIPTION_BYTES`]. A schema
+    /// without `type` or `properties` gets `"object"` and `{}`, because a
+    /// provider can refuse the whole request without them. `None` when
     /// the schema is not a JSON object; then the model sees the schema of
     /// [`parameters`](Tool::parameters).
     fn input_schema(&self) -> Option<Value> {
         let mut schema = self.spec.input_schema.clone();
-        if !schema.is_object() {
-            return None;
-        }
+        let map = schema.as_object_mut()?;
+        // A tool without parameters often has only `{"type": "object"}`.
+        map.entry("type").or_insert_with(|| json!("object"));
+        map.entry("properties").or_insert_with(|| json!({}));
         cut_descriptions(&mut schema);
         Some(schema)
     }
 
     async fn execute(&self, arguments: Value) -> AgentResult<Value> {
-        let result = self.client.call_tool(&self.spec.name, arguments).await?;
+        let result = match self.client.call_tool(&self.spec.name, arguments).await {
+            // The text of a JSON-RPC error is from the server too.
+            Err(AgentError::ToolError(text)) => {
+                let text = cut(&text, MAX_BRIDGE_OUTPUT_BYTES).to_string();
+                return Err(AgentError::ToolError(text));
+            }
+            other => other?,
+        };
         if result.is_error {
             let texts: Vec<&str> = result
                 .content
@@ -448,6 +458,44 @@ mod tests {
 
         let result = bridged_reply(big.clone() + "tail", true).await;
         assert!(matches!(&result, Err(AgentError::ToolError(m)) if *m == big));
+    }
+
+    /// Answers each request with a JSON-RPC error that has a long message.
+    struct LongErrorTransport(StdMutex<Value>);
+
+    #[async_trait]
+    impl McpTransport for LongErrorTransport {
+        async fn send(&self, message: Value) -> AgentResult<()> {
+            *self.0.lock().unwrap() = message["id"].clone();
+            Ok(())
+        }
+        async fn recv(&self) -> AgentResult<Value> {
+            let id = self.0.lock().unwrap().clone();
+            let message = "e".repeat(2 * MAX_BRIDGE_OUTPUT_BYTES);
+            Ok(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -1, "message": message } }))
+        }
+    }
+
+    /// The text of a JSON-RPC error is cut too (#1661).
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_long_json_rpc_error_is_cut() {
+        let client = McpClient::new(LongErrorTransport(StdMutex::new(Value::Null)));
+        let tool = McpBridgeTool::new(Arc::new(client), "srv", echo_spec()).unwrap();
+        let result = tool.execute(json!({ "msg": "x" })).await;
+        assert!(matches!(&result, Err(AgentError::ToolError(m))
+                if m.len() == MAX_BRIDGE_OUTPUT_BYTES && m.starts_with("MCP error -1 ")));
+    }
+
+    /// A tool without parameters has the keys that a provider needs (#1661).
+    #[test]
+    fn a_schema_without_properties_gets_an_empty_map() {
+        let client = client_for(McpServer::new("agentkit", "1.0.0"));
+        let full = json!({ "type": "object", "properties": {} });
+        for schema in [json!({}), json!({ "type": "object" }), full.clone()] {
+            let spec = McpTool::new("now", schema);
+            let tool = McpBridgeTool::new(Arc::clone(&client), "srv", spec).unwrap();
+            assert_eq!(tool.input_schema(), Some(full.clone()));
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

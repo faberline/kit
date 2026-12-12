@@ -187,7 +187,7 @@ impl OpenAIProvider {
         // Structured output: map response_schema → response_format (native) or extras fallback.
         // A schema that cannot meet strict mode is sent unchanged with strict: false.
         if let Some(schema) = &request.response_schema {
-            let (strict, schema_value) = match strictify_schema(schema) {
+            let (strict, schema_value) = match strict_root(schema) {
                 Some(strict_schema) => (true, strict_schema),
                 None => (false, schema.clone()),
             };
@@ -240,14 +240,89 @@ pub(super) fn refusal_error(text: &str) -> AgentError {
     AgentError::ApiError(format!("OpenAI refused the request: {text}"))
 }
 
+/// The keywords that OpenAI strict mode accepts. One other keyword in a schema
+/// makes OpenAI refuse the whole request.
+const STRICT_KEYS: &[&str] = &[
+    "$defs",
+    "$ref",
+    "$schema",
+    "additionalProperties",
+    "anyOf",
+    "const",
+    "definitions",
+    "description",
+    "enum",
+    "exclusiveMaximum",
+    "exclusiveMinimum",
+    "format",
+    "items",
+    "maxItems",
+    "maxLength",
+    "maximum",
+    "minItems",
+    "minLength",
+    "minimum",
+    "multipleOf",
+    "pattern",
+    "properties",
+    "required",
+    "title",
+    "type",
+];
+
+/// The values of `format` that OpenAI strict mode accepts.
+const STRICT_FORMATS: &[&str] = &[
+    "date",
+    "date-time",
+    "duration",
+    "email",
+    "hostname",
+    "ipv4",
+    "ipv6",
+    "time",
+    "uuid",
+];
+
+/// `true` when `type` of a schema is `name`, or a list that has `name`.
+fn has_type(map: &serde_json::Map<String, serde_json::Value>, name: &str) -> bool {
+    match map.get("type") {
+        Some(serde_json::Value::Array(types)) => types.iter().any(|t| t == name),
+        Some(t) => t == name,
+        None => false,
+    }
+}
+
+/// Return the strict form of a whole response schema, or `None` when it has none.
+/// The root must be one object: strict mode accepts no other root.
+fn strict_root(schema: &serde_json::Value) -> Option<serde_json::Value> {
+    let map = schema.as_object()?;
+    if map.get("type")? != "object" || map.contains_key("anyOf") {
+        return None;
+    }
+    strictify_schema(schema)
+}
+
 /// Return a copy of `schema` that meets OpenAI strict mode, or `None` when it cannot.
 fn strictify_schema(schema: &serde_json::Value) -> Option<serde_json::Value> {
     let map = schema.as_object()?;
-    // Strict mode does not accept these keywords.
-    if ["oneOf", "allOf", "not"]
+    if map.keys().any(|key| !STRICT_KEYS.contains(&key.as_str())) {
+        return None;
+    }
+    if let Some(format) = map.get("format") {
+        if !STRICT_FORMATS.contains(&format.as_str()?) {
+            return None;
+        }
+    }
+    // Strict mode needs a type for each value, and an item schema for each array.
+    if !["type", "anyOf", "$ref"]
         .iter()
         .any(|key| map.contains_key(*key))
+        || (has_type(map, "array") && !map.contains_key("items"))
     {
+        return None;
+    }
+    // A reference must have no other keyword next to it.
+    if map.contains_key("$ref") && map.len() > 1 {
         return None;
     }
     let mut out = map.clone();
@@ -263,8 +338,7 @@ fn strictify_schema(schema: &serde_json::Value) -> Option<serde_json::Value> {
         }
     }
 
-    let is_object = map.get("type").and_then(|t| t.as_str()) == Some("object")
-        || map.contains_key("properties");
+    let is_object = has_type(map, "object") || map.contains_key("properties");
     if is_object {
         let properties = map.get("properties")?.as_object()?;
         let required: Vec<&str> = match map.get("required") {
@@ -924,6 +998,62 @@ mod tests {
         let bad_def = serde_json::json!({"$defs": {"X": {"type": "object"}}});
         assert!(strictify_schema(&bad_def).is_none());
         assert!(strictify_schema(&serde_json::json!({"$defs": 1})).is_none());
+    }
+
+    /// Only the keywords, formats and shapes that strict mode accepts are sent with
+    /// `strict: true`. OpenAI refuses the whole request for any other one.
+    #[test]
+    fn build_body_is_strict_only_for_a_schema_that_strict_mode_accepts() {
+        let provider = OpenAIProvider::new("k").unwrap();
+        let strict_of = |schema: serde_json::Value| {
+            let request = CompletionRequest::new(vec![Message::user("hi")], "gpt-4o")
+                .with_response_schema(schema.clone());
+            let body = provider.build_body(&request, "gpt-4o").unwrap();
+            let sent = &body["response_format"]["json_schema"];
+            let strict = sent["strict"].as_bool().unwrap();
+            assert!(strict || sent["schema"] == schema, "{schema}");
+            strict
+        };
+        let with_value = |value: serde_json::Value| {
+            strict_of(serde_json::json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {"v": value},
+                "required": ["v"]
+            }))
+        };
+        for value in [
+            serde_json::json!({"type": "string", "format": "date-time", "title": "When"}),
+            serde_json::json!({"type": "integer", "minimum": 0, "maximum": 9}),
+            serde_json::json!({"type": ["string", "null"], "enum": ["a", null]}),
+            serde_json::json!({"type": "array", "items": {"type": "string"}, "minItems": 1}),
+            serde_json::json!({"type": ["object", "null"], "properties": {}}),
+        ] {
+            assert!(with_value(value.clone()), "{value}");
+        }
+        for value in [
+            serde_json::json!({"type": "array", "items": {"type": "string"}, "uniqueItems": true}),
+            serde_json::json!({"type": "integer", "format": "uint32"}),
+            serde_json::json!({"type": "string", "format": 1}),
+            serde_json::json!({"type": "string", "default": "x"}),
+            serde_json::json!({"type": "string", "if": {"const": "x"}, "then": {}}),
+            serde_json::json!({"type": "array"}),
+            serde_json::json!({"type": ["object", "null"]}),
+            serde_json::json!({"description": "any value"}),
+            serde_json::json!({"$ref": "#", "description": "the parent"}),
+            serde_json::json!(true),
+        ] {
+            assert!(!with_value(value.clone()), "{value}");
+        }
+        // The root must be one object.
+        for root in [
+            serde_json::json!({"type": "string"}),
+            serde_json::json!({"anyOf": [{"type": "string"}]}),
+            serde_json::json!({"type": "object", "properties": {}, "anyOf": [{"type": "string"}]}),
+            serde_json::json!(true),
+        ] {
+            assert!(!strict_of(root.clone()), "{root}");
+        }
     }
 
     #[test]
