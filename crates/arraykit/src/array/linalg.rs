@@ -63,15 +63,19 @@ impl<T: LinalgOps> NdArray<T> {
         // one cell are added in the order of the definition. Each block is a plain sum, and the
         // sum of the blocks keeps the part that each addition rounds away (#1697).
         let is_long = k > SUM_BLOCK;
+        let add_product = |out: &mut [T], i: usize, l: usize| {
+            let a = self.data[i * k + l];
+            for (sum, &b) in out.iter_mut().zip(&other.data[l * n..(l + 1) * n]) {
+                *sum = sum.elem_add(a.elem_mul(b));
+            }
+        };
+        let is_finite = |x: &T| x.elem_sub(*x) == T::zero();
         let mut totals = vec![(T::zero(), T::zero()); if is_long { n } else { 0 }];
         for i in 0..m {
             let out = &mut result[i * n..(i + 1) * n];
             totals.fill((T::zero(), T::zero()));
             for l in 0..k {
-                let a = self.data[i * k + l];
-                for (sum, &b) in out.iter_mut().zip(&other.data[l * n..(l + 1) * n]) {
-                    *sum = sum.elem_add(a.elem_mul(b));
-                }
+                add_product(out, i, l);
                 if is_long && (l + 1) % SUM_BLOCK == 0 {
                     for (sum, total) in out.iter_mut().zip(&mut totals) {
                         let block = std::mem::replace(sum, T::zero());
@@ -81,6 +85,19 @@ impl<T: LinalgOps> NdArray<T> {
             }
             for (sum, total) in out.iter_mut().zip(&totals) {
                 *sum = exact_sum(add_exact(*total, *sum));
+            }
+            // The sum of a block can be infinite when the sum of the cell is not. Such a cell is
+            // one plain sum (#1699).
+            if is_long && !out.iter().all(is_finite) {
+                let mut plain = vec![T::zero(); n];
+                for l in 0..k {
+                    add_product(&mut plain, i, l);
+                }
+                for (sum, plain) in out.iter_mut().zip(plain) {
+                    if !is_finite(sum) {
+                        *sum = plain;
+                    }
+                }
             }
         }
 

@@ -624,7 +624,8 @@ fn first_choice(text: &str) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
 /// `*` and `?` do not match a `/`, `**` matches directories of any depth, and `{a,b}` matches `a`
 /// or `b`. The case of a letter counts. A pattern without a `/` matches the name of a file at any
 /// depth. Another pattern matches the path below the search root, or the path with the root in
-/// front when the first name of the pattern has no wildcard, or is `**`.
+/// front when the first name of the pattern has no wildcard, or is `**`. A pattern with a wildcard
+/// never matches the root directory itself.
 ///
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
@@ -707,11 +708,15 @@ impl GlobTool {
                     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                     let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
                     let with_root = path.strip_prefix(".").unwrap_or(&path);
+                    // Only its name finds the root directory: no wildcard, and no empty pattern.
+                    let is_root = entry.depth() == 0 && entry.file_type().is_dir();
+                    let is_name = |p: &str| !p.is_empty() && !p.contains(['*', '?', '[']);
                     if patterns.iter().any(|pattern| {
-                        pattern.matches_with(file_name, options)
-                            || (can_have_root(pattern)
-                                && pattern.matches_path_with(with_root, options))
-                            || pattern.matches_path_with(relative, options)
+                        (!is_root || is_name(pattern.as_str()))
+                            && (pattern.matches_with(file_name, options)
+                                || (can_have_root(pattern)
+                                    && pattern.matches_path_with(with_root, options))
+                                || pattern.matches_path_with(relative, options))
                     }) {
                         // One more match than the limit: the result is cut.
                         if matches.len() >= max_results {
@@ -1396,6 +1401,24 @@ mod tests {
             ("src", "src/*.tsx", &["src/b.tsx"]),
             ("./src", "./src/*.tsx", &["./src/b.tsx"]),
             ("src", "**/src/*.tsx", &["src/b.tsx"]),
+            // Only its name finds the root directory (#1699).
+            ("src", "src", &["src"]),
+            ("src", "s*", &[]),
+            ("src", "**/src", &[]),
+            ("src", "", &[]),
+            (
+                "src",
+                "*",
+                &[
+                    "src/b.tsx",
+                    "src/c.rs",
+                    "src/deep",
+                    "src/deep/d.ts",
+                    "src/{id}.rs",
+                ],
+            ),
+            ("src/deep", "**", &["src/deep/d.ts"]),
+            ("a.ts", "*", &["a.ts"]),
         ] {
             let args = serde_json::json!({"pattern": pattern, "path": path});
             let found = tool.execute(args).await.unwrap();

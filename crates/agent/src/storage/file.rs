@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use tracing::debug;
+use tracing::{debug, warn};
 
 /// The longest session id that `FileStorage` takes.
 pub const MAX_SESSION_ID_LEN: usize = 128;
@@ -96,6 +96,12 @@ fn write_session(path: &Path, id: &str, bytes: &[u8], is_gone: &AtomicBool) -> A
     result
 }
 
+/// Removes a file. Another process can remove it first, which is the same result.
+fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    let is_gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    fs::remove_file(path).or_else(|e| if is_gone(&e) { Ok(()) } else { Err(e) })
+}
+
 /// True when the name of the file at `path` differs from `path`, but only in case.
 fn is_other_case(path: &Path) -> bool {
     let lower = |p: &Path| p.file_name().map(|name| name.to_ascii_lowercase());
@@ -137,6 +143,9 @@ fn is_stored(path: &Path, id: &str) -> bool {
 /// a save gives `InvalidArguments` when the id of a stored session differs only in case. This
 /// holds for all storages of one process. Two processes that save such ids for the first time, at
 /// the same moment, can still replace the session of each other.
+///
+/// `list_sessions` leaves out a file that it cannot read or that holds no session, and logs its name
+/// as a warning. `load_session` gives an error for it.
 ///
 /// A save or a delete that the caller cancels is done fully or not at all. It never changes what a
 /// later call did, and it leaves no temporary file.
@@ -219,13 +228,15 @@ impl FileStorage {
                             // The text of the error can quote the file, so only the place goes
                             // into the log.
                             let (line, column) = (e.line(), e.column());
-                            debug!("Skipping invalid session file {path:?}: line {line} column {column}");
+                            let name = path.file_name();
+                            warn!("Skipping invalid session file {name:?}: line {line} column {column}");
                         }
                     }
                 }
                 Err(e) => {
                     let kind = e.kind();
-                    debug!("Failed to read session file {path:?}: {kind}");
+                    let name = path.file_name();
+                    warn!("Failed to read session file {name:?}: {kind}");
                 }
             }
         }
@@ -285,7 +296,7 @@ impl Storage for FileStorage {
         blocking(move |is_gone| {
             let _guard = CHANGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
             if !is_gone.load(Ordering::SeqCst) && is_stored(&path, &id) {
-                fs::remove_file(&path)?;
+                remove_if_there(&path)?;
                 debug!("Deleted session {id} from {path:?}");
             }
             Ok(())
@@ -388,6 +399,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_file_storage_delete() {
+        // Another process can delete the file first (#1699).
+        let dir = tempfile::tempdir().unwrap();
+        assert!(remove_if_there(&dir.path().join("gone.json")).is_ok());
+        assert!(remove_if_there(dir.path()).is_err());
+
         let (storage, _temp) = create_temp_storage().await;
         let session = SessionState::new("to-delete");
 

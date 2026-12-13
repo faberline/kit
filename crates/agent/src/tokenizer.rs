@@ -1,5 +1,7 @@
 use crate::error::{AgentError, AgentResult};
 use crate::types::Message;
+use std::sync::{Arc, Mutex, PoisonError};
+use tiktoken_rs::tokenizer::Tokenizer as Vocabulary;
 use tiktoken_rs::CoreBPE;
 
 /// Trait for token counting strategies
@@ -11,9 +13,15 @@ pub trait Tokenizer: Send + Sync {
 }
 
 /// BPE tokenizer using tiktoken-rs for OpenAI models
+///
+/// The first tokenizer of a vocabulary loads it, which takes about 0.1 s. The process keeps it, and
+/// the next tokenizers share it.
 pub struct TiktokenTokenizer {
-    bpe: CoreBPE,
+    bpe: Arc<CoreBPE>,
 }
+
+/// The vocabularies that this process loaded.
+static LOADED: Mutex<Vec<(Vocabulary, Arc<CoreBPE>)>> = Mutex::new(Vec::new());
 
 impl TiktokenTokenizer {
     /// Load the BPE vocabulary that tiktoken uses for `model`.
@@ -22,13 +30,23 @@ impl TiktokenTokenizer {
     ///
     /// Returns [`AgentError::ConfigError`] when tiktoken does not know the model.
     pub fn for_model(model: &str) -> AgentResult<Self> {
-        let bpe = tiktoken_rs::get_bpe_from_model(model).map_err(|e| {
+        let vocabulary = tiktoken_rs::tokenizer::get_tokenizer(model).ok_or_else(|| {
             AgentError::ConfigError(format!(
-                "Failed to load tokenizer for model '{}': {}",
-                model, e
+                "Failed to load tokenizer for model '{model}': No tokenizer found for model {model}"
             ))
         })?;
-        Ok(Self { bpe })
+        Self::shared(&format!("tokenizer for model '{model}'"), vocabulary)
+    }
+
+    /// The tokenizer of a vocabulary. Only the first call loads it.
+    fn shared(name: &str, vocabulary: Vocabulary) -> AgentResult<Self> {
+        let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, bpe)) = loaded.iter().find(|(v, _)| *v == vocabulary) {
+            return Ok(Self { bpe: bpe.clone() });
+        }
+        let new = Self::from_vocabulary(name, tiktoken_rs::get_bpe_from_tokenizer(vocabulary))?;
+        loaded.push((vocabulary, new.bpe.clone()));
+        Ok(new)
     }
 
     fn from_vocabulary<E: std::fmt::Display>(
@@ -37,7 +55,7 @@ impl TiktokenTokenizer {
     ) -> AgentResult<Self> {
         let err = |e: E| AgentError::ConfigError(format!("Failed to load {name}: {e}"));
         Ok(Self {
-            bpe: loaded.map_err(err)?,
+            bpe: Arc::new(loaded.map_err(err)?),
         })
     }
 
@@ -46,7 +64,7 @@ impl TiktokenTokenizer {
     /// Returns [`AgentError::ConfigError`] when the embedded vocabulary fails
     /// to load.
     pub fn cl100k_base() -> AgentResult<Self> {
-        Self::from_vocabulary("cl100k_base", tiktoken_rs::cl100k_base())
+        Self::shared("cl100k_base", Vocabulary::Cl100kBase)
     }
 
     /// Create a tokenizer with the `o200k_base` vocabulary.
@@ -54,7 +72,7 @@ impl TiktokenTokenizer {
     /// Returns [`AgentError::ConfigError`] when the embedded vocabulary fails
     /// to load.
     pub fn o200k_base() -> AgentResult<Self> {
-        Self::from_vocabulary("o200k_base", tiktoken_rs::o200k_base())
+        Self::shared("o200k_base", Vocabulary::O200kBase)
     }
 }
 
@@ -322,7 +340,10 @@ mod tests {
             Some(AgentError::ConfigError("Failed to load x_base: broken".into()).to_string())
         );
         assert!(TiktokenTokenizer::cl100k_base().is_ok());
-        assert!(TiktokenTokenizer::o200k_base().is_ok());
+        // The second tokenizer uses the vocabulary of the first one (#1699).
+        let first = TiktokenTokenizer::o200k_base().unwrap();
+        let second = TiktokenTokenizer::for_model("gpt-4o").unwrap();
+        assert!(Arc::ptr_eq(&first.bpe, &second.bpe));
     }
 
     /// Before, the first text took minutes and the second one was a panic (#1652).

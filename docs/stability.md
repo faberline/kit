@@ -38,7 +38,13 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
-- arraykit: `sum`, `sum_axis`, `checked_sum`, `cumsum`, `trace`, `dot`, `matmul`, `var`, `std` and the rolling sum of floats keep the rounding error of each addition (#1697). The last digits can differ from NumPy, and an `f32` result of many values is much nearer to the exact one.
+- agent-tools: `McpClient` calls `McpTransport::recv` while a `send` still waits (#1697). A transport of your own that has one lock for both can block. Use one lock for each.
+- kit-core, kit-http: the redaction of error texts takes the value of a command line option such as `--password X` (#1697, #1699). The word after such an option in a sentence goes too.
+- agent: `glob` with `path` `./src` and the pattern `src/*.rs` finds the files (#1697). A pattern with a wildcard never finds the root directory itself (#1699).
+- agent: `list_issues` of GitHub gives a result for a list of exactly 10,000 items (#1697). Before, it was an error.
+- agent: `ConfluenceSyncAdapter::push_spec` leaves out control characters (#1697).
+- agent: `FileStorage::list_sessions` logs a file that it leaves out as a warning (#1699). `delete_session` gives no error when another process deleted the file first.
+- arraykit: `sum`, `sum_axis`, `checked_sum`, `cumsum`, `trace`, `dot`, `matmul`, `var`, `std`, `var_pop`, `std_pop`, `var_axis`, `std_axis`, `sem`, `coefficient_of_variation`, `zscore` and the rolling sum of floats keep the rounding error of each addition (#1697). The last digits can differ from NumPy, and an `f32` result of many values is much nearer to the exact one. The largest error is smaller, but the last digit of one result can be worse than before. The rolling sum takes up to three times as long.
 - agent: `glob` takes the case of a pattern into account (#1697). A pattern that starts with a wildcard, except `**`, does not match the path with the search root in front.
 - agent: `GDocsSyncAdapter::push_spec` returns `AgentError::ApiError` with the document ID when the document exists and its text failed (#1697). `ConfluenceSyncAdapter::push_spec` returns `AgentError::InvalidArguments` for an id without a title.
 - agent: `parse_clarification_response` counts each selected checkbox of the comment, also when a line of the template is not there (#1688). `format_clarification_comment` writes a backslash before a line of the question that looks like a checkbox or a line of the template. A selected checkbox in the question of a comment that an older version wrote counts now.
