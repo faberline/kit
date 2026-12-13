@@ -317,8 +317,10 @@ fn variance(data: &[f64]) -> f64 {
     if data.len() < 2 {
         return 0.0;
     }
-    let mean = crate::mean::mean_of(data);
-    data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / data.len() as f64
+    // The deviations are from the exact mean (#1713).
+    let (mean, rest) = crate::mean::mean_and_rest(data);
+    let squares = data.iter().map(|x| (x - mean - rest).powi(2));
+    squares.sum::<f64>() / data.len() as f64
 }
 
 #[cfg(test)]
