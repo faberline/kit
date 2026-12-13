@@ -576,11 +576,10 @@ impl StreamingBashTool {
             let mut stderr_done = false;
             let mut exited = false;
             // One deadline, set when the shell exits: new output must not
-            // reset it, or a background writer keeps the call open.
+            // reset it, or a background writer keeps the call open. Only output that is not read
+            // yet moves it.
             let mut drain_end = tokio::time::Instant::now();
             while !(stdout_done && stderr_done) {
-                let is_read = (stdout_done || stdout_reader.left == 0)
-                    && (stderr_done || stderr_reader.left == 0);
                 tokio::select! {
                     result = stdout_reader.next_line(), if !stdout_done => {
                         match result {
@@ -601,9 +600,18 @@ impl StreamingBashTool {
                         stderr_reader.note_held();
                         drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
                     }
-                    _ = tokio::time::sleep_until(drain_end), if exited && is_read => {
-                        drained = true;
-                        break;
+                    _ = tokio::time::sleep_until(drain_end), if exited => {
+                        // `next_line` reads the text after the last newline and goes on to
+                        // wait, so only this place sees that all is read. The bytes that the
+                        // pipes held at the exit are limited, so a background writer does not
+                        // move the deadline without an end.
+                        let is_read = (stdout_done || stdout_reader.left == 0)
+                            && (stderr_done || stderr_reader.left == 0);
+                        drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
+                        if is_read {
+                            drained = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -1450,6 +1458,21 @@ mod tests {
             shown,
             [r#"Stderr("c")"#, r#"Stdout("a")"#, r#"Stdout("b")"#]
         );
+    }
+
+    /// The call waited for its time limit when the reader took the last text after the shell
+    /// exited. The order is random, so the test makes many calls.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn text_without_a_newline_does_not_hold_the_call_open() {
+        for _ in 0..20 {
+            let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+            // The shell exits while the caller handles the first line.
+            let on_output = |_| std::thread::sleep(Duration::from_millis(50));
+            let command = "printf 'a\\nb'; sleep 60 &";
+            let code = tool.execute_streaming(command, Some(20_000), on_output);
+            assert_eq!(code.await.unwrap(), 0);
+        }
     }
 
     /// Run `command` with a streaming tool that keeps `max` bytes of a line.
