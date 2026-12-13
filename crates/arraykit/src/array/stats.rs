@@ -1299,6 +1299,23 @@ mod equal_values_tests {
         }
     }
 
+    /// One type goes through each path of `matmul`: errors, a short and a long inner length.
+    #[test]
+    fn matmul_checks_the_shapes_and_adds_in_blocks() {
+        let ones = |shape: Vec<usize>| {
+            let size = shape.iter().product();
+            NdArray::new(vec![1.0_f64; size], shape).unwrap()
+        };
+        assert!(ones(vec![3]).matmul(&ones(vec![3, 1])).is_err());
+        assert!(ones(vec![2, 3]).matmul(&ones(vec![2, 3])).is_err());
+        let huge = 1 << 40;
+        assert!(ones(vec![huge, 0]).matmul(&ones(vec![0, huge])).is_err());
+        for k in [1, 127, 128, 129, 256, 300] {
+            let product = ones(vec![2, k]).matmul(&ones(vec![k, 3])).unwrap();
+            assert_eq!(product.data(), &[k as f64; 6]);
+        }
+    }
+
     /// The lost part of an infinite sum is NaN, and must not get into the result (#1697).
     #[test]
     fn an_infinite_sum_stays_infinite_and_integers_wrap() {
