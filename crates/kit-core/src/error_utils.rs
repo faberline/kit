@@ -251,13 +251,26 @@ fn pem_private_key_regex() -> &'static Regex {
     })
 }
 
-/// Regex for matching the value of a `LISTED_KEY` or `SPACED_KEY` key
-fn listed_value_regex() -> &'static Regex {
+/// A rule with the `SPACED_KEY` alternative is slower on text that is not ASCII. So a rule has
+/// it only for a text that has such a key, and the result is the same.
+fn spaced_key_alternative(text: &str) -> (usize, String) {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
+    let regex =
+        REGEX.get_or_init(|| Regex::new(&format!("(?i){SPACED_KEY}")).expect("valid regex"));
+    match regex.is_match(text) {
+        true => (1, format!("|{SPACED_KEY}")),
+        false => (0, String::new()),
+    }
+}
+
+/// Regex for matching the value of a `LISTED_KEY` or `SPACED_KEY` key
+fn listed_value_regex(text: &str) -> &'static Regex {
+    static REGEXES: [OnceLock<Regex>; 2] = [const { OnceLock::new() }; 2];
+    let (index, spaced) = spaced_key_alternative(text);
+    REGEXES[index].get_or_init(|| {
         let wrapped = wrapped_value();
         Regex::new(&format!(
-            r#"(?i)(?:\\?["'])?({LISTED_KEY}|{SPACED_KEY})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
+            r#"(?i)(?:\\?["'])?({LISTED_KEY}{spaced})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
         ))
         .expect("valid regex")
     })
@@ -545,11 +558,12 @@ fn find_option_spans(text: &str, regex: &Regex, keeps_count: bool, spans: &mut V
 /// secret key, a `NAMED_KEY`, `LISTED_KEY` or `LINE_KEY` key, or `token`, `api_key`, `authorization` or `bearer` with `:` or
 /// `=`, or the word `bearer`, `token` or `api_key` with only white space before the bracket
 /// (`invalid token {"v": "x"}`).
-fn bracket_value_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
+fn bracket_value_regex(text: &str) -> &'static Regex {
+    static REGEXES: [OnceLock<Regex>; 2] = [const { OnceLock::new() }; 2];
+    let (index, spaced) = spaced_key_alternative(text);
+    REGEXES[index].get_or_init(|| {
         Regex::new(&format!(
-            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|{LISTED_KEY}|{SPACED_KEY}|{LINE_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]|(--(?:{SECRET_KEY}|{LISTED_KEY}|{LINE_KEY}|{TOKEN_KEY}|{AUTHORIZATION_KEY}|{NAMED_KEY}))\s+[\[{{]"#
+            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|{LISTED_KEY}{spaced}|{LINE_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]|(--(?:{SECRET_KEY}|{LISTED_KEY}|{LINE_KEY}|{TOKEN_KEY}|{AUTHORIZATION_KEY}|{NAMED_KEY}))\s+[\[{{]"#
         ))
         .expect("valid regex")
     })
@@ -560,7 +574,8 @@ fn bracket_value_regex() -> &'static Regex {
 fn redact_bracket_values(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = 0;
-    while let Some(caps) = bracket_value_regex().captures(&text[rest..]) {
+    let regex = bracket_value_regex(text);
+    while let Some(caps) = regex.captures(&text[rest..]) {
         let whole = caps.get(0).expect("group 0");
         let key = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3));
         let key = key.expect("a key group");
@@ -699,7 +714,7 @@ fn redact_key_values(text: &str) -> String {
     find_spans(text, authorization_regex(), ": ", all, &mut spans);
     find_spans(text, secret_value_regex(), "=", all, &mut spans);
     find_spans(text, named_value_regex(), "=", is_count, &mut spans);
-    find_spans(text, listed_value_regex(), "=", all, &mut spans);
+    find_spans(text, listed_value_regex(text), "=", all, &mut spans);
     find_spans(text, line_value_regex(), ": ", all, &mut spans);
     find_spans(text, auth_header_regex(), ": ", is_option, &mut spans);
     spans.sort_by_key(|s| s.start);
