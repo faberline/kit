@@ -3215,6 +3215,17 @@ mod tests {
     /// Quotes and backslashes do not hide a blocked pattern: the shell
     /// removes them before the command runs (#1705).
     #[test]
+    fn a_word_can_make_an_option_only_where_the_shell_changes_it() {
+        for word in ["{-v,x}", "?v", "-[v]", "-$X", "-\"$X\""] {
+            assert!(can_make_option(word, false), "{word}");
+        }
+        for word in ["abc", "a{b}", "'{-v}'", "\\{-v,x}", "a$X", "$X"] {
+            assert!(!can_make_option(word, false), "{word}");
+        }
+        assert!(can_make_option("\"$X\"", true));
+    }
+
+    #[test]
     fn quotes_and_backslashes_do_not_avoid_a_blocked_pattern() {
         let policy = SecurityPolicy {
             allow_all_commands: true,
