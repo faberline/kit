@@ -200,7 +200,13 @@ impl Tool for McpBridgeTool {
             let texts: Vec<&str> = result
                 .content
                 .iter()
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                // A text block has `text`. An embedded resource has `resource.text`.
+                .filter_map(|block| {
+                    let text = block
+                        .get("text")
+                        .or_else(|| block.pointer("/resource/text"));
+                    text.and_then(Value::as_str)
+                })
                 .collect();
             let message = if texts.is_empty() {
                 "MCP tool returned an error".to_string()

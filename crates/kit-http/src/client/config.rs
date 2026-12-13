@@ -141,6 +141,11 @@ impl HttpClientConfig {
     }
 
     /// Set the base URL
+    ///
+    /// The path of a relative request URL goes after the path of the base. A query of the base,
+    /// such as `?key=...`, goes to each relative request, before the query of the request. The
+    /// fragment of the base is not used. An absolute request URL gets nothing from the base.
+    /// `Debug` and the errors do not show the values of the query.
     pub fn base_url(mut self, url: impl Into<String>) -> Self {
         self.base_url = Some(url.into());
         self
