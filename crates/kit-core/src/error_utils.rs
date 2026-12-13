@@ -1677,6 +1677,10 @@ mod tests {
             "usage: '--password <PASS-WORD>'.",
             "--password-file /run/p --secret_path p --password-stdin x",
             "--max-tokens 4096 x",
+            "--max-tokens=4096 --max_new_tokens=5 --max-output-tokens 5",
+            "--n_tokens 5 --maxTokens 5 --tokens-used 5 --total-tokens 5",
+            "--prompt-tokens 5 --completion-tokens 5 --tokens-per-minute 5",
+            "the API key is not valid",
             r#""--max-tokens", "4096""#,
             "no password given",
         ] {
@@ -1690,7 +1694,8 @@ mod tests {
         assert_eq!(sanitize_error_for_kit_http(text), want);
     }
 
-    /// Each key of `docs/threat-model.md` in each form (#1699).
+    /// The forms that `docs/threat-model.md` promises: each key in each form, with letters and
+    /// with digits only (#1699, #1702). A form does not leave this table.
     #[test]
     fn sanitize_knows_each_key_in_each_form() {
         let keys = [
@@ -1727,6 +1732,11 @@ mod tests {
             r#"{\"K\": \"V\"}"#,
             "K = 'a V'",
             r#"K: Some("V")"#,
+            r#"K: ["a", "V"]"#,
+            r#""K": {"a": "V"}"#,
+            "K: Bearer V",
+        ];
+        let options = [
             "--K V",
             "--K=V",
             "--K 'a V'",
@@ -1739,20 +1749,69 @@ mod tests {
             "'--K' 'V'",
             "[\n  \"--K\",\n  \"V\",\n]",
             r#"{"cmd": "x --K V"}"#,
+            "--K -V",
+            r#"--K ["a", "V"]"#,
         ];
+        let mut names = Vec::new();
         for key in keys {
-            for (before, after) in affixes {
-                for form in forms {
-                    let text = form.replace('V', "Zq7w");
-                    let text = text.replace('K', &format!("{before}{key}{after}"));
-                    let text = format!("a {text} z");
-                    for clean in [
-                        sanitize_error(&text, false),
-                        sanitize_error_for_kit_http(&text),
-                    ] {
-                        assert!(!clean.contains("Zq7w"), "{text} -> {clean}");
-                    }
-                }
+            names.extend(affixes.map(|(before, after)| format!("{before}{key}{after}")));
+            let title = key[..1].to_uppercase() + &key[1..];
+            names.extend([key.to_uppercase(), format!("{}s", key.to_uppercase())]);
+            names.extend([format!("{title}s"), title]);
+        }
+        let spaced = [
+            "API key",
+            "api keys",
+            "Access key",
+            "private key",
+            "secret key",
+            "session ID",
+        ];
+        let check = |form: &str, name: &str, value: &str| {
+            let text = form.replace('V', "\u{1}").replace('K', name);
+            let text = format!("a {} z", text.replace('\u{1}', value));
+            for clean in [
+                sanitize_error(&text, false),
+                sanitize_error_for_kit_http(&text),
+            ] {
+                assert!(!clean.contains(value), "{text} -> {clean}");
+            }
+        };
+        for form in forms {
+            for name in names.iter().map(String::as_str).chain(spaced) {
+                check(form, name, "Zq7w");
+            }
+            // Without an option, digits after a plural key or a key with a suffix are a count.
+            for name in keys.into_iter().chain(spaced) {
+                check(form, name, "98712345678");
+            }
+        }
+        for form in options {
+            for name in &names {
+                check(form, name, "Zq7w");
+                check(form, name, "98712345678");
+            }
+        }
+    }
+
+    /// The digits after an option can be a secret. Only an option whose name tells a number of
+    /// tokens keeps them (#1702). A part of a word, such as `count` in `account`, does not count.
+    #[test]
+    fn sanitize_removes_digits_after_an_option_that_is_not_a_count() {
+        for name in [
+            "Bearers",
+            "apikeys",
+            "TOKENs",
+            "account-tokens",
+            "admin-tokens",
+            "enum-tokens",
+            "superTokens",
+            "max-api-keys",
+        ] {
+            for separator in [" ", "="] {
+                let text = format!("a --{name}{separator}98712345678 z");
+                let want = format!("a --{name}{separator}[REDACTED] z");
+                assert_eq!(sanitize_error_for_kit_http(&text), want);
             }
         }
     }
