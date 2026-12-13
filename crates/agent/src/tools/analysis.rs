@@ -805,25 +805,128 @@ fn remove_elements(html: &str, name: &str) -> String {
     out
 }
 
-/// Put a space in place of each tag. `<>` and a `<` with no `>` after it stay.
+/// Put a space in place of each tag and each comment, as a browser reads them
+/// (#1712).
+///
+/// - A tag starts only at `<` and an ASCII letter, `/`, `!` or `?`. Another `<`
+///   is text, as in `x < 10`.
+/// - A start or end tag ends at the first `>` outside a quoted attribute
+///   value. A quote starts a value only after `=`.
+/// - `<!--` starts a comment. It ends at `-->` or `--!>`; `<!-->` and `<!--->`
+///   are empty comments. Another `<!`, a `<?`, and a `</` without a letter end
+///   at the first `>`.
+/// - A comment or a quoted value with no end hides the rest of the page, as in
+///   a browser. A tag with no `>` stays as text, with the rest of the page.
+///
+/// Each character is read once or twice, so the time is linear.
 fn replace_tags(html: &str) -> String {
-    let next = |text: &str| {
-        let start = text.find('<')?;
-        Some((start, start + text[start..].find('>')?))
-    };
+    let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some((start, end)) = next(rest) {
-        if end == start + 1 {
-            out.push_str(&rest[..=end]);
+    let mut kept = 0;
+    let mut at = 0;
+    while let Some(found) = html[at..].find('<') {
+        let start = at + found;
+        let next = bytes.get(start + 1).copied().unwrap_or(b' ');
+        let end = if next.is_ascii_alphabetic()
+            || (next == b'/' && bytes.get(start + 2).is_some_and(u8::is_ascii_alphabetic))
+        {
+            tag_end(bytes, start + 1)
+        } else if html[start..].starts_with("<!--") {
+            Markup::Hidden(comment_end(html, start + 4))
+        } else if matches!(next, b'/' | b'!' | b'?') {
+            match html[start..].find('>') {
+                Some(close) => Markup::Ends(start + close + 1),
+                None => Markup::Open,
+            }
         } else {
-            out.push_str(&rest[..start]);
-            out.push(' ');
+            at = start + 1;
+            continue;
+        };
+        match end {
+            Markup::Hidden(None) => {
+                out.push_str(&html[kept..start]);
+                return out;
+            }
+            Markup::Ends(end) | Markup::Hidden(Some(end)) => {
+                out.push_str(&html[kept..start]);
+                out.push(' ');
+                kept = end;
+                at = end;
+            }
+            Markup::Open => break,
         }
-        rest = &rest[end + 1..];
     }
-    out.push_str(rest);
+    out.push_str(&html[kept..]);
     out
+}
+
+/// Where a tag or a comment ends.
+enum Markup {
+    /// After the byte before this position.
+    Ends(usize),
+    /// A comment ends after the byte before this position, or it has no end
+    /// (`None`) and hides the rest of the page.
+    Hidden(Option<usize>),
+    /// The page ends before the `>`: the tag stays as text, with the rest.
+    Open,
+}
+
+/// The end of a comment whose text starts at `from`.
+fn comment_end(html: &str, from: usize) -> Option<usize> {
+    for empty in [">", "->"] {
+        if html[from..].starts_with(empty) {
+            return Some(from + empty.len());
+        }
+    }
+    let mut at = from;
+    loop {
+        let dashes = at + html[at..].find("--")?;
+        let after = &html[dashes + 2..];
+        for close in [">", "!>"] {
+            if after.starts_with(close) {
+                return Some(dashes + 2 + close.len());
+            }
+        }
+        at = dashes + 1;
+    }
+}
+
+/// The end of a start or end tag whose name starts at `from`. It follows the
+/// states of the HTML tokenizer for the attributes.
+fn tag_end(bytes: &[u8], from: usize) -> Markup {
+    #[derive(Clone, Copy)]
+    enum State {
+        Name,
+        BeforeName,
+        AttributeName,
+        AfterName,
+        BeforeValue,
+        Quoted(u8),
+        Unquoted,
+    }
+    let mut state = State::Name;
+    for (at, &byte) in bytes.iter().enumerate().skip(from) {
+        let space = matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c');
+        state = match (state, byte) {
+            (State::Quoted(quote), _) if byte == quote => State::BeforeName,
+            (State::Quoted(quote), _) => State::Quoted(quote),
+            (_, b'>') => return Markup::Ends(at + 1),
+            (State::BeforeValue, b'"' | b'\'') => State::Quoted(byte),
+            (State::BeforeValue, _) if space => State::BeforeValue,
+            (State::BeforeValue | State::Unquoted, _) if !space => State::Unquoted,
+            (State::AttributeName | State::AfterName, b'=') => State::BeforeValue,
+            (State::AttributeName, _) if space => State::AfterName,
+            (State::AfterName, _) if space => State::AfterName,
+            (_, b'/') => State::BeforeName,
+            (State::Name | State::AttributeName, _) if !space => state,
+            (_, _) if space => State::BeforeName,
+            (_, _) => State::AttributeName,
+        };
+    }
+    match state {
+        State::Quoted(_) => Markup::Hidden(None),
+        _ => Markup::Open,
+    }
 }
 
 #[cfg(test)]

@@ -18,9 +18,10 @@ const TOKENS_PER_LINE: u64 = 3;
 
 /// Tool that returns an estimated token count for a path.
 ///
-/// The path must pass `SecurityPolicy::checked_path`. The walk does not follow
-/// a symbolic link and stops at a depth and an entry limit; then the result has
-/// `"truncated": true` (#592).
+/// The path must pass `SecurityPolicy::checked_path`. When the path is a
+/// symbolic link, the walk starts at its target, which must pass the check too.
+/// The walk does not follow a symbolic link below the path and stops at a depth
+/// and an entry limit; then the result has `"truncated": true` (#592).
 pub struct EstimateTokensTool {
     policy: Arc<SecurityPolicy>,
 }
@@ -82,7 +83,10 @@ impl Tool for EstimateTokensTool {
 
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: EstimateTokensArgs = serde_json::from_value(arguments)?;
-        let path = self.policy.checked_path(Path::new(&args.path))?;
+        let path = walk::root(
+            &self.policy,
+            self.policy.checked_path(Path::new(&args.path))?,
+        )?;
 
         if !path.exists() {
             return Err(AgentError::FileNotFound(args.path));

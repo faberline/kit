@@ -528,7 +528,10 @@ impl StreamingBashTool {
     /// Returns the exit code of the shell, or -1 when a signal ended the process.
     /// `timeout_ms` overrides the default time limit. The limit is never more than
     /// `shell_timeout` of the [`SecurityPolicy`]. It is the limit of the shell: when the shell ends
-    /// in time, `on_output` still gets all its output, so the call can take longer.
+    /// in time, `on_output` still gets all its output, so the call can take longer. After the
+    /// exit, the call reads the output that the pipes held at that time. A background process
+    /// that writes without a pause fills the pipes, so then the call gives up to the size of the
+    /// pipe buffers to `on_output` (see `docs/limits.md`).
     ///
     /// # Errors
     ///
@@ -564,81 +567,93 @@ impl StreamingBashTool {
         let mut stderr_reader = BoundedLines::new(BufReader::new(stderr), max);
 
         // Read both streams and wait for the shell at the same time. The loop
-        // ends at EOF on both streams, or `EXIT_DRAIN` after the shell exits
-        // when all of its output is read, also with a slow `on_output`. A background process of the command, or a process
-        // that inherited a pipe, can hold the write end open after the shell
-        // exits, so EOF alone is not enough (#623).
+        // ends at EOF on both streams after the shell exits, or `EXIT_DRAIN`
+        // after the shell exits when all of its output is read, also with a slow
+        // `on_output`. A background process of the command, or a process that
+        // inherited a pipe, can hold the write end open after the shell exits,
+        // so EOF alone is not enough (#623).
+        // The time limit applies only until the shell exits. After that, the
+        // loop reads only the output that the pipes held at the exit, so a slow
+        // `on_output` does not turn a shell that ended in time into a timeout (#1712).
+        // One timer for the whole loop: a new timer in each turn would not see
+        // the limit while each turn has output to read.
+        let limit = tokio::time::sleep(timeout_duration);
+        tokio::pin!(limit);
+        // The exit status, when the shell exited.
+        let mut status = None;
         // True when the drain deadline ended the loop: a process of the
         // command still holds a pipe open.
         let mut drained = false;
-        let run = async {
-            let mut stdout_done = false;
-            let mut stderr_done = false;
-            let mut exited = false;
-            // One deadline, set when the shell exits: new output must not
-            // reset it, or a background writer keeps the call open. Only output that is not read
-            // yet moves it.
-            let mut drain_end = tokio::time::Instant::now();
-            while !(stdout_done && stderr_done) {
-                tokio::select! {
-                    result = stdout_reader.next_line(), if !stdout_done => {
-                        match result {
-                            Ok(Some(line)) => on_output(StreamOutput::Stdout(line)),
-                            // A pipe read error ends the stream like EOF.
-                            Ok(None) | Err(_) => stdout_done = true,
-                        }
+        let mut stdout_done = false;
+        let mut stderr_done = false;
+        // One deadline, set when the shell exits: new output must not
+        // reset it, or a background writer keeps the call open. Only output that is not read
+        // yet moves it.
+        let mut drain_end = tokio::time::Instant::now();
+        while !(stdout_done && stderr_done && status.is_some()) {
+            let exited = status.is_some();
+            let mut exit = None;
+            tokio::select! {
+                result = stdout_reader.next_line(), if !stdout_done => {
+                    match result {
+                        Ok(Some(line)) => on_output(StreamOutput::Stdout(line)),
+                        // A pipe read error ends the stream like EOF.
+                        Ok(None) | Err(_) => stdout_done = true,
                     }
-                    result = stderr_reader.next_line(), if !stderr_done => {
-                        match result {
-                            Ok(Some(line)) => on_output(StreamOutput::Stderr(line)),
-                            Ok(None) | Err(_) => stderr_done = true,
-                        }
+                }
+                result = stderr_reader.next_line(), if !stderr_done => {
+                    match result {
+                        Ok(Some(line)) => on_output(StreamOutput::Stderr(line)),
+                        Ok(None) | Err(_) => stderr_done = true,
                     }
-                    _ = child.wait(), if !exited => {
-                        exited = true;
-                        stdout_reader.note_held();
-                        stderr_reader.note_held();
-                        drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
+                }
+                result = child.wait(), if !exited => exit = Some(result),
+                _ = &mut limit, if !exited => {
+                    // The shell can have exited before the limit, while the
+                    // loop gave its output to a slow `on_output`.
+                    match child.try_wait() {
+                        Ok(Some(done)) => exit = Some(Ok(done)),
+                        _ => break,
                     }
-                    _ = tokio::time::sleep_until(drain_end), if exited => {
-                        // `next_line` reads the text after the last newline and goes on to
-                        // wait, so only this place sees that all is read. The bytes that the
-                        // pipes held at the exit are limited, so a background writer does not
-                        // move the deadline without an end.
-                        let is_read = (stdout_done || stdout_reader.left == 0)
-                            && (stderr_done || stderr_reader.left == 0);
-                        drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
-                        if is_read {
-                            drained = true;
-                            break;
-                        }
+                }
+                _ = tokio::time::sleep_until(drain_end), if exited => {
+                    // `next_line` reads the text after the last newline and goes on to
+                    // wait, so only this place sees that all is read. The bytes that the
+                    // pipes held at the exit are limited, so a background writer does not
+                    // move the deadline without an end.
+                    let is_read = (stdout_done || stdout_reader.left == 0)
+                        && (stderr_done || stderr_reader.left == 0);
+                    drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
+                    if is_read {
+                        drained = true;
+                        break;
                     }
                 }
             }
-            // Without an EOF, the text after the last newline is still in the readers.
-            let rest = stdout_reader.rest().map(StreamOutput::Stdout);
-            let rest = rest.into_iter();
-            rest.chain(stderr_reader.rest().map(StreamOutput::Stderr))
-                .for_each(&mut on_output);
-            // `wait` gives the same status again after the shell exits.
-            child.wait().await
-        };
+            if let Some(result) = exit {
+                status = Some(result);
+                stdout_reader.note_held();
+                stderr_reader.note_held();
+                drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
+            }
+        }
 
-        let outcome = timeout(timeout_duration, run).await;
         if drained {
             // End the background processes that kept the pipes open.
             kill_group(pid);
         }
         guard.disarm();
-        let status = match outcome {
-            Ok(status) => status,
-            Err(_) => {
-                kill_tree(&mut child, pid).await;
-                return Err(AgentError::CommandTimeout(
-                    crate::cancellation_timeout::timeout_secs(timeout_duration),
-                ));
-            }
+        let Some(status) = status else {
+            kill_tree(&mut child, pid).await;
+            return Err(AgentError::CommandTimeout(
+                crate::cancellation_timeout::timeout_secs(timeout_duration),
+            ));
         };
+        // Without an EOF, the text after the last newline is still in the readers.
+        let rest = stdout_reader.rest().map(StreamOutput::Stdout);
+        let rest = rest.into_iter();
+        rest.chain(stderr_reader.rest().map(StreamOutput::Stderr))
+            .for_each(&mut on_output);
 
         let status = status.map_err(command_wait_error)?;
 

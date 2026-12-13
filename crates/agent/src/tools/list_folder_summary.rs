@@ -17,8 +17,10 @@ use std::sync::Arc;
 
 /// Tool that returns a folder tree summary up to a given depth.
 ///
-/// The path must pass `SecurityPolicy::checked_path`. The walk does not follow
-/// a symbolic link, uses a `depth` of at most 32, and stops at a depth and an
+/// The path must pass `SecurityPolicy::checked_path`. When the path is a
+/// symbolic link, the walk starts at its target, which must pass the check too,
+/// and the tree shows the given path. The walk does not follow a symbolic link
+/// below the path, uses a `depth` of at most 32, and stops at a depth and an
 /// entry limit; then the result has `"truncated": true` (#592).
 pub struct ListFolderSummaryTool {
     policy: Arc<SecurityPolicy>,
@@ -102,7 +104,8 @@ impl Tool for ListFolderSummaryTool {
     async fn execute(&self, arguments: serde_json::Value) -> AgentResult<serde_json::Value> {
         let args: ListFolderSummaryArgs = serde_json::from_value(arguments)?;
         let depth = args.depth.unwrap_or(2).min(MAX_DEPTH);
-        let base = self.policy.checked_path(Path::new(&args.path))?;
+        let shown = self.policy.checked_path(Path::new(&args.path))?;
+        let base = walk::root(&self.policy, shown.clone())?;
 
         if !base.exists() {
             return Err(AgentError::FileNotFound(args.path));
@@ -137,7 +140,7 @@ impl Tool for ListFolderSummaryTool {
         let policy = Arc::clone(&self.policy);
         let (node, truncated) = walk::blocking(move || {
             let mut budget = Budget::new(MAX_ENTRIES);
-            let node = build_tree(&base, &policy, 0, depth, &mut budget);
+            let node = build_tree(&base, &shown, &policy, 0, depth, &mut budget);
             (node, budget.truncated)
         })
         .await?;
@@ -157,22 +160,24 @@ impl Tool for ListFolderSummaryTool {
 // Tree builder
 // ============================================================
 
-/// Build a `TreeNode` for `path` up to `max_depth`.
+/// Build a `TreeNode` for `path` up to `max_depth`. The node and its children
+/// show the names below `shown`, the path that the caller gave for `path`.
 ///
 /// At `max_depth`, directories are still counted (file_count / line_count)
 /// but children are not expanded. Symbolic links are not followed.
 fn build_tree(
     path: &Path,
+    shown: &Path,
     policy: &SecurityPolicy,
     current_depth: u32,
     max_depth: u32,
     budget: &mut Budget,
 ) -> TreeNode {
-    let name = path
+    let name = shown
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.to_string_lossy().to_string());
-    let path_str = path.to_string_lossy().to_string();
+        .unwrap_or_else(|| shown.to_string_lossy().to_string());
+    let path_str = shown.to_string_lossy().to_string();
 
     let kind = walk::kind(path);
     if kind != Kind::Dir {
@@ -193,7 +198,16 @@ fn build_tree(
 
     for entry_path in walk::entries(path, policy, budget) {
         if current_depth < max_depth {
-            let child = build_tree(&entry_path, policy, current_depth + 1, max_depth, budget);
+            // `entries` gives paths below `path`, so each has a name.
+            let child_shown = shown.join(entry_path.file_name().unwrap_or_default());
+            let child = build_tree(
+                &entry_path,
+                &child_shown,
+                policy,
+                current_depth + 1,
+                max_depth,
+                budget,
+            );
             total_files += child.file_count;
             total_lines += child.line_count;
             children.push(child);
@@ -231,6 +245,7 @@ mod tests {
 
     fn tree(path: &Path, max_depth: u32) -> TreeNode {
         build_tree(
+            path,
             path,
             &SecurityPolicy::permissive(),
             0,

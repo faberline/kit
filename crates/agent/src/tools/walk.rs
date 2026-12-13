@@ -43,6 +43,22 @@ impl Budget {
     }
 }
 
+/// The path to walk for `checked`, a root that `SecurityPolicy::checked_path`
+/// gave. When the root itself is a symbolic link, the walk starts at its
+/// target, and the target must pass `policy.check_path` too (#1712). A link met
+/// during the walk is not followed. A dangling link stays as it is, so the
+/// caller finds that it does not exist.
+pub(crate) fn root(policy: &SecurityPolicy, checked: PathBuf) -> AgentResult<PathBuf> {
+    let is_link = std::fs::symlink_metadata(&checked).is_ok_and(|m| m.file_type().is_symlink());
+    match checked.canonicalize() {
+        Ok(target) if is_link => {
+            policy.check_path(&target)?;
+            Ok(target)
+        }
+        _ => Ok(checked),
+    }
+}
+
 /// What a path is, read without following a symbolic link.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Kind {

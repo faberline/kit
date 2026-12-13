@@ -142,7 +142,8 @@ async fn glob_finds_files_under_a_linked_root_and_keeps_its_name() {
     for (path, pattern, want) in [
         ("link", "**/*.txt", vec!["link/sub/a.txt"]),
         ("chain", "*.rs", vec!["chain/b.rs"]),
-        ("flink", "*.rs", vec!["flink"]),
+        // The pattern matches the given name of a linked file.
+        ("flink", "fl*", vec!["flink"]),
     ] {
         let result = glob
             .execute(json!({"pattern": pattern, "path": path}))
@@ -178,18 +179,18 @@ async fn summaries_count_the_target_of_a_linked_root() {
                 (c["name"].as_str().unwrap().to_string(), path)
             })
             .collect();
-        // `again` and `away` are links met during the walk: they count nothing.
+        // `again` is a link met during the walk: it counts nothing. `away`
+        // points out of the allowed root, so the policy leaves it out.
         assert_eq!(
             children,
             [
                 ("again".to_string(), format!("{}/again", shown(name))),
-                ("away".to_string(), format!("{}/away", shown(name))),
                 ("b.rs".to_string(), format!("{}/b.rs", shown(name))),
                 ("sub".to_string(), format!("{}/sub", shown(name))),
             ]
         );
         assert_eq!(
-            tree["children"][3]["children"][0]["path"],
+            tree["children"][2]["children"][0]["path"],
             format!("{}/sub/a.txt", shown(name))
         );
 
@@ -240,6 +241,40 @@ async fn a_linked_root_whose_target_the_policy_refuses_is_refused() {
         .await
         .unwrap();
     assert_eq!(files(&result), ["link/b.rs"]);
+}
+
+/// The policy checks the target itself, as an absolute path. With all paths
+/// allowed but no absolute path outside the working directory, the relative
+/// link passes `checked_path`, and its target outside does not.
+#[tokio::test]
+async fn the_target_of_a_linked_root_gets_its_own_check() {
+    let project = project();
+    let policy = Arc::new(
+        SecurityPolicy::builder()
+            .allow_all_paths(true)
+            .with_blocked_paths(vec![])
+            .with_working_directory(project.proj.clone())
+            .build(),
+    );
+    let grep = GrepTool::new().with_policy(Arc::clone(&policy));
+    let glob = GlobTool::new().with_policy(Arc::clone(&policy));
+    let summary = ListFolderSummaryTool::new().with_policy(Arc::clone(&policy));
+    let tokens = EstimateTokensTool::new().with_policy(policy);
+    refused(
+        grep.execute(json!({"pattern": "needle", "path": "escape"}))
+            .await,
+        "escape",
+    );
+    refused(
+        glob.execute(json!({"pattern": "*", "path": "escape"}))
+            .await,
+        "escape",
+    );
+    refused(summary.execute(json!({"path": "escape"})).await, "escape");
+    refused(tokens.execute(json!({"path": "escape"})).await, "escape");
+    // A link inside the working directory passes.
+    let result = tokens.execute(json!({"path": "link"})).await.unwrap();
+    assert_eq!(result["file_count"], 2);
 }
 
 #[tokio::test]
@@ -307,6 +342,20 @@ async fn a_slow_reader_of_a_shell_with_a_background_process_gets_its_exit_code()
     }
 }
 
+/// The shell exits, and the limit ends, while `on_output` holds the loop.
+/// Then the loop sees the end of the time first or the exit first, by
+/// chance. Both give the exit code (#1712). A runtime with more threads
+/// turns the timer while `on_output` holds one thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_that_ends_after_the_exit_while_on_output_runs_is_no_timeout() {
+    for _ in 0..20 {
+        let (code, lines) =
+            stream_slowly("echo a; sleep 0.05", 100, Duration::from_millis(200)).await;
+        assert_eq!(code.unwrap(), 0);
+        assert_eq!(lines, ["a"]);
+    }
+}
+
 /// A shell that runs past the limit is still a timeout when `on_output` is slow.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_reader_of_a_shell_that_runs_on_gets_a_timeout() {
@@ -317,6 +366,26 @@ async fn a_slow_reader_of_a_shell_that_runs_on_gets_a_timeout() {
         "{code:?}"
     );
     assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+/// A shell that writes without a pause is still a timeout: each turn of the
+/// loop has a line to read, and the limit must end the loop all the same.
+#[tokio::test]
+async fn a_shell_that_writes_without_a_pause_gets_a_timeout() {
+    for flavor in [false, true] {
+        let start = std::time::Instant::now();
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let code = if flavor {
+            tool.execute_streaming("yes", Some(300), |_| {}).await
+        } else {
+            tool.execute_streaming("yes >&2", Some(300), |_| {}).await
+        };
+        assert!(
+            matches!(code, Err(AgentError::CommandTimeout(_))),
+            "{code:?}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
 }
 
 /// A shell that closes its output and runs on is a timeout too.
