@@ -801,6 +801,8 @@ impl DataFrame {
     }
 
     /// Compute correlation matrix.
+    ///
+    /// As for [`Series::corr`], the result is 0 for a column with equal values. pandas gives NaN.
     pub fn corr(&self) -> Result<DataFrame> {
         let numeric_cols: Vec<(&String, &Series)> = self
             .column_names

@@ -29,6 +29,8 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The mean of floats in scikit, frame and arraykit has an error of at most about `eps * |mean| + eps^2 * sum(|x|)`, with `eps` about 2.2e-16. So values of about 1e35 that cancel can hide a mean near 1 (`crates/scikit/src/stats/descriptive.rs`; test `the_mean_is_not_exact_when_values_of_1e35_cancel`).
 - `Beta::pdf` and `FDistribution::pdf` can give 0, NaN or a wrong value for an `x` above 0 and below 2.2e-308 (`crates/scikit/src/stats/distributions.rs`; test `a_density_below_the_smallest_normal_number_can_be_wrong`).
 - `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
+- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
+- `f_oneway` for values around 1.7e12 can have a relative error of about 3e-6 (`crates/scikit/src/stats/hypothesis.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit
@@ -44,7 +46,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `ClaudeProvider` does not keep the thinking blocks of a reply, so a model does not see its earlier reasoning in the next turn of a tool loop. The API accepts such a history (`crates/agent/src/llm/claude.rs`).
 - The current Claude models refuse `temperature` and `top_p`. `ClaudeProvider` sends them when the request sets them, and returns the error of the API (`crates/agent/src/llm/claude.rs`).
 - `OpenAIProvider` uses the chat completions endpoint. With tools it turns the reasoning of gpt-6 models off, because that endpoint needs it. A model that has tools only on the responses endpoint does not work with tools (`crates/agent/src/llm/openai.rs`).
-- `list_issues` of the GitHub, GitLab and Jira integrations returns at most 100 issues, also when the limit of the filter is higher. GitHub gives pull requests in the same list: when they take the place of issues, `list_issues` reads up to 10 000 items, and then returns an error. `get_comments` returns an error for an issue with more than 10 000 comments (`crates/agent/src/integrations.rs`).
+- `list_issues` of the GitHub, GitLab and Jira integrations returns at most 100 issues, also when the limit of the filter is higher. GitHub gives pull requests in the same list: when they take the place of issues, `list_issues` reads up to 10 000 items, and then returns an error. Without a limit it returns at most 30 issues of GitHub, 20 of GitLab and 50 of Jira. Neither the list nor the result of a tool says that there are more, and the web search tool does not either. `get_comments` returns an error for an issue with more than 10 000 comments (`crates/agent/src/integrations.rs`).
 - The Jira integration sends markdown as plain text: a list, a heading or a code block keeps its marks and gets no format. Each line becomes a paragraph, so a blank line is lost when the text comes back (`crates/agent/src/integrations/jira.rs`). `ConfluenceSyncAdapter` does the same, and Confluence does not show the spaces at the start of a line.
 - The token count for an OpenAI model splits a run of more than 1000 characters without a space, or of spaces, so the count of such a text can differ by a few tokens (`crates/agent/src/tokenizer.rs`).
 - `Agent::run` returns a text reply that the token limit cut as it is. `LLMProvider::complete` gives the reason in `finish_reason` (`crates/agent/src/agent.rs`).
@@ -63,6 +65,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 ## agent-tools and kit-http
 
+- `McpBridgeTool` cuts an error text of an MCP server at 256 KiB (`MAX_BRIDGE_OUTPUT_BYTES`), without a mark (`crates/agent-tools/src/bridge.rs`).
 - The MCP client and server have a stdio transport only.
 - One MCP message may hold at most 4 MiB (`MAX_MCP_MESSAGE_BYTES`, `crates/agent-tools/src/mcp_client.rs`).
 - `HttpClient` reads at most `max_body_bytes` of a response body. The default is 16 MiB (`crates/kit-http/src/client/config.rs`).

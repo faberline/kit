@@ -270,6 +270,40 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
+    /// The server writes the large response to a dropped call, and the client sends a large
+    /// request. Before, each side waited for the other one (#1697).
+    #[tokio::test]
+    async fn a_large_request_after_a_dropped_call_with_a_large_response_does_not_hang() {
+        let mut server = McpServer::new("s", "1");
+        let tool = McpTool::new("size", json!({ "type": "object" }));
+        server.register_fn(tool, |args| async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let pad = "x".repeat(args["size"].as_u64().unwrap() as usize);
+            let length = args.to_string().len();
+            let block = json!({ "type": "text", "text": pad, "length": length });
+            Ok(McpToolCallResult::new(vec![block]))
+        });
+        let (client, host) = tokio::io::duplex(1024);
+        let (reader, writer) = tokio::io::split(host);
+        let served = tokio::spawn(async move { serve_stdio(&server, reader, writer).await });
+        let (reader, writer) = tokio::io::split(client);
+        let client = McpClient::new(StdioTransport::new(reader, writer));
+
+        let ms = std::time::Duration::from_millis;
+        let dropped = client.call_tool("size", json!({ "size": 50_000 }));
+        assert!(tokio::time::timeout(ms(5), dropped).await.is_err());
+        // The server now fills the pipe.
+        tokio::time::sleep(ms(100)).await;
+        let args = json!({ "size": 0, "text": "y".repeat(50_000) });
+        let next = client.call_tool("size", args);
+        let result = tokio::time::timeout(ms(10_000), next)
+            .await
+            .expect("no hang");
+        assert!(result.unwrap().content[0]["length"].as_u64().unwrap() > 50_000);
+        drop(client);
+        served.await.unwrap().unwrap();
+    }
+
     fn echo_tool() -> McpTool {
         McpTool {
             name: "echo".into(),

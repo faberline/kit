@@ -345,6 +345,28 @@ fn auth_header_regex() -> &'static Regex {
     })
 }
 
+/// Regex for a command line option and its value (`--password X`, `"--client-secret", "X"`), for
+/// the secret keys that `key` matches (#1697). Group 2 is the value. The options `--token X` and
+/// `--api-key X` match `auth_header_regex`.
+fn option_value_regex(key: &str) -> Regex {
+    Regex::new(&format!(
+        r#"(?i)(--(?:{key}))(?:\\?["']\s*,?\s*|\s+)({QUOTED}{QUOTED_TAIL}|{UNCLOSED}|-?[^\s\-"'\\]\S*)"#
+    ))
+    .expect("valid regex")
+}
+
+/// The options whose value always goes.
+fn secret_option_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| option_value_regex(&format!("{SECRET_KEY}|{LISTED_KEY}|{LINE_KEY}")))
+}
+
+/// The options whose value stays when it is a count (`--max-tokens 4096`).
+fn named_option_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| option_value_regex(NAMED_KEY))
+}
+
 /// Regex for a key that is followed by `[` or `{` (a JSON array or object value). The key is a
 /// secret key, a `NAMED_KEY`, `LISTED_KEY` or `LINE_KEY` key, or `token`, `api_key`, `authorization` or `bearer` with `:` or
 /// `=`, or the word `bearer`, `token` or `api_key` with only white space before the bracket
@@ -496,6 +518,8 @@ fn redact_key_values(text: &str) -> String {
     find_spans(text, listed_value_regex(), "=", all, &mut spans);
     find_spans(text, line_value_regex(), ": ", all, &mut spans);
     find_spans(text, auth_header_regex(), ": ", all, &mut spans);
+    find_spans(text, secret_option_regex(), " ", all, &mut spans);
+    find_spans(text, named_option_regex(), " ", is_count, &mut spans);
     spans.sort_by_key(|s| s.start);
 
     let mut out = String::with_capacity(text.len());
@@ -615,6 +639,8 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 ///   `passphrase` value goes to the end of the line. This list is closed: the value of another
 ///   key name stays. The keys `key`, `session`, `access`, `public_key`, `primary_key`,
 ///   `foreign_key` and `key_id` are not secret keys.
+/// - The value of such a key in a command line option (`--password X`, `"--client-secret", "X"`).
+///   Between other keys and their values a space is not enough.
 /// - A PEM private key block, also without a key name. A block without its END line goes to the
 ///   end of the text.
 /// - A quoted value inside wrappers (`Some("x")`, `Box::new("x")`), also in the pretty
@@ -1469,6 +1495,39 @@ mod tests {
         }
         let out = sanitize_error("clientSecret=s3cr3tAAA", false);
         assert!(!out.contains("s3cr3tAAA"), "{out}");
+    }
+
+    /// An error text can hold the command line that failed (#1697).
+    #[test]
+    fn sanitize_redacts_the_value_of_a_command_line_option() {
+        for (text, want) in [
+            (
+                "run --password Xk9 --host h",
+                "run --password [REDACTED] --host h",
+            ),
+            ("--db-password 'a b' x", "--db-password [REDACTED] x"),
+            ("--password -Xk9", "--password [REDACTED]"),
+            (
+                r#"["--client-secret", "Xk9"]"#,
+                r#"["--client-secret [REDACTED]]"#,
+            ),
+            (
+                r#""--password" "Xk9" "-v""#,
+                r#""--password [REDACTED] "-v""#,
+            ),
+            ("--access-key Xk9\n", "--access-key [REDACTED]\n"),
+            ("--passphrase Xk9", "--passphrase [REDACTED]"),
+            ("--auth-token-value Xk9", "--auth-token-value [REDACTED]"),
+            ("--password=Xk9 a", "--password=[REDACTED] a"),
+            // Without a value.
+            ("--password --host h", "--password --host h"),
+            ("--max-tokens 4096 x", "--max-tokens 4096 x"),
+            ("no password given", "no password given"),
+        ] {
+            assert_eq!(sanitize_error_for_kit_http(text), want);
+            let twice = sanitize_error_for_kit_http(want);
+            assert!(!twice.contains("Xk9"), "{twice}");
+        }
     }
 
     /// A count after a plural or camelCase token key stays, and so does a word that only starts

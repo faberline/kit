@@ -309,8 +309,9 @@ impl EvalReport {
             return 0.0;
         }
         // `f32::max` maps a NaN value to 0.0.
-        let total: f32 = self.cases.iter().map(|c| c.score.value.max(0.0)).sum();
-        total / self.cases.len() as f32
+        // `f64`: an `f32` sum loses digits with many cases.
+        let values = self.cases.iter().map(|c| f64::from(c.score.value.max(0.0)));
+        (values.sum::<f64>() / self.cases.len() as f64) as f32
     }
 
     /// Iterate over the cases whose score is below 1.0.

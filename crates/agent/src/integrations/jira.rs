@@ -683,7 +683,8 @@ impl Tool for ListJiraIssuesTool {
             },
             ToolParameter {
                 name: "limit".to_string(),
-                description: "Maximum number of issues to return".to_string(),
+                description: "Maximum number of issues to return, at most 100. The default is 50"
+                    .to_string(),
                 required: false,
                 parameter_type: "integer".to_string(),
             },
@@ -763,7 +764,8 @@ impl Tool for SearchJiraIssuesTool {
             },
             ToolParameter {
                 name: "limit".to_string(),
-                description: "Maximum number of results".to_string(),
+                description: "Maximum number of results, at most 100. The default is 20"
+                    .to_string(),
                 required: false,
                 parameter_type: "integer".to_string(),
             },

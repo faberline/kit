@@ -118,7 +118,14 @@ impl SyncAdapter for GDocsSyncAdapter {
                     }
                 }]
             });
-            let _: serde_json::Value = self.post(&batch_url, insert_body).await?;
+            let inserted: AgentResult<serde_json::Value> = self.post(&batch_url, insert_body).await;
+            inserted.map_err(|e| {
+                // The caller can then find the document.
+                AgentError::ApiError(format!(
+                    "Google Docs made the document {}, but not its text: {e}",
+                    doc.document_id
+                ))
+            })?;
         }
 
         let doc_url = format!("https://docs.google.com/document/d/{}", doc.document_id);
@@ -365,7 +372,7 @@ mod tests {
             .err()
             .unwrap();
         assert!(
-            matches!(&err, AgentError::ApiError(m) if m == &format!("Google Docs API 500 http://127.0.0.1:{port}/documents/doc1:batchUpdate: oops")),
+            matches!(&err, AgentError::ApiError(m) if m == &format!("Google Docs made the document doc1, but not its text: API error: Google Docs API 500 http://127.0.0.1:{port}/documents/doc1:batchUpdate: oops")),
             "got: {err:?}"
         );
     }

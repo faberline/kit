@@ -622,8 +622,9 @@ fn first_choice(text: &str) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
 /// Tool for finding files matching a glob pattern.
 ///
 /// `*` and `?` do not match a `/`, `**` matches directories of any depth, and `{a,b}` matches `a`
-/// or `b`. A pattern without a `/` matches the name of a file at any depth. Another pattern matches
-/// the path below the search root, or the path with the root in front.
+/// or `b`. The case of a letter counts. A pattern without a `/` matches the name of a file at any
+/// depth. Another pattern matches the path below the search root, or the path with the root in
+/// front when the first name of the pattern has no wildcard, or is `**`.
 ///
 /// The search root must pass `SecurityPolicy::check_path`. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
@@ -674,15 +675,23 @@ impl GlobTool {
             .iter()
             .map(|p| glob::Pattern::new(p).map_err(|e| AgentError::PatternError(e.to_string())))
             .collect::<AgentResult<Vec<_>>>()?;
+        // All fields: the `Default` of this type ignores the case, and its `new` does not.
         let options = glob::MatchOptions {
+            case_sensitive: true,
             require_literal_separator: true,
-            ..Default::default()
+            require_literal_leading_dot: false,
         };
 
         let root = self.policy.checked_path(Path::new(base_path))?;
         if !root.exists() {
             return Err(AgentError::FileNotFound(base_path.to_string()));
         }
+
+        // The `*` of `*/a` would match the root itself, or the empty text in front of a first `/`.
+        let can_have_root = |pattern: &glob::Pattern| {
+            let first = pattern.as_str().split('/').next().unwrap_or_default();
+            first == "**" || !first.contains(['*', '?', '['])
+        };
 
         let policy = Arc::clone(&self.policy);
         let max_results = self.max_results;
@@ -697,9 +706,11 @@ impl GlobTool {
                 if let Some(path_str) = path.to_str() {
                     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                     let relative = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+                    let with_root = path.strip_prefix(".").unwrap_or(&path);
                     if patterns.iter().any(|pattern| {
                         pattern.matches_with(file_name, options)
-                            || pattern.matches_with(path_str, options)
+                            || (can_have_root(pattern)
+                                && pattern.matches_path_with(with_root, options))
                             || pattern.matches_path_with(relative, options)
                     }) {
                         // One more match than the limit: the result is cut.
@@ -1327,7 +1338,7 @@ mod tests {
     /// Braces, `./` and `*` mean the same as in a shell.
     #[tokio::test]
     async fn glob_reads_braces_and_keeps_a_star_in_one_directory() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
         for name in [
             "a.ts",
@@ -1359,6 +1370,10 @@ mod tests {
             ("[{,]id}.rs", &["src/{id}.rs"]),
             ("[!],{a]id}.{rs,ts}", &[]),
             ("{a,c.rs", &[]),
+            // The case counts, and a `*` is never an empty directory name.
+            ("*.TS", &[]),
+            ("SRC/*.rs", &[]),
+            ("*/**/*.ts", &["src/deep/d.ts"]),
         ] {
             let args = serde_json::json!({"pattern": pattern, "path": root});
             let found = tool.execute(args).await.unwrap();
@@ -1368,6 +1383,28 @@ mod tests {
         // The pattern with the root in front works too.
         let args = serde_json::json!({"pattern": format!("{root}/src/*.tsx"), "path": root});
         assert_eq!(tool.execute(args).await.unwrap()["count"], 1);
+
+        // Also for a relative root, where a `*` is never the root.
+        let policy = SecurityPolicy::builder().with_allowed_paths(vec![".".into()]);
+        let policy = policy.with_working_directory(dir.path().to_path_buf());
+        let tool = GlobTool::new().with_policy(Arc::new(policy.build()));
+        for (path, pattern, want) in [
+            (".", "*/*.ts", &[][..]),
+            (".", "*/*.tsx", &["./src/b.tsx"]),
+            (".", "./a.ts", &["./a.ts"]),
+            ("src", "*/*.ts", &["src/deep/d.ts"]),
+            ("src", "src/*.tsx", &["src/b.tsx"]),
+            ("./src", "./src/*.tsx", &["./src/b.tsx"]),
+            ("src", "**/src/*.tsx", &["src/b.tsx"]),
+        ] {
+            let args = serde_json::json!({"pattern": pattern, "path": path});
+            let found = tool.execute(args).await.unwrap();
+            assert_eq!(
+                found["matches"],
+                serde_json::json!(want),
+                "{path} {pattern}"
+            );
+        }
 
         let args = serde_json::json!({"pattern": "/tmp/*.rs"});
         let error = tool.execute(args).await.unwrap_err().to_string();

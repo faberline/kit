@@ -70,7 +70,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `std_axis` | `numpy.std` (axis, ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `argmin` | `numpy.argmin` | has | crates/arraykit/src/array/stats.rs |
 | `argmax` | `numpy.argmax` | has | crates/arraykit/src/array/stats.rs |
-| `cumsum` | `numpy.cumsum` | partial; no axis; keeps the input shape (NumPy returns 1-D) | crates/arraykit/src/array/stats.rs |
+| `cumsum` | `numpy.cumsum` | partial; no axis; keeps the input shape (NumPy returns 1-D); keeps the rounding error of each addition, as pandas does | crates/arraykit/src/array/stats.rs |
 | `cumprod` | `numpy.cumprod` | partial; no axis; keeps the input shape (NumPy returns 1-D) | crates/arraykit/src/array/stats.rs |
 | `median` | `numpy.median` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
 | `mode` | `scipy.stats.mode` (SciPy) | partial; `f64` only | crates/arraykit/src/array/stats.rs |
@@ -137,7 +137,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `where_select` | `numpy.where` (three arguments) | partial; `f64` only; the shapes must be equal, there is no broadcasting | crates/arraykit/src/array/search.rs |
 | `nonzero` | `numpy.nonzero` | partial; `bool` input only | crates/arraykit/src/array/search.rs |
 | `UniqueResult` | result of `numpy.unique` | has | crates/arraykit/src/array/search.rs |
-| `Rolling::new` | `pandas.DataFrame.rolling` | partial; 1-D arrays only, a 2-D array gives `InvalidOperation` | crates/arraykit/src/array/window.rs |
+| `Rolling::new` | `pandas.DataFrame.rolling` | partial; 1-D arrays only, a 2-D array gives `InvalidOperation`; a NaN in the window gives NaN (pandas skips it) | crates/arraykit/src/array/window.rs |
 | `Rolling::min_periods` | `pandas.DataFrame.rolling` (`min_periods`) | has | crates/arraykit/src/array/window.rs |
 | `Rolling::sum` | `pandas.DataFrame.rolling().sum` | partial; `0` before `min_periods` (pandas gives NaN) | crates/arraykit/src/array/window.rs |
 | `Rolling::count` | `pandas.DataFrame.rolling().count` | partial; returns `Vec<usize>`; ignores `min_periods`; counts NaN as a value | crates/arraykit/src/array/window.rs |

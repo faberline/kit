@@ -114,13 +114,23 @@ impl SyncAdapter for ConfluenceSyncAdapter {
             .next_back()
             .unwrap_or(&spec.id)
             .replace(['-', '_'], " ");
+        if title.trim().is_empty() {
+            return Err(AgentError::InvalidArguments(format!(
+                "the spec id {:?} gives no page title",
+                spec.id
+            )));
+        }
 
         // Each line is a paragraph: the storage format joins the lines of one.
         let paragraphs: String = spec
             .content
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|line| format!("<p>{}</p>", html_escape::encode_text(line)))
+            .map(|line| {
+                // The storage format is XML, which has no other control character than the tab.
+                let line = line.replace(|c: char| c.is_ascii_control() && c != '\t', "");
+                format!("<p>{}</p>", html_escape::encode_text(&line))
+            })
             .collect();
         let body = serde_json::json!({
             "spaceId": self.space_id().await?,

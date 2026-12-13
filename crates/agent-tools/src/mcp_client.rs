@@ -24,6 +24,7 @@
 // requires a `jsonrpc-client` section type (planned alongside the
 // MCP server — both can share the same generator once it lands).
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use agent::{AgentError, AgentResult};
@@ -76,7 +77,8 @@ pub trait McpTransport: Send + Sync {
     /// Send one JSON-RPC envelope to the server.
     async fn send(&self, message: Value) -> AgentResult<()>;
 
-    /// Block until the server emits the next JSON-RPC envelope.
+    /// Wait until the server emits the next JSON-RPC envelope. [`McpClient`] can call this while a
+    /// `send` still waits, so one must not block the other.
     async fn recv(&self) -> AgentResult<Value>;
 }
 
@@ -192,11 +194,32 @@ impl McpClient {
             "method": method,
             "params": params,
         });
-        self.transport.send(envelope).await?;
 
+        // The client reads while it sends. The server can still write, for example the response to
+        // a call that the caller dropped. It then reads nothing until that response is read, so
+        // two large messages would wait for each other without an end (#1697).
+        let mut outgoing = VecDeque::from([envelope]);
+        let (mut sending, mut receiving) = (None, None);
         let (mut notifications, mut skipped) = (0usize, 0usize);
         let response = loop {
-            let msg = self.transport.recv().await?;
+            let next = || Some(self.transport.send(outgoing.pop_front()?));
+            sending = sending.or_else(next);
+            // A `recv` that waits stays in use after a `send` ends, so no message is lost.
+            let recv = receiving.get_or_insert_with(|| self.transport.recv());
+            let msg = match &mut sending {
+                Some(send) => tokio::select! {
+                    biased;
+                    sent = send => {
+                        sent?;
+                        sending = None;
+                        continue;
+                    }
+                    msg = recv => msg,
+                },
+                None => recv.await,
+            };
+            receiving = None;
+            let msg = msg?;
             if serde_json::to_vec(&msg)
                 .map(|v| v.len())
                 .unwrap_or(usize::MAX)
@@ -219,7 +242,7 @@ impl McpClient {
                         "error": { "code": -32601, "message": "Method not found" },
                     })
                 };
-                self.transport.send(reply).await?;
+                outgoing.push_back(reply);
             }
             // The server could not read the id of the request. One request is open at a time, so
             // this is its answer.
@@ -380,7 +403,6 @@ impl McpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
     use std::sync::Arc;
     use std::sync::Mutex as StdMutex;
 

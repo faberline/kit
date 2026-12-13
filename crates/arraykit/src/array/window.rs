@@ -4,10 +4,14 @@ use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
 use super::shape::Shape;
-use super::stats::{add_exact, is_nan_like, mean_of, mean_of_sum, StatOps};
+use super::stats::{
+    add_exact, is_nan_like, mean_of, mean_of_sum, settle, sum_of, StatOps, SUM_BLOCK,
+};
 use std::ops::Div;
 
 /// Rolling window over a 1D array.
+///
+/// A NaN in a window gives NaN, as in NumPy. pandas skips it. `count` counts it as a value.
 pub struct Rolling<'a, T: ArrayElement> {
     array: &'a NdArray<T>,
     window: usize,
@@ -67,10 +71,7 @@ impl<'a, T: StatOps> Rolling<'a, T> {
                 result.push(T::zero());
             } else {
                 let start = i.saturating_sub(self.window - 1);
-                let sum = self.array.data[start..=i]
-                    .iter()
-                    .fold(T::zero(), |acc, &x| acc.elem_add(x));
-                result.push(sum);
+                result.push(sum_of(&self.array.data[start..=i], |x| x));
             }
         }
 
@@ -114,6 +115,9 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
                 sum = zero;
             }
             sum = add_exact(sum, x);
+            if i % SUM_BLOCK == 0 {
+                sum = settle(sum);
+            }
             ends[i] = sum;
         }
 
@@ -132,6 +136,9 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
                 sum = zero;
             }
             sum = add_exact(sum, x);
+            if i % SUM_BLOCK == 0 {
+                sum = settle(sum);
+            }
             equal = if i > 0 && x == data[i - 1] {
                 equal + 1
             } else {
