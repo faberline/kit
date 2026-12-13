@@ -440,6 +440,7 @@ impl NdArray<f64> {
     /// have different lengths.
     ///
     /// `xp` must be in ascending order, as for `numpy.interp`. The function does not check it.
+    /// At a knot that is repeated, the result is the value of the last copy, as in NumPy.
     pub fn interp(x: &[f64], xp: &[f64], fp: &[f64]) -> Vec<f64> {
         x.iter()
             .map(|&xi| {
@@ -449,16 +450,21 @@ impl NdArray<f64> {
                 if xi.is_nan() {
                     return f64::NAN;
                 }
-                if xi <= xp[0] {
+                // One knot gives its value, also when it is NaN, as in NumPy.
+                if xi < xp[0] || xp.len() == 1 {
                     return fp[0];
                 }
                 if xi >= xp[xp.len() - 1] {
                     return fp[fp.len() - 1];
                 }
 
-                // The first knot that is not below `xi` is the right end of the interval.
-                // `xp[0] < xi < xp[last]` here, so it is between 1 and the last index.
-                let i = xp.partition_point(|&knot| knot < xi).clamp(1, xp.len() - 1) - 1;
+                // The last knot that is not above `xi` is the left end of the interval,
+                // as in NumPy. For sorted knots it is before the last index. The clamp
+                // keeps an index for knots that are not sorted or hold a NaN.
+                let i = xp
+                    .partition_point(|&knot| knot <= xi)
+                    .clamp(1, xp.len() - 1)
+                    - 1;
 
                 // Linear interpolation
                 let x0 = xp[i];
@@ -466,9 +472,9 @@ impl NdArray<f64> {
                 let y0 = fp[i];
                 let y1 = fp[i + 1];
 
-                // At the right knot the value is exact, also for an infinite y0.
-                if xi == x1 {
-                    return y1;
+                // At the knot the value is exact, also for an infinite neighbour value.
+                if xi == x0 {
+                    return y0;
                 }
                 let r = y0 + (y1 - y0) * (xi - x0) / (x1 - x0);
                 if !r.is_nan() {
