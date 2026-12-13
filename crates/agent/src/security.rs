@@ -2280,7 +2280,7 @@ mod tests {
             "export -p",
             "test -f a",
             "test a = b",
-            "test -d $dir",
+            "test -d \"$dir\"",
             "echo let read unset",
             "command echo x",
             "command -- echo x",
@@ -3110,7 +3110,6 @@ mod tests {
             "wait -? x",
             // A tilde.
             "printf ~ x",
-            "test ~ -ef x",
             // A variable in an option.
             "printf -$X x 1",
             "printf -\"$X\" x 1",
@@ -3161,7 +3160,7 @@ mod tests {
             "command printf '%s' x",
             "test -f a",
             "test a = b",
-            "test -d $dir",
+            "test -d \"$dir\"",
             "test -f \"$file\"",
             "test -n \"$X\"",
             "test -z \"${X}\"",
@@ -3247,5 +3246,215 @@ mod tests {
             );
         }
         assert!(policy.check_command("chmod 777 ./x").is_ok());
+    }
+
+    /// The names that the tests of the shell words list.
+    const SHELL_WORDS: &[&str] = &[
+        "printf", "echo", "git", "grep", "test", "wait", "history", "command", "builtin", "env",
+        "time", "ls",
+    ];
+
+    fn shell_words() -> SecurityPolicy {
+        SecurityPolicy::builder()
+            .with_allowed_commands(SHELL_WORDS.iter().map(|c| c.to_string()).collect())
+            .build()
+    }
+
+    /// A backslash that quotes a quote is not in the word that the shell
+    /// gives, so it cannot start an escape.
+    #[test]
+    fn check_command_allows_an_escaped_quote_before_a_letter_or_a_digit() {
+        let policy = shell_words();
+        for command in [
+            r#"git commit -m "bump to \"1.0\"""#,
+            r#"echo "say \"x\" y""#,
+            r#"grep -rn "\"x" src"#,
+            r#"grep -rn "\"u8\"" src"#,
+            r#"git commit -m "fix: \"u\" and \"U\" keys""#,
+            r#"echo "\"x24\"""#,
+            r#"echo \"0"#,
+            r#"echo \'1"#,
+            r#"git commit -m 'it'\''s 2'"#,
+            r#"echo "a\\" "b\"9""#,
+            r#"printf '%s\n' "say \"x\"""#,
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// The shell joins a backslash in a word with the value of an expansion
+    /// after it: an unset variable, a glob, brace expansion or a tilde. The
+    /// check does not know that value, so it refuses the backslash (#1705).
+    #[test]
+    fn check_command_refuses_a_backslash_before_an_expansion() {
+        let policy = shell_words();
+        for command in [
+            r#"printf '%b' '\'${E}044"#,
+            r#"printf '%b' '\'"$E"044"#,
+            r#"printf '%b' '\'$E'0'44"#,
+            r#"echo -e '\'${E}x24"#,
+            r#"printf '%b' "\\"$E'u0024'"#,
+            r#"printf '%b' \\$E'U00000024'"#,
+            r#"printf '%b' x"\\${E}"050"#,
+            r#"printf '%b' '\'*"#,
+            r#"printf '%b' '\'?44"#,
+            r#"printf '%b' '\'[0]44"#,
+            r#"printf '%b' {\\,a}044"#,
+            r#"printf '%b' {a,\\}044"#,
+            r#"printf '%b' \\{0,1}44"#,
+            r#"printf '%b' '\'~"#,
+            r#"echo ok # '\'044"#,
+        ] {
+            assert!(
+                matches!(policy.check_command(command), Err(AgentError::CommandNotAllowed(m)) if m.starts_with("A backslash escape")),
+                "{command}"
+            );
+        }
+        // A backslash before a plain character, or a variable without a
+        // backslash in front of it, passes.
+        for command in [
+            r#"echo "$E\\n""#,
+            r#"printf '%s\n' "$HOME"/x"#,
+            r#"echo '\'a$E"#,
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// A sequence of letters in brace expansion can give a backslash or a
+    /// backtick, which the check does not see in the text (#1705).
+    #[test]
+    fn check_command_refuses_a_brace_sequence_that_gives_a_backslash() {
+        let policy = shell_words();
+        for command in [
+            "echo {Z..a}touch{Z..a}",
+            "printf '%b' {A..z}044",
+            "echo {a..Z}",
+            "echo x{Y..b..2}y",
+        ] {
+            assert!(
+                matches!(
+                    policy.check_command(command),
+                    Err(AgentError::CommandNotAllowed(_))
+                ),
+                "{command}"
+            );
+        }
+        for command in ["echo {a..z}", "echo {A..Z}", "echo {1..10}", "echo {a,Z}"] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// `test` reads an operator at each place, also after `!` (#1705).
+    #[test]
+    fn check_command_refuses_a_test_operator_after_not() {
+        for command in [
+            "test ! ! $op x",
+            "test ! x $op y",
+            "test ! 1 $op 2",
+            "test ! ! \"$op\" x",
+            "test ! x \"$op\" y",
+            "test ! \"$op\" x",
+            "test ! 1 -\"$op\" 2",
+            "test ! ! ! \"$op\" x",
+            "command test ! ! $op x",
+            "env test ! x \"$op\" y",
+            // An unquoted variable can split into more words, and each one
+            // can be an operator.
+            "test -d $dir",
+            "test -n $X",
+            "test -f x$X",
+            "test \"$a\" = $b",
+        ] {
+            refused(SHELL_WORDS, command);
+        }
+    }
+
+    /// `test` gives a word after a unary operator, or around a binary
+    /// operator, as an operand. The shell can change such a word, but it
+    /// stays one operand (#1705).
+    #[test]
+    fn check_command_allows_a_test_operand_that_the_shell_changes() {
+        let policy = shell_words();
+        for command in [
+            "test -d ~",
+            "test -e ~/x",
+            "test ~",
+            "test ~ -ef x",
+            "test -f -\"$X\"",
+            "test ! -f \"$X\"",
+            "test ! -e ~/x",
+            "test \"$a\" != \"$b\"",
+            "test ! \"$a\" = \"$b\"",
+            "test -f ~/x && ls",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// `history -a`, `-n`, `-r` and `-w` read or write a file (#1705).
+    #[test]
+    fn check_command_refuses_history_that_reads_or_writes_a_file() {
+        for command in [
+            "history -w \"$x\"",
+            "history -w",
+            "history -w x",
+            "history -a",
+            "history -n",
+            "history -r x",
+            "history -cw",
+            "history -s x -w y",
+            "history '-w' x",
+            "history -\\w x",
+            "history {-w,x}",
+            "history -? x",
+            "history $X",
+            "history -d 1 $X",
+            "history -x",
+            "command history -w x",
+            "ls; history -r",
+        ] {
+            refused(SHELL_WORDS, command);
+        }
+        let policy = shell_words();
+        for command in [
+            "history",
+            "history 20",
+            "history -c",
+            "history -s ok",
+            "history -d 5",
+            "history -p x",
+            "history -- 5",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// A long command or a deep chain of wrappers is refused, so the check
+    /// ends soon and uses little stack (#1705).
+    #[test]
+    fn check_command_refuses_a_command_above_the_limits() {
+        let policy = shell_words();
+        let deep = format!("{}ls", "command ".repeat(100_000));
+        let err = policy.check_command(&deep).unwrap_err();
+        assert!(matches!(err, AgentError::CommandNotAllowed(_)), "{err:?}");
+        let nested = format!("{}ls", "command ".repeat(40));
+        let err = policy.check_command(&nested).unwrap_err();
+        assert!(
+            matches!(&err, AgentError::CommandNotAllowed(m) if m.contains("wrapper")),
+            "{err:?}"
+        );
+        let long = format!("echo {}", "a".repeat(70_000));
+        let err = policy.check_command(&long).unwrap_err();
+        assert!(
+            matches!(&err, AgentError::CommandNotAllowed(m) if m.contains("bytes")),
+            "{err:?}"
+        );
+        assert!(policy
+            .check_command(&format!("{}ls", "command ".repeat(16)))
+            .is_ok());
+        assert!(policy
+            .check_command(&format!("echo {}", "a".repeat(60_000)))
+            .is_ok());
     }
 }

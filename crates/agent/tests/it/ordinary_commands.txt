@@ -1,0 +1,381 @@
+git status
+git status --short
+git status -sb
+git diff
+git diff --stat
+git diff --cached
+git diff HEAD~1
+git diff main...HEAD
+git diff -- src/lib.rs
+git log --oneline -n 20
+git log --oneline --graph --all
+git log -p -1
+git log --format=%H -n 1
+git log --since=2.weeks --author=me
+git show HEAD
+git show HEAD:Cargo.toml
+git show --stat HEAD~2
+git branch
+git branch -a
+git branch --show-current
+git branch -d old-feature
+git switch -c fix/parser
+git switch main
+git checkout -- src/main.rs
+git checkout -b feature/x
+git add -A
+git add src/lib.rs tests/it.rs
+git add -p
+git restore --staged Cargo.lock
+git commit -m "fix: the parser"
+git commit -m "bump to \"1.0\""
+git commit -m "fix: handle \"quoted\" names"
+git commit -m "docs: say \"x\" and \"y\""
+git commit -m "test: \"2\" cases"
+git commit -m "refactor: \"0.1.0\" to \"0.2.0\""
+git commit -m 'chore: it'\''s 1.2'
+git commit -m "say \"x\" in 3 files"
+git commit -am "release \"v2\""
+git commit -m "fix: \"u\" and \"x\" keys"
+git commit -m "fix: a \\ in paths"
+git commit -m "use \"\\n\" in output"
+git commit -m "docs: \"\\t\" is a tab"
+git commit -m 'feat: add "x" option'
+git commit -m "chore: don't print 2 lines"
+git commit -m "fix #123: the \"9\" case"
+git commit -m "wow!"
+git commit --amend --no-edit
+git commit -m "first line" -m "second \"line\""
+git tag -a v1.0.0 -m "version \"1.0.0\""
+git tag --list
+git stash list
+git fetch origin
+git fetch --all --prune
+git pull --rebase
+git push origin HEAD
+git push -u origin fix/parser
+git rebase origin/main
+git rebase --continue
+git merge --no-ff feature/x
+git cherry-pick abc1234
+git revert --no-edit HEAD
+git reset --soft HEAD~1
+git rev-parse HEAD
+git rev-parse --abbrev-ref HEAD
+git remote -v
+git config --get user.name
+git blame src/lib.rs
+git grep -n "TODO"
+git grep -n 'fn main'
+git ls-files
+git ls-files -- '*.rs'
+git clean -n
+git describe --tags
+git shortlog -sn
+git worktree list
+git log --grep="\"fix\"" --oneline
+cargo build
+cargo build --release
+cargo build -p faberline-agent
+cargo check
+cargo check --all-targets
+cargo test
+cargo test --workspace
+cargo test -p faberline-agent
+cargo test -p faberline-agent --lib security
+cargo test -- --nocapture
+cargo test it::bash -- --test-threads=1
+cargo clippy
+cargo clippy --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo fmt
+cargo fmt --all -- --check
+cargo doc --no-deps
+cargo run
+cargo run --bin nlp -- --help
+cargo run --example demo
+cargo bench --no-run
+cargo tree -d
+cargo tree -i serde
+cargo update -p serde
+cargo add serde --features derive
+cargo metadata --no-deps --format-version 1
+cargo search regex
+cargo --version
+cargo clean -p faberline-agent
+cargo llvm-cov --summary-only
+cargo test --features "a b"
+cargo test --features=x,y
+rustc --version
+rustup show
+rustup component list --installed
+ls
+ls -la
+ls -1 crates/
+ls -lh target
+ls *.rs
+ls src/*.rs
+ls {src,tests}
+ls ~/x
+ls -d */
+ls [ab]*
+ls -R docs
+cat README.md
+cat -n src/main.rs
+cat Cargo.toml Cargo.lock
+cat ~/notes.txt
+cat "a b.txt"
+cat 'file with spaces.md'
+cat src/lib.rs | grep fn
+cat f | wc -l
+head README.md
+head -n 20 README.md
+head -20 src/lib.rs
+head -c 100 data.bin
+tail -n 50 build.log
+tail -n +5 Cargo.toml
+wc -l src/*.rs
+wc -c README.md
+wc -w notes.txt
+grep foo src/lib.rs
+grep -rn "TODO" src
+grep -rn 'fn main' src
+grep -rn "\"x" src
+grep -rn "\"1.0\"" Cargo.toml
+grep -rn "\"u8\"" src
+grep -i error build.log
+grep -c test src/lib.rs
+grep -l serde Cargo.toml
+grep -v '^#' config.toml
+grep -E 'a+b' f
+grep -F '[x]' f
+grep -n '\bfn\b' src/lib.rs
+grep -P '\d+' f
+grep "\\bword" f
+grep -rn 'foo\.bar' src
+grep -o "[a-z]*" f
+grep -A 3 -B 2 panic src/lib.rs
+grep --include='*.rs' -rn unwrap crates
+grep -e "-v" f
+grep -- -x f
+grep -w 'it'\''s' notes.txt
+rg -n 'fn main' src
+rg --files
+rg -l "TODO" crates
+rg -t rust unwrap
+rg -n "\"0\"" src
+rg -g '*.toml' version
+rg -F 'a.b' src
+find . -name '*.rs'
+find . -name '*.rs' -type f
+find src -type f -name '*.toml'
+find . -maxdepth 2 -type d
+find . -name Cargo.toml
+find . -newer Cargo.lock -name '*.rs'
+find . -path './target' -prune -o -name '*.rs' -print
+find crates -name '*.md' -size +1k
+find . -type f -empty
+find tests -iname 'it*'
+echo hello
+echo "hello world"
+echo 'single quoted'
+echo $HOME
+echo ${HOME}
+echo "$HOME/x"
+echo "${HOME}/x"
+echo "a$X"
+echo $x$y
+echo "say \"x\" y"
+echo "\"x24\""
+echo "it's fine"
+echo 'say "hi"'
+echo -n done
+echo -e "a\tb"
+echo "a\\b"
+echo a\ b
+echo "line one" "line two"
+echo done; ls
+echo $PATH
+echo "$PWD"
+echo ~
+echo ~/x
+echo *
+echo "*"
+echo {a,b}.rs
+echo {1..5}
+echo file{1..3}.txt
+echo "wow!"
+echo "100%"
+echo "#not a comment"
+echo x # a comment
+echo "price: 5"
+echo "a,b,c"
+echo "v1.2.3"
+echo "--flag"
+echo -- -n
+printf '%s\n' a b
+printf "%s\n" a
+printf "%s %s\n" a b
+printf "Hello, %s\n" "$USER"
+printf '%d\n' 42
+printf '%05d\n' 7
+printf -- '%s\n' "$x"
+printf '\t%s\n' x
+printf '%b' 'a\tb'
+printf '%s\n' *.rs
+printf '%s\n' ~
+printf "a$X"
+printf '%s' x | wc -c
+printf '%s\n' "say \"x\""
+printf '%.2f\n' 3.14159
+test -f Cargo.toml
+test -d src
+test ! -d target
+test -n "$CI"
+test -z "$X"
+test -z "${X}"
+test "$a" = "$b"
+test x = "$b"
+test -f "$file"
+test -e ~/x
+test -d ~
+test ~
+test -f a{,b}
+test -f ./*.rs
+test -e x.{a,b}
+test -s build.log
+test -x script.sh
+test -r README.md
+test "$a" != "$b"
+test -L link
+test ! -e "$HOME/x"
+test -f Cargo.toml && echo yes
+test -d target || mkdir target
+cd src
+cd ..
+cd crates/agent && ls
+cd ~
+cd "$HOME"
+cd - && pwd
+pwd
+pwd -P
+export RUST_LOG=debug
+export RUST_BACKTRACE=1
+export CARGO_TERM_COLOR=always
+export RUSTFLAGS=-Dwarnings
+export A=1 B=2
+export -p
+set -e
+set -euo pipefail
+set -x
+set +e
+set -o errexit -o nounset
+shopt -s globstar
+shopt -s nullglob dotglob
+shopt -u nullglob
+shopt -q extglob
+history
+history 20
+history -c
+history -s ok
+history -d 5
+wait
+wait 123
+wait %1
+true
+true && echo ok
+false || echo failed
+command -v cargo
+command -v git
+command ls -la
+command git status
+type cargo
+type -a ls
+env
+env RUST_BACKTRACE=1 cargo test
+env -i HOME=/tmp ls
+env A=1 B=2 ls -l
+time cargo build
+time -p cargo test
+nohup cargo build
+jobs
+jobs -l
+npm install
+npm ci
+npm run build
+npm test
+npm run lint -- --fix
+npx prettier --check .
+node scripts/build.js
+node --version
+python3 script.py --flag
+python3 --version
+python3 tools/check.py a b
+make
+make -j4 test
+make clean
+go test ./...
+go build ./cmd/x
+go vet ./...
+diff -u a.txt b.txt
+diff -r dir1 dir2
+sort -u names.txt
+sort -n -k 2 data.txt
+uniq -c sorted.txt
+cut -d: -f1 data.txt
+cut -c 1-10 f
+tr a-z A-Z
+tr -d '\r'
+tr '\n' ' '
+mkdir -p target/tmp
+mkdir docs/plans
+touch notes.txt
+cp a.txt b.txt
+cp -r src backup
+mv old.rs new.rs
+rm -f a.tmp
+rm target/x.log
+ln -s a b
+chmod +x script.sh
+chmod 644 README.md
+date
+date +%Y-%m-%d
+date -u +%s
+uname -a
+which cargo
+du -sh target
+du -h -d 1
+df -h
+stat Cargo.toml
+file README.md
+jq .name package.json
+jq -r '.version' package.json
+curl -sS https://example.com
+curl -fsSL https://example.com/x.json
+basename src/lib.rs
+dirname src/lib.rs
+realpath .
+sleep 0
+whoami
+hostname
+id -u
+ps aux
+md5sum f
+shasum -a 256 f
+tar -tzf archive.tar.gz
+unzip -l archive.zip
+xxd -l 64 data.bin
+od -c f
+column -t data.txt
+paste a b
+comm -12 a b
+join a b
+split -l 100 big.txt
+tee out.txt
+yes | head -n 3
+seq 1 10
+nl src/lib.rs
+less -N README.md
+more README.md
+git log -1 --pretty=%B
+git commit -m "Merge branch \"main\""

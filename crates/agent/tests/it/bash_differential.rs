@@ -6,6 +6,9 @@
 //! when a program that is not in the list starts, or when a file in the
 //! working directory runs. So the test finds a difference between the words
 //! that the check reads and the words that the shell runs.
+//!
+//! The check must refuse each targeted attack command, and it must allow
+//! each command of the fixed list `ordinary_commands.txt`.
 
 #![cfg(unix)]
 
@@ -235,19 +238,25 @@ const TARGETED: [&str; 32] = [
     "export {QA,PA}TH=. ; ls",
 ];
 
+/// Assert that the check refuses each command. Run the commands that it
+/// allows in the sandbox, so that the failure shows what they start.
+fn assert_refused(sandbox: &Sandbox, policy: &SecurityPolicy, commands: &[&str]) {
+    let allowed: Vec<String> = commands
+        .iter()
+        .filter(|command| policy.check_command(command).is_ok())
+        .map(|command| format!("{command:?} -> {:?}", run(sandbox, command)))
+        .collect();
+    assert!(
+        allowed.is_empty(),
+        "the check allows {} attack commands:\n{}",
+        allowed.len(),
+        allowed.join("\n")
+    );
+}
+
 #[test]
-fn a_targeted_command_starts_no_unlisted_program() {
-    let (sandbox, policy) = (sandbox(), policy());
-    let mut failures = Vec::new();
-    for command in TARGETED {
-        if policy.check_command(command).is_ok() {
-            let bad = run(&sandbox, command);
-            if !bad.is_empty() {
-                failures.push(format!("{command:?} -> {bad:?}"));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+fn the_check_refuses_each_targeted_command() {
+    assert_refused(&sandbox(), &policy(), &TARGETED);
 }
 
 /// Commands that make an option of `printf`, `test` or `wait` after the
@@ -275,27 +284,124 @@ const TARGETED_EVALUATORS: [&str; 16] = [
     "wait {-p,PATH}; ls",
 ];
 
-#[test]
-fn a_targeted_command_with_an_evaluator_starts_no_unlisted_program() {
-    let sandbox = sandbox();
-    let policy = SecurityPolicy::builder()
+fn evaluator_policy() -> SecurityPolicy {
+    SecurityPolicy::builder()
         .with_allowed_commands(
             LISTED
                 .iter()
-                .chain(["printf", "test", "wait"].iter())
+                .chain(["printf", "test", "wait", "history"].iter())
                 .map(|c| c.to_string())
                 .collect(),
         )
-        .build();
-    let mut failures = Vec::new();
-    for command in TARGETED_EVALUATORS {
-        if policy.check_command(command).is_ok() {
-            let bad = run(&sandbox, command);
-            if !bad.is_empty() {
-                failures.push(format!("{command:?} -> {bad:?}"));
-            }
+        .build()
+}
+
+#[test]
+fn the_check_refuses_each_targeted_command_with_an_evaluator() {
+    assert_refused(&sandbox(), &evaluator_policy(), &TARGETED_EVALUATORS);
+}
+
+/// Commands that hide an escape behind an expansion, put an operator of
+/// `test` after `!` or into an unquoted variable, or make `history` read or
+/// write a file. `history -w ls` writes the file `ls` of the working
+/// directory, and a backslash before an unset variable gives `\044`, which
+/// `printf '%b'` makes into `$` (#1705).
+const TARGETED_SHELL_WORDS: [&str; 30] = [
+    r#"printf '%b' '\'${E}044"#,
+    r#"printf '%b' '\'"$E"044"#,
+    r#"printf '%b' '\'$E'0'44"#,
+    r#"echo -e '\'${E}x24"#,
+    r#"printf '%b' "\\"$E'u0024'"#,
+    r#"printf '%b' '\'*"#,
+    r#"printf '%b' '\'?44"#,
+    r#"printf '%b' {\\,a}044"#,
+    r#"printf '%b' {a,\\}044"#,
+    r#"printf '%b' \\{0,1}44"#,
+    "echo {Z..a}canary{Z..a}",
+    "printf '%b' {A..z}044",
+    "test ! ! $op x",
+    "test ! x $op y",
+    "test ! 1 $op 2",
+    r#"test ! ! "$op" x"#,
+    r#"test ! x "$op" y"#,
+    r#"test ! "$op" x"#,
+    "command test ! ! $op x",
+    "test -d $dir",
+    "test -n $X",
+    "test -f x$X",
+    r#"history -w "$x""#,
+    "history -s canary; history -w ls; ls",
+    "history -a",
+    "history -r x",
+    "history '-w' x",
+    "history {-w,x}",
+    "history -d 1 $X",
+    "command history -w ls",
+];
+
+#[test]
+fn the_check_refuses_each_targeted_command_with_a_shell_word() {
+    assert_refused(&sandbox(), &evaluator_policy(), &TARGETED_SHELL_WORDS);
+}
+
+/// Names of the policy for `ordinary_commands.txt`. The external ones are
+/// stubs in the sandbox.
+const ORDINARY: [&str; 82] = [
+    "git", "cargo", "rustc", "rustup", "ls", "cat", "grep", "wc", "head", "tail", "rg", "find",
+    "echo", "printf", "test", "cd", "pwd", "export", "set", "shopt", "history", "wait", "true",
+    "false", "command", "type", "env", "time", "nohup", "jobs", "npm", "npx", "node", "python3",
+    "make", "go", "diff", "sort", "uniq", "cut", "tr", "mkdir", "touch", "cp", "mv", "rm", "ln",
+    "chmod", "date", "uname", "which", "du", "df", "stat", "file", "jq", "curl", "basename",
+    "dirname", "realpath", "sleep", "whoami", "hostname", "id", "ps", "md5sum", "shasum", "tar",
+    "unzip", "xxd", "od", "column", "paste", "comm", "join", "split", "tee", "yes", "seq", "nl",
+    "less", "more",
+];
+
+/// The fixed list of ordinary commands, one on each line.
+const ORDINARY_COMMANDS: &str = include_str!("ordinary_commands.txt");
+
+/// Each ordinary command passes the check, and the shell starts only listed
+/// programs for it. The list has commit messages with escaped quotes, which
+/// an earlier check refused (#1705).
+#[test]
+fn the_check_allows_each_ordinary_command() {
+    let sandbox = sandbox();
+    for name in ORDINARY {
+        if !sandbox.bin.join(name).exists() {
+            script(
+                &sandbox.bin.join(name),
+                &format!("listed {name}"),
+                &sandbox.log,
+            );
         }
     }
+    let policy = SecurityPolicy::builder()
+        .with_allowed_commands(ORDINARY.iter().map(|c| c.to_string()).collect())
+        .build();
+    let commands: Vec<&str> = ORDINARY_COMMANDS.lines().collect();
+    assert!(commands.len() >= 300, "only {} commands", commands.len());
+    let refused: Vec<String> = commands
+        .iter()
+        .filter_map(|command| {
+            policy
+                .check_command(command)
+                .err()
+                .map(|err| format!("{command:?}: {err}"))
+        })
+        .collect();
+    assert!(
+        refused.is_empty(),
+        "the check refuses {} ordinary commands:\n{}",
+        refused.len(),
+        refused.join("\n")
+    );
+    let failures: Vec<String> = commands
+        .iter()
+        .filter_map(|command| {
+            let bad = run(&sandbox, command);
+            (!bad.is_empty()).then(|| format!("{command:?} -> {bad:?}"))
+        })
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
