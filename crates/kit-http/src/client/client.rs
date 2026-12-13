@@ -172,13 +172,14 @@ impl HttpClient {
                 },
             };
             let latency_ms = start.elapsed().as_millis() as u64;
-            let response = from_reqwest_limited(
+            let mut response = from_reqwest_limited(
                 response,
                 latency_ms,
                 self.inner.config.max_body_bytes,
                 self.inner.config.truncate_body,
             )
             .await?;
+            response.hide_url = request.has_path_values();
 
             if let Some(cfg) = &self.inner.config.retry {
                 if cfg.retry_on_status.contains(&response.status_code)

@@ -271,8 +271,12 @@ impl GeminiProvider {
         if let Some(tools) = request.tools.as_ref().filter(|tools| !tools.is_empty()) {
             body["tools"] = serde_json::to_value(self.convert_tools(tools))?;
         }
-        // The two schema names are fields of `generationConfig`, see above.
+        // The two schema names are fields of `generationConfig`, see above. The URL has the model
+        // and the kind of the reply, and `contents` has the messages.
         let own = [
+            "model",
+            "messages",
+            "stream",
             "tools",
             "systemInstruction",
             "response_mime_type",

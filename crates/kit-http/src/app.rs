@@ -261,7 +261,8 @@ pub struct RouteParameter {
     pub description: Option<String>,
     /// Default value as JSON text. A default makes the parameter optional.
     pub default_json: Option<String>,
-    /// JSON Schema text for the value. The OpenAPI output uses `{"type": "string"}` when it is absent.
+    /// JSON Schema text for the value. When it is absent, the OpenAPI output uses the type of the
+    /// default value, or `{"type": "string"}`.
     /// Preflight does not check a request value against this schema.
     pub schema_json: Option<String>,
 }
@@ -515,7 +516,9 @@ impl App {
     /// The `title` and `version` metadata keys fill the `info` object. The
     /// defaults are `Kit API` and `0.1.0`. Each endpoint becomes an operation under
     /// its path and lower-case method. Request and response models become
-    /// components, with the stored schema or an empty object schema.
+    /// components, with the stored schema or an empty object schema. Each `{name}` in a path
+    /// becomes a path parameter. Of endpoints with the same method and path, the document has the
+    /// first one, which preflight uses too.
     ///
     /// # Examples
     ///
@@ -716,6 +719,15 @@ impl App {
         let mut schemas = Map::new();
 
         for endpoint in self.endpoints() {
+            let path = normalize_path(&endpoint.path);
+            let method = normalize_method(&endpoint.method).to_ascii_lowercase();
+            // Preflight uses the first endpoint with a method and a path, so the document does too.
+            if paths
+                .get(&path)
+                .is_some_and(|p: &Value| p.get(&method).is_some())
+            {
+                continue;
+            }
             let mut operation = Map::new();
             if let Some(name) = &endpoint.handler_name {
                 operation.insert("operationId".to_string(), json!(name));
@@ -726,17 +738,10 @@ impl App {
                     json!(endpoint.dependency_keys),
                 );
             }
-            if !endpoint.parameters.is_empty() {
-                operation.insert(
-                    "parameters".to_string(),
-                    Value::Array(
-                        endpoint
-                            .parameters
-                            .iter()
-                            .map(parameter_openapi_value)
-                            .collect(),
-                    ),
-                );
+            let mut parameters = path_parameters(&path);
+            parameters.extend(endpoint.parameters.iter().map(parameter_openapi_value));
+            if !parameters.is_empty() {
+                operation.insert("parameters".to_string(), Value::Array(parameters));
             }
             if let Some(model) = &endpoint.request_model {
                 insert_schema_component(&mut schemas, model, endpoint.request_schema.as_deref());
@@ -777,15 +782,8 @@ impl App {
             responses.insert(response_status, Value::Object(response));
             operation.insert("responses".to_string(), Value::Object(responses));
 
-            let path_entry = paths
-                .entry(normalize_path(&endpoint.path))
-                .or_insert_with(|| Value::Object(Map::new()));
-            if let Value::Object(methods) = path_entry {
-                methods.insert(
-                    normalize_method(&endpoint.method).to_ascii_lowercase(),
-                    Value::Object(operation),
-                );
-            }
+            let methods = paths.entry(path).or_insert_with(|| json!({}));
+            methods[method] = Value::Object(operation);
         }
 
         json!({
@@ -1265,6 +1263,34 @@ fn model_ref(name: &str) -> Value {
     json!({ "$ref": format!("#/components/schemas/{name}") })
 }
 
+/// The parameters of the document for each `{name}` in a path. OpenAPI needs them.
+fn path_parameters(path: &str) -> Vec<Value> {
+    let mut names: Vec<&str> = Vec::new();
+    for part in path.split('{').skip(1) {
+        let name = part.split_once('}').map_or("", |(name, _)| name);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let parameter =
+        |name| json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}});
+    names.into_iter().map(parameter).collect()
+}
+
+/// The schema of a parameter that has no schema: the type of its default value, or a string.
+fn schema_of_default(default: Option<&Value>) -> Value {
+    let name = match default {
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(n)) if n.is_f64() => "number",
+        Some(Value::Number(_)) => "integer",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+        Some(Value::Null) => return json!({}),
+        Some(Value::String(_)) | None => "string",
+    };
+    json!({ "type": name })
+}
+
 fn parameter_openapi_value(parameter: &RouteParameter) -> Value {
     let mut parameter_doc = Map::new();
     parameter_doc.insert("name".to_string(), json!(parameter.name));
@@ -1277,18 +1303,11 @@ fn parameter_openapi_value(parameter: &RouteParameter) -> Value {
         parameter_doc.insert("description".to_string(), json!(description));
     }
 
-    let mut schema = parameter
-        .schema_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or_else(|| json!({ "type": "string" }));
-    if let (Some(default), Value::Object(schema_object)) = (
-        parameter
-            .default_json
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok()),
-        &mut schema,
-    ) {
+    let parse = |raw: &Option<String>| serde_json::from_str::<Value>(raw.as_deref()?).ok();
+    let default = parse(&parameter.default_json);
+    let mut schema =
+        parse(&parameter.schema_json).unwrap_or_else(|| schema_of_default(default.as_ref()));
+    if let (Some(default), Value::Object(schema_object)) = (default, &mut schema) {
         schema_object.insert("default".to_string(), default);
     }
     parameter_doc.insert("schema".to_string(), schema);

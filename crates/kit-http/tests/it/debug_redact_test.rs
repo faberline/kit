@@ -373,3 +373,23 @@ fn a_header_that_is_not_plain_is_hidden() {
         ));
     }
 }
+
+/// The path of a server request has the values of the path parameters.
+#[test]
+fn the_path_of_a_request_with_path_parameters_is_hidden() {
+    let request = |params: HashMap<String, String>| {
+        let path = format!("/bot/{SECRET}");
+        let (query, headers) = (HashMap::new(), HashMap::new());
+        let (cookies, body) = (Vec::new(), Vec::new());
+        request_response::Request::new("GET".into(), path, query, headers, cookies, body, params)
+            .expect("valid request")
+    };
+    let text = format!(
+        "{:?}",
+        request(HashMap::from([("t".into(), SECRET.into())]))
+    );
+    assert_hidden(&text);
+    assert!(text.contains("path: \"/bot/[REDACTED]\""), "{text}");
+    let text = format!("{:?}", request(HashMap::new()));
+    assert!(text.contains("path: \"/bot/"), "{text}");
+}

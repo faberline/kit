@@ -40,6 +40,7 @@ mod gemini_key_header;
 mod gemini_stream;
 mod openai_stream;
 mod provider_base_url;
+mod provider_request_body;
 mod record_builders;
 mod structured_external_ref;
 mod timestamp_compat;

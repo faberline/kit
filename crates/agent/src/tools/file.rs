@@ -66,6 +66,44 @@ fn with_crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
+/// The places of a text in a file that has both line breaks, `\n` and `\r\n`.
+struct MixedBreaks {
+    /// The content with only `\n`.
+    text: String,
+    /// The position in `text` of each line break, and true when it is `\r\n` in the file.
+    breaks: Vec<(usize, bool)>,
+    /// The position in `text` of each line break that is `\r\n` in the file.
+    crlf: Vec<usize>,
+}
+
+impl MixedBreaks {
+    fn new(content: &str) -> Self {
+        let text = content.replace("\r\n", "\n");
+        let is_crlf = |(at, _): (usize, &str)| content[..at].ends_with('\r');
+        let kinds = content.match_indices('\n').map(is_crlf);
+        let places = text.match_indices('\n').map(|(at, _)| at);
+        let breaks: Vec<(usize, bool)> = places.zip(kinds).collect();
+        let crlf = breaks.iter().filter(|b| b.1).map(|b| b.0).collect();
+        Self { text, breaks, crlf }
+    }
+
+    /// The position in the file of the position `at` in `text`.
+    fn in_file(&self, at: usize) -> usize {
+        at + self.crlf.partition_point(|&b| b < at)
+    }
+
+    /// Each place of `old` in the file, and true when the new text there needs `\r\n`. A place
+    /// takes the kind of its own first line break, or of the next one, or of the last one.
+    fn places<'a>(&'a self, old: &'a str) -> impl Iterator<Item = (usize, usize, bool)> + 'a {
+        self.text.match_indices(old).map(|(at, _)| {
+            let next = self.breaks.partition_point(|b| b.0 < at);
+            let kind = self.breaks.get(next).or(self.breaks.last());
+            let crlf = kind.is_some_and(|b| b.1);
+            (self.in_file(at), self.in_file(at + old.len()), crlf)
+        })
+    }
+}
+
 /// Tool for reading file contents
 ///
 /// The result has no byte order mark and no `\r` at the end of a line. The file must be UTF-8. The
@@ -308,8 +346,8 @@ impl Tool for WriteFileTool {
 ///
 /// The line breaks of the file stay. `read_file` does not show the `\r` of the line break `\r\n`,
 /// so a `\n` in `old_string` and in `new_string` means `\r\n` when the file has only this line
-/// break. In a file with both line breaks, this holds when the file does not have `old_string` as
-/// it is.
+/// break. In a file with both line breaks, a `\n` in `old_string` is each of the two, and the new
+/// text gets the line break of its place. An `old_string` with a `\r` is only the text as it is.
 pub struct EditFileTool {
     policy: Arc<SecurityPolicy>,
 }
@@ -351,11 +389,18 @@ impl EditFileTool {
         let breaks = content.matches('\n').count();
         let crlf_breaks = content.matches("\r\n").count();
         let mut args = args;
-        if crlf_breaks > 0 && (crlf_breaks == breaks || !content.contains(&args.old_string)) {
+        // A `\r` in `old_string` names one kind of line break.
+        let is_mixed = crlf_breaks > 0 && crlf_breaks < breaks;
+        let mixed = (is_mixed && !args.old_string.contains('\r'))
+            .then(|| (MixedBreaks::new(&content), with_crlf(&args.new_string)));
+        if crlf_breaks > 0 && crlf_breaks == breaks {
             args.old_string = with_crlf(&args.old_string);
             args.new_string = with_crlf(&args.new_string);
         }
-        let occurrences = content.matches(&args.old_string).count();
+        let occurrences = match &mixed {
+            Some((mixed, _)) => mixed.places(&args.old_string).count(),
+            None => content.matches(&args.old_string).count(),
+        };
 
         if occurrences == 0 {
             return Err(AgentError::EditFailed(format!(
@@ -383,8 +428,17 @@ impl EditFileTool {
         } else {
             1
         };
-        let new_len = (content.len() - replaced * args.old_string.len())
-            .saturating_add(replaced.saturating_mul(args.new_string.len()));
+        let new_len = match &mixed {
+            Some((mixed, new_crlf)) => {
+                let places = mixed.places(&args.old_string).take(replaced);
+                places.fold(content.len(), |len, (start, end, crlf)| {
+                    let new = if crlf { new_crlf } else { &args.new_string };
+                    (len - (end - start)).saturating_add(new.len())
+                })
+            }
+            None => (content.len() - replaced * args.old_string.len())
+                .saturating_add(replaced.saturating_mul(args.new_string.len())),
+        };
         if new_len > self.policy.max_file_bytes {
             return Err(AgentError::InvalidArguments(format!(
                 "Content too large: {} bytes (max: {} bytes)",
@@ -392,10 +446,19 @@ impl EditFileTool {
             )));
         }
 
-        let new_content = if args.replace_all.unwrap_or(false) {
-            content.replace(&args.old_string, &args.new_string)
-        } else {
-            content.replacen(&args.old_string, &args.new_string, 1)
+        let new_content = match &mixed {
+            Some((mixed, new_crlf)) => {
+                let mut text = String::with_capacity(new_len);
+                let mut done = 0;
+                for (start, end, crlf) in mixed.places(&args.old_string).take(replaced) {
+                    text.push_str(&content[done..start]);
+                    text.push_str(if crlf { new_crlf } else { &args.new_string });
+                    done = end;
+                }
+                text.push_str(&content[done..]);
+                text
+            }
+            None => content.replacen(&args.old_string, &args.new_string, replaced),
         };
 
         tokio::fs::write(&path, &new_content).await?;
@@ -1347,10 +1410,15 @@ mod tests {
             ("a\r\nb\r\nc", "a\nb", "x\ny\nz", "x\r\ny\r\nz\r\nc"),
             ("a\r\nb\r\nc", "a\r\nb", "x\r\ny", "x\r\ny\r\nc"),
             ("a\r\nb\r\n", "b", "x\ny", "a\r\nx\r\ny\r\n"),
-            // Both line breaks: the text as it is counts first.
+            // Both line breaks: the new text gets the one of its place.
             ("a\nb\r\nc\r\n", "a\nb", "x\ny", "x\ny\r\nc\r\n"),
             ("a\nb\r\nc\r\n", "b\nc", "x\ny", "a\nx\r\ny\r\n"),
             ("a\nb\n", "a\nb", "x\ny", "x\ny\n"),
+            ("a\nb\r\nc", "b", "x\ny", "a\nx\r\ny\r\nc"),
+            ("a\r\nb\nc", "b", "x\ny", "a\r\nx\ny\nc"),
+            ("a\nb\r\nc", "c", "x\ny", "a\nb\r\nx\r\ny"),
+            ("a\nb\r\n\r\r\n", "b\n", "x", "a\nx\r\r\n"),
+            ("a\nb\r\nc", "b\r\n", "x\n", "a\nx\nc"),
         ] {
             std::fs::write(&path, before).unwrap();
             let args = serde_json::json!({
@@ -1359,6 +1427,29 @@ mod tests {
             tool.execute(args).await.unwrap();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), after, "{before:?}");
         }
+    }
+
+    /// In a file with both line breaks, a text is found with each of them.
+    #[tokio::test]
+    async fn an_edit_counts_each_kind_of_line_break() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "a\nb\na\r\nb\r\n").unwrap();
+        let mut policy = SecurityPolicy::permissive();
+        policy.max_file_bytes = 23;
+        let tool = EditFileTool::new().with_policy(Arc::new(policy));
+        let edit = |new: &str, all: bool| {
+            tool.execute(serde_json::json!({
+                "file_path": path, "old_string": "a\nb", "new_string": new, "replace_all": all
+            }))
+        };
+        let error = edit("x", false).await.unwrap_err().to_string();
+        assert!(error.contains("found 2 times"), "{error}");
+        let error = edit("12345678\n9", true).await.unwrap_err().to_string();
+        assert!(error.contains("Content too large: 24 bytes"), "{error}");
+        edit("x\ny\nz", true).await.unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "x\ny\nz\nx\r\ny\r\nz\r\n");
     }
 
     /// A byte order mark is not a part of the first line.

@@ -68,6 +68,7 @@ pub(crate) async fn from_reqwest_limited(
         latency_ms,
         final_url,
         version,
+        hide_url: false,
     })
 }
 
@@ -238,6 +239,7 @@ impl HttpResponseBuilder {
             latency_ms: self.latency_ms,
             final_url: self.final_url,
             version: self.version,
+            hide_url: false,
         }
     }
 }

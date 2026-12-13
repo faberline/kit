@@ -964,3 +964,37 @@ fn app_background_tasks_deserialize_checks_count_and_names() {
     assert_eq!(tasks.tasks().len(), 1);
     assert_eq!(tasks.tasks()[0].name, "a");
 }
+
+#[test]
+fn openapi_has_the_path_parameters_the_default_types_and_the_first_endpoint() {
+    let mut app = App::new(HashMap::new());
+    let defaults = [
+        ("a", "5", json!({"type": "integer", "default": 5})),
+        ("b", "0.5", json!({"type": "number", "default": 0.5})),
+        ("c", "true", json!({"type": "boolean", "default": true})),
+        ("d", "[1]", json!({"type": "array", "default": [1]})),
+        ("e", "{}", json!({"type": "object", "default": {}})),
+        ("f", "null", json!({"default": null})),
+        ("g", "\"x\"", json!({"type": "string", "default": "x"})),
+        ("h", "", json!({"type": "string"})),
+    ];
+    let mut endpoint = Endpoint::new("GET", "/u/{id}/{id}/{}/{n}/{open").with_handler_name("one");
+    let parameters = defaults.iter();
+    endpoint.parameters = parameters
+        .map(|(name, default, _)| RouteParameter::query(*name).default_json(*default))
+        .collect();
+    app.add_endpoint(endpoint);
+    app.add_endpoint(Endpoint::new("get", "/u/{id}/{id}/{}/{n}/{open").with_handler_name("two"));
+    let doc = openapi(&app);
+    let operation = &doc["paths"]["/u/{id}/{id}/{}/{n}/{open"]["get"];
+    assert_eq!(operation["operationId"], "one");
+    let parameters = operation["parameters"].as_array().unwrap();
+    let place = json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}});
+    assert_eq!(parameters[0], place);
+    assert_eq!(parameters[1]["name"], "n");
+    assert_eq!(parameters.len(), 2 + defaults.len());
+    for (parameter, (name, _, schema)) in parameters[2..].iter().zip(defaults) {
+        assert_eq!(parameter["name"], name);
+        assert_eq!(parameter["schema"], schema, "{name}");
+    }
+}

@@ -136,6 +136,48 @@ pub(crate) fn url(text: &str) -> String {
     }
 }
 
+/// Returns [`url`] of `path` with [`REDACTED`] in the place of each segment that is one of
+/// `values`, the captures of a router. A value in another place hides the whole text.
+pub(crate) fn path_without<'a>(
+    path: &str,
+    values: impl Iterator<Item = &'a String> + Clone,
+) -> String {
+    let end = path.find(['?', '#']).unwrap_or(path.len());
+    let (head, tail) = path.split_at(end);
+    let mut found: Vec<String> = Vec::new();
+    let mut shown: Vec<&str> = Vec::new();
+    for segment in head.split('/') {
+        let texts = [segment.to_string(), decoded(segment)];
+        if !segment.is_empty() && values.clone().any(|value| texts.contains(value)) {
+            found.extend(texts);
+            shown.push(REDACTED);
+        } else {
+            shown.push(segment);
+        }
+    }
+    let all = [head.to_string(), decoded(head)];
+    let is_elsewhere = |value: &&String| {
+        !value.is_empty()
+            && !found.contains(value)
+            && all.iter().any(|text| text.contains(value.as_str()))
+    };
+    match values.clone().find(is_elsewhere) {
+        Some(_) => REDACTED.to_string(),
+        None => url(&format!("{}{tail}", shown.join("/"))),
+    }
+}
+
+/// `text` with the byte for each `%` and two hexadecimal digits.
+fn decoded(text: &str) -> String {
+    // `+` is a space for `form_urlencoded`, but not in a path.
+    let pair = format!("k={}", text.replace('+', "%2B").replace('&', "%26"));
+    let mut pairs = url::form_urlencoded::parse(pair.as_bytes());
+    pairs
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default()
+}
+
 /// The text that the `url` crate reads: without the spaces and the control characters at
 /// the two ends, and without each tab and line break.
 fn clean(text: &str) -> String {
@@ -236,6 +278,31 @@ mod tests {
             ("/a#s?k=v", "/a#[REDACTED]"),
         ] {
             assert_eq!(url(text), shown, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_path_hides_the_values_of_its_parameters() {
+        for (path, values, shown) in [
+            ("/v1/items/1", vec!["1"], "/v1/items/[REDACTED]"),
+            (
+                "/a%20b/c?k=s#f",
+                vec!["a b"],
+                "/[REDACTED]/c?k=[REDACTED]#[REDACTED]",
+            ),
+            ("/a%20b/c", vec!["a%20b"], "/[REDACTED]/c"),
+            ("/a+b&c=d/e", vec!["a+b&c=d"], "/[REDACTED]/e"),
+            ("/f/a/b", vec!["a/b"], REDACTED),
+            ("/f/x-s1", vec!["s1"], REDACTED),
+            ("/f/b", vec!["", "z"], "/f/b"),
+            (
+                "https://u:p@h.test/s1",
+                vec!["s1"],
+                "https://[REDACTED]@h.test/[REDACTED]",
+            ),
+        ] {
+            let values: Vec<String> = values.into_iter().map(String::from).collect();
+            assert_eq!(path_without(path, values.iter()), shown, "{path}");
         }
     }
 

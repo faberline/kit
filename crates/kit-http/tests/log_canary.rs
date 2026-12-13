@@ -59,8 +59,8 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
     let _default = tracing::subscriber::set_default(capture.clone());
 
     let request = || {
-        let url = format!("https://user:{CANARY}@h.example/a?key={CANARY}#{CANARY}");
-        ExtractedRequest::from(Request::get(url))
+        let url = format!("https://user:{CANARY}@h.example/a/{{token}}?key={CANARY}#{CANARY}");
+        ExtractedRequest::from(Request::get(url).path_param("token", CANARY))
     };
     let errors: [fn() -> HttpError; 2] = [
         || HttpError::Status {
@@ -77,7 +77,10 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
 
     // The system accepts the connection, and no one answers, so the client tries two times.
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/a?key={CANARY}", silent.local_addr().unwrap());
+    let url = format!(
+        "http://{}/a/{{token}}?key={CANARY}",
+        silent.local_addr().unwrap()
+    );
     let retry = RetryConfig::new()
         .with_max_retries(1)
         .with_initial_delay(Duration::from_millis(1));
@@ -86,14 +89,16 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
         .retry(retry);
     let client = HttpClient::new(config).unwrap();
     let result = client
-        .execute(ExtractedRequest::from(Request::get(url)))
+        .send(Request::get(url).path_param("token", CANARY))
         .await;
     let error = result.unwrap_err();
     assert_eq!(error.category(), HttpErrorCategory::Timeout, "{error:?}");
+    assert!(!format!("{error:?} {error}").contains(CANARY), "{error:?}");
 
     // The server says two times that it is not ready, and quotes the request.
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/a?key={CANARY}", server.local_addr().unwrap());
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    let url = format!("{origin}/a/{{token}}?key={CANARY}");
     let replies = std::thread::spawn(move || {
         for _ in 0..2 {
             let (mut stream, _) = server.accept().unwrap();
@@ -110,10 +115,15 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
         .with_initial_delay(Duration::from_millis(1));
     let client = HttpClient::new(HttpClientConfig::new().retry(retry)).unwrap();
     let response = client
-        .execute(ExtractedRequest::from(Request::get(url)))
+        .send(Request::get(url).path_param("token", CANARY))
         .await
         .unwrap();
     assert_eq!(response.status_code, 502);
+    // The response knows the real URL, but its `Debug` output does not show it.
+    assert!(response.final_url.contains(&format!("/a/{CANARY}")));
+    let text = format!("{response:?}");
+    assert!(text.contains("final_url: \"[REDACTED]\""), "{text}");
+    assert!(!text.contains(CANARY), "{text}");
     replies.join().unwrap();
 
     // The middleware tries again after a status and after an error.
@@ -134,6 +144,7 @@ async fn the_events_hold_the_category_and_the_status_of_an_error() {
 
     let lines = capture.0.lock().unwrap().clone();
     for expected in [
+        "url=https://h.example/a/[REDACTED]",
         "error=Response",
         "status=503",
         "error=Timeout",
