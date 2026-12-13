@@ -102,7 +102,10 @@ impl OpenAiSseParser {
 
         if let Some(items) = choice["delta"]["tool_calls"].as_array() {
             for item in items {
-                let index = item["index"].as_u64().unwrap_or(0) as usize;
+                let index = match item["index"].as_u64() {
+                    Some(index) => index as usize,
+                    None => self.slot_of(item["id"].as_str().unwrap_or_default()),
+                };
                 let entry = self.tools.entry(index).or_default();
                 // Some compatible servers repeat the id and the name as empty text.
                 if let Some(id) = item["id"].as_str().filter(|s| !s.is_empty()) {
@@ -128,6 +131,19 @@ impl OpenAiSseParser {
         out
     }
 
+    /// The slot of a delta without an `index`. It is the slot with the same id, or a new
+    /// slot for a new id, or else the last slot.
+    fn slot_of(&self, id: &str) -> usize {
+        let Some((&last, (last_id, ..))) = self.tools.last_key_value() else {
+            return 0;
+        };
+        if id.is_empty() || last_id.is_empty() {
+            return last;
+        }
+        let same = self.tools.iter().find(|(_, tool)| tool.0 == id);
+        same.map_or(last + 1, |(&index, _)| index)
+    }
+
     /// `[DONE]`: flush any tool call still open, then send the final chunk once.
     fn finish(&mut self) -> Vec<AgentResult<StreamChunk>> {
         self.done = true;
@@ -151,8 +167,13 @@ impl OpenAiSseParser {
         out
     }
 
-    /// Emit every assembled tool call in index order, and clear the buffer.
+    /// Emit every assembled tool call in index order, and clear the buffer. A reply that
+    /// ends in a refusal or `content_filter` gives no call.
     fn emit_tool_calls(&mut self) -> Vec<AgentResult<StreamChunk>> {
+        let filtered = self.finish_reason.as_deref() == Some(super::openai::CONTENT_FILTER);
+        if filtered || !self.refusal.is_empty() {
+            self.tools.clear();
+        }
         std::mem::take(&mut self.tools)
             .into_values()
             .map(|(id, name, partial)| {

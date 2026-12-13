@@ -486,6 +486,13 @@ fn map_response(
     }
     .to_string();
 
+    // The limit can cut the input of the schema tool. What is left looks like a whole value.
+    if structured.is_some() && finish_reason == "length" {
+        return Err(AgentError::MalformedLLMResponse(
+            crate::structured::CUT_REPLY.into(),
+        ));
+    }
+
     Ok(CompletionResponse {
         content: structured.unwrap_or(content),
         finish_reason,
@@ -555,6 +562,8 @@ struct SseParser {
     tools: std::collections::BTreeMap<usize, (String, String, String)>,
     /// The first stop reason from `message_delta`.
     stop_reason: Option<String>,
+    /// Whole tool calls. They wait for the stop reason, which can be a refusal.
+    calls: Vec<ToolCall>,
     /// Set after an error event: later events are ignored.
     failed: bool,
 }
@@ -565,6 +574,7 @@ impl SseParser {
             sse: SseFramer::new(MAX_SSE_EVENT_BYTES),
             tools: std::collections::BTreeMap::new(),
             stop_reason: None,
+            calls: Vec::new(),
             failed: false,
         }
     }
@@ -626,17 +636,15 @@ impl SseParser {
                         serde_json::from_str::<serde_json::Value>(&partial)
                     };
                     match parsed {
-                        Ok(arguments) => vec![Ok(StreamChunk {
-                            content: String::new(),
-                            tool_calls: Some(vec![ToolCall {
+                        Ok(arguments) => {
+                            self.calls.push(ToolCall {
                                 id,
                                 name: tool_name,
                                 arguments,
                                 thought_signature: None,
-                            }]),
-                            finish_reason: None,
-                            is_final: false,
-                        })],
+                            });
+                            Vec::new()
+                        }
                         Err(e) => vec![Err(AgentError::StreamingError(format!(
                             "invalid tool call arguments: {e}"
                         )))],
@@ -650,7 +658,10 @@ impl SseParser {
                         self.stop_reason = Some(reason.to_string());
                     }
                 }
-                Vec::new()
+                match self.stop_reason.as_deref() {
+                    Some("refusal") | None => Vec::new(),
+                    Some(_) => self.take_calls(),
+                }
             }
             "message_stop" => {
                 let finish_reason = match self.stop_reason.as_deref() {
@@ -662,12 +673,15 @@ impl SseParser {
                     Some("tool_use") => "tool_calls",
                     _ => "unknown",
                 };
-                vec![Ok(StreamChunk {
+                // A server that sends no stop reason: its calls come here.
+                let mut out = self.take_calls();
+                out.push(Ok(StreamChunk {
                     content: String::new(),
                     tool_calls: None,
                     finish_reason: Some(finish_reason.to_string()),
                     is_final: true,
-                })]
+                }));
+                out
             }
             "error" => {
                 self.failed = true;
@@ -678,6 +692,23 @@ impl SseParser {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+impl SseParser {
+    /// One chunk for each waiting tool call.
+    fn take_calls(&mut self) -> Vec<AgentResult<StreamChunk>> {
+        std::mem::take(&mut self.calls)
+            .into_iter()
+            .map(|call| {
+                Ok(StreamChunk {
+                    content: String::new(),
+                    tool_calls: Some(vec![call]),
+                    finish_reason: None,
+                    is_final: false,
+                })
+            })
+            .collect()
     }
 }
 
@@ -923,6 +954,11 @@ mod tests {
             r#"{"index":1,"delta":{"type":"input_json_delta","partial_json":"\"Paris\"}"}}"#,
         ));
         bytes.extend(ev("content_block_stop", r#"{"index":1}"#));
+        // The call waits for the stop reason (#1710).
+        bytes.extend(ev(
+            "message_delta",
+            r#"{"delta":{"stop_reason":"tool_use"}}"#,
+        ));
 
         let mut parser = SseParser::new();
         let out = parser.push(&bytes);
@@ -1048,6 +1084,10 @@ mod tests {
             r#"{"index":2,"content_block":{"type":"tool_use","id":"t2","name":"f","input":{}}}"#,
         );
         bytes.extend(ev("content_block_stop", r#"{"index":2}"#));
+        bytes.extend(ev(
+            "message_delta",
+            r#"{"delta":{"stop_reason":"tool_use"}}"#,
+        ));
 
         let out = SseParser::new().push(&bytes);
         assert_eq!(out.len(), 1);

@@ -358,6 +358,8 @@ where
     ///
     /// A text reply that the token limit of the model cut is not an error: `run` returns the
     /// part that came. Call [`LLMProvider::complete`] and read `finish_reason` to see a cut.
+    /// With an output schema, a cut bare number and a cut reply of the schema tool of
+    /// [`ClaudeProvider`](crate::ClaudeProvider) give [`AgentError::MalformedLLMResponse`].
     pub async fn run(&self, input: impl Into<String>) -> AgentResult<Output> {
         self.run_with_usage(input).await.map(|(out, _usage)| out)
     }
@@ -462,6 +464,15 @@ where
                     tool_calls: tool_calls.len(),
                 });
                 if tool_calls.is_empty() {
+                    if self.output_schema.is_some()
+                        && serde_json::from_str(&response.content).is_ok_and(|value| {
+                            crate::structured::is_cut(&value, &response.finish_reason, false)
+                        })
+                    {
+                        return Err(AgentError::MalformedLLMResponse(
+                            crate::structured::CUT_REPLY.into(),
+                        ));
+                    }
                     break response.content;
                 }
 

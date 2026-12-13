@@ -249,6 +249,14 @@ impl Storage for FileStorage {
     async fn save_session(&self, state: &SessionState) -> AgentResult<()> {
         let path = self.session_path(&state.id)?;
         let json = serde_json::to_string_pretty(state)?;
+        // Refuse a session that does not load back, for example tool arguments that are
+        // nested too deep. Only the place goes into the error: the text can quote the data.
+        serde_json::from_str::<SessionState>(&json).map_err(|e| {
+            let (id, line, column) = (&state.id, e.line(), e.column());
+            AgentError::InvalidArguments(format!(
+                "session {id} does not load back from its JSON: line {line} column {column}"
+            ))
+        })?;
         let (directory, id) = (self.directory.clone(), state.id.clone());
         blocking(move |is_gone| {
             fs::create_dir_all(directory)?;

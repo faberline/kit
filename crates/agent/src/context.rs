@@ -18,9 +18,10 @@ const REMOVED_NOTE: &str = "[Earlier messages were removed to save space.]";
 /// Context manager for conversation history and token budget tracking
 ///
 /// When the history is too long, it removes the oldest messages, or replaces them with a summary
-/// (see [`ContextManager::set_compact_provider`]). The history then starts with a user message: the
-/// summary, or a short note when an assistant message would be the first one. Gemini refuses a
-/// tool call that does not come after a user message.
+/// (see [`ContextManager::set_compact_provider`]). Messages with [`Role::System`] stay. After
+/// them, the history then starts with a user message: the summary, or a short note when an
+/// assistant message would be the first one. Gemini refuses a tool call that does not come after
+/// a user message.
 pub struct ContextManager {
     messages: Vec<Message>,
     system_prompt: Option<String>,
@@ -89,7 +90,9 @@ impl ContextManager {
     /// Set the LLM provider for smart compaction summarization.
     ///
     /// Summarization runs only inside a multi-thread Tokio runtime. With no
-    /// runtime, or on a current-thread runtime, compaction uses FIFO removal.
+    /// runtime, on a current-thread runtime, or in a `LocalSet`, compaction uses
+    /// FIFO removal. In a `LocalSet`, the panic hook prints the message of the
+    /// panic that the manager catches.
     pub fn set_compact_provider(&mut self, provider: Arc<dyn LLMProvider>) {
         self.compact_provider = Some(provider);
     }
@@ -179,22 +182,26 @@ impl ContextManager {
         let target_tokens = (self.max_tokens as f64 * 0.60) as u32;
         let before = self.messages.len();
 
-        while self.current_tokens > target_tokens && self.messages.len() > self.keep_recent {
+        while self.current_tokens > target_tokens {
+            // The system messages stay: they hold the rules of the conversation.
+            let Some(start) = self.messages.iter().position(|m| m.role != Role::System) else {
+                break;
+            };
             // Find the next removable chunk (respecting tool-call pairing)
-            let remove_count = self.paired_remove_count(0);
+            let end = start + self.paired_remove_count(start);
             // The recent messages stay. Without this, a call with many results could go
             // before its last result arrives, and that result would have no call.
-            if remove_count > self.messages.len() - self.keep_recent {
+            if end > self.messages.len().saturating_sub(self.keep_recent) {
                 break;
             }
-            let mut removed_tokens = 0u32;
-            for i in 0..remove_count {
-                removed_tokens += self.estimate_message_tokens(&self.messages[i]);
+            let chunk: Vec<Message> = self.messages.drain(start..end).collect();
+            let (system, removed): (Vec<_>, Vec<_>) =
+                chunk.into_iter().partition(|m| m.role == Role::System);
+            for message in &removed {
+                let tokens = self.estimate_message_tokens(message);
+                self.current_tokens = self.current_tokens.saturating_sub(tokens);
             }
-            for _ in 0..remove_count.min(self.messages.len()) {
-                self.messages.remove(0);
-            }
-            self.current_tokens = self.current_tokens.saturating_sub(removed_tokens);
+            self.messages.splice(start..start, system);
         }
         let removed = self.messages.len() < before;
         // A provider sends the system messages apart, so they do not count.
@@ -207,7 +214,8 @@ impl ContextManager {
         }
     }
 
-    /// Determine how many messages to remove starting at `idx` to keep tool-call pairs intact
+    /// The length of the chunk at `idx` that keeps tool-call pairs intact. A system
+    /// message between a call and its results is inside the chunk.
     fn paired_remove_count(&self, idx: usize) -> usize {
         if idx >= self.messages.len() {
             return 0;
@@ -220,10 +228,13 @@ impl ContextManager {
 
             let mut count = 1; // the assistant message itself
             for j in (idx + 1)..self.messages.len() {
+                if self.messages[j].role == Role::System {
+                    continue;
+                }
                 if self.messages[j].role == Role::Tool {
                     if let Some(ref tcid) = self.messages[j].tool_call_id {
                         if tool_call_ids.contains(&tcid.as_str()) {
-                            count += 1;
+                            count = j - idx + 1;
                             continue;
                         }
                     }
@@ -259,22 +270,25 @@ impl ContextManager {
         {
             compress_end -= 1;
         }
-        if compress_end == 0 {
+        // The system messages stay as they are, so they are not in the summary.
+        let (system, to_summarize): (Vec<&Message>, Vec<&Message>) = self.messages[..compress_end]
+            .iter()
+            .partition(|m| m.role == Role::System);
+        if to_summarize.is_empty() {
             return Err(AgentError::ContextOverflow);
         }
 
-        // `block_in_place` panics outside a multi-thread runtime: use FIFO there.
-        let handle = match tokio::runtime::Handle::try_current() {
-            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => h,
-            _ => {
-                return Err(AgentError::ConfigError(
+        // `block_in_place` panics outside a multi-thread runtime, and in a `LocalSet` on
+        // one. No Tokio function tells the second case, so try it. Use FIFO there.
+        let handle = tokio::runtime::Handle::try_current()
+            .ok()
+            .filter(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+            .filter(|_| std::panic::catch_unwind(|| tokio::task::block_in_place(|| ())).is_ok())
+            .ok_or_else(|| {
+                AgentError::ConfigError(
                     "LLM summarization needs a multi-thread Tokio runtime".into(),
-                ))
-            }
-        };
-
-        // Collect messages to summarize
-        let to_summarize: Vec<&Message> = self.messages[..compress_end].iter().collect();
+                )
+            })?;
 
         // Build summarization prompt
         let conversation_text: String = to_summarize
@@ -318,10 +332,10 @@ impl ContextManager {
         // conversation, so it must not have the authority of the system prompt.
         let summary_message = Message::user(format!("[Context Summary]: {}", response.content));
 
-        let kept_messages: Vec<Message> = self.messages[compress_end..].to_vec();
-        self.messages.clear();
-        self.messages.push(summary_message);
-        self.messages.extend(kept_messages);
+        let mut messages: Vec<Message> = system.into_iter().cloned().collect();
+        messages.push(summary_message);
+        messages.extend_from_slice(&self.messages[compress_end..]);
+        self.messages = messages;
 
         // Recalculate tokens
         self.recalculate_tokens();

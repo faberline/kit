@@ -38,6 +38,10 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: the streams of `ClaudeProvider` and `GeminiProvider` give the tool calls when the reason that the reply stopped arrives, not as each call is complete (#1710). A refused or blocked reply gives no call, also with `OpenAIProvider`. A stream that is cut before the reason gives no call.
+- agent: a structured reply that the token limit cut returns `AgentError::MalformedLLMResponse`, when it comes from the schema tool of Claude or is a bare number (#1710). This holds for `ClaudeProvider::complete`, `complete_structured` and `Agent::run`.
+- agent: `ContextManager` keeps each `Role::System` message, also when it compacts the history (#1710). The history can then stay above the limit.
+- agent: `FileStorage::save_session` returns `AgentError::InvalidArguments` for a session that does not load back from its JSON, such as tool arguments that are nested too deep (#1710).
 - agent-tools: `McpClient` calls `McpTransport::recv` while a `send` still waits (#1697). A transport of your own that has one lock for both can block. Use one lock for each.
 - kit-core, kit-http: the redaction of error texts takes the value of a command line option such as `--password X` (#1697, #1699). The word after such an option in a sentence goes too.
 - agent: `glob` with `path` `./src` and the pattern `src/*.rs` finds the files (#1697). A pattern with a wildcard never finds the root directory itself (#1699). The empty pattern and `./` do not find it too (#1699).
