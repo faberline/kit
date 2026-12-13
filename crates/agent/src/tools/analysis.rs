@@ -861,12 +861,14 @@ mod tests {
     }
 
     /// The scan gives the text that the regular expressions gave before (#1657).
+    /// A tag starts only at `<` and a letter, `/`, `!` or `?` (#1712). The parts
+    /// have no quote and no comment, so a tag ends at the first `>`.
     #[test]
     fn the_html_scan_agrees_with_regular_expressions() {
         let re = |p: &str| regex::Regex::new(p).unwrap();
         let script = re(r"(?is)<script[^>]*>.*?</script>");
         let style = re(r"(?is)<style[^>]*>.*?</style>");
-        let (tag, space) = (re(r"<[^>]+>"), re(r"\s+"));
+        let (tag, space) = (re(r"<[A-Za-z/!?][^>]*>"), re(r"\s+"));
         let parts = [
             "<script>",
             "</script>",
@@ -911,6 +913,83 @@ mod tests {
         let start = std::time::Instant::now();
         for unit in ["<", "<script", "<script>", "<style>", "<>", "<p>"] {
             extract_text_from_html(&unit.repeat((1 << 20) / unit.len()));
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    /// Visible text with `<` and `>` stays. A tag starts only at `<` and a
+    /// letter, `/`, `!` or `?`; a quoted attribute value and a comment are one
+    /// unit each, also with a `>` inside (#1712).
+    #[test]
+    fn visible_text_with_angle_brackets_stays() {
+        for (html, want) in [
+            (
+                "<html><body><p>Use it if x < 10 and y > 3, then stop.</p><a title=\"a > b\">link</a><!-- old: <p> x --> end</body></html>",
+                "Use it if x < 10 and y > 3, then stop. link end",
+            ),
+            ("a < b > c", "a < b > c"),
+            ("1 <2> 3", "1 <2> 3"),
+            ("a <= b >= c", "a <= b >= c"),
+            ("a<-b->c", "a<-b->c"),
+            ("<<p>x", "< x"),
+            ("a <> b", "a <> b"),
+            ("<a title='x > y'>t</a>", "t"),
+            ("<a title = \"x > y\" b='>' c=d>t</a>", "t"),
+            ("<a title=don't>t</a> and 'more'", "t and 'more'"),
+            ("<a b\"c>t</a>", "t"),
+            ("<a =\">\">t\"", "\">t\""),
+            ("<a b=\"1\"c=\"2>\">t", "t"),
+            ("<a b='1'/>t", "t"),
+            ("<img src=x/>t", "t"),
+            ("<a b=>t", "t"),
+            ("x<!-- a > b -- c -->y", "x y"),
+            ("x<!-- a --!>y", "x y"),
+            ("x<!-->y", "x y"),
+            ("x<!--->y", "x y"),
+            ("x<!DOCTYPE html>y", "x y"),
+            ("x<?xml version=\"1.0\"?>y", "x y"),
+            ("x</ p>y", "x y"),
+            ("x</>y", "x y"),
+            ("x</3>y", "x y"),
+            ("a &lt; b", "a < b"),
+            // A comment or a quoted value with no end hides the rest, as in a browser.
+            ("x<!-- y > z", "x"),
+            ("x<a title=\"y > z", "x"),
+            ("x<a title='y > z", "x"),
+            // A tag with no `>` stays as text, with the rest.
+            ("x<p y", "x<p y"),
+            ("x<a b='1' c", "x<a b='1' c"),
+            ("x<!y", "x<!y"),
+            ("x</p", "x</p"),
+            ("x<a b=1 <c>y", "x y"),
+        ] {
+            assert_eq!(extract_text_from_html(html), want, "{html:?}");
+        }
+    }
+
+    /// Long runs of tags, quotes and comments with no end take linear time (#1712).
+    #[test]
+    fn quotes_and_comments_with_no_end_take_linear_time() {
+        let start = std::time::Instant::now();
+        for unit in [
+            "<a b=\"",
+            "<a b='",
+            "<a b=\"x\" ",
+            "<!--",
+            "<!-- -- ",
+            "<!",
+            "<?",
+            "</",
+            "< ",
+            "x < 1 ",
+            "<a ",
+            "<a b=",
+            "<a b=\"x>",
+        ] {
+            let html = unit.repeat((1 << 20) / unit.len());
+            extract_text_from_html(&html);
+            extract_text_from_html(&format!("{html}>"));
+            extract_text_from_html(&format!("<p>{html}\"'-->"));
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
     }
