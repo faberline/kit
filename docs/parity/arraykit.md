@@ -153,7 +153,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `roll` | `numpy.roll` | has | crates/arraykit/src/array/window.rs |
 | `pad` | `numpy.pad` | partial; 1-D only; zeros, same width on both sides | crates/arraykit/src/array/window.rs |
 | `diff` | `numpy.diff` | partial; `f64` only | crates/arraykit/src/array/window.rs |
-| `interp` | `numpy.interp` | partial; `f64` only | crates/arraykit/src/array/window.rs |
+| `interp` | `numpy.interp` | partial; `f64` only; at repeated knots the last copy counts, as in NumPy | crates/arraykit/src/array/window.rs |
 | `gradient` | `numpy.gradient` | partial; `f64` only | crates/arraykit/src/array/window.rs |
 | `rot90` | `numpy.rot90` | partial; 2-D only | crates/arraykit/src/array/window.rs |
 | `KitRng::new` | `numpy.random.Generator` (seed) | has | crates/arraykit/src/array/random.rs |
