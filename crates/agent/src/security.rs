@@ -3001,4 +3001,168 @@ mod tests {
             );
         }
     }
+
+    /// The names of the builtins that evaluate a variable, and the commands
+    /// that run them, for the tests of #1705.
+    const EVALUATORS: &[&str] = &[
+        "printf", "test", "wait", "command", "builtin", "env", "time", "echo", "ls",
+    ];
+
+    /// Brace expansion, a glob, a tilde or a `$` can make an option of
+    /// `printf`, `test` or `wait` after the check, which reads the words as
+    /// they are written (#1705).
+    #[test]
+    fn check_command_refuses_an_option_that_the_shell_makes() {
+        for command in [
+            // Brace expansion.
+            "printf {-v,PATH} .; ls",
+            "printf {-v,x} '%b' 'a[' 1 ']'",
+            "printf {-v,\"x\"} 1",
+            "printf {\"-v\",x} 1",
+            "printf -{v,} x 1",
+            "printf {--,-v} x 1",
+            "test {-v,x}",
+            "test {-v,\"$x\"}",
+            "test 1 {-eq,} 1",
+            "test x -{a,} y",
+            "test x y{,} {-o,} z",
+            "wait {-p,x}",
+            "wait -n {-p,x}",
+            // A glob can match a file whose name is an option.
+            "printf * x 1",
+            "printf ?v x 1",
+            "printf [-]v x 1",
+            "printf -[v] x 1",
+            "test * x",
+            "test x ?eq y",
+            "wait -? x",
+            // A tilde.
+            "printf ~ x",
+            "test ~ -ef x",
+            // A variable in an option.
+            "printf -$X x 1",
+            "printf -\"$X\" x 1",
+            "printf -${X} x 1",
+            "test x -$op y",
+            "test x -\"$op\" y",
+            "wait $X",
+            "wait -\"$X\" x",
+            "wait -n \"$X\"",
+            // A wrapper runs the builtin.
+            "command printf {-v,x} 1",
+            "builtin printf {-v,x} 1",
+            "env printf {-v,x} 1",
+            "time printf {-v,x} 1",
+            "command test {-v,x}",
+            "builtin wait {-p,x}",
+            // `[` and `[[` are not plain command names.
+            "[ -v x ]",
+            "[[ -v x ]]",
+            "command [ {-v,x} ]",
+        ] {
+            refused(EVALUATORS, command);
+        }
+    }
+
+    /// The usual forms of `printf`, `test` and `wait` still pass (#1705).
+    #[test]
+    fn check_command_allows_the_usual_forms_of_printf_test_and_wait() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(EVALUATORS.iter().map(|c| c.to_string()).collect())
+            .build();
+        for command in [
+            "printf '%s\\n' a b",
+            "printf \"%s\\n\" a",
+            "printf \"%s %s\\n\" a b",
+            "printf \"Hello, %s\\n\" \"$USER\"",
+            "printf '%d' 5",
+            "printf -- '%s' $x",
+            "printf -- {-v,x}",
+            "printf \"a$X\"",
+            "printf 'x' *",
+            "printf '%s\\n' *.rs",
+            "printf %s {a,b}",
+            "printf a{-v,x}",
+            "printf '%s\\n' ~",
+            "printf ./* x",
+            "printf '%s' x | ls",
+            "command printf '%s' x",
+            "test -f a",
+            "test a = b",
+            "test -d $dir",
+            "test -f \"$file\"",
+            "test -n \"$X\"",
+            "test -z \"${X}\"",
+            "test -f a{,b}",
+            "test -f ./*.rs",
+            "test -e x.{a,b}",
+            "test x = \"$b\"",
+            "test ! -f a",
+            "wait",
+            "wait -n",
+            "wait 123",
+            "wait %1",
+            "wait -f 1",
+            "wait -- 1",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// The escape check reads the command with the quotes removed too: a
+    /// quote between the backslash and the digit hides the escape from a
+    /// check of the text, but the shell removes it (#1705).
+    #[test]
+    fn check_command_refuses_an_escape_that_quotes_split() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["printf".into(), "echo".into()])
+            .build();
+        for command in [
+            "printf '%b\\n' '\\'044'\\'050",
+            "printf '%b' \"\\\\\"044",
+            "printf '%b' \\\\'0'44",
+            "printf '%b' '\\'x24",
+            "printf '%b' '\\'u0024",
+            "printf '%b' '\\'U00000024",
+            "echo -e '\\'\"0\"44",
+        ] {
+            assert!(
+                matches!(policy.check_command(command), Err(AgentError::CommandNotAllowed(m)) if m.starts_with("A backslash escape")),
+                "{command}"
+            );
+        }
+        for command in [
+            "printf '%s\\n' \"it's\" a",
+            "echo \"a\\\\\" 'b'",
+            "echo 'x\\n' 0",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// Quotes and backslashes do not hide a blocked pattern: the shell
+    /// removes them before the command runs (#1705).
+    #[test]
+    fn quotes_and_backslashes_do_not_avoid_a_blocked_pattern() {
+        let policy = SecurityPolicy {
+            allow_all_commands: true,
+            blocked_commands: vec!["mkfs".into(), "chmod 777 /".into()],
+            ..Default::default()
+        };
+        for command in [
+            "m''kfs x",
+            "mk\\fs x",
+            "\"mkfs\" x",
+            "chmod 7'7'7 /",
+            "chmod 777 '/'",
+            "chmod \\777 /",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Command contains blocked pattern")),
+                "{command:?}: {err:?}"
+            );
+        }
+        assert!(policy.check_command("chmod 777 ./x").is_ok());
+    }
 }
