@@ -3730,12 +3730,10 @@ mod tests {
             "echo {a..Z}",
             "echo x{Y..b..2}y",
         ] {
+            let err = policy.check_command(command).unwrap_err();
             assert!(
-                matches!(
-                    policy.check_command(command),
-                    Err(AgentError::CommandNotAllowed(_))
-                ),
-                "{command}"
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Brace expansion")),
+                "{command}: {err:?}"
             );
         }
         for command in ["echo {a..z}", "echo {A..Z}", "echo {1..10}", "echo {a,Z}"] {
