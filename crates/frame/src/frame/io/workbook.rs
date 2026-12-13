@@ -11,10 +11,10 @@
 //! A null cell is written as `null`. A sheet name must not hold a comma or a
 //! line break; `to_string` and `save` return `FrameError::InvalidOperation` for it.
 //! The reader refuses two sheets with one name, and data before the first sheet.
-//! It gives a column its type with the rules of `read_csv`. A row with fewer fields than
-//! the header gets null cells.
+//! It reads line ends, quotes and spaces, and gives a column its type, with the rules of
+//! `read_csv`. A row with fewer fields than the header gets null cells.
 
-use super::csv::{infer_column, parse_value, Cell};
+use super::csv::{infer_column, parse_cells, parse_value, split_records, Cell};
 use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
@@ -162,71 +162,6 @@ fn write_workbook_string(wb: &Workbook) -> Result<String> {
     Ok(output)
 }
 
-/// Split text into records of fields. Quoted fields may hold the delimiter,
-/// doubled quotes and line breaks.
-/// A quoted field that is still open at the end of the text is an error, because it
-/// would hold the rest of the sheets.
-fn split_records(s: &str) -> Result<Vec<Vec<Cell>>> {
-    let mut records: Vec<Vec<Cell>> = Vec::new();
-    let mut fields: Vec<Cell> = Vec::new();
-    let mut text = String::new();
-    let mut quoted = false;
-    let mut in_quotes = false;
-    let mut chars = s.chars().peekable();
-    let mut pending = false;
-
-    while let Some(c) = chars.next() {
-        pending = true;
-        if in_quotes {
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    text.push('"');
-                } else {
-                    in_quotes = false;
-                }
-            } else {
-                text.push(c);
-            }
-            continue;
-        }
-        match c {
-            '"' if text.is_empty() && !quoted => {
-                in_quotes = true;
-                quoted = true;
-            }
-            ',' => {
-                fields.push(Cell {
-                    text: std::mem::take(&mut text),
-                    quoted,
-                });
-                quoted = false;
-            }
-            '\n' => {
-                fields.push(Cell {
-                    text: std::mem::take(&mut text),
-                    quoted,
-                });
-                quoted = false;
-                records.push(std::mem::take(&mut fields));
-                pending = false;
-            }
-            '\r' if chars.peek() == Some(&'\n') => {}
-            _ => text.push(c),
-        }
-    }
-    if in_quotes {
-        return Err(FrameError::IoError(
-            "unterminated quoted field: end of file inside a quoted field".to_string(),
-        ));
-    }
-    if pending {
-        fields.push(Cell { text, quoted });
-        records.push(fields);
-    }
-    Ok(records)
-}
-
 /// Read workbook from string.
 fn read_workbook_string(s: &str) -> Result<Workbook> {
     // A byte order mark before the first marker would hide the first sheet.
@@ -235,7 +170,9 @@ fn read_workbook_string(s: &str) -> Result<Workbook> {
     let mut current_sheet: Option<String> = None;
     let mut current_records: Vec<Vec<Cell>> = Vec::new();
 
-    for record in split_records(s)? {
+    // The lines and the quotes follow the rules of `read_csv`.
+    for line in split_records(s, ',', '"')? {
+        let record = parse_cells(&line, ',', '"');
         let marker = match record.as_slice() {
             [f] if !f.quoted
                 && f.text.starts_with(SHEET_PREFIX)

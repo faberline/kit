@@ -56,7 +56,8 @@ fn a_lone_cr_ends_a_csv_record() {
     let df = read("a,b\r\"x\ry\",2\r", CsvOptions::default());
     assert_eq!(values(&df, "a"), [text("x\ry")]);
     // A CR that is the delimiter does not end a record.
-    let df = read("a\rb\n1\r2\n", CsvOptions::new().with_delimiter('\r'));
+    let df = read("a\rb\r\n1\r2\n", CsvOptions::new().with_delimiter('\r'));
+    assert_eq!(df.columns(), ["a", "b"]);
     assert_eq!(df.shape(), (1, 2));
 }
 

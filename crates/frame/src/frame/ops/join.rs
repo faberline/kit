@@ -30,6 +30,9 @@ pub enum JoinType {
 /// - [`FrameError::ColumnNotFound`] when a frame does not have a column of `on`.
 /// - [`FrameError::InvalidOperation`] when a new `<name>_right` column has the name of a left
 ///   column.
+/// - [`FrameError::TypeMismatch`] when a key column holds only text and the same column of the
+///   other frame holds only numbers or booleans, as pandas raises `ValueError`. Null and NaN
+///   do not count.
 pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> Result<DataFrame> {
     if on.is_empty() {
         return Err(FrameError::InvalidOperation(
@@ -38,8 +41,14 @@ pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> 
     }
     // Validate join columns exist in both DataFrames
     for &col in on {
-        left.get(col)?;
-        right.get(col)?;
+        let kinds = (is_text_key(left.get(col)?), is_text_key(right.get(col)?));
+        if let (Some(left_text), Some(right_text)) = kinds {
+            if left_text != right_text {
+                return Err(FrameError::TypeMismatch(format!(
+                    "join: the key column {col:?} holds text in one frame and numbers in the other"
+                )));
+            }
+        }
     }
 
     // Build index for right DataFrame
@@ -172,6 +181,18 @@ pub fn join(left: &DataFrame, right: &DataFrame, on: &[&str], how: JoinType) -> 
     }
 
     DataFrame::from_columns(columns)
+}
+
+/// `Some(true)` for a key column of text only, `Some(false)` for one without text, and `None`
+/// for one without a value or with both kinds.
+fn is_text_key(key: &Series) -> Option<bool> {
+    let mut kinds = key
+        .values()
+        .iter()
+        .filter(|v| !v.is_null() && !v.is_nan())
+        .map(|v| matches!(v, Value::String(_)));
+    let first = kinds.next()?;
+    kinds.all(|kind| kind == first).then_some(first)
 }
 
 fn add_row(

@@ -376,7 +376,7 @@ impl Series {
     }
 
     /// Clip values to a range. When `lower` is above `upper`, the two change places, as in pandas.
-    /// A NaN is no limit.
+    /// A NaN is no limit. A bool stays as it is.
     pub fn clip(&self, lower: f64, upper: f64) -> Series {
         let (lower, upper) = if lower > upper {
             (upper, lower)
@@ -387,7 +387,7 @@ impl Series {
             .values()
             .iter()
             .map(|v| {
-                if let Some(val) = v.as_float() {
+                if let Some(val) = v.as_float().filter(|_| !matches!(v, Value::Bool(_))) {
                     if val < lower {
                         Value::Float(lower)
                     } else if val > upper {
@@ -787,7 +787,7 @@ impl Series {
         Series::from_parts(self.name.clone(), data, self.index.clone())
     }
 
-    /// Round values.
+    /// Round values. A bool stays as it is.
     pub fn round(&self, decimals: i32) -> Series {
         // Scale with a positive power of 10, which is exact up to 10^22.
         let factor = 10f64.powi(decimals.saturating_abs());
@@ -810,10 +810,12 @@ impl Series {
         let data: Vec<Value> = self
             .values()
             .iter()
-            .map(|v| match v.as_float() {
-                Some(f) => Value::Float(rounded(f)),
-                None => v.clone(),
-            })
+            .map(
+                |v| match v.as_float().filter(|_| !matches!(v, Value::Bool(_))) {
+                    Some(f) => Value::Float(rounded(f)),
+                    None => v.clone(),
+                },
+            )
             .collect();
 
         Series::from_parts(self.name.clone(), data, self.index.clone())

@@ -214,7 +214,10 @@ impl DataFrame {
     /// have no effect. pandas puts each value at its label.
     pub fn insert(&mut self, name: &str, mut series: Series) -> Result<()> {
         series.set_name(name);
-        if series.len() != self.nrows() && !self.columns.is_empty() {
+        // A frame without columns and rows takes its rows from the first column. A frame
+        // that lost its last column keeps its rows and their labels.
+        let first = self.columns.is_empty() && self.nrows() == 0;
+        if !first && series.len() != self.nrows() {
             return Err(FrameError::ShapeMismatch {
                 expected: self.nrows(),
                 actual: series.len(),
@@ -222,7 +225,7 @@ impl DataFrame {
         }
 
         // If this is the first column, set the index size
-        if self.columns.is_empty() {
+        if first {
             self.index = Index::Range(series.len());
         }
 
@@ -697,9 +700,11 @@ impl DataFrame {
     /// string indexes give a string index. Int and range indexes give an int
     /// index, or a range index when every input has a range index. A mix of
     /// string and int labels has no common type and gives a new range index.
+    /// An input without rows has no labels, so its index type has no effect.
     fn concat_index(dfs: &[&DataFrame]) -> Index {
-        let all = |f: fn(&Index) -> bool| dfs.iter().all(|df| f(&df.index));
-        let labels = || dfs.iter().flat_map(|df| df.index.to_values());
+        let with_rows = || dfs.iter().filter(|df| df.nrows() > 0);
+        let all = |f: fn(&Index) -> bool| with_rows().all(|df| f(&df.index));
+        let labels = || with_rows().flat_map(|df| df.index.to_values());
         if all(|i| matches!(i, Index::Range(_))) {
             Index::Range(dfs.iter().map(|df| df.nrows()).sum())
         } else if all(|i| !matches!(i, Index::String(_))) {

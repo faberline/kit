@@ -24,6 +24,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - JSON text in the form `Records` or `Values` has no column names when the table has no rows, so they are lost. The form `Columns` keeps them (`crates/frame/src/frame/io/json.rs`; test `a_table_without_rows_keeps_its_names_only_as_columns`).
 - `Series::corr` of a series with itself can give 0.9999999999999999 (`crates/frame/src/frame/series.rs`).
 - The workbook reader drops each blank line, also in a sheet with one column, where `read_csv` gives a null row. The workbook writer writes a Null as `null`, so a file that it makes loses no row (`crates/frame/src/frame/io/workbook.rs`; test `crlf_input_and_blank_lines_read_back`).
+- `write_csv_with_options` quotes a number or a boolean that holds the delimiter, such as a float with the delimiter `.`. `read_csv` reads a quoted field as text, so such a column comes back as text (`crates/frame/src/frame/io/csv.rs`; test `a_number_that_holds_the_delimiter_is_quoted`).
 
 ## scikit
 
@@ -55,6 +56,8 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `Agent::run` returns a text reply that the token limit cut as it is. `LLMProvider::complete` gives the reason in `finish_reason` (`crates/agent/src/agent.rs`).
 - `WriteFileTool` and `EditFileTool` write the file in place, so its mode and its links stay. When the write fails in the middle, for example on a full disk or at the file timeout, the tool returns an error and the file can hold only a part of the new text (`crates/agent/src/tools/file.rs`; test `write_and_edit_keep_the_mode_and_the_hard_links`).
 - The web fetch tool follows at most 3 redirects, and checks each one against the policy (`crates/agent/src/tools/analysis.rs`).
+- The web fetch tool reads tags and comments as a browser does, but keeps a tag with no `>` as text. A comment or a quoted attribute value with no end hides the rest of the page, as in a browser (`crates/agent/src/tools/analysis.rs`; test `visible_text_with_angle_brackets_stays`).
+- `StreamingBashTool` gives `on_output` all output that the pipes held when the shell exited, also after the time limit. A background process that writes without a pause, such as `yes &`, fills the pipes, so the call then gives up to the size of the pipe buffers (64 KiB for each stream on macOS and Linux) to `on_output`. With 1 ms in `on_output` for each line of `y`, that takes about a minute (`crates/agent/src/tools/bash.rs`).
 - A stream gives no token usage: `StreamChunk` has no field for it, and `OpenAIProvider` does not ask for it. `LLMProvider::complete` gives the usage (`crates/agent/src/llm/provider.rs`).
 - `GeminiProvider` puts a field of `CompletionRequest::extras` at the top level of the body, except `response_mime_type` and `response_schema`. It sends no extra `model`, `messages` or `stream`. Gemini refuses a name that it does not know there, such as `max_tokens` or `temperature`. Use the fields of the request, or an extra `generationConfig` object (`crates/agent/src/llm/gemini.rs`).
 - `estimate_tokens` counts 3 tokens for each line. It does not read the text, so it does not see long lines or Chinese, Japanese and Korean text. In a directory it counts each file that the policy allows, also the files in `node_modules` and `target` (`crates/agent/src/tools/estimate_tokens.rs`).

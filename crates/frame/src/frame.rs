@@ -19,6 +19,8 @@
 //!   `na_position="last"`. The sort is stable.
 //! - Group-by drops rows whose key is null, as pandas `dropna=True`.
 //! - Join matches a null key with a null key, as `pandas.merge`.
+//! - A join key of text only in one frame and of numbers only in the other is
+//!   `FrameError::TypeMismatch`, as pandas raises `ValueError`.
 //! - CSV: `read_csv` reads an empty unquoted field as `Null`. A quoted empty
 //!   field (`""`) is an empty string in a column of text, and `Null` in a
 //!   column of numbers or booleans. It reads an unquoted `NaN`, `nan`,
