@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `StreamingBashTool` returns soon after the shell exits when a background process holds its output and the last text has no newline. Before, it could wait for the time limit and give a timeout error (#1701).
 - arraykit: `matmul` gives a finite cell again when only the sum of a part of its products is too large for the type (#1699).
 - kit-core, kit-http: the redaction of a command line option knows each secret key, and keeps the quotes and a text about the option (#1699).
 - agent-tools: a call of `McpClient` works after more than 100 dropped calls. Before, it gave an error (#1699).
