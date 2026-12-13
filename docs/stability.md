@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- agent: `SecurityPolicy::check_command` refuses more commands when the policy does not allow all commands (#1705). It refuses `printf` and `wait` when the shell can make an option or the first operand into an option (`printf {-v,x}`, `printf ?v x`, `printf -$X x`, `printf ~`, `wait $X`), and `test` when the shell can make any word into an operator (`test {-v,x}`, `test * x`, `test x -$op y`). It refuses a backslash escape that quotes split (`'\'044`). A blocked pattern also matches the text without quotes and backslashes, also when the policy allows all commands (`m''kfs`). A command that uses them now returns `CommandNotAllowed`. Upgrade: put literal text in front of a glob or a variable (`./*`, `"a$X"`), or quote it.
 - agent-tools: `McpClient` calls `McpTransport::recv` while a `send` still waits (#1697). A transport of your own that has one lock for both can block. Use one lock for each.
 - kit-core, kit-http: the redaction of error texts takes the value of a command line option such as `--password X` (#1697, #1699). The word after such an option in a sentence goes too.
 - agent: `glob` with `path` `./src` and the pattern `src/*.rs` finds the files (#1697). A pattern with a wildcard never finds the root directory itself (#1699). The empty pattern and `./` do not find it too (#1699).

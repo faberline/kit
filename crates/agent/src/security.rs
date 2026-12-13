@@ -275,7 +275,9 @@ impl SecurityPolicy {
     /// Check if a shell command is allowed.
     ///
     /// A blocked pattern refuses the command in every case. The match ignores
-    /// case, and each run of whitespace counts as one space.
+    /// case, and each run of whitespace counts as one space. It is done on the
+    /// text as written and on the text without quotes and backslashes, which
+    /// the shell removes (#1705).
     ///
     /// When `allow_all_commands` is set, the check is off and every other
     /// command is allowed. Otherwise the check is an allow-list: only the
@@ -328,6 +330,18 @@ impl SecurityPolicy {
     ///   `set -k` makes an argument `NAME=VALUE` an assignment, and history
     ///   expansion replaces a `!` word with words of an earlier line.
     /// - `jobs` is refused with `-x`, which runs its arguments as a command.
+    /// - The builtins that evaluate the value of a variable as arithmetic are
+    ///   refused (#1557): `let`, `read`, `mapfile`, `readarray`, `unset`,
+    ///   `getopts`, the `declare` family with `-i`, `-a`, `-A` or `-n`,
+    ///   `printf -v`, `wait -p`, and `test` with `-v` or a numeric operator.
+    ///   `printf` and `wait` are refused also when the shell can make an option
+    ///   or their first operand into an option after the check, and `test`
+    ///   when it can make any word into an operator: brace expansion, a glob, a
+    ///   tilde or a `$` with no text or only `-` or `+` in front of it
+    ///   (`printf {-v,x}`, `printf ?v`, `wait -$X`, `test {-v,x}`) (#1705).
+    /// - A backslash followed by `x`, `u`, `U` or a digit is refused, in the
+    ///   text as written and in the text without quotes (`'\'044`), because
+    ///   `printf` and `echo -e` build a `$` or `(` from it at run time.
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     /// - Parentheses (`(` and `)`) are refused. They can define a shell
@@ -344,9 +358,12 @@ impl SecurityPolicy {
     /// mistake for that reason.
     pub fn check_command(&self, command: &str) -> AgentResult<()> {
         let normalized = collapse_whitespace(&command.to_lowercase());
+        // The shell removes quotes and backslashes, so they do not hide a pattern.
+        let unquoted = collapse_whitespace(&unquote(&command.to_lowercase()));
 
         for blocked in &self.blocked_commands {
-            if normalized.contains(&collapse_whitespace(&blocked.to_lowercase())) {
+            let blocked_text = collapse_whitespace(&blocked.to_lowercase());
+            if normalized.contains(&blocked_text) || unquoted.contains(&blocked_text) {
                 return Err(AgentError::CommandNotAllowed(format!(
                     "Command contains blocked pattern: {}",
                     blocked
@@ -389,11 +406,14 @@ impl SecurityPolicy {
             )));
         }
 
-        if command
-            .as_bytes()
-            .windows(2)
-            .any(|w| w[0] == b'\\' && matches!(w[1], b'x' | b'u' | b'U' | b'0'..=b'9'))
-        {
+        // A quote between the backslash and the letter or digit hides the
+        // escape from the raw text, and the shell removes the quote (#1705).
+        let without_quotes = command.replace(['\'', '"'], "");
+        if [command, without_quotes.as_str()].iter().any(|text| {
+            text.as_bytes()
+                .windows(2)
+                .any(|w| w[0] == b'\\' && matches!(w[1], b'x' | b'u' | b'U' | b'0'..=b'9'))
+        }) {
             return Err(AgentError::CommandNotAllowed(format!(
                 "A backslash escape that can build a shell metacharacter at run time is not allowed: '{}'",
                 command
@@ -533,11 +553,8 @@ const DECLARE_LIKE: [&str; 5] = ["declare", "typeset", "local", "export", "reado
 /// `check_command`) would run there (#1557). Quotes and backslashes do not
 /// hide the word, because the shell removes them.
 fn evaluates_variable(part: &str) -> Option<&'static str> {
-    let words: Vec<String> = part
-        .split([' ', '\t'])
-        .filter(|w| !w.is_empty())
-        .map(|w| w.replace(['\'', '"', '\\'], ""))
-        .collect();
+    let raw: Vec<&str> = part.split([' ', '\t']).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = raw.iter().map(|w| unquote(w)).collect();
     let mut at = 0;
     while words
         .get(at)
@@ -553,6 +570,10 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
     }
     let name = words.get(at)?.as_str();
     let args = &words[at + 1..];
+    let raw_args = &raw[at + 1..];
+    // An option or the first operand that the shell can make into an option
+    // after the check (#1705).
+    let made_option = || option_words(raw_args).any(|w| can_make_option(w, true));
     // The options of a builtin end at `--` or at the first other word.
     let options = || {
         args.iter()
@@ -564,15 +585,16 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
         "read" | "mapfile" | "readarray" | "unset" | "getopts" => {
             Some("A builtin that sets a variable by name")
         }
-        "wait" => options().any(|a| a.contains('p')).then_some("wait -p"),
+        "wait" => (options().any(|a| a.contains('p')) || made_option()).then_some("wait -p"),
         n if DECLARE_LIKE.contains(&n) => options()
             .any(|a| a.starts_with('$') || a.contains(['i', 'a', 'A', 'n']))
             .then_some("declare with -i, -a, -A or -n"),
         "printf" => {
             let first_is_variable = args.first().is_some_and(|a| a.starts_with('$'));
-            (first_is_variable || options().any(|a| a.contains('v'))).then_some("printf -v")
+            (first_is_variable || options().any(|a| a.contains('v')) || made_option())
+                .then_some("printf -v")
         }
-        "test" => {
+        "test" | "[" | "[[" => {
             let operator = |a: &String| {
                 matches!(
                     a.as_str(),
@@ -581,10 +603,60 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
             };
             let variable_operator = (args.len() >= 2 && args[0].starts_with('$'))
                 || (args.len() >= 3 && args[1].starts_with('$'));
-            (args.iter().any(operator) || variable_operator).then_some("test -v or a numeric test")
+            // Each word of `test` can be an operator.
+            let made_operator = raw_args.iter().any(|w| can_make_option(w, false));
+            (args.iter().any(operator) || variable_operator || made_operator)
+                .then_some("test -v or a numeric test")
         }
         _ => None,
     }
+}
+
+/// The options of a builtin and its first operand, as written. `--` ends
+/// the options and is not given.
+fn option_words<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> + 'a {
+    let mut more = true;
+    args.iter().copied().take_while(move |word| {
+        let plain = unquote(word);
+        let take = more && plain != "--";
+        more = plain.starts_with('-');
+        take
+    })
+}
+
+/// True when the shell can change `word` after the check into an option
+/// (`-v`) or into more words. That is the case when brace expansion, a glob
+/// or a tilde has no literal text in front of it, or only text that starts
+/// with `-` or `+`: `{-v,x}`, `?v`, `-[v]`. A `$`, also inside double quotes,
+/// counts in the same way (`-$X`, `-"$X"`); with no text in front of it
+/// (`$X`), it counts only when `bare_variable` is set. A backslash and quotes
+/// make the next characters literal text. A word that a quote leaves open
+/// goes on after a space, so its text is not empty (#1705).
+fn can_make_option(word: &str, bare_variable: bool) -> bool {
+    let mut text = String::new();
+    let mut quote = None;
+    let mut chars = word.chars();
+    let option_like = |text: &str| text.starts_with(['-', '+']);
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('"') | None, '$') => {
+                return if text.is_empty() {
+                    bare_variable
+                } else {
+                    option_like(&text)
+                };
+            }
+            (Some(_), _) => text.push(c),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => text.extend(chars.next()),
+            (None, '{' | '}' | '*' | '?' | '[' | '~') => {
+                return text.is_empty() || option_like(&text);
+            }
+            (None, _) => text.push(c),
+        }
+    }
+    false
 }
 
 fn is_plain_command_name(word: &str) -> bool {
@@ -3000,5 +3072,180 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    /// The names of the builtins that evaluate a variable, and the commands
+    /// that run them, for the tests of #1705.
+    const EVALUATORS: &[&str] = &[
+        "printf", "test", "wait", "command", "builtin", "env", "time", "echo", "ls",
+    ];
+
+    /// Brace expansion, a glob, a tilde or a `$` can make an option of
+    /// `printf`, `test` or `wait` after the check, which reads the words as
+    /// they are written (#1705).
+    #[test]
+    fn check_command_refuses_an_option_that_the_shell_makes() {
+        for command in [
+            // Brace expansion.
+            "printf {-v,PATH} .; ls",
+            "printf {-v,x} '%b' 'a[' 1 ']'",
+            "printf {-v,\"x\"} 1",
+            "printf {\"-v\",x} 1",
+            "printf -{v,} x 1",
+            "printf {--,-v} x 1",
+            "test {-v,x}",
+            "test {-v,\"$x\"}",
+            "test 1 {-eq,} 1",
+            "test x -{a,} y",
+            "test x y{,} {-o,} z",
+            "wait {-p,x}",
+            "wait -n {-p,x}",
+            // A glob can match a file whose name is an option.
+            "printf * x 1",
+            "printf ?v x 1",
+            "printf [-]v x 1",
+            "printf -[v] x 1",
+            "test * x",
+            "test x ?eq y",
+            "wait -? x",
+            // A tilde.
+            "printf ~ x",
+            "test ~ -ef x",
+            // A variable in an option.
+            "printf -$X x 1",
+            "printf -\"$X\" x 1",
+            "printf -${X} x 1",
+            "test x -$op y",
+            "test x -\"$op\" y",
+            "wait $X",
+            "wait -\"$X\" x",
+            "wait -n \"$X\"",
+            // A wrapper runs the builtin.
+            "command printf {-v,x} 1",
+            "builtin printf {-v,x} 1",
+            "env printf {-v,x} 1",
+            "time printf {-v,x} 1",
+            "command test {-v,x}",
+            "builtin wait {-p,x}",
+            // `[` and `[[` are not plain command names.
+            "[ -v x ]",
+            "[[ -v x ]]",
+            "command [ {-v,x} ]",
+        ] {
+            refused(EVALUATORS, command);
+        }
+    }
+
+    /// The usual forms of `printf`, `test` and `wait` still pass (#1705).
+    #[test]
+    fn check_command_allows_the_usual_forms_of_printf_test_and_wait() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(EVALUATORS.iter().map(|c| c.to_string()).collect())
+            .build();
+        for command in [
+            "printf '%s\\n' a b",
+            "printf \"%s\\n\" a",
+            "printf \"%s %s\\n\" a b",
+            "printf \"Hello, %s\\n\" \"$USER\"",
+            "printf '%d' 5",
+            "printf -- '%s' $x",
+            "printf -- {-v,x}",
+            "printf \"a$X\"",
+            "printf 'x' *",
+            "printf '%s\\n' *.rs",
+            "printf %s {a,b}",
+            "printf a{-v,x}",
+            "printf '%s\\n' ~",
+            "printf ./* x",
+            "printf '%s' x | ls",
+            "command printf '%s' x",
+            "test -f a",
+            "test a = b",
+            "test -d $dir",
+            "test -f \"$file\"",
+            "test -n \"$X\"",
+            "test -z \"${X}\"",
+            "test -f a{,b}",
+            "test -f ./*.rs",
+            "test -e x.{a,b}",
+            "test x = \"$b\"",
+            "test ! -f a",
+            "wait",
+            "wait -n",
+            "wait 123",
+            "wait %1",
+            "wait -f 1",
+            "wait -- 1",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// The escape check reads the command with the quotes removed too: a
+    /// quote between the backslash and the digit hides the escape from a
+    /// check of the text, but the shell removes it (#1705).
+    #[test]
+    fn check_command_refuses_an_escape_that_quotes_split() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(vec!["printf".into(), "echo".into()])
+            .build();
+        for command in [
+            "printf '%b\\n' '\\'044'\\'050",
+            "printf '%b' \"\\\\\"044",
+            "printf '%b' \\\\'0'44",
+            "printf '%b' '\\'x24",
+            "printf '%b' '\\'u0024",
+            "printf '%b' '\\'U00000024",
+            "echo -e '\\'\"0\"44",
+        ] {
+            assert!(
+                matches!(policy.check_command(command), Err(AgentError::CommandNotAllowed(m)) if m.starts_with("A backslash escape")),
+                "{command}"
+            );
+        }
+        for command in [
+            "printf '%s\\n' \"it's\" a",
+            "echo \"a\\\\\" 'b'",
+            "echo 'x\\n' 0",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// Quotes and backslashes do not hide a blocked pattern: the shell
+    /// removes them before the command runs (#1705).
+    #[test]
+    fn a_word_can_make_an_option_only_where_the_shell_changes_it() {
+        for word in ["{-v,x}", "?v", "-[v]", "-$X", "-\"$X\""] {
+            assert!(can_make_option(word, false), "{word}");
+        }
+        for word in ["abc", "a{b}", "'{-v}'", "\\{-v,x}", "a$X", "$X"] {
+            assert!(!can_make_option(word, false), "{word}");
+        }
+        assert!(can_make_option("\"$X\"", true));
+    }
+
+    #[test]
+    fn quotes_and_backslashes_do_not_avoid_a_blocked_pattern() {
+        let policy = SecurityPolicy {
+            allow_all_commands: true,
+            blocked_commands: vec!["mkfs".into(), "chmod 777 /".into()],
+            ..Default::default()
+        };
+        for command in [
+            "m''kfs x",
+            "mk\\fs x",
+            "\"mkfs\" x",
+            "chmod 7'7'7 /",
+            "chmod 777 '/'",
+            "chmod \\777 /",
+        ] {
+            let err = policy.check_command(command).unwrap_err();
+            assert!(
+                matches!(&err, AgentError::CommandNotAllowed(m) if m.starts_with("Command contains blocked pattern")),
+                "{command:?}: {err:?}"
+            );
+        }
+        assert!(policy.check_command("chmod 777 ./x").is_ok());
     }
 }
