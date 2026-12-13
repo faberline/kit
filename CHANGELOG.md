@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `SecurityPolicy::check_command` refuses `printf`, `test` and `wait` when the shell can make an option such as `-v` after the check, with brace expansion, a glob, a tilde or a variable. It reads the backslash escapes and the blocked patterns also without quotes. Before, `printf {-v,x}` and a quote inside an escape passed the check (#1705).
 - kit-core, kit-http: the redaction of error texts is more complete: digits after a command line option, a quoted value that touches its option, an option that touches the value before it, and `API key:` and other key names with a space. `docs/threat-model.md` says what it covers (#1702).
 - agent: `GeminiProvider` sends no model message for an assistant message without text and tool calls, because Gemini refuses a content without parts (#1702).
 - agent: `StreamingBashTool` returns soon after the shell exits when a background process holds its output and the last text has no newline. Before, it could wait for the time limit and give a timeout error (#1701).
