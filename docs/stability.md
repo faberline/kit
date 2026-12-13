@@ -40,9 +40,12 @@ Change the item, make the public API block again in the same pull request, and a
 
 - agent-tools: `McpClient` calls `McpTransport::recv` while a `send` still waits (#1697). A transport of your own that has one lock for both can block. Use one lock for each.
 - kit-core, kit-http: the redaction of error texts takes the value of a command line option such as `--password X` (#1697, #1699). The word after such an option in a sentence goes too.
-- agent: `glob` with `path` `./src` and the pattern `src/*.rs` finds the files (#1697). A pattern with a wildcard never finds the root directory itself (#1699).
+- agent: `glob` with `path` `./src` and the pattern `src/*.rs` finds the files (#1697). A pattern with a wildcard never finds the root directory itself (#1699). The empty pattern and `./` do not find it too (#1699).
 - agent: `list_issues` of GitHub gives a result for a list of exactly 10,000 items (#1697). Before, it was an error.
 - agent: `ConfluenceSyncAdapter::push_spec` leaves out control characters (#1697).
+- agent: `get_comments` and `get_issue` of the GitHub, GitLab and Jira integrations read every page of comments, oldest first (#1652). Before, they read only the first page.
+- agent: `GeminiProvider` sends no model message for an assistant message without text and tool calls. Before, the request had `{"role": "model", "parts": []}`, which Gemini refuses. A test that reads `contents` by index sees one item less.
+- kit-core, kit-http: the redaction of error texts removes more: the digits after a command line option that does not tell a number of tokens, a quoted value that touches its option, and the value after `API key:` (#1702).
 - agent: `FileStorage::list_sessions` logs a file that it leaves out as a warning (#1699). `delete_session` gives no error when another process deleted the file first.
 - arraykit: `sum`, `sum_axis`, `checked_sum`, `cumsum`, `trace`, `dot`, `matmul`, `var`, `std`, `var_pop`, `std_pop`, `var_axis`, `std_axis`, `sem`, `coefficient_of_variation`, `zscore` and the rolling sum of floats keep the rounding error of each addition (#1697). The last digits can differ from NumPy, and an `f32` result of many values is much nearer to the exact one. The largest error is smaller, but the last digit of one result can be worse than before. The rolling sum takes up to three times as long.
 - agent: `glob` takes the case of a pattern into account (#1697). A pattern that starts with a wildcard, except `**`, does not match the path with the search root in front.

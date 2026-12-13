@@ -284,8 +284,11 @@ mod tests {
         let (reader, writer) = tokio::io::split(client);
         let client = McpClient::new(StdioTransport::new(reader, writer));
         for i in 0..300 {
-            // The first poll sends the request. Then the caller drops the call.
-            let mut call = Box::pin(client.call_tool("id", json!({ "i": i })));
+            // The first poll sends the request. Then the caller drops the call. Without
+            // `unconstrained`, the work limit of tokio stops most of the sends, and the test
+            // has too few late responses (#1702).
+            let call = client.call_tool("id", json!({ "i": i }));
+            let mut call = Box::pin(tokio::task::unconstrained(call));
             let mut context = std::task::Context::from_waker(std::task::Waker::noop());
             let first = std::future::Future::poll(call.as_mut(), &mut context);
             assert!(first.is_pending());

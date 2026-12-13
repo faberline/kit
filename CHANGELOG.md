@@ -4,8 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-core, kit-http: the redaction of error texts is more complete: digits after a command line option, a quoted value that touches its option, an option that touches the value before it, and `API key:` and other key names with a space. `docs/threat-model.md` says what it covers (#1702).
+- agent: `GeminiProvider` sends no model message for an assistant message without text and tool calls, because Gemini refuses a content without parts (#1702).
 - agent: `StreamingBashTool` returns soon after the shell exits when a background process holds its output and the last text has no newline. Before, it could wait for the time limit and give a timeout error (#1701).
-- arraykit: `matmul` gives a finite cell again when only the sum of a part of its products is too large for the type (#1699).
+- arraykit: `matmul` adds more than 128 products of a cell in blocks of 128. So a cell can be finite where a sum of one product after the other overflows in the middle. A cell that such a sum gives as finite stays finite. A 1-D `dot` and a matrix times a vector still give an infinity there (#1697, #1699).
 - kit-core, kit-http: the redaction of a command line option knows each secret key, and keeps the quotes and a text about the option (#1699).
 - agent-tools: a call of `McpClient` works after more than 100 dropped calls. Before, it gave an error (#1699).
 - agent: `glob` with a wildcard never finds the root directory itself (#1699).

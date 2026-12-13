@@ -168,7 +168,8 @@ impl HttpError {
 /// A key word with a plural `s` or a camelCase, snake or kebab prefix or suffix is a key too
 /// (`api_keys=X`, `tokenValue=X`, `apiKeyValue: X`, `clientSecret=X`). A value of a plural or
 /// camelCase token key that is only digits stays (`max_tokens: 4096`). A word that only starts
-/// with a key word (`tokenizer=bpe`) stays.
+/// with a key word (`tokenizer=bpe`) stays. This is a best-effort last line of defence:
+/// `docs/threat-model.md` in the repository says what the rules cover.
 /// The values of `private_key`, `access_key`, `credential`, `session_id`, `cookie` and
 /// `passphrase` keys and PEM private key blocks go too.
 /// kit-http has these differences:

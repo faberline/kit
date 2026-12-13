@@ -148,7 +148,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - A URL with a port, no path and an `@` in its query prints as a whole as `[REDACTED]` after the scheme, because a part of a password can look like the port. The output then has no host.
 - The app types `App`, `Middleware`, `RouteParameter` and `BackgroundTask` print the names of options and metadata, and the size of a JSON value (#1680).
 - `sanitized_message` calls `sanitize_error_message`. It uses the redaction rules of kit-core `sanitize_error`: there is one implementation, in `crates/kit-core/src/error_utils.rs` (#1586). Only the rules for addresses and plain words differ: kit-http keeps public addresses, ports, the host of a MongoDB connection string and the bare words `username` and `password`. The test `crates/kit-http/tests/it/sanitize_parity_test.rs` sends one table of secrets through both functions. The time of both functions is linear in the length of the text.
-- The secret keys of these rules are a closed list: `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `authorization`, `bearer`, `private_key`, `access_key`, `credential`, `cookie` (also `Set-Cookie`), `session_id` and `passphrase`. Each key can have a prefix, a plural `s` and a suffix, in snake, kebab or camelCase form. The key needs `:` or `=` before the value; only `bearer`, `token` and `api_key` also take a value after white space, and each key does in a command line option (`--password X`, `"--password", "X"`, #1697). An option that ends in `-file`, `-path` or `-stdin` and a placeholder such as `<PASSWORD>` stay. The word after an option in a sentence goes, because it looks like a value (`--password requires a value`). A value that starts with `--` looks like the next option, so it stays. An unquoted `cookie` or `passphrase` value goes to the end of the line. A PEM private key block goes also without a key name, and without an END line it goes to the end of the text. Known limit: the value of a key name that is not in this list stays in the text, for example `pin=1234`. Do not put such a value in an error text. The names `key`, `session`, `access`, `public_key`, `primary_key`, `foreign_key` and `key_id` are not secret keys, and the tests check that they stay.
+- The next section says what these rules cover.
 - `HttpClientConfig::read_timeout` is passed to `reqwest` and ends a silent read (#603).
 - `HttpClient::send`, `send_stream`, `execute` and `execute_stream` refuse a request cookie with a bad name or value (`check_cookie`, RFC 6265) before they connect. This includes a `MiddlewareChain` whose last step calls `execute`. A value such as `x; admin=1` cannot add a cookie (#603).
 - TLS uses `rustls` with the system roots. The workspace `Cargo.toml` enables `rustls-tls-native-roots` in `reqwest`. The crates do not use `native-tls`.
@@ -163,6 +163,48 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `execute_stream` reads the error body of a non-2xx status with the same limit (issue #519). A longer body gives `response body exceeds limit of N bytes` as the message of `HttpError::Status`.
 - The provider stream parsers keep at most `MAX_SSE_EVENT_BYTES` (16 MiB, the default `max_body_bytes`) of one SSE event (`SseFramer` in `crates/agent/src/llm/sse.rs`, issue #519). A longer event ends the stream with an error, and the stream reads no more bytes. The framer scans each byte for a separator about once, also when the bytes arrive in small chunks (#595).
 - The Claude provider stops each token count of a response at `u32::MAX`, so a large count from the server does not overflow (#595).
+
+### Scope of the error sanitizer
+
+The sanitizer is a best-effort last line of defence. It reads an error text and removes the values that its rules find. It does not prove that a text is safe. Do not put a secret in an error text.
+
+Guaranteed keys: `password`, `passwd`, `pwd`, `secret`, `token`, `api_key` (also `api-key` and `apikey`), `authorization`, `bearer`, `private_key`, `access_key`, `credential`, `cookie` (also `Set-Cookie`), `session_id` and `passphrase`. Each key can have a prefix, a plural `s` and a suffix, in snake, kebab or camelCase form. With a space in the name, `API key`, `access key`, `private key`, `secret key` and `session ID` are keys too.
+
+Guaranteed forms:
+
+- `key=value`, `key: value` and JSON or escaped JSON (`"key":"value"`), also with a quoted value that has spaces, a wrapper such as `Some("value")`, a JSON array or object, and an auth word (`key: Bearer value`).
+- A value after white space for `bearer`, `token` and `api_key`.
+- A command line option: `--key value`, `--key=value`, `--key 'value'`, `--key'value'`, an auth word after the option, and the two-item list forms `"--key", "value"` and `'--key' 'value'`.
+- A PEM private key block, also without a key name. A block without its END line goes to the end of the text.
+- The user info of a URL.
+
+`crates/kit-core/src/error_utils.rs::sanitize_knows_each_key_in_each_form` and the tests next to it check the keys and forms. A form does not leave this list.
+
+What stays in the text, by design:
+
+- A value of digits only after a plural or suffixed token key with `=` or `:`, because it is a count: `tokens=98712345678` stays. After a command line option, digits stay only when the name tells a number of tokens, such as `--max-tokens 4096`.
+- An option that ends in `-file`, `-path` or `-stdin`, and a placeholder such as `<PASSWORD>`.
+- A value that starts with `--`, also in quotes, because it looks like the next option.
+- A word after an option when a quote touches the option name and no quoted value follows (`unexpected '--password' found`).
+- The names `key`, `session`, `access`, `public_key`, `primary_key`, `foreign_key` and `key_id` are not secret keys, and the tests check that their values stay.
+
+Not covered:
+
+- A key name that is not in the list, for example `pin=1234` or `API key provided: value`.
+- A percent-encoded key or separator, such as `password%3Dvalue`.
+- A separator other than `:`, `=` or the forms above, such as `"password" => "value"`.
+- A value of more than one word without quotes. Only the first word goes, except for `cookie` and `passphrase`, and for `authorization` in an option.
+- Shell quoting such as `$'a b'` or `'it'\''s'`. A part of the value stays.
+- The options `-u user:password`, `--user` and `--basic-auth`.
+- A key without a name, such as a GitHub token (`ghp_`), an `sk-` key or a JWT.
+
+Also:
+
+- An unquoted `cookie` or `passphrase` value goes to the end of the line.
+- The word after an option in a sentence goes, because it looks like a value (`--password requires a value`).
+- Compact JSON such as `{"a":1,"password":true,"b":2}` is redacted up to the next space, so the other fields go too.
+- Run the function one time on a text. A second pass reads `[REDACTED]` as a value and can remove characters next to it.
+- The time is linear in the length of the text. ASCII text is fast. 10 MB of text that is not ASCII takes about 8 to 10 s of processor time.
 
 ### Gaps
 

@@ -597,8 +597,9 @@ impl<T: StatOps> NdArray<T> {
 
     /// Cumulative sum along the flattened array.
     ///
-    /// Each place keeps the part that the additions before it rounded away, as pandas does.
-    /// `numpy.cumsum` adds the values one after the other, so its error grows with the length.
+    /// Each place adds back the part that the additions before it rounded away, so the error does
+    /// not grow with the length. `numpy.cumsum` and the `cumsum` of pandas add the values one
+    /// after the other, so their results can differ from this one.
     pub fn cumsum(&self) -> NdArray<T> {
         let mut result = Vec::with_capacity(self.size());
         let mut acc = (T::zero(), T::zero());

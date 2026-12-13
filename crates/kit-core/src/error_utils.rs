@@ -237,6 +237,9 @@ const LISTED_KEY: &str = r"[a-z0-9_-]*(?:private[_-]?key|access[_-]?key|credenti
 /// The listed keys whose value can hold spaces (`Cookie: a=1; b=2`, `passphrase: two words`).
 const LINE_KEY: &str = r"[a-z0-9_-]*(?:cookie|passphrase)(?:s?(?:[_-]|(?-i:[A-Z]))[a-z0-9_-]*|s)?";
 
+/// Key names of two words, as an error text writes them (`API key: X`) (#1702).
+const SPACED_KEY: &str = r"(?:(?:api|access|private|secret)[ \t]key|session[ \t]id)s?";
+
 /// Regex for a PEM private key block. A block without its END line goes to the end of the text.
 fn pem_private_key_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
@@ -248,13 +251,26 @@ fn pem_private_key_regex() -> &'static Regex {
     })
 }
 
-/// Regex for matching the value of a `LISTED_KEY` key
-fn listed_value_regex() -> &'static Regex {
+/// A rule with the `SPACED_KEY` alternative is slower on text that is not ASCII. So a rule has
+/// it only for a text that has such a key, and the result is the same.
+fn spaced_key_alternative(text: &str) -> (usize, String) {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
+    let regex =
+        REGEX.get_or_init(|| Regex::new(&format!("(?i){SPACED_KEY}")).expect("valid regex"));
+    match regex.is_match(text) {
+        true => (1, format!("|{SPACED_KEY}")),
+        false => (0, String::new()),
+    }
+}
+
+/// Regex for matching the value of a `LISTED_KEY` or `SPACED_KEY` key
+fn listed_value_regex(text: &str) -> &'static Regex {
+    static REGEXES: [OnceLock<Regex>; 2] = [const { OnceLock::new() }; 2];
+    let (index, spaced) = spaced_key_alternative(text);
+    REGEXES[index].get_or_init(|| {
         let wrapped = wrapped_value();
         Regex::new(&format!(
-            r#"(?i)(?:\\?["'])?({LISTED_KEY})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
+            r#"(?i)(?:\\?["'])?({LISTED_KEY}{spaced})(?:\\?["'])?\s*[:=]\s*{AUTH_WORDS}(?:{wrapped}|{QUOTED}{QUOTED_TAIL}|{UNCLOSED}|(?:[^\s{{\[]|[{{\[][^\s\"'{{\[\]}}])\S*)"#
         ))
         .expect("valid regex")
     })
@@ -318,9 +334,14 @@ fn named_value_regex() -> &'static Regex {
 
 /// True for a match of `named_value_regex` whose value is a count: only ASCII digits, with JSON
 /// delimiters after it (`max_tokens: 4096`, `"total_tokens": 12}`). A digit value after an auth
-/// word (`tokens: Bearer 123`) is not a count.
+/// word (`tokens: Bearer 123`) is not a count, and neither is one after a command line option that
+/// does not tell a number (`--apikeys=123`).
 fn is_count(text: &str, caps: &regex::Captures) -> bool {
-    let key_end = caps.get(1).expect("key group").end();
+    let key = caps.get(1).expect("key group");
+    if key.as_str().starts_with("--") && !is_count_option(key.as_str()) {
+        return false;
+    }
+    let key_end = key.end();
     let value = caps.get(2).expect("value group");
     let between = &text[key_end..value.start()];
     let digits = value.as_str().trim_end_matches([',', ';', ')', '}', ']']);
@@ -352,15 +373,16 @@ const TOKEN_KEY: &str = r"[a-z0-9_-]*(?:token|api[_-]?key|bearer)";
 const AUTHORIZATION_KEY: &str = r"[a-z0-9_-]*authorization";
 
 /// Regex for a command line option and its value (`--password X`, `"--client-secret", "X"`), for
-/// the secret keys that `key` matches (#1697). Group 1 is the option, and group 2 or 3 is the
+/// the secret keys that `key` matches (#1697). Group 1 is the option, and group 2, 3 or 4 is the
 /// value. `more` is what an unquoted value has after its first word.
 ///
 /// When the option has a closing quote, its value must have quotes too, so the text
-/// `unexpected '--password' found` stays. Without a group 2 or 3, the next word is an option.
+/// `unexpected '--password' found` stays. Group 4 is a quoted value that touches the option
+/// (`--password'X'`, #1702). Without a value group, the next word is an option.
 fn option_value_regex(key: &str, more: &str) -> Regex {
     let quoted = format!("{QUOTED}{QUOTED_TAIL}|{UNCLOSED}");
     Regex::new(&format!(
-        r#"(?i)(--(?:{key}))(?:\\?["']\s*,?\s*(?:\\?["']--|({quoted}))|\s+{AUTH_WORDS}(?:\\?["']--|({quoted}|(?:-[^\s\-]|[^\s\-])\S*{more})))"#
+        r#"(?i)(--(?:{key}))(?:\\?["']\s*,?\s*(?:\\?["']--|({quoted}))|\s+{AUTH_WORDS}(?:\\?["']--|({quoted}|(?:-[^\s\-]|[^\s\-])\S*{more}))|({quoted}))"#
     ))
     .expect("valid regex")
 }
@@ -380,7 +402,7 @@ fn line_option_regex() -> &'static Regex {
     })
 }
 
-/// The options whose value stays when it is a count (`--max-tokens 4096`).
+/// The options with a `NAMED_KEY` name. See `is_count_option`.
 fn named_option_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| option_value_regex(NAMED_KEY, ""))
@@ -431,25 +453,95 @@ fn is_option(text: &str, caps: &regex::Captures) -> bool {
     text[before..key.end].starts_with("--") && !after.starts_with([':', '='])
 }
 
+/// True for an option whose name tells a number of tokens (`--max-tokens`, `--prompt_tokens`,
+/// `--tokensUsed`). The digits after another option can be a secret (`--tokens 12345678`), so
+/// each word of the name must be a known one (#1702).
+fn is_count_option(option: &str) -> bool {
+    // One of these words is necessary.
+    const COUNTS: [&str; 14] = [
+        "max",
+        "min",
+        "num",
+        "n",
+        "total",
+        "count",
+        "limit",
+        "budget",
+        "used",
+        "per",
+        "input",
+        "output",
+        "prompt",
+        "completion",
+    ];
+    // These words can be in the name too.
+    const OTHERS: [&str; 8] = [
+        "new",
+        "context",
+        "thinking",
+        "reasoning",
+        "cached",
+        "minute",
+        "second",
+        "request",
+    ];
+    let mut words = String::new();
+    let mut after_lower = false;
+    for c in option.chars() {
+        if after_lower && c.is_ascii_uppercase() {
+            words.push('-');
+        }
+        after_lower = c.is_ascii_lowercase();
+        words.push(c.to_ascii_lowercase());
+    }
+    let (mut has_token, mut has_count) = (false, false);
+    for word in words.split(['-', '_']) {
+        let rest = word
+            .strip_suffix("tokens")
+            .or_else(|| word.strip_suffix("token"));
+        has_token |= rest.is_some();
+        let rest = rest.unwrap_or(word);
+        has_count |= COUNTS.contains(&rest);
+        if !rest.is_empty() && !COUNTS.contains(&rest) && !OTHERS.contains(&rest) {
+            return false;
+        }
+    }
+    has_token && has_count
+}
+
 /// Adds the option values of one rule to `spans`.
 fn find_option_spans(text: &str, regex: &Regex, keeps_count: bool, spans: &mut Vec<Span>) {
     let mut at = 0;
     while let Some(caps) = regex.captures_at(text, at) {
         let whole = caps.get(0).expect("group 0");
         let option = caps.get(1).expect("option group");
+        // A quote that touches the option starts a value only when no quote is in front of the
+        // option: else it closes the option (`'--password' found`).
+        let starts_value = |quoted: &regex::Match| {
+            let inside = quoted.as_str().trim_start_matches(['\\', '"', '\'']);
+            let empty = |c: char| c.is_whitespace() || ",)]}".contains(c);
+            !text[..option.start()].ends_with(['"', '\''])
+                && !inside.starts_with(empty)
+                && !inside.starts_with("--")
+        };
         let value = caps.get(2).or_else(|| caps.get(3));
+        let value = value.or_else(|| caps.get(4).filter(starts_value));
         let is_secret = |value: &regex::Match| {
             let bare = value
                 .as_str()
                 .trim_matches(['"', '\'', '\\', ',', ';', ')', ']', '}']);
             let is_count = !bare.is_empty() && bare.bytes().all(|b| b.is_ascii_digit());
-            !(keeps_count && is_count) && !is_plain_option(option.as_str(), value.as_str())
+            !(keeps_count && is_count && is_count_option(option.as_str()))
+                && !is_plain_option(option.as_str(), value.as_str())
         };
         let Some(value) = value.filter(is_secret) else {
             at = option.end();
             continue;
         };
-        at = whole.end();
+        // A value can touch or hold the next option (`x--password Y`). The search goes on at the
+        // last `--` of the value, so the value of that option goes too (#1702).
+        let next = value.as_str().rfind("--");
+        at = next.map_or(whole.end(), |i| value.start() + i);
         let secret = option_secret(value.as_str());
         let start = value.start() + secret.start;
         spans.push(Span {
@@ -457,7 +549,7 @@ fn find_option_spans(text: &str, regex: &Regex, keeps_count: bool, spans: &mut V
             end: value.start() + secret.end,
             key: option.start()..start,
             separator: "",
-            covers: at,
+            covers: whole.end(),
         });
     }
 }
@@ -466,11 +558,12 @@ fn find_option_spans(text: &str, regex: &Regex, keeps_count: bool, spans: &mut V
 /// secret key, a `NAMED_KEY`, `LISTED_KEY` or `LINE_KEY` key, or `token`, `api_key`, `authorization` or `bearer` with `:` or
 /// `=`, or the word `bearer`, `token` or `api_key` with only white space before the bracket
 /// (`invalid token {"v": "x"}`).
-fn bracket_value_regex() -> &'static Regex {
-    static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
+fn bracket_value_regex(text: &str) -> &'static Regex {
+    static REGEXES: [OnceLock<Regex>; 2] = [const { OnceLock::new() }; 2];
+    let (index, spaced) = spaced_key_alternative(text);
+    REGEXES[index].get_or_init(|| {
         Regex::new(&format!(
-            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|{LISTED_KEY}|{LINE_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]|(--(?:{SECRET_KEY}|{LISTED_KEY}|{LINE_KEY}|{TOKEN_KEY}|{AUTHORIZATION_KEY}))\s+[\[{{]"#
+            r#"(?i)(?:\\?["'])?({SECRET_KEY}|{NAMED_KEY}|{LISTED_KEY}{spaced}|{LINE_KEY}|[a-z0-9_-]*(?:token|api[_-]?key|authorization|bearer))(?:\\?["'])?\s*[:=]\s*(?:[A-Za-z_][A-Za-z0-9_:]*\s*\(\s*)*(?:[A-Za-z_][A-Za-z0-9_:]*\s*)?[\[{{]|(bearer|token|api[_-]?key)\b\s+[\[{{]|(--(?:{SECRET_KEY}|{LISTED_KEY}|{LINE_KEY}|{TOKEN_KEY}|{AUTHORIZATION_KEY}|{NAMED_KEY}))\s+[\[{{]"#
         ))
         .expect("valid regex")
     })
@@ -481,7 +574,8 @@ fn bracket_value_regex() -> &'static Regex {
 fn redact_bracket_values(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = 0;
-    while let Some(caps) = bracket_value_regex().captures(&text[rest..]) {
+    let regex = bracket_value_regex(text);
+    while let Some(caps) = regex.captures(&text[rest..]) {
         let whole = caps.get(0).expect("group 0");
         let key = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3));
         let key = key.expect("a key group");
@@ -620,7 +714,7 @@ fn redact_key_values(text: &str) -> String {
     find_spans(text, authorization_regex(), ": ", all, &mut spans);
     find_spans(text, secret_value_regex(), "=", all, &mut spans);
     find_spans(text, named_value_regex(), "=", is_count, &mut spans);
-    find_spans(text, listed_value_regex(), "=", all, &mut spans);
+    find_spans(text, listed_value_regex(text), "=", all, &mut spans);
     find_spans(text, line_value_regex(), ": ", all, &mut spans);
     find_spans(text, auth_header_regex(), ": ", is_option, &mut spans);
     spans.sort_by_key(|s| s.start);
@@ -738,7 +832,9 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 /// - Values of keys that contain `token`, `api_key`, `apikey`, `authorization` or `bearer` with
 ///   a plural `s` or a camelCase, snake or kebab suffix, and any prefix (`api_keys=X`,
 ///   `access_tokens=X`, `tokenValue=X`, `apiKeyValue: X`, `refreshTokens: X`). A value of such a
-///   key that is only digits stays (`max_tokens: 4096`, `total_tokens=12`).
+///   key that is only digits stays (`max_tokens: 4096`, `total_tokens=12`, also
+///   `tokens=123`). After a command line option, digits stay only when the name tells a number
+///   of tokens (`--max-tokens 4096`).
 ///   A word that only starts with a key word (`tokenizer=bpe`) stays.
 /// - Values of keys that contain `private_key`, `access_key`, `credential`, `session_id`,
 ///   `cookie` (also `Set-Cookie`) or `passphrase`, with `:` or `=` after the key, and the same
@@ -746,6 +842,8 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 ///   `passphrase` value goes to the end of the line. This list is closed: the value of another
 ///   key name stays. The keys `key`, `session`, `access`, `public_key`, `primary_key`,
 ///   `foreign_key` and `key_id` are not secret keys.
+/// - The value after `API key:`, `access key:`, `private key:`, `secret key:` and `session id:`,
+///   with a space in the name.
 /// - The value of each of these keys in a command line option (`--password X`,
 ///   `"--client-secret", "X"`). Between other keys and their values a space is not enough. The
 ///   value of `cookie`, `passphrase` and `authorization` goes to the next option or to the end of
@@ -759,7 +857,14 @@ fn redact(error_msg: &str, profile: Profile) -> String {
 /// - The lower-case words `username` and `password`, anywhere in the text. They become
 ///   `[USERNAME_REDACTED]` and `[PASSWORD_REDACTED]`.
 ///
-/// The time is linear in the length of the text.
+/// This is a best-effort last line of defence: do not put a secret in an error text.
+/// `docs/threat-model.md` in the repository lists the forms that it covers and those that it does
+/// not cover, for example a percent-encoded value or a bare key without a name.
+///
+/// Use it one time for each text. A second pass reads `[REDACTED]` as a value and can remove
+/// characters next to it.
+///
+/// The time is linear in the length of the text. A text that is not ASCII takes longer.
 ///
 /// # Example
 /// ```
@@ -1677,6 +1782,10 @@ mod tests {
             "usage: '--password <PASS-WORD>'.",
             "--password-file /run/p --secret_path p --password-stdin x",
             "--max-tokens 4096 x",
+            "--max-tokens=4096 --max_new_tokens=5 --max-output-tokens 5",
+            "--n_tokens 5 --maxTokens 5 --tokens-used 5 --total-tokens 5",
+            "--prompt-tokens 5 --completion-tokens 5 --tokens-per-minute 5",
+            "the API key is not valid",
             r#""--max-tokens", "4096""#,
             "no password given",
         ] {
@@ -1690,7 +1799,8 @@ mod tests {
         assert_eq!(sanitize_error_for_kit_http(text), want);
     }
 
-    /// Each key of `docs/threat-model.md` in each form (#1699).
+    /// The forms that `docs/threat-model.md` promises: each key in each form, with letters and
+    /// with digits only (#1699, #1702). A form does not leave this table.
     #[test]
     fn sanitize_knows_each_key_in_each_form() {
         let keys = [
@@ -1727,6 +1837,11 @@ mod tests {
             r#"{\"K\": \"V\"}"#,
             "K = 'a V'",
             r#"K: Some("V")"#,
+            r#"K: ["a", "V"]"#,
+            r#""K": {"a": "V"}"#,
+            "K: Bearer V",
+        ];
+        let options = [
             "--K V",
             "--K=V",
             "--K 'a V'",
@@ -1739,21 +1854,120 @@ mod tests {
             "'--K' 'V'",
             "[\n  \"--K\",\n  \"V\",\n]",
             r#"{"cmd": "x --K V"}"#,
+            "--K -V",
+            r#"--K ["a", "V"]"#,
         ];
+        let mut names = Vec::new();
         for key in keys {
-            for (before, after) in affixes {
-                for form in forms {
-                    let text = form.replace('V', "Zq7w");
-                    let text = text.replace('K', &format!("{before}{key}{after}"));
-                    let text = format!("a {text} z");
-                    for clean in [
-                        sanitize_error(&text, false),
-                        sanitize_error_for_kit_http(&text),
-                    ] {
-                        assert!(!clean.contains("Zq7w"), "{text} -> {clean}");
-                    }
-                }
+            names.extend(affixes.map(|(before, after)| format!("{before}{key}{after}")));
+            let title = key[..1].to_uppercase() + &key[1..];
+            names.extend([key.to_uppercase(), format!("{}s", key.to_uppercase())]);
+            names.extend([format!("{title}s"), title]);
+        }
+        let spaced = [
+            "API key",
+            "api keys",
+            "Access key",
+            "private key",
+            "secret key",
+            "session ID",
+        ];
+        let check = |form: &str, name: &str, value: &str| {
+            let text = form.replace('V', "\u{1}").replace('K', name);
+            let text = format!("a {} z", text.replace('\u{1}', value));
+            for clean in [
+                sanitize_error(&text, false),
+                sanitize_error_for_kit_http(&text),
+            ] {
+                assert!(!clean.contains(value), "{text} -> {clean}");
             }
+        };
+        for form in forms {
+            for name in names.iter().map(String::as_str).chain(spaced) {
+                check(form, name, "Zq7w");
+            }
+            // Without an option, digits after a plural key or a key with a suffix are a count.
+            for name in keys.into_iter().chain(spaced) {
+                check(form, name, "98712345678");
+            }
+        }
+        for form in options {
+            for name in &names {
+                check(form, name, "Zq7w");
+                check(form, name, "98712345678");
+            }
+        }
+    }
+
+    /// The digits after an option can be a secret. Only an option whose name tells a number of
+    /// tokens keeps them (#1702). A part of a word, such as `count` in `account`, does not count.
+    #[test]
+    fn sanitize_removes_digits_after_an_option_that_is_not_a_count() {
+        for name in [
+            "Bearers",
+            "apikeys",
+            "TOKENs",
+            "account-tokens",
+            "admin-tokens",
+            "enum-tokens",
+            "superTokens",
+            "max-api-keys",
+        ] {
+            for separator in [" ", "="] {
+                let text = format!("a --{name}{separator}98712345678 z");
+                let want = format!("a --{name}{separator}[REDACTED] z");
+                assert_eq!(sanitize_error_for_kit_http(&text), want);
+            }
+        }
+        // A key that is not a `token` key with a plural or a suffix has no count.
+        for name in ["max-token", "max-password", "max-passphrases"] {
+            for separator in [" ", "="] {
+                let text = format!("a --{name}{separator}98712345678 z");
+                let clean = sanitize_error_for_kit_http(&text);
+                assert!(!clean.contains("98712345678"), "{text} -> {clean}");
+            }
+        }
+    }
+
+    /// A shell joins a quoted value to the option in front of it (#1702). A quote around the
+    /// option itself closes there, so a text about the option stays.
+    #[test]
+    fn sanitize_redacts_a_quoted_value_that_touches_its_option() {
+        for name in [
+            "password",
+            "pwd",
+            "apikey",
+            "cookie",
+            "session_id",
+            "Bearers",
+        ] {
+            for value in ["'Zq7w'", "\"Zq7w\"", "'Zq7w", "\"Zq7w 2\""] {
+                let text = format!("a --{name}{value}");
+                let clean = sanitize_error_for_kit_http(&text);
+                assert!(!clean.contains("Zq7w"), "{text} -> {clean}");
+            }
+        }
+        for text in [
+            "unexpected '--password' found",
+            "run x --x_pwd'--verbose'",
+            r#"{"cmd": "x --password"}"#,
+            "run x --password' (no value)",
+        ] {
+            assert_eq!(sanitize_error_for_kit_http(text), text);
+        }
+    }
+
+    /// An unquoted value can touch the next option. The value of that option goes too (#1702).
+    #[test]
+    fn sanitize_finds_an_option_that_touches_the_value_before_it() {
+        for text in [
+            "--token w--pwd Zq7w",
+            "--apikey 4--password Zq7w",
+            "--bearer s--db-password 'Zq7w'",
+            "--max-session_ids Basic x'--mypasswordValue' 'Zq7w'",
+        ] {
+            let clean = sanitize_error_for_kit_http(text);
+            assert!(!clean.contains("Zq7w"), "{text} -> {clean}");
         }
     }
 
