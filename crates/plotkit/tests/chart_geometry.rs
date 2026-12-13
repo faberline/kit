@@ -97,7 +97,7 @@ fn annotations_use_the_axes_of_category_charts() {
     for series in [bar, boxes, violins, stacked, heat.clone()] {
         let chart = Chart::new().add_series(series);
         let x = line_at(chart, ReferenceLineAnnotation::vertical(1.0), "x1");
-        assert_eq!(x, 615.0);
+        assert_eq!(x, 600.0);
     }
 
     // Row 0 of a heatmap is at the top.
@@ -107,7 +107,7 @@ fn annotations_use_the_axes_of_category_charts() {
         .to_svg()
         .unwrap();
     let text = svg.lines().find(|l| l.contains(">here<")).unwrap();
-    assert_eq!((number(text, "x"), number(text, "y")), (615.0, 167.5));
+    assert_eq!((number(text, "x"), number(text, "y")), (600.0, 167.5));
 }
 
 #[test]
@@ -143,9 +143,9 @@ fn a_narrow_violin_is_at_its_values() {
         points.iter().all(|p| (294.4..=295.6).contains(&p.1)),
         "{path}"
     );
-    // The widest point has the full half width of 148 around the centre 245.
+    // The widest point has the full half width of 144 around the centre 240.
     let widest = points.iter().map(|p| p.0).fold(0.0, f64::max);
-    assert_eq!(widest, 393.0, "{path}");
+    assert_eq!(widest, 384.0, "{path}");
 }
 
 #[test]
@@ -159,8 +159,8 @@ fn a_long_y_tick_label_is_inside_the_chart() {
     let histogram = DataSeries::histogram([vec![1.0; 2], vec![2.0]].concat(), 2);
     for (chart, room) in [
         (Chart::new().add_series(line()), 0.0),
-        // The rotated y axis label ends near x = 18.
-        (Chart::new().add_series(line()).y_label("bytes"), 18.0),
+        // The rotated y axis label has its baseline at x = 15.
+        (Chart::new().add_series(line()).y_label("bytes"), 14.0),
         (Chart::new().add_series(heat), 0.0),
         (
             Chart::new()
@@ -172,14 +172,19 @@ fn a_long_y_tick_label_is_inside_the_chart() {
     ] {
         let svg = chart.to_svg().unwrap();
         for (x, label) in texts(&svg, "end") {
-            // A digit is about 0.55 of the font size of 12, and a letter of 9.6 about the same.
-            let width = label.len() as f64 * if label.contains(' ') { 4.8 } else { 6.6 };
+            // A digit is about 0.55 of the font size of 12. The row label is
+            // about 67 pixels at its size of 9.6.
+            let width = if label.contains(' ') {
+                67.0
+            } else {
+                label.len() as f64 * 6.6
+            };
             assert!(x - width >= room, "{label} ends at {x}");
         }
     }
 
     // A label that fits does not move the plot area, with a y label or without.
-    let short = DataSeries::line(vec![0.0, 1.0], vec![0.0, 10_000.0]);
+    let short = DataSeries::line(vec![0.0, 1.0], vec![0.0, 500_000.0]);
     for chart in [
         Chart::new().add_series(short.clone()),
         Chart::new().add_series(short).y_label("n"),
@@ -188,24 +193,25 @@ fn a_long_y_tick_label_is_inside_the_chart() {
         assert!(texts(&svg, "end").iter().all(|(x, _)| *x == 55.0), "{svg}");
     }
 
+    // Capital letters are wider than small ones.
+    let svg = svg_of(DataSeries::Heatmap {
+        data: vec![vec![1.0]],
+        x_labels: None,
+        y_labels: Some(vec!["MEAN DAILY LOAD".into()]),
+    });
+    assert!(texts(&svg, "end")[0].0 >= 90.0, "{svg}");
+
     // A very long label takes at most half of a small chart.
     let svg = Chart::new()
-        .size(200.0, 200.0)
+        .size(400.0, 300.0)
         .add_series(DataSeries::Heatmap {
-            data: vec![vec![1.0]],
+            data: vec![vec![1.0], vec![2.0]],
             x_labels: None,
-            y_labels: Some(vec!["x".repeat(500), "宽".into()]),
+            y_labels: Some(vec!["x".repeat(500), "宽".repeat(8)]),
         })
-        .add_series(DataSeries::heatmap(vec![vec![1.0], vec![2.0]]))
-        .to_svg();
-    // Two row labels for one row are too many, so use two rows.
-    assert!(svg.is_err());
-    let svg = svg_of(DataSeries::Heatmap {
-        data: vec![vec![1.0], vec![2.0]],
-        x_labels: None,
-        y_labels: Some(vec!["x".repeat(500), "宽".repeat(8)]),
-    });
-    assert!(texts(&svg, "end").iter().all(|(x, _)| *x == 395.0), "{svg}");
+        .to_svg()
+        .unwrap();
+    assert!(texts(&svg, "end").iter().all(|(x, _)| *x == 195.0), "{svg}");
 }
 
 #[test]
@@ -225,12 +231,9 @@ fn inputs_of_different_lengths_are_refused() {
         DataSeries::bar(names(2), v(3)),
         DataSeries::bar(names(3), v(2)),
         DataSeries::stacked_bar(names(2), set(3)),
-        DataSeries::stacked_bar(names(2), set(1)),
         DataSeries::polar(names(3), set(2)),
         DataSeries::pie(names(3), v(2)),
         DataSeries::donut(names(3), v(2), 0.5),
-        DataSeries::box_plot(vec![v(2)], names(2)),
-        DataSeries::violin(vec![v(2)], names(2)),
         heat(3, 1),
         heat(2, 2),
     ] {
@@ -240,12 +243,19 @@ fn inputs_of_different_lengths_are_refused() {
             "{series:?}: {result:?}"
         );
     }
-    // Fewer labels than items are allowed: the other items have no label.
+    // Fewer labels than items are allowed: the other items have no label. A box
+    // plot or violin also takes more labels than groups.
     for series in [
         DataSeries::pie(names(1), v(3)),
         DataSeries::box_plot(vec![v(2), v(2)], names(1)),
         DataSeries::violin(vec![v(2), v(2)], names(1)),
+        DataSeries::box_plot(vec![v(2)], names(3)),
+        DataSeries::violin(vec![v(2)], names(3)),
         heat(1, 0),
+        // A short stacked bar dataset, and bars without labels.
+        DataSeries::stacked_bar(names(2), set(1)),
+        DataSeries::stacked_bar(vec![], set(2)),
+        DataSeries::bar(vec![], v(1)),
     ] {
         assert!(Chart::new().add_series(series).to_svg().is_ok());
     }
@@ -278,8 +288,8 @@ fn the_labels_of_one_axis_have_one_form() {
         ["0", "200000", "400000", "600000", "800000", "1000000"]
     );
     assert_eq!(
-        labels(vec![0.0, 0.015], "end"),
-        ["0", "0.005", "0.01", "0.015"]
+        labels(vec![0.0, 0.012], "end"),
+        ["0", "0.002", "0.004", "0.006", "0.008", "0.01", "0.012"]
     );
     // One form is enough: the short one stays.
     assert_eq!(labels(vec![0.0, 4e6], "end")[1], "1.0e6");

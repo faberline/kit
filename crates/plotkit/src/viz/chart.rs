@@ -136,6 +136,13 @@ impl Chart {
 
     /// Add an annotation overlay.
     ///
+    /// A position is in data units. On a category axis (the x axis of a bar,
+    /// stacked bar, box plot or violin chart, and both axes of a heatmap) the
+    /// value 0 is the centre of the first position, 1 of the second one, and so
+    /// on. Row 0 of a heatmap is at the top. A chart without axes, such as a
+    /// pie, takes the position in pixels. The axes are those of the line,
+    /// scatter and area series, or else of the first series that draws axes.
+    ///
     /// # Examples
     ///
     /// ```

@@ -1,12 +1,20 @@
 //! Pure SVG renderer for charts — core struct, primitives, and dispatch.
 
-use super::svg_series::{bar_group, box_y_ticks, finite_groups, histogram_axes};
+use super::svg_series::{
+    bar_group, box_y_ticks, finite_groups, histogram_axes, stacked_y_ticks, violin_y_ticks,
+};
 use crate::viz::annotation::Annotation;
 use crate::viz::axis::{fraction, TickInfo};
 use crate::viz::chart::MAX_HISTOGRAM_BINS;
 use crate::viz::error::{Result, VizError};
 use crate::viz::series_data::DataSeries;
 use crate::viz::style::{series_color, ChartStyle, Color};
+
+/// The pixels between a y tick label and the y axis.
+const Y_LABEL_GAP: f64 = 5.0;
+
+/// The room at the left edge for the y axis label. Its baseline is at x = 15.
+const Y_LABEL_END: f64 = 14.0;
 
 /// SVG renderer that builds an SVG string from chart elements.
 pub struct SvgRenderer {
@@ -61,6 +69,15 @@ impl SvgRenderer {
         }
     }
 
+    /// Make the left margin wide enough for the longest y tick label, so that
+    /// no label is cut off (#1707). The margin keeps its size when the labels
+    /// fit, and it is at most half of the chart.
+    fn fit_left_margin(&mut self, series: &[DataSeries], style: &ChartStyle, room: f64) {
+        let default = Self::new(self.width, self.height).margin.left;
+        let needed = y_labels_width(series, style) + Y_LABEL_GAP + room;
+        self.margin.left = default.max(needed.min(self.width / 2.0));
+    }
+
     pub(crate) fn plot_width(&self) -> f64 {
         self.width - self.margin.left - self.margin.right
     }
@@ -71,7 +88,7 @@ impl SvgRenderer {
 
     /// Refuse a canvas that is not finite and positive, and a series that the
     /// renderer cannot draw: a histogram with more than `MAX_HISTOGRAM_BINS`
-    /// bins.
+    /// bins, or inputs of different lengths.
     fn check(&self, series: &[DataSeries]) -> Result<()> {
         if !(self.width.is_finite()
             && self.height.is_finite()
@@ -91,6 +108,7 @@ impl SvgRenderer {
                     )));
                 }
             }
+            check_lengths(s)?;
         }
         Ok(())
     }
@@ -100,15 +118,37 @@ impl SvgRenderer {
     /// # Errors
     ///
     /// Returns [`VizError::InvalidParameter`] when the canvas size is not
-    /// finite and positive, or when a histogram has more than 10 000 bins.
+    /// finite and positive, when a histogram has more than 10 000 bins, or when
+    /// the inputs of a series have different lengths:
+    ///
+    /// - the `x` and `y` of a line, scatter or area series;
+    /// - the `labels` and `values` of a bar series;
+    /// - the `values` of a polar dataset and its `axis_labels`.
+    ///
+    /// A stacked bar dataset must not have more values than labels, and a value
+    /// that it does not have is 0. A bar or stacked bar series without labels
+    /// draws nothing. A pie, donut or heatmap can have fewer labels than items,
+    /// but not more.
     pub fn render(
         &mut self,
         title: &Option<String>,
         series: &[DataSeries],
         style: &ChartStyle,
     ) -> Result<String> {
+        self.render_with_room(title, series, style, 0.0)
+    }
+
+    /// [`Self::render`] with `room` pixels free at the left of the y tick labels.
+    fn render_with_room(
+        &mut self,
+        title: &Option<String>,
+        series: &[DataSeries],
+        style: &ChartStyle,
+        room: f64,
+    ) -> Result<String> {
         self.check(series)?;
         self.elements.clear();
+        self.fit_left_margin(series, style, room);
         self.font_family = escape_xml(&style.font_family);
 
         // Background
@@ -277,8 +317,10 @@ impl SvgRenderer {
         style: &ChartStyle,
         annotations: &[Annotation],
     ) -> Result<String> {
-        // Use the standard render pipeline first
-        let svg = self.render(title, series, style)?;
+        // Use the standard render pipeline first. The y axis label takes room
+        // at the left of the tick labels.
+        let y_label_room = y_label.as_ref().map_or(0.0, |_| Y_LABEL_END);
+        let svg = self.render_with_room(title, series, style, y_label_room)?;
 
         if annotations.is_empty() && x_label.is_none() && y_label.is_none() {
             return Ok(svg);
@@ -492,6 +534,134 @@ impl SvgRenderer {
 
 // ── Free functions used by other submodules ────────────────────────────
 
+/// Refuse a series whose inputs do not have the lengths that belong together,
+/// so no value is dropped without an error (#1707).
+fn check_lengths(series: &DataSeries) -> Result<()> {
+    let same = |a: &str, n: usize, b: &str, m: usize| {
+        if n == m {
+            Ok(())
+        } else {
+            Err(VizError::InvalidParameter(format!(
+                "{n} {a} and {m} {b} must have the same length"
+            )))
+        }
+    };
+    let at_most = |labels: usize, items: usize, name: &str| {
+        if labels <= items {
+            Ok(())
+        } else {
+            Err(VizError::InvalidParameter(format!(
+                "{labels} labels are more than the {items} {name}"
+            )))
+        }
+    };
+    match series {
+        DataSeries::Line { x, y, .. }
+        | DataSeries::Scatter { x, y, .. }
+        | DataSeries::Area { x, y, .. } => same("x values", x.len(), "y values", y.len()),
+        // A bar or stacked bar series without labels draws nothing.
+        DataSeries::Bar { labels, values, .. } if !labels.is_empty() => {
+            same("labels", labels.len(), "values", values.len())
+        }
+        // A short dataset is allowed: a value that it does not have is 0.
+        DataSeries::StackedBar { labels, datasets } if !labels.is_empty() => {
+            datasets.iter().try_for_each(|(_, v)| {
+                if v.len() <= labels.len() {
+                    Ok(())
+                } else {
+                    Err(VizError::InvalidParameter(format!(
+                        "{} values of a dataset are more than the {} labels",
+                        v.len(),
+                        labels.len()
+                    )))
+                }
+            })
+        }
+        DataSeries::Polar {
+            axis_labels,
+            datasets,
+        } => datasets.iter().try_for_each(|(_, v)| {
+            same(
+                "axis labels",
+                axis_labels.len(),
+                "values of a dataset",
+                v.len(),
+            )
+        }),
+        DataSeries::Pie { labels, values } | DataSeries::Donut { labels, values, .. } => {
+            at_most(labels.len(), values.len(), "values")
+        }
+        DataSeries::Heatmap {
+            data,
+            x_labels,
+            y_labels,
+        } => {
+            let columns = data.iter().map(Vec::len).max().unwrap_or(0);
+            at_most(x_labels.as_ref().map_or(0, Vec::len), columns, "columns")?;
+            at_most(y_labels.as_ref().map_or(0, Vec::len), data.len(), "rows")
+        }
+        // A box plot or violin draws no label without a group. A histogram has
+        // one input, and a surface can have missing cells.
+        DataSeries::Bar { .. }
+        | DataSeries::StackedBar { .. }
+        | DataSeries::BoxPlot { .. }
+        | DataSeries::Violin { .. }
+        | DataSeries::Histogram { .. }
+        | DataSeries::Surface3D { .. } => Ok(()),
+    }
+}
+
+/// An estimate of the width of a text in pixels, for a font of `size` pixels.
+/// The estimate is for a sans-serif font: the renderer cannot measure text.
+fn text_width(text: &str, size: f64) -> f64 {
+    let ems: f64 = text
+        .chars()
+        .map(|c| match c {
+            '.' | ',' | ':' | ' ' | 'i' | 'l' => 0.3,
+            '-' => 0.35,
+            'm' | 'w' | 'M' | 'W' => 0.85,
+            c if c.is_ascii_uppercase() => 0.67,
+            c if c.is_ascii() => 0.56,
+            _ => 1.0,
+        })
+        .sum();
+    ems * size
+}
+
+/// The width of the longest label at the left of a y axis, or 0.
+fn y_labels_width(series: &[DataSeries], style: &ChartStyle) -> f64 {
+    let ticks = |info: &TickInfo| {
+        info.ticks
+            .iter()
+            .map(|&t| text_width(&info.label(t), style.font_size))
+            .fold(0.0, f64::max)
+    };
+    // Line, scatter and area series share one y axis, and so do all bar
+    // series and all histograms. Each other series draws its own.
+    let shared = [
+        shared_axes(series).map(|a| a.y),
+        bar_group(series).map(|g| g.y),
+        histogram_axes(series).map(|a| a.y),
+    ];
+    let own = series.iter().map(|s| match s {
+        DataSeries::Bar { .. } | DataSeries::Histogram { .. } => 0.0,
+        DataSeries::Heatmap { y_labels, .. } => y_labels
+            .iter()
+            .flatten()
+            .map(|l| text_width(l, style.font_size * 0.8))
+            .fold(0.0, f64::max),
+        _ => own_axes_ticks(std::slice::from_ref(s))
+            .1
+            .map_or(0.0, |y| ticks(&y)),
+    });
+    shared
+        .iter()
+        .flatten()
+        .map(ticks)
+        .chain(own)
+        .fold(0.0, f64::max)
+}
+
 /// X and Y ticks shared by all Line, Scatter and Area series of one chart.
 pub(crate) struct SharedAxes {
     pub(crate) x: TickInfo,
@@ -545,16 +715,38 @@ fn shared_axes(series: &[DataSeries]) -> Option<SharedAxes> {
     })
 }
 
-/// Ticks of the first Bar, Histogram or BoxPlot series, which draw their own axes.
-/// A bar or box chart has category x values, so it has no x ticks.
+/// The axis of `n` categories, or of the `n` columns or rows of a heatmap. A
+/// position is 0 to `n - 1`, at the centre of its part of the axis.
+fn category_axis(n: usize) -> TickInfo {
+    TickInfo::new(-0.5, n as f64 - 0.5, Vec::new(), 1.0)
+}
+
+/// The axes of the first series that draws its own axes. An axis is `None`
+/// when the series draws nothing.
 fn own_axes_ticks(series: &[DataSeries]) -> (Option<TickInfo>, Option<TickInfo>) {
     series
         .iter()
         .find_map(|s| match s {
-            DataSeries::Bar { .. } => bar_group(series).map(|g| (None, Some(g.y))),
+            DataSeries::Bar { .. } => {
+                bar_group(series).map(|g| (Some(category_axis(g.positions)), Some(g.y)))
+            }
             DataSeries::Histogram { .. } => histogram_axes(series).map(|a| (Some(a.x), Some(a.y))),
-            DataSeries::BoxPlot { data, .. } => {
-                box_y_ticks(&finite_groups(data)).map(|y| (None, Some(y)))
+            DataSeries::BoxPlot { data, .. } => box_y_ticks(&finite_groups(data))
+                .map(|y| (Some(category_axis(data.len())), Some(y))),
+            DataSeries::Violin { data, .. } => violin_y_ticks(&finite_groups(data))
+                .map(|y| (Some(category_axis(data.len())), Some(y))),
+            DataSeries::StackedBar { labels, datasets }
+                if !labels.is_empty() && !datasets.is_empty() =>
+            {
+                let y = stacked_y_ticks(labels.len(), datasets);
+                Some((Some(category_axis(labels.len())), Some(y)))
+            }
+            DataSeries::Heatmap { data, .. } => {
+                let columns = data.iter().map(Vec::len).max().filter(|&n| n > 0)?;
+                // Row 0 is at the top, so the y axis runs down.
+                let mut rows = category_axis(data.len());
+                std::mem::swap(&mut rows.min, &mut rows.max);
+                Some((Some(category_axis(columns)), Some(rows)))
             }
             _ => None,
         })
