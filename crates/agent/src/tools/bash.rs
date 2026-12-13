@@ -1445,6 +1445,24 @@ mod tests {
         }
     }
 
+    /// The drain time can end while a slow `on_output` still has lines to read. Then the time
+    /// starts again. A single thread does not turn the timer between two buffered lines, so only
+    /// a runtime with more threads takes this path.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_reader_gets_each_line_when_the_drain_time_ends_early() {
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let mut lines = 0;
+        let on_output = |_| {
+            lines += 1;
+            std::thread::sleep(Duration::from_micros(100));
+        };
+        let command = "seq 1 3000; sleep 30 &";
+        let code = tool.execute_streaming(command, None, on_output).await;
+        assert_eq!(code.unwrap(), 0);
+        assert_eq!(lines, 3000);
+    }
+
     /// The text after the last newline was lost when a background process held the pipes.
     #[cfg(unix)]
     #[tokio::test]
