@@ -630,6 +630,7 @@ mod tests {
     }
 
     /// The sum of `data` without a rounding error before the last step (Shewchuk), over the number.
+    #[cfg(feature = "ts")]
     fn exact_mean(data: &[f64]) -> f64 {
         let mut parts: Vec<f64> = Vec::new();
         for &value in data {

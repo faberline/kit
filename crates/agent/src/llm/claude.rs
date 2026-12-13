@@ -1186,8 +1186,15 @@ mod tests {
     #[test]
     fn a_user_message_without_text_is_left_out() {
         let provider = ClaudeProvider::new("test-key").unwrap();
-        let messages = [Message::user(""), Message::user(" \n"), Message::user("a")];
-        let (_, out) = provider.convert_messages(&messages).unwrap();
+        let messages = [
+            Message::system("s"),
+            Message::system("t"),
+            Message::user(""),
+            Message::user(" \n"),
+            Message::user("a"),
+        ];
+        let (system, out) = provider.convert_messages(&messages).unwrap();
+        assert_eq!(system, "s\n\nt");
         assert_eq!(out.len(), 1);
 
         let messages = [Message::system("s"), Message::user(" ")];

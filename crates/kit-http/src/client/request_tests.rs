@@ -295,10 +295,13 @@ fn build_reqwest_invalid_multipart_mime_is_error() {
         MultipartField::new("f".to_string(), Vec::new()).with_mime_type("not a mime".to_string());
     let extracted =
         ExtractedRequest::from(Request::post("http://127.0.0.1:1/bad").multipart(vec![field]));
-    match extracted.build_reqwest(&reqwest::Client::new(), None) {
-        Err(HttpError::InvalidRequest(msg)) => assert!(msg.starts_with("invalid MIME type")),
-        other => panic!("expected InvalidRequest, got {:?}", other.map(|_| ())),
-    }
+    let error = extracted
+        .build_reqwest(&reqwest::Client::new(), None)
+        .unwrap_err();
+    assert!(
+        matches!(&error, HttpError::InvalidRequest(m) if m.starts_with("invalid MIME type")),
+        "{error}"
+    );
 }
 
 #[test]
