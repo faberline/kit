@@ -347,7 +347,8 @@ impl Tool for WriteFileTool {
 /// The line breaks of the file stay. `read_file` does not show the `\r` of the line break `\r\n`,
 /// so a `\n` in `old_string` and in `new_string` means `\r\n` when the file has only this line
 /// break. In a file with both line breaks, a `\n` in `old_string` is each of the two, and the new
-/// text gets the line break of its place. An `old_string` with a `\r` is only the text as it is.
+/// text gets the line break of its place. An `old_string` with a `\r` is the text as it is, or, when
+/// the file does not have it, the text with only `\r\n`.
 pub struct EditFileTool {
     policy: Arc<SecurityPolicy>,
 }
@@ -393,7 +394,8 @@ impl EditFileTool {
         let is_mixed = crlf_breaks > 0 && crlf_breaks < breaks;
         let mixed = (is_mixed && !args.old_string.contains('\r'))
             .then(|| (MixedBreaks::new(&content), with_crlf(&args.new_string)));
-        if crlf_breaks > 0 && crlf_breaks == breaks {
+        let is_there = mixed.is_some() || content.contains(&args.old_string);
+        if crlf_breaks > 0 && (crlf_breaks == breaks || !is_there) {
             args.old_string = with_crlf(&args.old_string);
             args.new_string = with_crlf(&args.new_string);
         }
@@ -1419,6 +1421,8 @@ mod tests {
             ("a\nb\r\nc", "c", "x\ny", "a\nb\r\nx\r\ny"),
             ("a\nb\r\n\r\r\n", "b\n", "x", "a\nx\r\r\n"),
             ("a\nb\r\nc", "b\r\n", "x\n", "a\nx\nc"),
+            // The file has the old text only with `\r\n`.
+            ("a\nb\r\nc\r\n", "b\r\nc\n", "x\n", "a\nx\r\n"),
         ] {
             std::fs::write(&path, before).unwrap();
             let args = serde_json::json!({
