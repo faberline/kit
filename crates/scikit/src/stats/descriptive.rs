@@ -2,7 +2,7 @@
 //!
 //! Implements advanced statistical measures: skewness, kurtosis, z-scores, moments.
 
-use crate::mean::mean_of;
+use crate::mean::{mean_and_rest, mean_of};
 
 /// The value at the part `t` (above 0, below 1) of the way from `a` to `b`, as NumPy computes it.
 /// It is never outside of `a` and `b`, and the value of two equal numbers is that number.
@@ -41,9 +41,9 @@ pub fn skew(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let mean = mean_of(data);
-    let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
-    let m3: f64 = data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
+    let (mean, rest) = mean_and_rest(data);
+    let m2: f64 = data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / n;
+    let m3: f64 = data.iter().map(|&x| (x - mean - rest).powi(3)).sum::<f64>() / n;
 
     if is_constant(m2, mean) {
         return f64::NAN;
@@ -71,9 +71,9 @@ pub fn kurtosis(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let mean = mean_of(data);
-    let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
-    let m4: f64 = data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
+    let (mean, rest) = mean_and_rest(data);
+    let m2: f64 = data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / n;
+    let m4: f64 = data.iter().map(|&x| (x - mean - rest).powi(4)).sum::<f64>() / n;
 
     if is_constant(m2, mean) {
         return f64::NAN;
@@ -98,15 +98,15 @@ pub fn zscore(data: &[f64]) -> Vec<f64> {
         return vec![f64::NAN; data.len()];
     }
 
-    let mean = mean_of(data);
-    let ss: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum();
+    let (mean, rest) = mean_and_rest(data);
+    let ss: f64 = data.iter().map(|&x| (x - mean - rest).powi(2)).sum();
     let std = (ss / (n - 1.0)).sqrt();
 
     if is_constant(ss / n, mean) {
         return vec![f64::NAN; data.len()];
     }
 
-    data.iter().map(|&x| (x - mean) / std).collect()
+    data.iter().map(|&x| (x - mean - rest) / std).collect()
 }
 
 /// Calculate the nth central moment.
@@ -117,8 +117,8 @@ pub fn moment(data: &[f64], n: i32) -> f64 {
         return f64::NAN;
     }
 
-    let mean = mean_of(data);
-    data.iter().map(|&x| (x - mean).powi(n)).sum::<f64>() / data.len() as f64
+    let (mean, rest) = mean_and_rest(data);
+    data.iter().map(|&x| (x - mean - rest).powi(n)).sum::<f64>() / data.len() as f64
 }
 
 /// Calculate the nth raw moment.
@@ -292,8 +292,8 @@ pub fn sem(data: &[f64]) -> f64 {
     }
 
     let n = data.len() as f64;
-    let mean = mean_of(data);
-    let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let (mean, rest) = mean_and_rest(data);
+    let std = (data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     std / n.sqrt()
 }
 
@@ -306,13 +306,13 @@ pub fn variation(data: &[f64]) -> f64 {
     }
 
     let n = data.len() as f64;
-    let mean = mean_of(data);
+    let (mean, rest) = mean_and_rest(data);
 
     if mean == 0.0 {
         return f64::NAN;
     }
 
-    let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let std = (data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     std / mean.abs()
 }
 
@@ -375,10 +375,10 @@ pub struct DescribeResult {
 pub fn describe(data: &[f64]) -> DescribeResult {
     let n = data.len() as f64;
 
-    let mean = mean_of(data);
+    let (mean, rest) = mean_and_rest(data);
 
     let std = if n > 1.0 {
-        (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
+        (data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
     } else {
         f64::NAN
     };

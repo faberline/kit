@@ -8,10 +8,13 @@ use super::error::{Result, TsError};
 
 /// Tell if a variance is only rounding noise of a constant series.
 ///
-/// `scale` is the largest absolute value of the series and `n` its length.
-/// The limit depends on the scale, so a series of tiny values is not constant.
-pub(super) fn is_constant(var: f64, scale: f64, n: usize) -> bool {
-    var <= (f64::EPSILON * scale * n as f64).powi(2)
+/// `scale` is the largest absolute value of the series. The limit depends on the scale, so a
+/// series of tiny values is not constant. The limit is the error of a rounded mean, about
+/// `eps * scale`: deviations that small are only rounding. The limit does not grow with the
+/// length: before, a long series far from 0, such as one million Unix times, was constant
+/// (#1713).
+pub(super) fn is_constant(var: f64, scale: f64) -> bool {
+    var <= (2.0 * f64::EPSILON * scale).powi(2)
 }
 
 /// Compute the autocorrelation function for lags 0..=max_lag.
@@ -28,11 +31,13 @@ pub fn acf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
     }
     let max_lag = max_lag.min(n - 1);
 
-    let mean = crate::mean::mean_of(data);
-    let var: f64 = data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64;
+    // Far from 0 the rounded mean has an error as large as the deviations. `rest` is that error.
+    let (mean, rest) = crate::mean::mean_and_rest(data);
+    let dev = |x: f64| x - mean - rest;
+    let var: f64 = data.iter().map(|&x| dev(x).powi(2)).sum::<f64>() / n as f64;
 
     let scale = data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    if is_constant(var, scale, n) {
+    if is_constant(var, scale) {
         // Constant series
         let mut result = vec![0.0; max_lag + 1];
         result[0] = 1.0;
@@ -42,7 +47,7 @@ pub fn acf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
     let mut result = Vec::with_capacity(max_lag + 1);
     for k in 0..=max_lag {
         let cov: f64 = (0..n - k)
-            .map(|i| (data[i] - mean) * (data[i + k] - mean))
+            .map(|i| dev(data[i]) * dev(data[i + k]))
             .sum::<f64>()
             / n as f64;
         result.push(cov / var);

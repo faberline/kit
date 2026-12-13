@@ -3,7 +3,7 @@
 //! Implements t-tests, ANOVA, chi-square tests, and correlation tests.
 
 use super::distributions::{chi2_sf, f_sf, student_t_two_sided_p, ContinuousDistribution, Normal};
-use crate::mean::{add_exact, mean_of};
+use crate::mean::{mean_and_rest, mean_of, rounded_away};
 use std::cmp::Ordering;
 
 /// Result of a statistical test.
@@ -61,15 +61,21 @@ pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
-    let mean = mean_of(sample);
-    let var: f64 = sample.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    // Far from 0 the rounded mean has an error as large as the deviations. `rest` is that error.
+    let (mean, rest) = mean_and_rest(sample);
+    let var: f64 = sample
+        .iter()
+        .map(|&x| (x - mean - rest).powi(2))
+        .sum::<f64>()
+        / (n - 1.0);
     let se = (var / n).sqrt();
+    let diff = (mean - popmean) + rest;
 
     if se == 0.0 {
-        return zero_variance_t(mean - popmean);
+        return zero_variance_t(diff);
     }
 
-    let t = (mean - popmean) / se;
+    let t = diff / se;
     let df = n - 1.0;
 
     let pvalue = student_t_two_sided_p(df, t);
@@ -99,29 +105,31 @@ pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
     let n1 = a.len() as f64;
     let n2 = b.len() as f64;
 
-    let mean1 = mean_of(a);
-    let mean2 = mean_of(b);
+    // Each rounded mean and the part that its rounding removed, as in `ttest_1samp`.
+    let (mean1, rest1) = mean_and_rest(a);
+    let (mean2, rest2) = mean_and_rest(b);
 
-    let var1: f64 = a.iter().map(|&x| (x - mean1).powi(2)).sum::<f64>() / (n1 - 1.0);
-    let var2: f64 = b.iter().map(|&x| (x - mean2).powi(2)).sum::<f64>() / (n2 - 1.0);
+    let var1: f64 = a.iter().map(|&x| (x - mean1 - rest1).powi(2)).sum::<f64>() / (n1 - 1.0);
+    let var2: f64 = b.iter().map(|&x| (x - mean2 - rest2).powi(2)).sum::<f64>() / (n2 - 1.0);
+    let diff = (mean1 - mean2) + (rest1 - rest2);
 
     let (t, df) = if equal_var {
         // Pooled variance
         let sp = ((n1 - 1.0) * var1 + (n2 - 1.0) * var2) / (n1 + n2 - 2.0);
         let se = (sp * (1.0 / n1 + 1.0 / n2)).sqrt();
         if se == 0.0 {
-            return zero_variance_t(mean1 - mean2);
+            return zero_variance_t(diff);
         }
-        let t = (mean1 - mean2) / se;
+        let t = diff / se;
         let df = n1 + n2 - 2.0;
         (t, df)
     } else {
         // Welch's t-test
         let se = (var1 / n1 + var2 / n2).sqrt();
         if se == 0.0 {
-            return zero_variance_t(mean1 - mean2);
+            return zero_variance_t(diff);
         }
-        let t = (mean1 - mean2) / se;
+        let t = diff / se;
 
         // Welch-Satterthwaite degrees of freedom
         let num = (var1 / n1 + var2 / n2).powi(2);
@@ -160,19 +168,6 @@ pub fn ttest_rel(a: &[f64], b: &[f64]) -> TestResult {
 // ============================================================================
 // ANOVA
 // ============================================================================
-
-/// The exact mean of `data` minus its rounded mean `mean`. It is 0 for equal values, and when
-/// the sum overflows.
-fn rounded_away(data: &[f64], mean: f64) -> f64 {
-    if data.iter().all(|&x| x == mean) {
-        return 0.0;
-    }
-    let (sum, lost) = data.iter().copied().fold((0.0, 0.0), add_exact);
-    let n = data.len() as f64;
-    // `sum - n * mean` with one rounding
-    let rest = ((-n).mul_add(mean, sum) + lost) / n;
-    Some(rest).filter(|r| r.is_finite()).unwrap_or(0.0)
-}
 
 /// One-way ANOVA.
 ///
@@ -381,13 +376,16 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
 
     let n = x.len() as f64;
 
-    let mean_x = mean_of(x);
-    let mean_y = mean_of(y);
+    // The deviations from the exact means, as in `ttest_1samp`.
+    let (mean_x, rest_x) = mean_and_rest(x);
+    let (mean_y, rest_y) = mean_and_rest(y);
+    let dev_x = |v: f64| v - mean_x - rest_x;
+    let dev_y = |v: f64| v - mean_y - rest_y;
 
     // Divide the deviations by their largest absolute value, as SciPy does.
     // The squares then neither overflow nor underflow, and r does not change.
-    let scale_x = x.iter().fold(0.0_f64, |m, v| m.max((v - mean_x).abs()));
-    let scale_y = y.iter().fold(0.0_f64, |m, v| m.max((v - mean_y).abs()));
+    let scale_x = x.iter().fold(0.0_f64, |m, &v| m.max(dev_x(v).abs()));
+    let scale_y = y.iter().fold(0.0_f64, |m, &v| m.max(dev_y(v).abs()));
 
     // Handle zero variance case
     if scale_x == 0.0 || scale_y == 0.0 {
@@ -399,8 +397,8 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
     let mut var_y = 0.0;
 
     for (&xi, &yi) in x.iter().zip(y.iter()) {
-        let dx = (xi - mean_x) / scale_x;
-        let dy = (yi - mean_y) / scale_y;
+        let dx = dev_x(xi) / scale_x;
+        let dy = dev_y(yi) / scale_y;
         cov += dx * dy;
         var_x += dx * dx;
         var_y += dy * dy;
@@ -496,8 +494,9 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// large: a true 0.05 gives 0.07 for 10,000 values.
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
-    let mean = mean_of(x);
-    let std: f64 = (x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    // The deviations from the exact mean, as in `ttest_1samp`.
+    let (mean, rest) = mean_and_rest(x);
+    let std: f64 = (x.iter().map(|&v| (v - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     // Fewer than 2 values, constant data, NaN and infinity have no valid z-scores.
     if !(std.is_finite() && std > 0.0) {
         return TestResult::new(f64::NAN, f64::NAN);
@@ -512,7 +511,7 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
     // Calculate D statistic
     let mut d = 0.0f64;
     for (i, &xi) in sorted.iter().enumerate() {
-        let z = (xi - mean) / std;
+        let z = (xi - mean - rest) / std;
         let fn_x = (i + 1) as f64 / n;
         let f_x = normal.cdf(z);
 

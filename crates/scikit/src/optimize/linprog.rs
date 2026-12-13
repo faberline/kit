@@ -96,11 +96,13 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
         (x, fun)
     };
 
-    // The pivot thresholds are relative to the scale of the data: the
-    // largest objective coefficient for the entering column, and the largest
-    // entry of the column for the ratio test. An absolute threshold made a
-    // problem with small coefficients look optimal or unbounded.
-    let c_scale = scale_of(&scaled_c);
+    // The pivot thresholds are relative to the scale of the data. An absolute
+    // threshold made a problem with small coefficients look optimal or unbounded.
+    // The reduced cost of a column is `c_j - sum_i c_B[i] * T[i][j]`, so its rounding error
+    // follows the size of these terms, and the threshold of the entering column does too. One
+    // threshold from the largest cost made a small cost next to a large one look like 0
+    // (#1713). The ratio test uses the largest entry of the column.
+    let cost = |var: usize| if var < n { scaled_c[var] } else { 0.0 };
 
     // Build initial simplex tableau with slack variables.
     // Variables: x_0..x_{n-1} (decision), s_0..s_{m-1} (slack)
@@ -143,10 +145,16 @@ pub fn linprog(c: &[f64], a_ub: &[f64], b_ub: &[f64]) -> Result<LinprogResult> {
         let bland = degenerate > total_vars;
         // Find the entering variable.
         let mut pivot_col = None;
-        let mut min_val = -1e-10 * c_scale;
+        let mut min_val = 0.0;
         for j in 0..total_vars {
             let val = tableau[idx(m, j)];
-            if val < min_val {
+            if val >= min_val {
+                continue;
+            }
+            let terms: f64 = (0..m)
+                .map(|i| (cost(basis[i]) * tableau[idx(i, j)]).abs())
+                .sum();
+            if val < -1e-10 * (cost(j).abs() + terms) {
                 min_val = val;
                 pivot_col = Some(j);
                 if bland {

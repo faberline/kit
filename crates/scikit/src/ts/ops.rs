@@ -152,8 +152,13 @@ pub fn expanding_sum(data: &[f64]) -> Vec<f64> {
 
 /// Expanding-window std (population): `result[i] = std(data[0..=i])`.
 ///
-/// Welford's update keeps the precision for values with a large mean. A NaN is
-/// skipped. The result is NaN until two non-NaN values are seen.
+/// Welford's update is more exact than a sum of squares for values with a large mean, but it
+/// rounds the running mean at each step. So the relative error is about
+/// `eps * |mean| / std`, with `eps` about 2.2e-16: about 4e-7 for values near 1.7e9 (Unix
+/// times) with a standard deviation of 1, and 100 % or more when the values differ only in their
+/// last digits (#1713). `stats::describe` computes the standard deviation of all values in
+/// two passes, without this error. A NaN is skipped. The result is NaN until two non-NaN values
+/// are seen.
 pub fn expanding_std(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
     let mut count = 0usize;

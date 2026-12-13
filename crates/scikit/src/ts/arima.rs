@@ -131,13 +131,15 @@ impl ArimaModel {
 
         // Step 1: Difference the series
         let diffed = difference(data, order.d);
-        let mean = crate::mean::mean_of(&diffed);
+        // Far from 0 the rounded mean has an error as large as the deviations. `rest` is
+        // that error, so the centered data have the mean 0 (#1713).
+        let (mean, rest) = crate::mean::mean_and_rest(&diffed);
 
         // Center the data and divide by the largest value. The coefficients do not
         // depend on the unit, and the squares stay in the range of `f64`.
         let scale = diffed.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
         let unit = if scale > 0.0 { scale } else { 1.0 };
-        let centered: Vec<f64> = diffed.iter().map(|x| (x - mean) / unit).collect();
+        let centered: Vec<f64> = diffed.iter().map(|x| (x - mean - rest) / unit).collect();
         if centered.iter().any(|x| !x.is_finite()) {
             return Err(TsError::InvalidParameter(
                 "the data or the differences hold a value that is not finite".into(),
@@ -371,7 +373,7 @@ fn yule_walker(data: &[f64], p: usize, scale: f64) -> Result<Vec<f64>> {
         r[k] /= n as f64;
     }
 
-    if super::acf::is_constant(r[0], scale, n) {
+    if super::acf::is_constant(r[0], scale) {
         return Ok(vec![0.0; p]);
     }
 
@@ -870,7 +872,7 @@ fn hannan_rissanen(data: &[f64], p: usize, q: usize) -> Option<(Vec<f64>, Vec<f6
 fn fit_arma_css(data: &[f64], p: usize, q: usize, scale: f64) -> Result<(Vec<f64>, Vec<f64>)> {
     let n = data.len();
     let variance = data.iter().map(|x| x * x).sum::<f64>() / n as f64;
-    if n <= p.max(q) || super::acf::is_constant(variance, scale, n) {
+    if n <= p.max(q) || super::acf::is_constant(variance, scale) {
         return Ok((vec![0.0; p], vec![0.0; q]));
     }
     let problem = ArmaCss { data, p, q };

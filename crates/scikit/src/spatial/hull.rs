@@ -1,9 +1,14 @@
-//! Convex hull algorithms (Graham scan).
+//! Convex hull algorithms (Andrew's monotone chain).
 
-/// Compute the 2D convex hull using Graham scan.
+/// Compute the 2D convex hull with Andrew's monotone chain.
 ///
-/// Returns indices of points on the hull in counter-clockwise order.
-/// Points are given as `(x, y)` pairs.
+/// Returns indices of points on the hull in counter-clockwise order, from the lowest point (the
+/// left one of two lowest points). Points on an edge are not in the hull. Points are given as
+/// `(x, y)` pairs.
+///
+/// Each turn is the exact sign of a cross product, so nearly collinear points give the hull of
+/// exact arithmetic. Before, an order by angle and a rounded sign could disagree, and the hull
+/// lost a vertex or kept a point inside (#1713).
 ///
 /// The coordinates must be finite. With a NaN coordinate the indices have no meaning, and
 /// [`convex_hull_area`] gives NaN. SciPy raises an error there.
@@ -13,47 +18,45 @@ pub fn convex_hull(points: &[(f64, f64)]) -> Vec<usize> {
         return (0..n).collect();
     }
 
-    // Find the bottom-most point (and leftmost if tied)
-    let mut pivot = 0;
-    for i in 1..n {
-        if points[i].1 < points[pivot].1
-            || (points[i].1 == points[pivot].1 && points[i].0 < points[pivot].0)
-        {
-            pivot = i;
-        }
-    }
-
-    // Sort by polar angle with respect to pivot
+    // Sort by x, then by y.
     let mut indices: Vec<usize> = (0..n).collect();
-    indices.swap(0, pivot);
-    let p0 = points[pivot];
-
-    indices[1..].sort_by(|&a, &b| {
-        let angle_a = (points[a].1 - p0.1).atan2(points[a].0 - p0.0);
-        let angle_b = (points[b].1 - p0.1).atan2(points[b].0 - p0.0);
-        crate::cmp_nan_last(angle_a, angle_b).then_with(|| {
-            let da = sq_dist_2d(p0, points[a]);
-            let db = sq_dist_2d(p0, points[b]);
-            crate::cmp_nan_last(da, db)
-        })
+    indices.sort_by(|&a, &b| {
+        let (pa, pb) = (points[a], points[b]);
+        crate::cmp_nan_last(pa.0, pb.0).then_with(|| crate::cmp_nan_last(pa.1, pb.1))
     });
 
-    // Graham scan
-    let mut hull: Vec<usize> = Vec::with_capacity(n);
-    for &idx in &indices {
-        while hull.len() >= 2 {
-            let a = hull[hull.len() - 2];
-            let b = hull[hull.len() - 1];
-            if cross(points[a], points[b], points[idx]) <= 0.0 {
-                hull.pop();
+    // The lower chain from left to right and the upper chain from right to left. The last point
+    // of each chain is the first point of the other.
+    let mut hull = chain(points, indices.iter().copied());
+    let mut upper = chain(points, indices.iter().rev().copied());
+    hull.pop();
+    upper.pop();
+    hull.extend(upper);
+
+    // Start at the lowest point, and at the left one of two.
+    let lowest = |&a: &usize, &b: &usize| {
+        let (pa, pb) = (points[a], points[b]);
+        crate::cmp_nan_last(pa.1, pb.1).then_with(|| crate::cmp_nan_last(pa.0, pb.0))
+    };
+    let first = (0..hull.len()).min_by(|&i, &j| lowest(&hull[i], &hull[j]));
+    hull.rotate_left(first.unwrap_or(0));
+    hull
+}
+
+/// The points of `order` that make a left turn at each step: a point that does not is dropped.
+fn chain(points: &[(f64, f64)], order: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut chain: Vec<usize> = Vec::new();
+    for idx in order {
+        while let [.., a, b] = chain[..] {
+            if turn(points[a], points[b], points[idx]) <= 0.0 {
+                chain.pop();
             } else {
                 break;
             }
         }
-        hull.push(idx);
+        chain.push(idx);
     }
-
-    hull
+    chain
 }
 
 /// Compute the area enclosed by the convex hull of 2D points.
@@ -70,10 +73,22 @@ pub fn convex_hull_area(points: &[(f64, f64)]) -> f64 {
 }
 
 /// The area of a polygon with three or more points: the sum of the triangles at its first point.
-/// The products of the coordinates themselves lose the area when the polygon is far from 0.
+///
+/// The sum is exact up to its last rounding, so a thin polygon of nearly collinear points has
+/// the area of exact arithmetic (#1713). The rounded sum of the triangles is kept where a
+/// product of the coordinates overflows, and for a NaN.
 fn shoelace_area(polygon: &[(f64, f64)]) -> f64 {
     let triangles = polygon[1..].windows(2);
-    let area: f64 = triangles.map(|p| cross(polygon[0], p[0], p[1])).sum();
+    let mut parts = Vec::new();
+    for p in triangles.clone() {
+        add_cross(&mut parts, polygon[0], p[0], p[1]);
+    }
+    let area: f64 = if parts.iter().all(|e| e.is_finite()) {
+        // The parts are in the order of their size, so the small ones are not lost.
+        parts.iter().sum()
+    } else {
+        triangles.map(|p| cross(polygon[0], p[0], p[1])).sum()
+    };
     area.abs() / 2.0
 }
 
@@ -82,8 +97,72 @@ fn cross(o: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
 }
 
-fn sq_dist_2d(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)
+/// The cross product of OA and OB with the exact sign: positive for a left turn, 0 for
+/// collinear points, negative for a right turn.
+///
+/// The rounded [`cross`] has the right sign when it is larger than its error bound (Shewchuk,
+/// "Adaptive Precision Floating-Point Arithmetic", 1997). Else the sign comes from the exact sum
+/// of the products of the coordinates. A rounded sign made the hull lose a vertex of nearly
+/// collinear points, or keep a point inside (#1713).
+fn turn(o: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let left = (a.0 - o.0) * (b.1 - o.1);
+    let right = (a.1 - o.1) * (b.0 - o.0);
+    let det = left - right;
+    let bound = (3.0 + 16.0 * f64::EPSILON) * f64::EPSILON * (left.abs() + right.abs());
+    if det.abs() > bound || !det.is_finite() {
+        return det;
+    }
+    let mut parts = Vec::new();
+    add_cross(&mut parts, o, a, b);
+    // The largest part that is not 0 has the sign of the sum. A product that overflows makes
+    // a part infinite or NaN, so then the rounded value is kept.
+    match parts.iter().rev().find(|e| **e != 0.0) {
+        Some(_) if parts.iter().any(|e| !e.is_finite()) => det,
+        Some(&e) => e,
+        None => 0.0,
+    }
+}
+
+/// Adds the cross product of OA and OB to the expansion `parts` without a rounding error.
+///
+/// The cross product is `ax*by - ax*oy - ox*by - ay*bx + ay*ox + oy*bx`: the terms `ox*oy`
+/// cancel. Each product is the sum of its rounded value and its rounding error. Products below
+/// about 1e-292 can lose their last bits.
+fn add_cross(parts: &mut Vec<f64>, o: (f64, f64), a: (f64, f64), b: (f64, f64)) {
+    let products = [
+        (a.0, b.1),
+        (-a.0, o.1),
+        (-o.0, b.1),
+        (-a.1, b.0),
+        (a.1, o.0),
+        (o.1, b.0),
+    ];
+    for (x, y) in products {
+        let product = x * y;
+        add_part(parts, x.mul_add(y, -product));
+        add_part(parts, product);
+    }
+}
+
+/// Adds `x` to an expansion without a rounding error. An expansion is a list of floats that do
+/// not overlap, in the order of their size, and its value is their exact sum (Shewchuk's
+/// Grow-Expansion). A part that is 0 is dropped, so the list stays short.
+fn add_part(parts: &mut Vec<f64>, x: f64) {
+    let mut sum = x;
+    let mut kept = 0;
+    for i in 0..parts.len() {
+        let e = parts[i];
+        let next = sum + e;
+        let rounded = next - sum;
+        let lost = (sum - (next - rounded)) + (e - rounded);
+        sum = next;
+        if lost != 0.0 {
+            parts[kept] = lost;
+            kept += 1;
+        }
+    }
+    parts.truncate(kept);
+    parts.push(sum);
 }
 
 #[cfg(test)]
@@ -154,12 +233,15 @@ mod tests {
         }
     }
 
+    /// Points and the indices of their hull.
+    type Case = (&'static [(f64, f64)], &'static [usize]);
+
     /// A rounded cross product has the wrong sign for some nearly collinear points: the hull
     /// lost a vertex or kept a point inside (#1713). The expected hulls come from rational
     /// arithmetic on the same floats.
     #[test]
     fn nearly_collinear_points_give_the_hull_of_exact_arithmetic() {
-        let cases: [(&[(f64, f64)], &[usize]); 6] = [
+        let cases: [Case; 6] = [
             (
                 &[
                     (0.1, 0.3),
