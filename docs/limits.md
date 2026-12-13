@@ -6,6 +6,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 ## arraykit
 
+- `eig` can give `Ok` with real values for a complex pair, not an error, when the entries of the matrix differ by a factor of about 1e16 or more. The small eigenvalues can then be wrong. An example is `[[1e16,1e8,0],[1e8,0,-1],[0,1,0]]`: the eigenvalues are 1e16 and about -0.5±0.866i, as NumPy gives, and the result is -0.5, -0.5 and 1e16. Change the units of the matrix first, so that its entries have a similar size (`crates/arraykit/src/array/linalg_decomp.rs`).
 - `pad`, `diff` and `gradient` accept only 1-D arrays. `rot90` accepts only 2-D arrays. Other input returns `ArrayError::InvalidOperation` (`crates/arraykit/src/array/window.rs`).
 - The rolling sum adds the values of each window again, so its time grows with the length times the window. The rolling mean does not (`crates/arraykit/src/array/window.rs`).
 - `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
