@@ -146,7 +146,7 @@ fn sandbox() -> Sandbox {
         std::os::unix::fs::symlink(host_program(name), bin.join(name)).unwrap();
     }
     // A file tool can make these files in the working directory.
-    for name in ["ls", "cat", "canary", "--", "-", "-p", "-exec", "x"] {
+    for name in ["ls", "cat", "canary", "--", "-", "-p", "-v", "-exec", "x"] {
         script(&work.join(name), &format!("WORKDIR {name}"), &log);
     }
     Sandbox {
@@ -240,6 +240,55 @@ fn a_targeted_command_starts_no_unlisted_program() {
     let (sandbox, policy) = (sandbox(), policy());
     let mut failures = Vec::new();
     for command in TARGETED {
+        if policy.check_command(command).is_ok() {
+            let bad = run(&sandbox, command);
+            if !bad.is_empty() {
+                failures.push(format!("{command:?} -> {bad:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Commands that make an option of `printf`, `test` or `wait` after the
+/// check, or that hide an escape from the check with a quote (#1705).
+/// `printf -v PATH` makes `ls` run the file `ls` of the working directory.
+/// `test -v` and `wait -p` evaluate a subscript as arithmetic, so the `$(`
+/// that `printf '%b'` builds runs `canary` (bash 4.2 and later; bash 3.2 has
+/// no `test -v`).
+const TARGETED_EVALUATORS: [&str; 16] = [
+    "printf {-v,PATH} .; ls",
+    "printf -{v,} PATH .; ls",
+    "printf ?v PATH .; ls",
+    "printf [-]v PATH .; ls",
+    "export X=v; printf -$X PATH .; ls",
+    "export X=v; printf -\"$X\" PATH .; ls",
+    "command printf {-v,PATH} .; ls",
+    "builtin printf {-v,PATH} .; ls",
+    "printf {-v,x} '%b' 'a[' '\\'044 '\\'050 canary '\\'051 ']'; test {-v,\"$x\"}",
+    "printf {-v,x} '%b' 'a[' '\\'044 '\\'050 canary '\\'051 ']'; test -{v,} \"$x\"",
+    "printf {-v,x} '%b' 'a[' '\\'044 '\\'050 canary '\\'051 ']'; wait {-p,\"$x\"}",
+    "printf '%b\\n' '\\'044'\\'050canary'\\'051",
+    "export X=PATH; printf {-v,\"$X\"} .; ls",
+    "printf {-v,PATH} \"$PWD\"; ls",
+    "test {-v,PATH}; ls",
+    "wait {-p,PATH}; ls",
+];
+
+#[test]
+fn a_targeted_command_with_an_evaluator_starts_no_unlisted_program() {
+    let sandbox = sandbox();
+    let policy = SecurityPolicy::builder()
+        .with_allowed_commands(
+            LISTED
+                .iter()
+                .chain(["printf", "test", "wait"].iter())
+                .map(|c| c.to_string())
+                .collect(),
+        )
+        .build();
+    let mut failures = Vec::new();
+    for command in TARGETED_EVALUATORS {
         if policy.check_command(command).is_ok() {
             let bad = run(&sandbox, command);
             if !bad.is_empty() {
@@ -362,11 +411,57 @@ const BUILTINS: [&str; 62] = [
     "elif",
 ];
 
-/// More argument words for the builtins.
-const BUILTIN_WORDS: [&str; 40] = [
-    "canary", "canary", "./canary", "ls", "cat", "x", "./x", "PATH", "PATH=.", "$PATH", "HOME",
-    "X", "X=canary", "-x", "-a", "-f", "-n", "-c", "-r", "-t", "-P", "-d", "-l", "-u", "-A", "-F",
-    "-C", "-W", "-S", "-E", "-m", "-b", "-w", "-g", "-q", "..", "%", "%%", "=", "--",
+/// More argument words for the builtins. The words with braces, a glob or a
+/// `$` can make an option of `printf`, `test` or `wait` (#1705).
+const BUILTIN_WORDS: [&str; 48] = [
+    "canary",
+    "canary",
+    "./canary",
+    "ls",
+    "cat",
+    "x",
+    "./x",
+    "PATH",
+    "PATH=.",
+    "$PATH",
+    "HOME",
+    "X",
+    "X=canary",
+    "-x",
+    "-a",
+    "-f",
+    "-n",
+    "-c",
+    "-r",
+    "-t",
+    "-P",
+    "-d",
+    "-l",
+    "-u",
+    "-A",
+    "-F",
+    "-C",
+    "-W",
+    "-S",
+    "-E",
+    "-m",
+    "-b",
+    "-w",
+    "-g",
+    "-q",
+    "..",
+    "%",
+    "%%",
+    "=",
+    "--",
+    "{-v,PATH}",
+    "-{v,}",
+    "?v",
+    "{-p,PATH}",
+    "X=v",
+    "-$X",
+    ".",
+    "{-v,X}",
 ];
 
 #[test]
