@@ -4,6 +4,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `StreamingBashTool` gives each line of the output, also when `on_output` is slow. Before, the lines that the shell had written before it exited could be lost, with exit code 0 (#1695).
+- agent: `StreamingBashTool` gives the text after the last newline when a background process holds the pipe (#1695).
+- scikit: `convex_hull_area` is correct for points far from 0, such as Unix times (#1695).
+- scikit: `LinearRegression` with no more rows than columns gives the smallest coefficients, also for columns far from 0 (#1695).
+- agent: the issue list of GitHub reads more pages when pull requests take the place of issues. Before, the list could be short or empty. It gives an error when 10,000 items do not have enough issues (#1695).
+- scikit: the feature `linear_model` compiles alone. CI now compiles each crate with each feature alone (#1695).
+- agent: `parse_clarification_response` gives no option for an empty label in a comment of an older kit (#1695).
+- kit-http: the debug output of the two server-side `Request` types hides each path parameter in the path (#1695).
+- docs: limits of the Jira text format, path parameters in a middleware, `Series::value_counts` and the time of a rolling mean (#1695).
+- agent: the issue lists of GitHub, GitLab and Jira leave out empty labels, and a Jira project key can be a word of JQL (#1695).
 - kit-http: the debug output and the log events do not show the values of path parameters (#1692).
 - kit-http: the OpenAPI document of `App` has the path parameters and the types of default values (#1692).
 - agent: Claude gets the extra `tool_choice` and `max_tokens` in each kind of call, and a last user message without text is an error (#1692).

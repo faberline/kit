@@ -306,7 +306,7 @@ async fn list_issues_builds_jql_from_every_filter() {
 
     let line = &decoded(&log)[0];
     assert!(
-        line.contains("jql=project = PRJ AND statusCategory = \"To Do\" AND labels = \"a\" AND labels = \"b\" AND assignee = \"zed\" AND text ~ \"crash\" ORDER BY created DESC"),
+        line.contains("jql=project = \"PRJ\" AND statusCategory = \"To Do\" AND labels = \"a\" AND labels = \"b\" AND assignee = \"zed\" AND text ~ \"crash\" ORDER BY created DESC"),
         "{line}"
     );
     assert!(line.contains("maxResults=100"), "{line}");

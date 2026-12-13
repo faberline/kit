@@ -28,7 +28,7 @@ pub fn acf(data: &[f64], max_lag: usize) -> Result<Vec<f64>> {
     }
     let max_lag = max_lag.min(n - 1);
 
-    let mean = crate::stats::mean_of(data);
+    let mean = crate::mean::mean_of(data);
     let var: f64 = data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64;
 
     let scale = data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));

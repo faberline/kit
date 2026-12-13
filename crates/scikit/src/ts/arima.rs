@@ -6,7 +6,7 @@
 //! - Differencing for the I(d) part
 
 use super::error::{Result, TsError};
-use crate::stats::mean_of;
+use crate::mean::mean_of;
 
 /// An ARIMA(p, d, q) model.
 ///
@@ -131,7 +131,7 @@ impl ArimaModel {
 
         // Step 1: Difference the series
         let diffed = difference(data, order.d);
-        let mean = crate::stats::mean_of(&diffed);
+        let mean = crate::mean::mean_of(&diffed);
 
         // Center the data and divide by the largest value. The coefficients do not
         // depend on the unit, and the squares stay in the range of `f64`.

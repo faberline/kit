@@ -46,6 +46,13 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `GitLabIntegration::post_comment` with a numeric project ID gives another URL, which opens (#1686).
 - agent: `ContextManager` puts its note about removed messages after the system messages at the start (#1686).
 - agent: the result of `grep` has the new field `skipped_files` (#1686).
+- agent: `StreamingBashTool` gives all output that the shell wrote before it exited, also to a slow `on_output`, and the text after the last newline (#1695).
+- agent: `GitHubIntegration::list_issues` reads more pages when pull requests take the place of issues, and returns an error when 10 000 items do not hold enough issues (#1695). Before, the list was shorter.
+- agent: `JiraIntegration` puts quotes around the project key in JQL (#1695).
+- scikit: `convex_hull_area`, `LinearRegression` and `Ridge` do not depend on the place of the points or of the columns, so the last digits can differ (#1695).
+- kit-http: the `Debug` output of `http::Request` and of the schema `Request` hides the value of each path parameter also in the path of a server request (#1695).
+- agent: `GeminiProvider` does not send the extra fields `model`, `messages` and `stream` (#1692).
+- agent: `format_clarification_comment` writes no mark behind an empty label (#1692), and `parse_clarification_response` gives no option for such a line of an older kit (#1695).
 - kit-http: the `Debug` output of `ExtractedRequest`, `Response` and the schema `Request`, and the URL in the events of `LoggingMiddleware`, do not show the value of a path parameter (#1692). `Response` then shows nothing of `final_url`. Use the public fields to read the values.
 - kit-http: `App::openapi_json` has a path parameter for each `{name}` in a path, the type of the default value for a parameter without a schema, and the first of two endpoints with the same method and path (#1692). Before, it had no path parameter, the type `string`, and the last endpoint.
 - agent: `ClaudeProvider` sends the extra fields `tool_choice` and `max_tokens` in `complete` as in `complete_stream`, when the request does not set them (#1692). Before, `complete` did not send `tool_choice`.

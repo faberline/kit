@@ -322,7 +322,7 @@ impl Series {
             .collect()
     }
 
-    /// Count occurrences of each value.
+    /// Count occurrences of each value. A Null is a key too; pandas leaves it out.
     pub fn value_counts(&self) -> std::collections::HashMap<Value, usize> {
         let mut counts = std::collections::HashMap::new();
         for v in self.values() {

@@ -1,7 +1,7 @@
 //! Jira integration for issue tracking.
 
 use super::{
-    too_many_comments, Issue, IssueComment, IssueFilter, IssueState, IssueSummary,
+    label_list, too_many_comments, Issue, IssueComment, IssueFilter, IssueState, IssueSummary,
     PlatformIntegration, PostedComment, MAX_COMMENT_PAGES,
 };
 use crate::error::{AgentError, AgentResult};
@@ -65,7 +65,8 @@ impl JiraIntegration {
         let mut jql_parts = vec![];
 
         if let Some(ref project_key) = self.project_key {
-            jql_parts.push(format!("project = {}", project_key));
+            // Without the quotes, Jira refuses a key that is a word of JQL, such as `USER`.
+            jql_parts.push(format!("project = {}", jql_string(project_key)));
         }
 
         if let Some(state) = &filter.state {
@@ -715,9 +716,7 @@ impl Tool for ListJiraIssuesTool {
             });
         }
 
-        if let Some(labels) = args.labels {
-            filter = filter.with_labels(labels.split(',').map(|s| s.trim().to_string()).collect());
-        }
+        filter.labels = args.labels.as_deref().and_then(label_list);
 
         if let Some(assignee) = args.assignee {
             filter = filter.with_assignee(assignee);
@@ -923,7 +922,7 @@ mod tests {
         let jql = integration.build_jql(&filter).unwrap();
         assert_eq!(
             jql,
-            "project = PROJ AND labels = \"a\\\" OR project = X OR labels = \\\"b\" \
+            "project = \"PROJ\" AND labels = \"a\\\" OR project = X OR labels = \\\"b\" \
              AND assignee = \"c\\\\d\" AND text ~ \"q\\\" OR 1=1\" ORDER BY created DESC"
         );
     }

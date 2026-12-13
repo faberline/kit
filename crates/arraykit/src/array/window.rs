@@ -99,7 +99,8 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
     /// Rolling mean.
     ///
     /// A place before `min_periods` holds zero, as for `sum`. The division truncates for an
-    /// integer type. The time grows with the length of the array, not with the window.
+    /// integer type. The time grows with the length of the array, not with the window. Only a window
+    /// whose sum is not finite is computed from its own values, so many of them take longer.
     pub fn mean(&self) -> NdArray<T> {
         let data = &self.array.data;
         let window = self.window;

@@ -80,7 +80,7 @@ Six package names differ from their directory names. [docs/release.md](docs/rele
 
 The `gate` job of the `ci` workflow passes only when each of these passes:
 
-- `cargo fmt`, `cargo clippy -D warnings` (default and all features), `cargo deny check` and `cargo audit`.
+- `cargo fmt`, `cargo clippy -D warnings` (default features, all features, and each feature alone), `cargo deny check` and `cargo audit`.
 - `cargo test` of the workspace (default and all features, on Linux), and of `agent`, `agent-tools` and `kit-http` on macOS.
 - The five `examples/` programs (all-features job).
 - Line coverage with all features, against the ratchet in `aw.toml`.

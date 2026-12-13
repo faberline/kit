@@ -166,7 +166,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::reset_index | Series.reset_index | partial | crates/frame/src/frame/series.rs; drops the old index |
 | Series::sort | Series.sort_values | partial | crates/frame/src/frame/series.rs; no na_position argument; nulls always last |
 | Series::unique | Series.unique | has | crates/frame/src/frame/series.rs |
-| Series::value_counts | Series.value_counts | partial | crates/frame/src/frame/series.rs; returns a map, not a sorted Series |
+| Series::value_counts | Series.value_counts | partial | crates/frame/src/frame/series.rs; returns a map, not a sorted Series; counts Null too, pandas leaves it out |
 | Series::isna | Series.isna | partial | crates/frame/src/frame/series.rs; returns a bool list, not a Series |
 | Series::notna | Series.notna | partial | crates/frame/src/frame/series.rs; returns a bool list, not a Series |
 | Series::fillna | Series.fillna | partial | crates/frame/src/frame/series.rs; scalar value only; no method argument |

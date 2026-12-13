@@ -208,7 +208,7 @@ impl Series {
 ///
 /// Each window is computed from its own values, so a large value has no effect
 /// after it leaves the window. The time grows with the length times the window, but the time of
-/// [`SeriesRolling::mean`] grows with the length only.
+/// [`SeriesRolling::mean`] grows with the length only, except for windows whose sum is not finite.
 pub struct SeriesRolling<'a> {
     series: &'a Series,
     window: usize,
