@@ -204,7 +204,7 @@ Also:
 - The word after an option in a sentence goes, because it looks like a value (`--password requires a value`).
 - Compact JSON such as `{"a":1,"password":true,"b":2}` is redacted up to the next space, so the other fields go too.
 - Run the function one time on a text. A second pass reads `[REDACTED]` as a value and can remove characters next to it.
-- The time is linear in the length of the text. ASCII text is fast. 10 MB of text that is not ASCII takes about 10 s of processor time.
+- The time is linear in the length of the text. ASCII text is fast. 10 MB of text that is not ASCII takes about 8 to 10 s of processor time.
 
 ### Gaps
 

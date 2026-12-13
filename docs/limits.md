@@ -235,12 +235,16 @@ Test: `crates/agent-tools/tests/mcp.rs::client_stops_after_100_unrelated_message
 - Behaviour: the client keeps the id of each such request until the client is dropped, about 30 bytes for each. The list has no limit.
 - Reason: a late reply to a dropped call must not count as an unrelated message. Make a new client after very many dropped calls.
 
+Test: `crates/agent-tools/src/stdio.rs::a_call_after_many_dropped_calls_gets_its_response`
+
 ### MCP client and a late error reply without an id
 
 - Item: `McpClient` (`crates/agent-tools/src/mcp_client.rs`).
 - Input: a server that cannot read the id of a request sends an error reply with a null id, after the caller dropped that call.
 - Behaviour: the next call takes the reply as its own error.
 - Reason: one request is open at a time, and a reply without an id does not name its request.
+
+Test: `crates/agent-tools/tests/mcp.rs::a_late_error_reply_without_an_id_goes_to_the_next_call`
 
 ### AgentSchema self-reference through crate:: or super::
 

@@ -467,6 +467,39 @@ async fn client_returns_an_error_reply_without_an_id() {
     }
 }
 
+/// Transport that gets its replies from a channel, so `recv` waits for the next one.
+struct ChannelTransport(tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Value>>);
+
+#[async_trait]
+impl McpTransport for ChannelTransport {
+    async fn send(&self, _: Value) -> AgentResult<()> {
+        Ok(())
+    }
+
+    async fn recv(&self) -> AgentResult<Value> {
+        let reply = self.0.lock().await.recv().await;
+        reply.ok_or_else(|| AgentError::ConfigError("no reply".into()))
+    }
+}
+
+/// An error reply without an id does not name its request (`docs/limits.md`).
+#[tokio::test]
+async fn a_late_error_reply_without_an_id_goes_to_the_next_call() {
+    let (replies, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let client = McpClient::new(ChannelTransport(tokio::sync::Mutex::new(receiver)));
+    // The caller drops the first call before its reply.
+    tokio::select! {
+        biased;
+        result = client.list_tools() => panic!("no reply was sent: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    let late = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "late"}});
+    replies.send(late).unwrap();
+    replies.send(ok(2, json!({"tools": []}))).unwrap();
+    let error = client.list_tools().await.unwrap_err();
+    assert!(error.to_string().contains("-32700"), "{error}");
+}
+
 /// A panic of a handler is an error reply, before and after its first wait.
 #[tokio::test]
 async fn server_goes_on_after_a_handler_panics() {
