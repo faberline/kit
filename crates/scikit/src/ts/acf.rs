@@ -431,6 +431,36 @@ mod tests {
     fn acf_of_constant_series_with_rounding_noise_is_zero_after_lag_0() {
         let got = acf(&[0.1; 7], 2).unwrap();
         assert_eq!(got, vec![1.0, 0.0, 0.0]);
+        // Equal values far from 0 are constant too, also many of them.
+        let got = acf(&vec![1.7e9 + 0.1; 1_000_000], 2).unwrap();
+        assert_eq!(got, vec![1.0, 0.0, 0.0]);
+    }
+
+    /// The limit of a constant series grew with the length, so a long series far from 0 was
+    /// constant (#1713). The deviations are exactly -0.25 and 0.25.
+    #[test]
+    fn a_long_series_far_from_0_is_not_constant() {
+        let n = 1_000_000;
+        let data: Vec<f64> = (0..n).map(|i| 1.7e9 + 0.5 * (i % 2) as f64).collect();
+        let got = acf(&data, 2).unwrap();
+        let n = n as f64;
+        let want = [1.0, -(n - 1.0) / n, (n - 2.0) / n];
+        for (got, want) in got.iter().zip(want) {
+            assert!((got - want).abs() < 1e-12, "{got}, expected {want}");
+        }
+    }
+
+    /// Far from 0 the mean is rounded by up to half a step of 256. The deviations take back the
+    /// part that the rounding removed (#1713). The expected values come from rational
+    /// arithmetic on the same floats.
+    #[test]
+    fn acf_far_from_0_keeps_the_rounded_part_of_the_mean() {
+        let data = [0.0, 30.0, 30.0, 30.0, 71.0].map(|k| 1.7e18 + 256.0 * k);
+        let got = acf(&data, 2).unwrap();
+        let want = [1.0, -0.001_892_991_239_048_811, -0.003_785_982_478_097_622];
+        for (got, want) in got.iter().zip(want) {
+            assert!((got - want).abs() < 1e-15, "{got}, expected {want}");
+        }
     }
 
     #[test]

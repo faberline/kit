@@ -337,6 +337,17 @@ mod tests {
         assert!((r.fun + 1e-11).abs() < 1e-20, "{}", r.fun);
     }
 
+    /// A large cost of one column made the cost of another column look like 0 (#1713).
+    #[test]
+    fn a_small_cost_next_to_a_large_one_is_optimised() {
+        let r = linprog(&[-1.0, 1e10], &[1.0, 0.0, 0.0, 1.0], &[5.0, 5.0]).unwrap();
+        assert!(r.success, "{}", r.message);
+        assert_eq!((r.x, r.fun), (vec![5.0, 0.0], -5.0));
+        let r = linprog(&[-0.01, 5e8], &[1.0, 1.0], &[100.0]).unwrap();
+        assert!(r.success, "{}", r.message);
+        assert_eq!((r.x, r.fun), (vec![100.0, 0.0], -1.0));
+    }
+
     #[test]
     fn zero_row_and_zero_objective_keep_unit_scale() {
         // A zero constraint row and a zero objective are not scaled.

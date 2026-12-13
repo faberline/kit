@@ -1305,6 +1305,31 @@ mod tests {
         }
     }
 
+    /// The limit of a constant series grew with the length, so a series far from 0 got the
+    /// coefficients 0 (#1713). Whole numbers near 1.7e15 have no rounding error.
+    #[test]
+    fn the_fit_far_from_0_is_the_fit_near_0() {
+        let near: Vec<f64> = simulate(&[0.6], &[0.4], 300)
+            .iter()
+            .map(|x| (10.0 * x).round())
+            .collect();
+        let far: Vec<f64> = near.iter().map(|x| 1.7e15 + x).collect();
+        for order in [ArimaOrder::new(1, 0, 0), ArimaOrder::new(1, 0, 1)] {
+            let want = ArimaModel::fit(&near, order).unwrap();
+            let got = ArimaModel::fit(&far, order).unwrap();
+            assert!(want.ar_coeffs()[0] > 0.5, "{:?}", want.ar_coeffs());
+            for (got, want) in [
+                (got.ar_coeffs(), want.ar_coeffs()),
+                (got.ma_coeffs(), want.ma_coeffs()),
+            ] {
+                assert_eq!(got.len(), want.len());
+                for (got, want) in got.iter().zip(want) {
+                    assert!((got - want).abs() < 1e-7, "{got}, expected {want}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_arma_fit_of_values_that_are_not_finite_is_an_error() {
         for bad in [f64::NAN, f64::INFINITY] {

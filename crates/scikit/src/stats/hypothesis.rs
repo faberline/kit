@@ -972,6 +972,54 @@ mod tests {
         }
     }
 
+    /// Far from 0 the mean is rounded by up to half a step of 256. The deviations and the
+    /// difference of the means take back the part that the rounding removed (#1713). The
+    /// expected values come from rational arithmetic on the same floats.
+    #[test]
+    fn t_tests_and_pearsonr_keep_the_rounded_part_of_the_mean() {
+        let x = 1.7e18;
+        let a = [x, x + 256.0, x + 256.0];
+        let b = [x, x, x + 256.0];
+        close_rel(
+            ttest_ind(&a, &b, true).statistic,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
+        close_rel(
+            ttest_ind(&a, &b, false).statistic,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
+        close_rel(ttest_1samp(&a, x).statistic, 2.0);
+        close_rel(ttest_rel(&a, &[x; 3]).statistic, 2.0);
+        close_rel(pearsonr(&a, &b).statistic, 0.5);
+        let c = [0.0, 3.0, 3.0, 3.0, 7.0].map(|k| x + 256.0 * k);
+        close_rel(kstest_normal(&c).statistic, 0.332_009_392_677_000_86);
+    }
+
+    /// Equal values keep no variance, and NaN and infinity give the results that they gave
+    /// before #1713.
+    #[test]
+    fn the_rounded_part_of_the_mean_keeps_extreme_results() {
+        let x = 1.7e18;
+        let same = [x + 256.0; 3];
+        assert_eq!(ttest_1samp(&same, x).statistic, f64::INFINITY);
+        assert!(ttest_1samp(&same, x + 256.0).statistic.is_nan());
+        assert_eq!(ttest_ind(&same, &[x; 3], true).statistic, f64::INFINITY);
+        assert!(pearsonr(&same, &[1.0, 2.0, 3.0]).statistic.is_nan());
+        assert!(kstest_normal(&same).statistic.is_nan());
+        for bad in [f64::NAN, f64::INFINITY] {
+            let data = [1.0, 2.0, bad];
+            assert!(ttest_1samp(&data, 0.0).statistic.is_nan(), "{bad}");
+            assert!(
+                ttest_ind(&data, &[1.0, 2.0], true).statistic.is_nan(),
+                "{bad}"
+            );
+            assert!(
+                pearsonr(&data, &[1.0, 2.0, 4.0]).statistic.is_nan(),
+                "{bad}"
+            );
+        }
+    }
+
     /// The statistic of two groups near `t`. `x - t` has no rounding error for them.
     fn exact_two_groups(t: f64, a: &[f64], b: &[f64]) -> f64 {
         let zeroed = |g: &[f64]| g.iter().map(|x| x - t).collect::<Vec<f64>>();

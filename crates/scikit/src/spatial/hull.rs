@@ -138,6 +138,33 @@ mod tests {
         assert_eq!(convex_hull_area(&moved), want);
     }
 
+    /// The order of the angles did not agree with the cross product for nearly collinear points,
+    /// and the area was 0.04 (#1713). Rational arithmetic on the same floats gives the hull
+    /// `[1, 0, 3]`: the point 2 is a little right of the edge from 1 to 0.
+    #[test]
+    fn nearly_collinear_points_give_the_hull_of_the_cross_product() {
+        let points = [(0.5, 0.4), (0.2, 0.1), (0.3, 0.2), (0.2, 0.9)];
+        assert_eq!(convex_hull(&points), vec![1, 0, 3]);
+        assert!((convex_hull_area(&points) - 0.12).abs() < 1e-15);
+        // The same points in each order give the same hull, from the lowest point.
+        for shift in 0..4 {
+            let turned: Vec<(f64, f64)> = (0..4).map(|i| points[(i + shift) % 4]).collect();
+            let hull: Vec<(f64, f64)> = convex_hull(&turned).iter().map(|&i| turned[i]).collect();
+            assert_eq!(hull, vec![points[1], points[0], points[3]], "{shift}");
+        }
+    }
+
+    /// The hull starts at the lowest point (the left one of two), and goes counter-clockwise.
+    #[test]
+    fn the_hull_starts_at_the_lowest_point_and_turns_left() {
+        let points = [(1.0, 1.0), (2.0, 0.0), (0.0, 1.0), (0.0, 0.0), (2.0, 2.0)];
+        assert_eq!(convex_hull(&points), vec![3, 1, 4, 2]);
+        // Equal points and points on an edge are not vertices.
+        let points = [(0.0, 0.0), (1.0, 0.0), (0.0, 0.0), (2.0, 0.0), (1.0, 1.0)];
+        assert_eq!(convex_hull(&points), vec![0, 3, 4]);
+        assert_eq!(convex_hull(&[(1.0, 1.0); 3]), vec![0, 2]);
+    }
+
     #[test]
     fn test_convex_hull_area_square() {
         let points = vec![(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];

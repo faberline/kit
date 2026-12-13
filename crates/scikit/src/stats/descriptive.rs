@@ -670,6 +670,60 @@ mod tests {
         assert!(mean_of(&[]).is_nan());
     }
 
+    /// Far from 0 the mean is rounded by up to half a step of 256. The deviations take back the
+    /// part that the rounding removed (#1713). The expected values come from rational
+    /// arithmetic on the same floats.
+    #[test]
+    fn deviations_from_a_rounded_mean_keep_the_rounded_part() {
+        let at = |steps: &[f64]| -> Vec<f64> { steps.iter().map(|k| 1.7e18 + 256.0 * k).collect() };
+        let close = |got: f64, want: f64| {
+            assert!(
+                ((got - want) / want).abs() < 1e-12,
+                "{got}, expected {want}"
+            );
+        };
+        close(sem(&at(&[0.0, 1.0, 1.0])), 256.0 / 3.0);
+        let data = at(&[0.0, 3.0, 3.0, 3.0, 7.0]);
+        close(skew(&data), 0.595_936_921_443_789_5);
+        close(kurtosis(&data), 2.190_426_638_917_793_8);
+        let want = [
+            -1.285_150_926_243_998_4,
+            -0.080_321_932_890_249_9,
+            1.526_116_724_914_747_8,
+        ];
+        for (got, want) in zscore(&data)
+            .into_iter()
+            .zip([0, 1, 1, 1, 2].map(|i| want[i]))
+        {
+            close(got, want);
+        }
+        assert!(moment(&data, 1).abs() < 1e-9, "{}", moment(&data, 1));
+        close(moment(&data, 2), 325_058.56);
+        close(moment(&data, 3), 74_088_185.856);
+        close(variation(&data), 3.749_616_820_100_134e-16);
+        close(describe(&data).std, 637.434_859_417_023_1);
+    }
+
+    /// The correction keeps equal values without variance, and NaN, infinity and an overflow give
+    /// the results that they gave before #1713.
+    #[test]
+    fn the_rounded_part_of_the_mean_keeps_extreme_results() {
+        let far = [1.7e18 + 256.0; 5];
+        assert_eq!(sem(&far), 0.0);
+        assert_eq!(moment(&far, 2), 0.0);
+        assert!(skew(&far).is_nan() && kurtosis(&far).is_nan());
+        assert!(zscore(&far).iter().all(|z| z.is_nan()));
+        for bad in [f64::NAN, f64::INFINITY] {
+            let data = [1.0, 2.0, bad, 4.0];
+            assert!(sem(&data).is_nan() && moment(&data, 2).is_nan(), "{bad}");
+            assert!(skew(&data).is_nan() && kurtosis(&data).is_nan(), "{bad}");
+        }
+        // The sum overflows: the mean is infinite, as before.
+        let big = [f64::MAX, f64::MAX, -f64::MAX, 1.0];
+        assert_eq!(sem(&big), f64::INFINITY);
+        assert_eq!(moment(&[f64::MAX, f64::MAX, 0.0], 1), f64::NEG_INFINITY);
+    }
+
     /// `docs/limits.md` states this limit. The exact mean is 0.2.
     #[test]
     fn the_mean_is_not_exact_when_values_of_1e35_cancel() {
