@@ -26,7 +26,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| integrate::solve_ivp | scipy.integrate.solve_ivp | partial | crates/scikit/src/integrate/ode.rs; three solvers only; no t_eval or events; fixed in issue 57 (RK45 error estimate) |
+| integrate::solve_ivp | scipy.integrate.solve_ivp | partial | crates/scikit/src/integrate/ode.rs; three solvers only; no t_eval or events; `rtol` and `atol` have no default (SciPy: 1e-3 and 1e-6); `atol` is one number (SciPy also takes one for each state); an `rtol` below 100 * eps is used as given (SciPy raises it to that value); a negative `atol` gives `success = false` (SciPy raises an error); only RK45 reads `rtol` and `atol`; fixed in issue 57 (RK45 error estimate) |
 | integrate::euler | none (no SciPy Euler) | has | crates/scikit/src/integrate/ode.rs |
 | integrate::rk4 | none (no SciPy RK4) | has | crates/scikit/src/integrate/ode.rs |
 | integrate::OdeResult | scipy.integrate.OdeResult | has | crates/scikit/src/integrate/ode.rs |
@@ -42,7 +42,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| interpolate::interp1d | scipy.interpolate.interp1d | partial | crates/scikit/src/interpolate/interp.rs; x must be sorted, or the function panics; kinds as in InterpKind only; outside x, linear and nearest give the value at the nearest end, where SciPy raises an error |
+| interpolate::interp1d | scipy.interpolate.interp1d | partial | crates/scikit/src/interpolate/interp.rs; x must be sorted, or the function panics; kinds as in InterpKind only; outside x, linear and nearest give the value at the nearest end, where SciPy raises an error; between two points where the first y is infinite and the second y is finite or the same infinity, linear gives NaN, where SciPy gives the infinite value (for example x = 0.5 with x = [0, 1] and y = [inf, 0]) |
 | interpolate::InterpKind | none (kind argument) | has | crates/scikit/src/interpolate/interp.rs |
 | interpolate::CubicSpline | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
 | interpolate::CubicSpline::new | scipy.interpolate.CubicSpline | partial | crates/scikit/src/interpolate/interp.rs; natural boundary only |
@@ -223,10 +223,10 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| ts::acf::acf | statsmodels.tsa.stattools.acf | has | crates/scikit/src/ts/acf.rs |
+| ts::acf::acf | statsmodels.tsa.stattools.acf | has | crates/scikit/src/ts/acf.rs; a constant series gives 0 for each lag above 0, where statsmodels divides by a variance of 0 and gives NaN |
 | ts::acf::pacf | statsmodels.tsa.stattools.pacf | has | crates/scikit/src/ts/acf.rs |
 | ts::acf::pacf_from_acf | none (kit helper) | has | crates/scikit/src/ts/acf.rs |
-| ts::acf::ljung_box | statsmodels.stats.diagnostic.acorr_ljungbox | has | crates/scikit/src/ts/acf.rs |
+| ts::acf::ljung_box | statsmodels.stats.diagnostic.acorr_ljungbox | has | crates/scikit/src/ts/acf.rs; a constant series gives the statistic 0 and the p-value 1, where statsmodels gives NaN |
 | ts::acf::LjungBoxResult | none (kit type) | has | crates/scikit/src/ts/acf.rs |
 | ts::acf::LjungBoxResult::is_significant | none (kit helper) | has | crates/scikit/src/ts/acf.rs |
 | ts::arima::ArimaModel | statsmodels.tsa.arima.model.ARIMA | partial | crates/scikit/src/ts/arima.rs; AR by Yule-Walker for q = 0; a joint CSS fit for q > 0; not exact maximum likelihood |

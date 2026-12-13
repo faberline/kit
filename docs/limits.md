@@ -10,7 +10,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The rolling sum adds the values of each window again, so its time grows with the length times the window. The rolling mean does not (`crates/arraykit/src/array/window.rs`).
 - `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
 - `KitRng::binomial` takes constant time for any `n`. For `n` above 2^53 the draw is approximate, because an `f64` cannot hold `n` (`crates/arraykit/src/array/random.rs`).
-- `qr` and `inv` do not check for NaN: they can return `Ok` with NaN in the result. `svd` and `eigh` return an error for a NaN (`crates/arraykit/src/array/linalg.rs`, `crates/arraykit/src/array/linalg_decomp.rs`).
+- `qr`, `inv`, `solve` and `det` do not check for NaN: they can return `Ok` with NaN in the result. `svd` and `eigh` return an error for a NaN (`crates/arraykit/src/array/linalg.rs`, `crates/arraykit/src/array/linalg_decomp.rs`).
 - [reference-coverage.md](reference-coverage.md) lists where a result differs from NumPy, for example `norm` of a 2-D array and an index on every axis.
 
 ## frame
@@ -32,7 +32,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The mean of floats in scikit, frame and arraykit has an error of at most about `eps * |mean| + eps^2 * sum(|x|)`, with `eps` about 2.2e-16. So values of about 1e35 that cancel can hide a mean near 1 (`crates/scikit/src/stats/descriptive.rs`; test `the_mean_is_not_exact_when_values_of_1e35_cancel`).
 - `Beta::pdf` and `FDistribution::pdf` can give 0, NaN or a wrong value for an `x` above 0 and below 2.2e-308 (`crates/scikit/src/stats/distributions.rs`; test `a_density_below_the_smallest_normal_number_can_be_wrong`).
 - `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
-- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
+- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first. `ydata` far from 0 can also give `success = true` with wrong parameters. An example is the same line through `y = 1.7e12 + 1000 * t` for `t` from 0 to 10, with `p0 = [0, 0]`: the slope is about 940, not 1000. Subtract a centre from `ydata` too, and add it to `b` (`crates/scikit/src/optimize/curve_fit.rs`).
 - `expanding_sum` adds the values one after the other, as `numpy.cumsum` does, so its rounding error grows with the length. One million values of 0.1 give a relative error of about 1.3e-11 (`crates/scikit/src/ts/ops.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 

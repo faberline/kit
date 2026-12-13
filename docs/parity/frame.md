@@ -313,12 +313,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
-| read_json_str | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
+| read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
+| read_json_str | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
 | write_json_str | DataFrame.to_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 | save_json | DataFrame.to_json (file) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
-| DataFrame::read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
-| DataFrame::from_json | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
+| DataFrame::read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
+| DataFrame::from_json | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
 | DataFrame::to_json | DataFrame.to_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 | DataFrame::save_json | DataFrame.to_json (file) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 
