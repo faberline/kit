@@ -1424,24 +1424,30 @@ mod tests {
         assert_eq!(short, b"abc");
     }
 
+    /// Run a command that writes the lines 1 to 3000, with an `on_output` that needs more time
+    /// than `EXIT_DRAIN` for all of them. Each line must arrive.
+    #[cfg(unix)]
+    async fn slow_reader_gets_3000_lines(command: &str) {
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let mut lines = Vec::new();
+        let on_output = |output| {
+            let (StreamOutput::Stdout(line) | StreamOutput::Stderr(line)) = output;
+            lines.push(line);
+            std::thread::sleep(Duration::from_micros(100));
+        };
+        let code = tool.execute_streaming(command, None, on_output).await;
+        assert_eq!(code.unwrap(), 0, "{command}");
+        assert_eq!(lines.len(), 3000, "{command}");
+        assert_eq!(lines[2999], "3000", "{command}");
+    }
+
     /// The lines that waited in the pipe were lost when `on_output` needed more time than
     /// `EXIT_DRAIN`, with exit code 0.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_slow_reader_gets_each_line_of_a_shell_that_ended() {
         for (command, background) in [("", ""), (" >&2", ""), ("", "; sleep 30 &")] {
-            let command = format!("seq 1 3000{command}{background}");
-            let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
-            let mut lines = Vec::new();
-            let on_output = |output| {
-                let (StreamOutput::Stdout(line) | StreamOutput::Stderr(line)) = output;
-                lines.push(line);
-                std::thread::sleep(Duration::from_micros(100));
-            };
-            let code = tool.execute_streaming(&command, None, on_output).await;
-            assert_eq!(code.unwrap(), 0, "{command}");
-            assert_eq!(lines.len(), 3000, "{command}");
-            assert_eq!(lines[2999], "3000", "{command}");
+            slow_reader_gets_3000_lines(&format!("seq 1 3000{command}{background}")).await;
         }
     }
 
@@ -1451,16 +1457,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_slow_reader_gets_each_line_when_the_drain_time_ends_early() {
-        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
-        let mut lines = 0;
-        let on_output = |_| {
-            lines += 1;
-            std::thread::sleep(Duration::from_micros(100));
-        };
-        let command = "seq 1 3000; sleep 30 &";
-        let code = tool.execute_streaming(command, None, on_output).await;
-        assert_eq!(code.unwrap(), 0);
-        assert_eq!(lines, 3000);
+        slow_reader_gets_3000_lines("seq 1 3000; sleep 30 &").await;
     }
 
     /// The text after the last newline was lost when a background process held the pipes.
