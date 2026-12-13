@@ -1,4 +1,5 @@
 mod app_host_protocol_test;
+mod audit64_test;
 mod client_address_test;
 mod client_body_limit_test;
 mod client_error_retry_test;
