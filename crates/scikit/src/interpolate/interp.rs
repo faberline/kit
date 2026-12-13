@@ -6,7 +6,8 @@
 pub enum InterpKind {
     /// Piecewise linear interpolation.
     Linear,
-    /// Cubic spline interpolation.
+    /// Natural cubic spline interpolation: the second derivative is 0 at both ends. The `cubic` of
+    /// `scipy.interpolate.interp1d` is a not-a-knot spline, so its values differ.
     CubicSpline,
     /// Value of the nearest data point.
     Nearest,

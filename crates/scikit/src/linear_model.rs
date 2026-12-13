@@ -1,5 +1,6 @@
 //! Linear models: ordinary least squares and ridge regression.
 
+use crate::stats::mean_of;
 use arraykit::NdArray;
 use thiserror::Error;
 
@@ -94,7 +95,7 @@ fn centre(x: &NdArray<f64>, y: &NdArray<f64>, n: usize, p: usize) -> Result<Cent
         let equal = (0..n).all(|i| xd[i * p + j] == xd[j]);
         *m = if equal { xd[j] } else { *m / n as f64 };
     }
-    let y_mean = yd.iter().sum::<f64>() / n as f64;
+    let y_mean = mean_of(yd);
     let mut xc = Vec::with_capacity(n * p);
     for i in 0..n {
         for j in 0..p {

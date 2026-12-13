@@ -136,9 +136,9 @@ impl MiddlewareChain {
 
 /// Middleware that logs requests and responses.
 ///
-/// An event holds the method, the URL without its query, fragment and user, the status and
-/// the time. For an error it holds the [`HttpErrorCategory`], not the text: the text of
-/// [`HttpError::Status`] is the reply of the server.
+/// An event holds the method, the URL without its query, fragment, user and the values of the
+/// path parameters, the status and the time. For an error it holds the [`HttpErrorCategory`],
+/// not the text: the text of [`HttpError::Status`] is the reply of the server.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LoggingMiddleware;
 
@@ -146,7 +146,7 @@ impl Middleware for LoggingMiddleware {
     fn handle(&self, request: ExtractedRequest, next: Next) -> MiddlewareFuture {
         Box::pin(async move {
             let method = request.method;
-            let url = url_for_log(&request.url);
+            let url = url_for_log(&request.url_without_path_values());
 
             // Log request
             tracing::info!(method = %method, url = %url, "HTTP Request");

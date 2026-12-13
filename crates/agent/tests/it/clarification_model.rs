@@ -207,6 +207,16 @@ fn a_label_that_is_only_a_mark_is_kept() {
     assert_eq!(parsed.reply_text.as_deref(), Some("- [ x ] B"));
 }
 
+/// An option with an empty label gives no selection, also when it is recommended.
+#[test]
+fn an_empty_label_is_not_the_mark() {
+    let mut option = ClarificationQuestionOption::new(" ");
+    option.recommended = true;
+    let comment = format_clarification_comment("Q", &[option], false).replace("- [ ]", "- [x]");
+    let parsed = parse_clarification_response(&comment);
+    assert!(parsed.selected_options.is_empty(), "{comment}");
+}
+
 /// The question is the same text for a reader of the markdown.
 #[test]
 fn only_lines_like_the_template_get_a_backslash() {

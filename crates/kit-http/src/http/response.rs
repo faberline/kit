@@ -52,13 +52,21 @@ pub struct Response {
     pub final_url: String,
     /// Protocol version text, for example `HTTP/2`. It is empty for a response that a handler builds.
     pub version: String,
+    /// True when `final_url` can hold the value of a path parameter.
+    pub(crate) hide_url: bool,
 }
 
 /// Prints all fields. The body prints as its size. Cookie values, the user info, query values
 /// and fragment of the URL, and the value of each header that is not a plain one such as
-/// `Content-Type` print as `[REDACTED]`.
+/// `Content-Type` print as `[REDACTED]`. The whole URL does too when the request had a path
+/// parameter, because the server can put its value in another place of a redirect.
 impl std::fmt::Debug for Response {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let final_url = if self.hide_url {
+            crate::redact::REDACTED.to_string()
+        } else {
+            crate::redact::url(&self.final_url)
+        };
         f.debug_struct("Response")
             .field("status_code", &self.status_code)
             .field(
@@ -71,7 +79,7 @@ impl std::fmt::Debug for Response {
             .field("cookies", &self.cookies)
             .field("media_type", &self.media_type)
             .field("latency_ms", &self.latency_ms)
-            .field("final_url", &crate::redact::url(&self.final_url))
+            .field("final_url", &final_url)
             .field("version", &self.version)
             .finish()
     }
@@ -89,6 +97,7 @@ impl Response {
             latency_ms: 0,
             final_url: String::new(),
             version: String::new(),
+            hide_url: false,
         }
     }
 

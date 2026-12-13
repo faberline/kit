@@ -539,7 +539,8 @@ const PLAIN: &str = " <!-- -->";
 /// Format a clarification question as a markdown comment.
 ///
 /// Creates a comment with checkboxes that users can select. A line break in a label becomes a
-/// space, because a checkbox has one line.
+/// space, because a checkbox has one line. [`parse_clarification_response`] does not return an
+/// option with an empty label.
 ///
 /// A line of the question that looks like a checkbox or like another line of this template gets a
 /// backslash, for example `\- [x] a`. Markdown shows it as plain text, so nobody can select it, and
@@ -559,7 +560,9 @@ pub fn format_clarification_comment(
 
         for opt in options {
             let label = one_line(&opt.label);
-            let end = if opt.recommended {
+            let end = if label.is_empty() {
+                ""
+            } else if opt.recommended {
                 RECOMMENDED
             } else if label.ends_with(RECOMMENDED) || label.ends_with(PLAIN) {
                 PLAIN

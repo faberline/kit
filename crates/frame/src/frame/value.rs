@@ -291,12 +291,29 @@ pub(crate) fn mean_of_sum((sum, lost): (f64, f64), n: usize) -> f64 {
 /// The mean of equal values is that value. Their sum has a rounding error, so without this rule
 /// a window or a group without variance would get a small one.
 ///
-/// The sum keeps the part that each addition rounds away, so the result is as good as the sum of the
-/// exact values, also when large values cancel (#1690) and for values far from 0, such as Unix times.
+/// The sum keeps the part that each addition rounds away. The error is at most about
+/// `eps * |mean| + eps^2 * sum(|x|)`. So it is small also when large values cancel (#1690) and for
+/// values far from 0, such as Unix times. It is not small when values more than about 1e30 times
+/// the mean cancel.
 pub(crate) fn mean_f64(vals: &[f64]) -> f64 {
     match vals {
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
         _ => mean_of_sum(vals.iter().copied().fold((0.0, 0.0), add_exact), vals.len()),
+    }
+}
+
+/// The value at the part `t` (above 0, below 1) of the way from `a` to `b`, as NumPy computes it.
+/// It is never outside of `a` and `b`, and the value of two equal numbers is that number.
+pub(crate) fn between(a: f64, b: f64, t: f64) -> f64 {
+    let step = b - a;
+    if a == b {
+        a
+    } else if !step.is_finite() {
+        a * (1.0 - t) + b * t
+    } else if t < 0.5 {
+        a + step * t
+    } else {
+        b - step * (1.0 - t)
     }
 }
 
@@ -430,6 +447,41 @@ mod hash_tests {
     fn different_values_hash_differently_in_practice() {
         assert_ne!(h(&Value::Int(2)), h(&Value::Int(3)));
         assert_ne!(h(&Value::String("a".into())), h(&Value::String("b".into())));
+    }
+
+    /// The value between two equal numbers was one step above them (#1692).
+    #[test]
+    fn a_value_between_two_numbers_is_not_outside_of_them() {
+        assert_eq!(between(0.1, 0.1, 0.18), 0.1);
+        assert_eq!(between(1.0, 2.0, 0.25), 1.25);
+        assert_eq!(between(1.0, 2.0, 0.75), 1.75);
+        // The distance of the two numbers is above the largest f64.
+        assert_eq!(between(-f64::MAX, f64::MAX, 0.5), 0.0);
+        assert_eq!(between(f64::INFINITY, f64::INFINITY, 0.5), f64::INFINITY);
+        for i in 1..1000 {
+            let (b, t) = (0.1 + f64::from(i) * 1e-17, f64::from(i) / 1000.0);
+            assert!((0.1..=b).contains(&between(0.1, b, t)), "{i}");
+        }
+    }
+
+    /// The sum of a part of the window is infinite, and the sum of the window is not (#1692).
+    #[test]
+    fn the_rolling_mean_does_not_overflow_before_the_window_does() {
+        let series = crate::Series::new(vec![0.0, 0.0, -1.7e308, 0.0, 1.7e308, 1.7e308, 0.0, 0.0]);
+        let got = series.rolling(4).min_periods(1).mean();
+        assert_eq!(got.values()[5], Value::Float(4.25e307));
+        assert_eq!(got.values()[6], Value::Float(f64::INFINITY));
+        let equal = crate::Series::new(vec![0.1, 0.1]);
+        assert_eq!(equal.quantile(0.18).unwrap(), 0.1);
+    }
+
+    /// Large values that cancel gave 0.125 (#1692).
+    #[test]
+    fn the_expanding_mean_is_exact_when_large_values_cancel() {
+        let got = crate::Series::new(vec![1.0, 1e16, -1e16, 0.5])
+            .expanding()
+            .mean();
+        assert_eq!(got.values()[3], Value::Float(0.375));
     }
 
     /// The rolling mean does not go over each window, but it gives the mean of the window.

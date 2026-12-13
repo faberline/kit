@@ -1,6 +1,6 @@
 //! Cumulative, shift, diff and rolling-window operations for Series.
 
-use super::super::value::{add_exact, mean_of_sum, sub_values, var_f64, Value};
+use super::super::value::{add_exact, mean_f64, mean_of_sum, sub_values, var_f64, Value};
 use super::Series;
 
 impl Series {
@@ -257,7 +257,12 @@ impl<'a> SeriesRolling<'a> {
         // The number of values in the window, and of equal values up to this place.
         let (mut count, mut equal) = (0, 0);
         let mut last = f64::NAN;
+        // The place after the last infinite value.
+        let mut after_infinite = 0;
         for (i, &x) in vals.iter().enumerate() {
+            if x.is_infinite() {
+                after_infinite = i + 1;
+            }
             if i % window == 0 {
                 sum = (0.0, 0.0);
             }
@@ -278,8 +283,18 @@ impl<'a> SeriesRolling<'a> {
             } else if i < window || i % window == window - 1 {
                 Value::Float(mean_of_sum(sum, count))
             } else {
-                let (total, lost) = add_exact(ends[i + 1 - window], sum.0);
-                Value::Float(mean_of_sum((total, lost + sum.1), count))
+                let start = i + 1 - window;
+                let (total, lost) = add_exact(ends[start], sum.0);
+                let mean = mean_of_sum((total, lost + sum.1), count);
+                // The sum of a part of the window can be infinite when the sum of the window is
+                // not. Such a window is added in its own order.
+                let overflow = mean.is_nan() || mean.is_infinite() && after_infinite <= start;
+                Value::Float(if overflow {
+                    let values = vals[start..=i].iter().copied();
+                    mean_f64(&values.filter(|x| !x.is_nan()).collect::<Vec<f64>>())
+                } else {
+                    mean
+                })
             });
         }
         Series::from_parts(self.series.name.clone(), result, self.series.index.clone())

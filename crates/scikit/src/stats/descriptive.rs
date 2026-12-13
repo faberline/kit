@@ -21,12 +21,29 @@ pub(crate) fn mean_of_sum((sum, lost): (f64, f64), n: usize) -> f64 {
 /// The mean of equal values is that value. The sum of them has a rounding error, so without
 /// this rule data without variance would get a small one.
 ///
-/// The sum keeps the part that each addition rounds away, so the result is as good as the sum of the
-/// exact values, also when large values cancel (#1690) and for values far from 0, such as Unix times.
+/// The sum keeps the part that each addition rounds away. The error is at most about
+/// `eps * |mean| + eps^2 * sum(|x|)`. So it is small also when large values cancel (#1690) and for
+/// values far from 0, such as Unix times. It is not small when values more than about 1e30 times
+/// the mean cancel.
 pub(crate) fn mean_of(data: &[f64]) -> f64 {
     match data {
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
         _ => mean_of_sum(data.iter().copied().fold((0.0, 0.0), add_exact), data.len()),
+    }
+}
+
+/// The value at the part `t` (above 0, below 1) of the way from `a` to `b`, as NumPy computes it.
+/// It is never outside of `a` and `b`, and the value of two equal numbers is that number.
+fn between(a: f64, b: f64, t: f64) -> f64 {
+    let step = b - a;
+    if a == b {
+        a
+    } else if !step.is_finite() {
+        a * (1.0 - t) + b * t
+    } else if t < 0.5 {
+        a + step * t
+    } else {
+        b - step * (1.0 - t)
     }
 }
 
@@ -231,8 +248,7 @@ pub fn percentile(data: &[f64], p: f64) -> Option<f64> {
     if lower == upper {
         Some(sorted[lower])
     } else {
-        let frac = idx - lower as f64;
-        Some(sorted[lower] * (1.0 - frac) + sorted[upper] * frac)
+        Some(between(sorted[lower], sorted[upper], idx - lower as f64))
     }
 }
 
@@ -617,6 +633,26 @@ mod tests {
         assert!(trim_mean(&[], 0.1).is_nan());
     }
 
+    /// The value between two equal numbers was one step above them (#1692).
+    #[test]
+    fn a_value_between_two_numbers_is_not_outside_of_them() {
+        assert_eq!(between(0.1, 0.1, 0.18), 0.1);
+        assert_eq!(between(1.0, 2.0, 0.25), 1.25);
+        assert_eq!(between(1.0, 2.0, 0.75), 1.75);
+        // The distance of the two numbers is above the largest f64.
+        assert_eq!(between(-f64::MAX, f64::MAX, 0.5), 0.0);
+        assert_eq!(between(f64::INFINITY, f64::INFINITY, 0.5), f64::INFINITY);
+        for i in 1..1000 {
+            let (b, t) = (0.1 + f64::from(i) * 1e-17, f64::from(i) / 1000.0);
+            assert!((0.1..=b).contains(&between(0.1, b, t)), "{i}");
+        }
+    }
+
+    #[test]
+    fn the_percentile_of_equal_values_is_the_value() {
+        assert_eq!(percentile(&[0.1, 0.1], 18.0), Some(0.1));
+    }
+
     /// The sum of many Unix times has a rounding error, and the mean must not get it (#1688).
     #[test]
     fn the_mean_of_large_values_has_no_error_of_the_sum() {
@@ -662,7 +698,15 @@ mod tests {
         assert!(mean_of(&[]).is_nan());
     }
 
-    /// Never worse than the plain sum, and the same bits in the three crates that have this mean.
+    /// `docs/limits.md` states this limit. The exact mean is 0.2.
+    #[test]
+    fn the_mean_is_not_exact_when_values_of_1e35_cancel() {
+        assert_ne!(mean_of(&[1e35, 1e18, 1.0, -1e35, -1e18]), 0.2);
+        assert_eq!(mean_of(&[1e16, 1e14, 1.0, -1e16, -1e14]), 0.2);
+    }
+
+    /// Never worse than the plain sum, within the known bound of the exact sum, and the same bits
+    /// in the three crates that have this mean.
     #[cfg(feature = "ts")]
     #[test]
     fn the_mean_of_random_data_is_as_good_as_the_exact_sum() {
@@ -705,6 +749,9 @@ mod tests {
 
             let series = frame::Series::new(data.clone());
             assert_eq!(series.mean().unwrap().to_bits(), got.to_bits(), "{case}");
+            let up_to_last = series.expanding().mean();
+            let last = up_to_last.values().last().and_then(|v| v.as_float());
+            assert_eq!(last.map(f64::to_bits), Some(got.to_bits()), "{case}");
             let length = vec![data.len()];
             let array = arraykit::NdArray::new(data, length).unwrap();
             assert_eq!(array.mean_f64().to_bits(), got.to_bits(), "{case}");

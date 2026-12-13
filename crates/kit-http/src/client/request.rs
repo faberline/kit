@@ -53,16 +53,19 @@ pub struct ExtractedRequest {
     cookies: Vec<Cookie>,
     /// Why a path parameter of the `Request` cannot go into the URL. `build_reqwest` returns it.
     path_error: Option<String>,
+    /// The URL with the path parameters, and the same URL with `[REDACTED]` in the place of each
+    /// value. It is `None` when the `Request` has no path parameter.
+    path_shown: Option<(String, String)>,
 }
 
 /// Prints all fields. The body prints as its kind and its size. The authentication secret, the
-/// values of the query, the user info and fragment of the URL, and the value of each header that
-/// is not a plain one such as `Content-Type` print as `[REDACTED]`.
+/// values of the query and of the path parameters, the user info and fragment of the URL, and the
+/// value of each header that is not a plain one such as `Content-Type` print as `[REDACTED]`.
 impl std::fmt::Debug for ExtractedRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExtractedRequest")
             .field("method", &self.method)
-            .field("url", &crate::redact::url(&self.url))
+            .field("url", &crate::redact::url(&self.url_without_path_values()))
             .field(
                 "headers",
                 &crate::redact::Headers::of(
@@ -204,8 +207,14 @@ pub fn check_cookie(cookie: &Cookie) -> Result<(), HttpError> {
 
 /// Puts each path parameter in the place of its `{name}` in `url`. The value is percent-encoded, so
 /// it stays in its segment. The second value says which parameter has no valid place.
-fn fill_path(mut url: String, params: &HashMap<String, String>) -> (String, Option<String>) {
+///
+/// The third value is for [`ExtractedRequest::url_without_path_values`].
+fn fill_path(
+    mut url: String,
+    params: &HashMap<String, String>,
+) -> (String, Option<String>, Option<(String, String)>) {
     let mut error = None;
+    let mut shown = url.clone();
     for (name, value) in params {
         let place = format!("{{{name}}}");
         if matches!(value.as_str(), "" | "." | "..") {
@@ -214,9 +223,11 @@ fn fill_path(mut url: String, params: &HashMap<String, String>) -> (String, Opti
             error = Some(format!("the URL has no {place} for the path parameter"));
         } else {
             url = url.replace(&place, &encode_segment(value));
+            shown = shown.replace(&place, crate::redact::REDACTED);
         }
     }
-    (url, error)
+    let shown = (url != shown).then(|| (url.clone(), shown));
+    (url, error, shown)
 }
 
 /// Percent-encodes each byte that is not a letter, a digit, `-`, `.`, `_` or `~`.
@@ -234,7 +245,7 @@ fn encode_segment(value: &str) -> String {
 
 impl From<Request> for ExtractedRequest {
     fn from(req: Request) -> Self {
-        let (url, path_error) = fill_path(req.url, &req.path_params);
+        let (url, path_error, path_shown) = fill_path(req.url, &req.path_params);
         let mut headers: Vec<(String, String)> = req.headers.into_iter().collect();
 
         // Serialize cookies into a single Cookie header on the client side
@@ -278,6 +289,7 @@ impl From<Request> for ExtractedRequest {
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
             cookies: req.cookies,
             path_error,
+            path_shown,
         }
     }
 }
@@ -296,6 +308,23 @@ impl ExtractedRequest {
             timeout_ms: None,
             cookies: Vec::new(),
             path_error: None,
+            path_shown: None,
+        }
+    }
+
+    /// True when the URL has the value of a path parameter.
+    pub(crate) fn has_path_values(&self) -> bool {
+        self.path_shown.is_some()
+    }
+
+    /// The URL with `[REDACTED]` in the place of each path parameter, for a log or a `Debug`
+    /// output. A path parameter can be a token. A middleware can put a text before or after the
+    /// URL. After another change the place of a value is not known, so no part of the URL is shown.
+    pub(crate) fn url_without_path_values(&self) -> String {
+        match &self.path_shown {
+            None => self.url.clone(),
+            Some((filled, shown)) if self.url.contains(filled) => self.url.replace(filled, shown),
+            Some(_) => crate::redact::REDACTED.to_string(),
         }
     }
 

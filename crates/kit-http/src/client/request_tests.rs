@@ -365,3 +365,40 @@ fn build_reqwest_refuses_a_path_parameter_without_a_valid_place() {
         );
     }
 }
+
+#[test]
+fn the_debug_output_hides_each_path_parameter() {
+    let shown = |url: &str, change: fn(&mut String)| {
+        let request = Request::get(url)
+            .path_param("id", "canary 9f3c")
+            .path_param("n", "7");
+        let mut extracted = ExtractedRequest::from(request);
+        assert!(extracted.url.contains("canary%209f3c"));
+        change(&mut extracted.url);
+        let text = format!("{extracted:?}");
+        assert!(!text.contains("canary"), "{text}");
+        extracted.url_without_path_values()
+    };
+    let path = "/bot/[REDACTED]/x[REDACTED]";
+    assert_eq!(shown("/bot/{id}/x{n}", |_| {}), path);
+    // A middleware puts the base in front of the URL.
+    let base = |url: &mut String| url.insert_str(0, "https://h.test");
+    assert_eq!(
+        shown("/bot/{id}/x{n}", base),
+        format!("https://h.test{path}")
+    );
+    // After another change nothing is shown.
+    let lower = |url: &mut String| *url = url.replace("/bot", "/BOT");
+    assert_eq!(shown("/bot/{id}/x{n}", lower), "[REDACTED]");
+    // A value in another part of the URL.
+    for url in [
+        "https://{id}:{n}@h.test/",
+        "https://{id}.test/{n}",
+        "/a?k={id}#{n}",
+    ] {
+        shown(url, |_| {});
+    }
+    // The other parts of the URL are visible, as without a path parameter.
+    let plain = ExtractedRequest::from(Request::get("/bot/7"));
+    assert!(format!("{plain:?}").contains("url: \"/bot/7\""));
+}

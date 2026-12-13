@@ -160,11 +160,13 @@ impl ClaudeProvider {
     ///
     /// The results of parallel tool calls go into one user message. A message that is empty or only
     /// white space is left out, because Claude refuses such content. It is an error when no message
-    /// is left.
+    /// is left, or when an assistant message becomes the last one, because Claude then continues
+    /// that message.
     fn convert_messages(&self, messages: &[Message]) -> AgentResult<(String, Vec<ClaudeMessage>)> {
         let mut system = String::new();
         let mut out: Vec<ClaudeMessage> = Vec::new();
         let mut after_tool = false;
+        let mut user_left_out = false;
         for msg in messages {
             if msg.role == Role::System {
                 if !system.is_empty() {
@@ -175,8 +177,10 @@ impl ClaudeProvider {
             }
             let converted = self.convert_message(msg)?;
             if converted.content.is_empty() {
+                user_left_out |= msg.role == Role::User;
                 continue;
             }
+            user_left_out = false;
             let is_tool = msg.role == Role::Tool;
             match out.last_mut() {
                 Some(last) if is_tool && after_tool => last.content.extend(converted.content),
@@ -187,6 +191,11 @@ impl ClaudeProvider {
         if out.is_empty() && !messages.is_empty() {
             return Err(AgentError::InvalidRequest(
                 "no user or assistant message has text".to_string(),
+            ));
+        }
+        if user_left_out && out.last().is_some_and(|last| last.role == "assistant") {
+            return Err(AgentError::InvalidRequest(
+                "the last user message has no text".to_string(),
             ));
         }
         Ok((system, out))
@@ -225,7 +234,6 @@ impl ClaudeProvider {
 
         let mut body = serde_json::json!({
             "model": model,
-            "max_tokens": request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             "messages": claude_messages,
         });
 
@@ -237,11 +245,7 @@ impl ClaudeProvider {
             body["temperature"] = serde_json::json!(temp);
         }
         apply_sampling_options(&mut body, request);
-        add_extras(
-            &mut body,
-            request,
-            &["tools", "tool_choice", "system", "stream"],
-        );
+        add_body_extras(&mut body, request);
 
         if !all_tools.is_empty() {
             body["tools"] = serde_json::json!(all_tools);
@@ -263,6 +267,17 @@ impl ClaudeProvider {
         }
 
         Ok((body, is_structured))
+    }
+}
+
+/// Adds `max_tokens` and the extra fields. Claude refuses a request without `max_tokens`.
+fn add_body_extras(body: &mut serde_json::Value, request: &CompletionRequest) {
+    if let Some(max_tokens) = request.max_tokens {
+        body["max_tokens"] = serde_json::json!(max_tokens);
+    }
+    add_extras(body, request, &["tools", "system", "stream"]);
+    if body.get("max_tokens").is_none() {
+        body["max_tokens"] = serde_json::json!(DEFAULT_MAX_TOKENS);
     }
 }
 
@@ -351,7 +366,6 @@ impl LLMProvider for ClaudeProvider {
 
         let mut body = serde_json::json!({
             "model": model,
-            "max_tokens": request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             "messages": claude_messages,
             "stream": true,
         });
@@ -364,7 +378,7 @@ impl LLMProvider for ClaudeProvider {
             body["temperature"] = serde_json::json!(temp);
         }
         apply_sampling_options(&mut body, &request);
-        add_extras(&mut body, &request, &["tools", "system"]);
+        add_body_extras(&mut body, &request);
 
         if let Some(tools) = tools {
             body["tools"] = serde_json::json!(tools);
@@ -1200,6 +1214,27 @@ mod tests {
         let messages = [Message::system("s"), Message::user(" ")];
         let error = provider.convert_messages(&messages).unwrap_err();
         assert!(matches!(error, AgentError::InvalidRequest(_)), "{error}");
+
+        // Without its text, the last message is the one of the assistant.
+        let mut messages = vec![
+            Message::user("a"),
+            Message::assistant("b"),
+            Message::user(""),
+        ];
+        let error = provider.convert_messages(&messages).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("the last user message has no text"),
+            "{error}"
+        );
+        messages.push(Message::user("c"));
+        assert_eq!(provider.convert_messages(&messages).unwrap().1.len(), 3);
+        // The caller wants that the model continues the text.
+        messages.push(Message::assistant("d"));
+        assert_eq!(provider.convert_messages(&messages).unwrap().1.len(), 4);
+        let messages = [Message::user("a"), Message::user(" ")];
+        assert_eq!(provider.convert_messages(&messages).unwrap().1.len(), 1);
     }
 
     #[test]

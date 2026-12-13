@@ -46,6 +46,16 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `GitLabIntegration::post_comment` with a numeric project ID gives another URL, which opens (#1686).
 - agent: `ContextManager` puts its note about removed messages after the system messages at the start (#1686).
 - agent: the result of `grep` has the new field `skipped_files` (#1686).
+- kit-http: the `Debug` output of `ExtractedRequest`, `Response` and the schema `Request`, and the URL in the events of `LoggingMiddleware`, do not show the value of a path parameter (#1692). `Response` then shows nothing of `final_url`. Use the public fields to read the values.
+- kit-http: `App::openapi_json` has a path parameter for each `{name}` in a path, the type of the default value for a parameter without a schema, and the first of two endpoints with the same method and path (#1692). Before, it had no path parameter, the type `string`, and the last endpoint.
+- agent: `ClaudeProvider` sends the extra fields `tool_choice` and `max_tokens` in `complete` as in `complete_stream`, when the request does not set them (#1692). Before, `complete` did not send `tool_choice`.
+- agent: `ClaudeProvider` returns `AgentError::InvalidRequest` for a last user message without text after an assistant message (#1692). Before, it sent the rest, and the model continued the assistant message.
+- agent: in a file with both line breaks, `edit_file` finds `old_string` with each of them, and the new text gets the line break of its place (#1692). Before, `replace_all` left the places with the other line break.
+- frame, arraykit: the rolling mean is finite when the sum of the window is, also when the sum of a part of it is not (#1692).
+- frame: `Expanding::mean` has no rounding error of the sum (#1692), as `expanding_mean` of scikit. The last digits can differ.
+- frame, scikit, arraykit: a quantile or a percentile is never outside of its two neighbour values (#1692). It uses the formula of NumPy, so the last digit can differ.
+- scikit: `LinearRegression`, `Ridge`, `holt_winters` and the first step of `ArimaModel` use the mean without the rounding error of the sum (#1692). The last digits can differ.
+- frame: the CSV writer puts quotes around a text that is a spelling of NaN, such as `NAN` (#1690).
 - agent: `edit_file` takes a `\n` in `old_string` and `new_string` as `\r\n` in a file that has only this line break (#1690). Before, it did not find a text of more than one line there.
 - agent: `read_file` and `grep` leave out the byte order mark at the start of a file (#1690).
 - agent: in a pattern of `glob`, `*` and `?` do not match a `/`, and `{a,b}` matches `a` or `b` (#1690). Before, `src/*.rs` also gave the files in the directories below `src`, and a pattern with braces gave an empty result. An absolute pattern without an absolute `path` is an error, not an empty result.

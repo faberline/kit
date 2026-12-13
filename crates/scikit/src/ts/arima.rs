@@ -6,6 +6,7 @@
 //! - Differencing for the I(d) part
 
 use super::error::{Result, TsError};
+use crate::stats::mean_of;
 
 /// An ARIMA(p, d, q) model.
 ///
@@ -359,7 +360,7 @@ fn yule_walker(data: &[f64], p: usize, scale: f64) -> Result<Vec<f64>> {
     }
 
     // Compute autocorrelations r(0)..r(p)
-    let mean = data.iter().sum::<f64>() / n as f64;
+    let mean = mean_of(data);
     let centered: Vec<f64> = data.iter().map(|x| x - mean).collect();
 
     let mut r = vec![0.0; p + 1];

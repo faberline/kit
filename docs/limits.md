@@ -18,12 +18,17 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - JSON I/O needs the feature `io-extra`.
 - A JSON integer outside the `i64` range reads as `f64`, so digits after about the 16th can change. Write such a number as a JSON string to keep it (`crates/frame/src/frame/io/json.rs`; test `an_integer_outside_i64_reads_as_a_float`).
 - The JSON reader uses the last value when one object has the same name twice, as pandas does (`crates/frame/src/frame/io/json.rs`; test `the_last_of_two_values_with_one_name_counts`).
+- JSON text in the form `Records` or `Values` has no column names when the table has no rows, so they are lost. The form `Columns` keeps them (`crates/frame/src/frame/io/json.rs`; test `a_table_without_rows_keeps_its_names_only_as_columns`).
+- `Series::corr` of a series with itself can give 0.9999999999999999 (`crates/frame/src/frame/series.rs`).
 - The workbook reader drops each blank line, also in a sheet with one column, where `read_csv` gives a null row. The workbook writer writes a Null as `null`, so a file that it makes loses no row (`crates/frame/src/frame/io/workbook.rs`; test `crlf_input_and_blank_lines_read_back`).
 
 ## scikit
 
 - Some functions panic on input that SciPy rejects with an exception, for example `interp1d` with fewer than two points, `pdist` and `cdist` with an unknown metric, and `filtfilt` with a short signal. The `# Panics` section of each function says when. Run `grep -rn "# Panics" crates/scikit/src` for the list.
 - `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN. `trim_mean` and the arraykit `median`, `percentile`, `quantile` and `iqr` do the same.
+- The mean of floats in scikit, frame and arraykit has an error of at most about `eps * |mean| + eps^2 * sum(|x|)`, with `eps` about 2.2e-16. So values of about 1e35 that cancel can hide a mean near 1 (`crates/scikit/src/stats/descriptive.rs`; test `the_mean_is_not_exact_when_values_of_1e35_cancel`).
+- `Beta::pdf` and `FDistribution::pdf` can give 0, NaN or a wrong value for an `x` above 0 and below 2.2e-308 (`crates/scikit/src/stats/distributions.rs`; test `a_density_below_the_smallest_normal_number_can_be_wrong`).
+- `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit
@@ -44,6 +49,10 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `Agent::run` returns a text reply that the token limit cut as it is. `LLMProvider::complete` gives the reason in `finish_reason` (`crates/agent/src/agent.rs`).
 - `WriteFileTool` and `EditFileTool` write the file in place, so its mode and its links stay. When the write fails in the middle, for example on a full disk or at the file timeout, the tool returns an error and the file can hold only a part of the new text (`crates/agent/src/tools/file.rs`; test `write_and_edit_keep_the_mode_and_the_hard_links`).
 - The web fetch tool follows at most 3 redirects, and checks each one against the policy (`crates/agent/src/tools/analysis.rs`).
+- A stream gives no token usage: `StreamChunk` has no field for it, and `OpenAIProvider` does not ask for it. `LLMProvider::complete` gives the usage (`crates/agent/src/llm/provider.rs`).
+- `GeminiProvider` puts a field of `CompletionRequest::extras` at the top level of the body, except `response_mime_type` and `response_schema`. It sends no extra `model`, `messages` or `stream`. Gemini refuses a name that it does not know there, such as `max_tokens` or `temperature`. Use the fields of the request, or an extra `generationConfig` object (`crates/agent/src/llm/gemini.rs`).
+- `estimate_tokens` counts 3 tokens for each line. It does not read the text, so it does not see long lines or Chinese, Japanese and Korean text. In a directory it counts each file that the policy allows, also the files in `node_modules` and `target` (`crates/agent/src/tools/estimate_tokens.rs`).
+- In a pattern of `glob`, `{` and `}` are always braces. To match a name that has them, use `?` in their place (`crates/agent/src/tools/file.rs`).
 - `GDocsSyncAdapter` does not use its `folder_id` argument: it is not used yet. A created doc is made in the Drive root (`crates/agent/src/sync_adapter/gdocs.rs`).
 - `SyncAdapter::push_issue` and `SyncAdapter::push_spec` always create a new resource. They do not use `IssueProtocol::id` or `SpecProtocol::id` to find an existing one, and they return only `SyncAction::Created`. A second push of the same issue makes a duplicate (`crates/agent/src/sync_adapter/`).
 - Some sync adapter calls are not supported. They return `AgentError::NotSupported` (`crates/agent/src/sync_adapter/`).
