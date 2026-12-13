@@ -3,6 +3,7 @@ mod agent_events;
 mod agent_tool_errors;
 mod agent_tool_system;
 mod approval_enforced;
+mod audit_round_64;
 mod bash_differential;
 mod bash_unsure_words;
 mod clarification_model;
