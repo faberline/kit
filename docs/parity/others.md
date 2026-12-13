@@ -16,7 +16,7 @@ Each row names one public module. Where no reference fits, the reference column 
 | `series_data` | `plot`, `bar`, `scatter`, `hist`, `boxplot`, `imshow`, `pie` | partial; a box plot does not draw the values outside its whiskers | `crates/plotkit/src/viz/series_data.rs` |
 | `subplot` | `matplotlib.pyplot.subplots` | has | `crates/plotkit/src/viz/subplot.rs` |
 | `render/svg` | `savefig` to SVG | has | `crates/plotkit/src/viz/render/svg.rs` |
-| `export` | `savefig` for other formats | partial; only the formats in `ExportFormat` | `crates/plotkit/src/viz/export.rs` |
+| `export` | `savefig` for other formats | partial; SVG and HTML only; PNG and PDF return an error | `crates/plotkit/src/viz/export.rs` |
 | `annotation` | `text`, `annotate` | partial; not all of the reference API is checked | `crates/plotkit/src/viz/annotation.rs` |
 | `theme` | `matplotlib.style.use` | partial; named themes only | `crates/plotkit/src/viz/theme.rs` |
 | `style` | `rcParams` | partial; not all of the reference API is checked | `crates/plotkit/src/viz/style.rs` |

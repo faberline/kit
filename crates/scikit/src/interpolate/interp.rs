@@ -22,9 +22,10 @@ pub enum InterpKind {
 /// For a query point outside `x`, `Linear` and `Nearest` give the value at the nearest end,
 /// as `numpy.interp` does. `CubicSpline` continues the first or the last polynomial.
 ///
-/// `Linear` differs from `numpy.interp` in two cases. Between a finite and an infinite `y` it
-/// gives NaN, where NumPy gives the infinite value. When the first values of `x` are equal, it
-/// gives the first `y` there, where NumPy gives the last one of them.
+/// `Linear` differs from `numpy.interp` in two cases. Between two points, when the first `y` is
+/// infinite and the second `y` is finite or the same infinity, it gives NaN, where NumPy gives the
+/// infinite value. When the first values of `x` are equal, it gives the first `y` there, where
+/// NumPy gives the last one of them.
 ///
 /// # Examples
 ///

@@ -10,11 +10,12 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The rolling sum adds the values of each window again, so its time grows with the length times the window. The rolling mean does not (`crates/arraykit/src/array/window.rs`).
 - `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
 - `KitRng::binomial` takes constant time for any `n`. For `n` above 2^53 the draw is approximate, because an `f64` cannot hold `n` (`crates/arraykit/src/array/random.rs`).
+- `qr` and `inv` do not check for NaN: they can return `Ok` with NaN in the result. `svd` and `eigh` return an error for a NaN (`crates/arraykit/src/array/linalg.rs`, `crates/arraykit/src/array/linalg_decomp.rs`).
 - [reference-coverage.md](reference-coverage.md) lists where a result differs from NumPy, for example `norm` of a 2-D array and an index on every axis.
 
 ## frame
 
-- The result of `pivot`, `pivot_table`, `cross_tab` and `unstack` is a full table. Its memory grows with the number of row keys times the number of column keys: 3000 by 3000 takes about 670 MB (`crates/frame/src/frame/ops`).
+- The result of `pivot`, `pivot_table`, `cross_tab` and `unstack` is a full table. Its memory grows with the number of row keys times the number of column keys. For 3000 by 3000 keys from 3000 input rows, the peak memory of a release build on macOS is about 340 MB for `pivot`, `unstack` and `pivot_table`, and 170 MB for `cross_tab`. With 9 million input rows, one for each cell, the peak is about 1.8 GB for `pivot` and 2.9 GB for `pivot_table`. Each peak includes the input (`crates/frame/src/frame/dataframe.rs`, `crates/frame/src/frame/ops/reshape.rs`).
 - A column holds one of four types: bool, i64, f64 or string (`crates/frame/src/frame/column.rs`).
 - The binary table format is for kit only. It is not Parquet.
 - JSON I/O needs the feature `io-extra`.
@@ -33,7 +34,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
 - `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
 - `expanding_sum` adds the values one after the other, as `numpy.cumsum` does, so its rounding error grows with the length. One million values of 0.1 give a relative error of about 1.3e-11 (`crates/scikit/src/ts/ops.rs`).
-- `f_oneway` for values around 1.7e12 can have a relative error of about 3e-6 (`crates/scikit/src/stats/hypothesis.rs`).
+- `f_oneway` rounds each group mean to an `f64`. For values far from 0, such as times near 1.7e12, the statistic can be much less exact. With `t = 1.7e12`, the groups `t + [0, 1, 3]` and `t + [1, 2, 3]` have a relative error of about 2.4e-4, and `t + [0, 0, 1]` and `t + [0, 1, 1]` of about 1e-3. The error can be larger when the groups differ by less. Subtract one common value from all groups first (`crates/scikit/src/stats/hypothesis.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit
@@ -226,6 +227,20 @@ Test: `crates/scikit/src/integrate/quad.rs::an_infinite_end_needs_another_variab
 - Reason: a server must not keep the client in a loop. The client does not ask for progress messages. Set the log level of the server higher.
 
 Test: `crates/agent-tools/tests/mcp.rs::client_stops_after_100_unrelated_messages`
+
+### MCP client and calls that the caller dropped
+
+- Item: `McpClient` (`crates/agent-tools/src/mcp_client.rs`).
+- Input: a caller drops many calls, and the server sends no reply to them.
+- Behaviour: the client keeps the id of each such request until the client is dropped, about 30 bytes for each. The list has no limit.
+- Reason: a late reply to a dropped call must not count as an unrelated message. Make a new client after very many dropped calls.
+
+### MCP client and a late error reply without an id
+
+- Item: `McpClient` (`crates/agent-tools/src/mcp_client.rs`).
+- Input: a server that cannot read the id of a request sends an error reply with a null id, after the caller dropped that call.
+- Behaviour: the next call takes the reply as its own error.
+- Reason: one request is open at a time, and a reply without an id does not name its request.
 
 ### AgentSchema self-reference through crate:: or super::
 

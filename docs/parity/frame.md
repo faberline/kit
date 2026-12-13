@@ -52,7 +52,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::select | DataFrame.filter(items=) | partial | crates/frame/src/frame/dataframe.rs; no like or regex argument |
 | DataFrame::insert | DataFrame.insert | partial | crates/frame/src/frame/dataframe.rs; no loc argument; an existing name is replaced; by position, pandas aligns the row labels |
 | DataFrame::drop | DataFrame.pop | partial | crates/frame/src/frame/dataframe.rs; removes and returns one column; no axis argument |
-| DataFrame::rename | DataFrame.rename(columns=) | partial | crates/frame/src/frame/dataframe.rs; column names only |
+| DataFrame::rename | DataFrame.rename(columns=) | partial | crates/frame/src/frame/dataframe.rs; column names only; a name in the map that is not a column has no effect and gives no error, as in pandas by default |
 | DataFrame::iloc_row | DataFrame.iloc[int] | partial | crates/frame/src/frame/dataframe.rs; returns a map, not a Series |
 | DataFrame::iloc | DataFrame.iloc[list] | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::loc_row | DataFrame.loc[label] | partial | crates/frame/src/frame/dataframe.rs; returns a map, not a Series; a repeated label is an error |
@@ -151,7 +151,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::is_empty | Series.empty | has | crates/frame/src/frame/series.rs |
 | Series::index | Series.index | has | crates/frame/src/frame/series.rs |
 | Series::iloc | Series.iloc[int] | has | crates/frame/src/frame/series.rs |
-| Series::loc | Series.loc[label] | has | crates/frame/src/frame/series.rs |
+| Series::loc | Series.loc[label] | partial | crates/frame/src/frame/series.rs; returns one value, so a repeated label is an error; pandas gives all its values |
 | Series::iloc_many | Series.iloc[list] | has | crates/frame/src/frame/series.rs |
 | Series::values | Series.values | has | crates/frame/src/frame/series.rs |
 | Series::to_f64 | Series.astype(float) | partial | crates/frame/src/frame/series.rs; fails on Null and on text |
@@ -202,7 +202,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::quantile | Series.quantile | partial | crates/frame/src/frame/series.rs; linear interpolation only; error on empty or all-Null input; pandas gives NaN |
 | Series::corr | Series.corr | partial | crates/frame/src/frame/series.rs; returns 0.0 when a series has no variance; pandas gives NaN; by position, pandas aligns the row labels |
 | Series::rolling | Series.rolling | partial | crates/frame/src/frame/series.rs; no center or closed argument |
-| Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int, float, str and bool only; text that is not a number becomes Null, pandas raises ValueError; as bool, the texts true, 1, false and 0 have a value and other text is Null, pandas gives True for each text that is not empty; a NaN becomes Null except as float; another dtype name is an error |
+| Series::astype | Series.astype | partial | crates/frame/src/frame/series.rs; dtype names int (i64, int64), float (f64, float64), str (string) and bool only; text that is not a number becomes Null, pandas raises ValueError; as bool, the texts true, 1, false and 0 have a value and other text is Null, pandas gives True for each text that is not empty; a NaN becomes Null except as float; another dtype name is an error |
 | Series::where_cond | Series.where | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::mask | Series.mask | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::abs | Series.abs | has | crates/frame/src/frame/series.rs |
@@ -313,12 +313,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; records or columns only; nested objects flatten with a dot |
-| read_json_str | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; records or columns only; nested objects flatten with a dot |
+| read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
+| read_json_str | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
 | write_json_str | DataFrame.to_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 | save_json | DataFrame.to_json (file) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
-| DataFrame::read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; records or columns only; nested objects flatten with a dot |
-| DataFrame::from_json | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; records or columns only; nested objects flatten with a dot |
+| DataFrame::read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
+| DataFrame::from_json | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
 | DataFrame::to_json | DataFrame.to_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 | DataFrame::save_json | DataFrame.to_json (file) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 

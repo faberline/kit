@@ -35,18 +35,18 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `add` | `numpy.add` | has | crates/arraykit/src/array/ops.rs |
 | `sub` | `numpy.subtract` | has | crates/arraykit/src/array/ops.rs |
 | `mul` | `numpy.multiply` | has | crates/arraykit/src/array/ops.rs |
-| `div` | `numpy.divide` | partial; integer division for `Int32` and `Int64` (truncates; a zero divisor panics) | crates/arraykit/src/array/ops.rs |
+| `div` | `numpy.divide` | partial; integer division for `Int32` and `Int64` (truncates; a zero divisor gives 0, as in NumPy) | crates/arraykit/src/array/ops.rs |
 | `add_scalar` | `numpy.add` (scalar) | has | crates/arraykit/src/array/ops.rs |
 | `mul_scalar` | `numpy.multiply` (scalar) | has | crates/arraykit/src/array/ops.rs |
 | operators `+ - *` on `&NdArray` | `numpy` operators | has | crates/arraykit/src/array/ops.rs |
-| operator `/` on `&NdArray` | `numpy` operator `/` | partial; integer division for `Int32` and `Int64` (truncates; a zero divisor panics) | crates/arraykit/src/array/ops.rs |
+| operator `/` on `&NdArray` | `numpy` operator `/` | partial; integer division for `Int32` and `Int64` (truncates; a zero divisor gives 0, as in NumPy) | crates/arraykit/src/array/ops.rs |
 | `linspace` | `numpy.linspace` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `sqrt` | `numpy.sqrt` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `exp` | `numpy.exp` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `log` | `numpy.log` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `abs` | `numpy.abs` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `abs_int` | `numpy.abs` (integer) | partial; only `i32` and `i64` | crates/arraykit/src/array/math.rs |
-| `clip` | `numpy.clip` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
+| `clip` | `numpy.clip` | partial; `f32` and `f64` only; a NaN bound is no limit (NumPy gives NaN) | crates/arraykit/src/array/math.rs |
 | `where_cond` | `numpy.where` (two arrays) | partial; `f32` and `f64` only; the shapes must be equal, there is no broadcasting | crates/arraykit/src/array/math.rs |
 | `pow` | `numpy.power` (scalar exponent) | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
 | `sin` | `numpy.sin` | partial; `f32` and `f64` only | crates/arraykit/src/array/math.rs |
@@ -70,7 +70,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `std_axis` | `numpy.std` (axis, ddof=1) | partial; f32 and f64 only | crates/arraykit/src/array/stats.rs |
 | `argmin` | `numpy.argmin` | has | crates/arraykit/src/array/stats.rs |
 | `argmax` | `numpy.argmax` | has | crates/arraykit/src/array/stats.rs |
-| `cumsum` | `numpy.cumsum` | partial; no axis; keeps the input shape (NumPy returns 1-D); keeps the rounding error of each addition, as pandas does | crates/arraykit/src/array/stats.rs |
+| `cumsum` | `numpy.cumsum` | partial; no axis; keeps the input shape (NumPy returns 1-D); adds back the part that earlier additions rounded away, so a float result can differ from `numpy.cumsum` and is more exact | crates/arraykit/src/array/stats.rs |
 | `cumprod` | `numpy.cumprod` | partial; no axis; keeps the input shape (NumPy returns 1-D) | crates/arraykit/src/array/stats.rs |
 | `median` | `numpy.median` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
 | `mode` | `scipy.stats.mode` (SciPy) | partial; `f64` only | crates/arraykit/src/array/stats.rs |
@@ -88,7 +88,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `quantile` | `numpy.quantile` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
 | `corrcoef` | `numpy.corrcoef` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
 | `cov` | `numpy.cov` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
-| `histogram` | `numpy.histogram` | partial; `f64` only; constant input gives one bin (NumPy gives `bins` bins) | crates/arraykit/src/array/stats.rs |
+| `histogram` | `numpy.histogram` | partial; `f64` only; skips NaN and counts an infinity in an end bin (NumPy raises an error); gives edges for large constant data, for which NumPy raises an error | crates/arraykit/src/array/stats.rs |
 | `matmul` | `numpy.matmul` | partial; 2-D inputs only | crates/arraykit/src/array/linalg.rs |
 | `dot` | `numpy.dot` | partial; 1-D and 2-D only, no 1-D @ 2-D; a vector dot product gives shape `(1,)` (NumPy gives a scalar) | crates/arraykit/src/array/linalg.rs |
 | `outer` | `numpy.outer` | partial; 1-D inputs only (NumPy flattens) | crates/arraykit/src/array/linalg.rs |
@@ -160,11 +160,11 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `with_stream` | `numpy.random.Generator` (stream) | has | crates/arraykit/src/array/random.rs |
 | `next_u64` | `numpy.random.Generator.integers` (raw bits) | has | crates/arraykit/src/array/random.rs |
 | `next_f64` | `numpy.random.Generator.random` | has | crates/arraykit/src/array/random.rs |
-| `uniform` | `numpy.random.Generator.uniform` | has | crates/arraykit/src/array/random.rs |
+| `uniform` | `numpy.random.Generator.uniform` | has | crates/arraykit/src/array/random.rs; `low` above `high` gives no error, where NumPy raises one |
 | `normal_standard` | `numpy.random.Generator.standard_normal` | has | crates/arraykit/src/array/random.rs |
-| `normal` | `numpy.random.Generator.normal` | has | crates/arraykit/src/array/random.rs |
+| `normal` | `numpy.random.Generator.normal` | has | crates/arraykit/src/array/random.rs; a negative `std` gives no error, where NumPy raises one |
 | `randint` | `numpy.random.Generator.integers` | has | crates/arraykit/src/array/random.rs; gives `low` for an empty range (`low >= high`), where NumPy raises an error |
-| `bernoulli` | `numpy.random.Generator.random < p` | has | crates/arraykit/src/array/random.rs |
+| `bernoulli` | `numpy.random.Generator.random < p` | has | crates/arraykit/src/array/random.rs; a `p` outside 0 to 1 gives no error: 2.0 gives true each time |
 | `binomial` | `numpy.random.Generator.binomial` | has | crates/arraykit/src/array/random.rs |
 | `poisson` | `numpy.random.Generator.poisson` | has | crates/arraykit/src/array/random.rs |
 | `choice` | `numpy.random.Generator.choice` (index) | has | crates/arraykit/src/array/random.rs |

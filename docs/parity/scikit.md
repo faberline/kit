@@ -54,7 +54,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 
 | Function | SciPy name | State | Evidence |
 |---|---|---|---|
-| optimize::curve_fit | scipy.optimize.curve_fit | partial | crates/scikit/src/optimize/curve_fit.rs; Levenberg-Marquardt with Marquardt damping only; no bounds, p0 or sigma; `tol` is relative to each parameter |
+| optimize::curve_fit | scipy.optimize.curve_fit | partial | crates/scikit/src/optimize/curve_fit.rs; Levenberg-Marquardt with Marquardt damping only; `p0` is required (SciPy starts with ones); no bounds or sigma; `tol` is relative to each parameter |
 | optimize::CurveFitResult | none (tuple in SciPy) | has | crates/scikit/src/optimize/curve_fit.rs |
 | optimize::OptimizeError | none | has | crates/scikit/src/optimize/error.rs |
 | optimize::linprog | scipy.optimize.linprog | partial | crates/scikit/src/optimize/linprog.rs; x >= 0 and A_ub only; no equality constraints or bounds |
@@ -256,7 +256,7 @@ A SciPy name of `none` means a kit helper or a kit type with no SciPy name. Its 
 | ts::ops::SeriesTimeSeriesExt | none (kit trait) | has | crates/scikit/src/ts/ops.rs; a text is a missing value |
 | ts::resample::AggMethod | none (agg argument) | has | crates/scikit/src/ts/resample.rs |
 | ts::resample::InterpMethod | none (method argument) | has | crates/scikit/src/ts/resample.rs |
-| ts::resample::downsample | pandas.Series.resample().agg | has | crates/scikit/src/ts/resample.rs |
+| ts::resample::downsample | pandas.Series.resample().agg | partial | crates/scikit/src/ts/resample.rs; a NaN gives NaN for the mean, sum and median, and First and Last take the value at that place; pandas skips NaN |
 | ts::resample::upsample | pandas.Series.resample().interpolate | partial | crates/scikit/src/ts/resample.rs; linear, nearest, ffill and bfill only |
 | ts::resample::resample_to_len | scipy.signal.resample | partial | crates/scikit/src/ts/resample.rs; linear interpolation; SciPy uses the FFT |
 | ts::smoothing::ses | statsmodels.tsa.holtwinters.SimpleExpSmoothing | partial | crates/scikit/src/ts/smoothing.rs; alpha is given; no fitting |
