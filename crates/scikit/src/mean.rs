@@ -29,3 +29,29 @@ pub(crate) fn mean_of(data: &[f64]) -> f64 {
         _ => mean_of_sum(data.iter().copied().fold((0.0, 0.0), add_exact), data.len()),
     }
 }
+
+/// The exact mean of `data` minus its rounded mean `mean`. It is 0 for equal values, and when
+/// the sum overflows or is not finite.
+///
+/// A rounded mean has an error of up to about one unit in the last place. Far from 0 that
+/// error is as large as the deviations, so `(x - mean) - rounded_away(data, mean)` is the
+/// deviation from the exact mean (#1705, #1713). `x - mean` itself has no rounding error for a
+/// value near the mean.
+#[cfg(feature = "stats")]
+pub(crate) fn rounded_away(data: &[f64], mean: f64) -> f64 {
+    if data.iter().all(|&x| x == mean) {
+        return 0.0;
+    }
+    let (sum, lost) = data.iter().copied().fold((0.0, 0.0), add_exact);
+    let n = data.len() as f64;
+    // `sum - n * mean` with one rounding
+    let rest = ((-n).mul_add(mean, sum) + lost) / n;
+    Some(rest).filter(|r| r.is_finite()).unwrap_or(0.0)
+}
+
+/// The mean of `data` and the part that its rounding removed, see [`rounded_away`].
+#[cfg(feature = "stats")]
+pub(crate) fn mean_and_rest(data: &[f64]) -> (f64, f64) {
+    let mean = mean_of(data);
+    (mean, rounded_away(data, mean))
+}

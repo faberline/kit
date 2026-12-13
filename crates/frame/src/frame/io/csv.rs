@@ -4,6 +4,7 @@ use crate::frame::dataframe::DataFrame;
 use crate::frame::error::{FrameError, Result};
 use crate::frame::series::Series;
 use crate::frame::value::Value;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -66,8 +67,8 @@ impl Default for CsvOptions {
 
 /// Read a CSV file into a DataFrame.
 ///
-/// A quoted field may contain a newline. A leading UTF-8 byte order mark is
-/// removed. Blank lines are skipped (a line of delimiters is data, not blank), except in a file with exactly one column,
+/// A line ends with `\n`, `\r\n` or `\r`. A quoted field may contain a line end.
+/// A leading UTF-8 byte order mark is removed. Blank lines are skipped (a line of delimiters is data, not blank), except in a file with exactly one column,
 /// where a blank line inside the data is a null row. Blank lines at the end of
 /// the file are always dropped.
 ///
@@ -76,6 +77,11 @@ impl Default for CsvOptions {
 /// row with more fields than the header is the same error, except when each extra
 /// field is empty and not quoted, as after a delimiter at the end of the line. An
 /// extra `""` is an error.
+///
+/// A name in the header that is empty and not quoted is `Unnamed: <position>`, as
+/// in pandas, so `a,b,` has the columns `a`, `b` and `Unnamed: 2`. When the header
+/// already has that name, the new name gets `.1`, `.2` and so on. A quoted empty
+/// name (`""`) is the name "".
 ///
 /// Each column has one type. A column is integer, float or boolean only if
 /// every non-null cell parses as such. Only `true` and `false` (any case) are
@@ -91,8 +97,8 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 
 /// Read a CSV file with custom options.
 ///
-/// A quoted field may contain a newline. A leading UTF-8 byte order mark is
-/// removed. Blank lines are skipped, except in a file with exactly one column,
+/// A line ends with `\n`, `\r\n` or `\r`. A quoted field may contain a line end.
+/// A leading UTF-8 byte order mark is removed. Blank lines are skipped, except in a file with exactly one column,
 /// where a blank line inside the data is a null row. Blank lines at the end of
 /// the file are always dropped. Blank lines before the header are skipped when
 /// `skip_blank_lines` is set.
@@ -204,7 +210,12 @@ fn parse_csv(text: &str, options: &CsvOptions) -> Result<DataFrame> {
 /// A null is an empty field. In a frame with one column, a null at the end of
 /// the column is a quoted empty field (`""`), because the reader drops blank
 /// records at the end of a file. `read_csv` reads that field as null in a column
-/// of numbers or booleans, and as empty text in a column of text.
+/// of numbers or booleans, and as empty text in a column of text. A column
+/// without a value (each cell is null or a NaN) has no type, so its nulls are
+/// written as `NaN`, which reads back as null.
+///
+/// A field that holds the delimiter is quoted, also a number or a boolean.
+/// `read_csv` reads a quoted field as text.
 pub fn write_csv<P: AsRef<Path>>(df: &DataFrame, path: P) -> Result<()> {
     write_csv_with_options(df, path, CsvOptions::default())
 }
@@ -235,6 +246,13 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
     // one-column frame is a blank record, so a null at the end is written as a
     // quoted empty field, as pandas does. Then the row count survives a round trip.
     let quoted_empty_from = quoted_empty_from(df);
+    // `""` reads back as empty text in a column without a value, and `NaN` as null.
+    // `NaN` does not work when it holds the delimiter or the quote.
+    let null_field = if has_no_value(df) && !"NaN".contains([delim, options.quote]) {
+        "NaN".to_string()
+    } else {
+        format!("{0}{0}", options.quote)
+    };
 
     // Write data rows
     for i in 0..df.nrows() {
@@ -249,7 +267,7 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
                     .unwrap_or_default()
             })
             .collect();
-        let row = quote_empty_null(row, i >= quoted_empty_from, options.quote);
+        let row = fill_empty_null(row, i >= quoted_empty_from, &null_field);
 
         writeln!(writer, "{}", row.join(&delim.to_string()))
             .map_err(|e| FrameError::IoError(e.to_string()))?;
@@ -261,16 +279,24 @@ pub fn write_csv_with_options<P: AsRef<Path>>(
         .map_err(|e| FrameError::IoError(e.to_string()))
 }
 
-/// Write the first field of a row as a quoted empty field when `quote_it` is
-/// true and the field is empty (a null).
-fn quote_empty_null(mut row: Vec<String>, quote_it: bool, quote: char) -> Vec<String> {
-    if quote_it && row[0].is_empty() {
-        row[0] = format!("{0}{0}", quote);
+/// Write `null_field` as the first field of a row when `fill` is true and the
+/// field is empty (a null).
+fn fill_empty_null(mut row: Vec<String>, fill: bool, null_field: &str) -> Vec<String> {
+    if fill && row[0].is_empty() {
+        row[0] = null_field.to_string();
     }
     row
 }
 
-/// The first row from which `write_csv` writes a null as a quoted empty field:
+/// True when no cell of the frame has a value: each cell is null or a NaN.
+fn has_no_value(df: &DataFrame) -> bool {
+    df.columns()
+        .iter()
+        .flat_map(|name| df.get(name))
+        .all(|series| series.values().iter().all(|v| v.is_null() || v.is_nan()))
+}
+
+/// The first row from which `write_csv` writes a null as a field that is not empty:
 /// the row after the last non-null value of a frame with one column. A frame
 /// with another number of columns has no such row.
 fn quoted_empty_from(df: &DataFrame) -> usize {
@@ -295,10 +321,10 @@ fn is_blank(record: &str, delimiter: char) -> bool {
     record.chars().all(|c| c.is_whitespace() && c != delimiter)
 }
 
-/// Split CSV text into records. A newline inside a quoted field stays in the
-/// record. A `\r` before the record's line end is removed. A quoted field
-/// that is still open at the end of the text is an error, as in pandas.
-fn split_records(text: &str, delimiter: char, quote: char) -> Result<Vec<String>> {
+/// Split CSV text into records. A record ends with `\n`, `\r\n` or `\r`. A line
+/// end inside a quoted field stays in the record. A quoted field that is still
+/// open at the end of the text is an error, as in pandas.
+pub(super) fn split_records(text: &str, delimiter: char, quote: char) -> Result<Vec<String>> {
     let mut records = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -306,7 +332,8 @@ fn split_records(text: &str, delimiter: char, quote: char) -> Result<Vec<String>
     let mut field_quoted = false;
     let mut field_has_text = false;
 
-    for c in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         if c == quote {
             if in_quotes {
                 in_quotes = false;
@@ -315,8 +342,11 @@ fn split_records(text: &str, delimiter: char, quote: char) -> Result<Vec<String>
                 in_quotes = true;
             }
             current.push(c);
-        } else if c == '\n' && !in_quotes {
-            if current.ends_with('\r') {
+        } else if (c == '\n' || (c == '\r' && delimiter != '\r')) && !in_quotes {
+            if c == '\r' {
+                chars.next_if_eq(&'\n');
+            } else if current.ends_with('\r') {
+                // The delimiter is `\r`: the one before the line end is not a field.
                 current.pop();
             }
             records.push(std::mem::take(&mut current));
@@ -364,16 +394,28 @@ impl Cell {
     }
 }
 
-/// Parse a header line into column names. Each unquoted name is trimmed.
+/// Parse a header line into column names. Each unquoted name is trimmed, and an
+/// unquoted empty name is `Unnamed: <position>`, as in pandas.
 fn parse_csv_line(line: &str, delimiter: char, quote: char) -> Vec<String> {
-    parse_cells(line, delimiter, quote)
-        .into_iter()
-        .map(|cell| cell.value().to_string())
-        .collect()
+    let cells = parse_cells(line, delimiter, quote);
+    let given: HashSet<&str> = cells.iter().map(Cell::value).collect();
+    let name = |(position, cell): (usize, &Cell)| {
+        if cell.quoted || !cell.value().is_empty() {
+            return cell.value().to_string();
+        }
+        let mut name = format!("Unnamed: {position}");
+        let mut number = 0;
+        while given.contains(name.as_str()) {
+            number += 1;
+            name = format!("Unnamed: {position}.{number}");
+        }
+        name
+    };
+    cells.iter().enumerate().map(name).collect()
 }
 
 /// Parse a single CSV line into fields. Each field keeps its text as written.
-fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
+pub(super) fn parse_cells(line: &str, delimiter: char, quote: char) -> Vec<Cell> {
     let mut cells = Vec::new();
     let mut current = String::new();
     let mut quoted = false;
@@ -492,13 +534,15 @@ pub(super) fn parse_value(s: &str) -> Value {
 
 /// Format a value for CSV output.
 fn format_csv_value(value: &Value, delimiter: char, quote: char) -> String {
-    match value {
-        Value::Null => String::new(),
+    let plain = match value {
+        Value::Null => return String::new(),
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => format!("{f:?}"),
-        Value::String(s) => quote_text_field(s, delimiter, quote),
-    }
+        Value::String(s) => return quote_text_field(s, delimiter, quote),
+    };
+    // A delimiter such as `.` can be part of a number.
+    quote_field(&plain, delimiter, quote)
 }
 
 /// Quote a field that contains the delimiter, the quote character, `\n` or

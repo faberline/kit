@@ -460,15 +460,17 @@ fn parse_response(response_text: &str) -> AgentResult<CompletionResponse> {
         }
     };
 
+    let usage = openai_response.usage.unwrap_or_default();
+
     Ok(CompletionResponse {
         content: choice.message.content.unwrap_or_default(),
         finish_reason: choice.finish_reason,
         model: openai_response.model,
         tool_calls,
         usage: TokenUsage {
-            prompt_tokens: openai_response.usage.prompt_tokens,
-            completion_tokens: openai_response.usage.completion_tokens,
-            total_tokens: openai_response.usage.total_tokens,
+            prompt_tokens: usage.prompt_tokens,
+            completion_tokens: usage.completion_tokens,
+            total_tokens: usage.total_tokens,
         },
         metadata: HashMap::new(),
     })
@@ -574,6 +576,8 @@ struct OpenAIMessage {
 #[derive(Debug, Serialize, Deserialize)]
 struct OpenAIToolCall {
     id: String,
+    /// Some compatible servers leave it out of a reply.
+    #[serde(default)]
     r#type: String,
     function: OpenAIFunctionCall,
 }
@@ -601,9 +605,9 @@ struct OpenAIFunction {
 struct OpenAIResponse {
     model: String,
     choices: Vec<OpenAIChoice>,
-    /// Some compatible servers leave it out.
+    /// Some compatible servers leave it out, or send `null`.
     #[serde(default)]
-    usage: OpenAIUsage,
+    usage: Option<OpenAIUsage>,
 }
 
 #[derive(Debug, Deserialize)]

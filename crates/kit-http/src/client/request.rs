@@ -205,6 +205,43 @@ pub fn check_cookie(cookie: &Cookie) -> Result<(), HttpError> {
     }
 }
 
+/// True for a URL with the scheme `http` or `https`. The case of a scheme has no meaning.
+fn is_absolute(url: &str) -> bool {
+    ["http://", "https://"].iter().any(|scheme| {
+        url.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
+}
+
+/// Splits a URL into the text before the query, the query and the fragment with its `#`.
+fn split_url(url: &str) -> (&str, &str, &str) {
+    let (rest, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    (path, query, fragment)
+}
+
+/// Puts the path of `url` after the path of `base`, which loses its trailing `/`. The query of
+/// `base` comes before the query of `url`. The fragment of `base` goes.
+fn join_base(base: &str, url: &str) -> String {
+    let (base_path, base_query, _) = split_url(base);
+    let (path, query, fragment) = split_url(url);
+    let mut joined = base_path.trim_end_matches('/').to_string();
+    if !path.starts_with('/') {
+        joined.push('/');
+    }
+    joined.push_str(path);
+    let mut separator = '?';
+    for part in [base_query, query] {
+        if !part.is_empty() {
+            joined.push(separator);
+            joined.push_str(part);
+            separator = '&';
+        }
+    }
+    joined.push_str(fragment);
+    joined
+}
+
 /// Puts each path parameter in the place of its `{name}` in `url`. The value is percent-encoded, so
 /// it stays in its segment. The second value says which parameter has no valid place.
 ///
@@ -360,8 +397,9 @@ impl ExtractedRequest {
 
     /// Build a reqwest `RequestBuilder` from the extracted shape.
     ///
-    /// A relative `url` joins the base URL after the base loses its trailing
-    /// `/`. A `url` that starts with `http://` or `https://` stays as it is.
+    /// The path of a relative `url` goes after the path of the base URL, and the
+    /// query of the base comes before the query of `url`. A `url` that starts
+    /// with `http://` or `https://`, in any case, stays as it is.
     /// This function does not send the request.
     ///
     /// # Errors
@@ -381,16 +419,10 @@ impl ExtractedRequest {
             return Err(HttpError::InvalidRequest(error.clone()));
         }
         let full_url = if let Some(base) = base_url {
-            if self.url.starts_with("http://") || self.url.starts_with("https://") {
+            if is_absolute(&self.url) {
                 self.url.clone()
             } else {
-                let base = base.trim_end_matches('/');
-                let path = if self.url.starts_with('/') {
-                    self.url.clone()
-                } else {
-                    format!("/{}", self.url)
-                };
-                format!("{}{}", base, path)
+                join_base(base, &self.url)
             }
         } else {
             self.url.clone()

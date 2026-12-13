@@ -3,7 +3,7 @@
 //! Implements t-tests, ANOVA, chi-square tests, and correlation tests.
 
 use super::distributions::{chi2_sf, f_sf, student_t_two_sided_p, ContinuousDistribution, Normal};
-use crate::mean::mean_of;
+use crate::mean::{mean_and_rest, mean_of, rounded_away};
 use std::cmp::Ordering;
 
 /// Result of a statistical test.
@@ -61,15 +61,21 @@ pub fn ttest_1samp(sample: &[f64], popmean: f64) -> TestResult {
         return TestResult::new(f64::NAN, f64::NAN);
     }
 
-    let mean = mean_of(sample);
-    let var: f64 = sample.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    // Far from 0 the rounded mean has an error as large as the deviations. `rest` is that error.
+    let (mean, rest) = mean_and_rest(sample);
+    let var: f64 = sample
+        .iter()
+        .map(|&x| (x - mean - rest).powi(2))
+        .sum::<f64>()
+        / (n - 1.0);
     let se = (var / n).sqrt();
+    let diff = (mean - popmean) + rest;
 
     if se == 0.0 {
-        return zero_variance_t(mean - popmean);
+        return zero_variance_t(diff);
     }
 
-    let t = (mean - popmean) / se;
+    let t = diff / se;
     let df = n - 1.0;
 
     let pvalue = student_t_two_sided_p(df, t);
@@ -99,29 +105,31 @@ pub fn ttest_ind(a: &[f64], b: &[f64], equal_var: bool) -> TestResult {
     let n1 = a.len() as f64;
     let n2 = b.len() as f64;
 
-    let mean1 = mean_of(a);
-    let mean2 = mean_of(b);
+    // Each rounded mean and the part that its rounding removed, as in `ttest_1samp`.
+    let (mean1, rest1) = mean_and_rest(a);
+    let (mean2, rest2) = mean_and_rest(b);
 
-    let var1: f64 = a.iter().map(|&x| (x - mean1).powi(2)).sum::<f64>() / (n1 - 1.0);
-    let var2: f64 = b.iter().map(|&x| (x - mean2).powi(2)).sum::<f64>() / (n2 - 1.0);
+    let var1: f64 = a.iter().map(|&x| (x - mean1 - rest1).powi(2)).sum::<f64>() / (n1 - 1.0);
+    let var2: f64 = b.iter().map(|&x| (x - mean2 - rest2).powi(2)).sum::<f64>() / (n2 - 1.0);
+    let diff = (mean1 - mean2) + (rest1 - rest2);
 
     let (t, df) = if equal_var {
         // Pooled variance
         let sp = ((n1 - 1.0) * var1 + (n2 - 1.0) * var2) / (n1 + n2 - 2.0);
         let se = (sp * (1.0 / n1 + 1.0 / n2)).sqrt();
         if se == 0.0 {
-            return zero_variance_t(mean1 - mean2);
+            return zero_variance_t(diff);
         }
-        let t = (mean1 - mean2) / se;
+        let t = diff / se;
         let df = n1 + n2 - 2.0;
         (t, df)
     } else {
         // Welch's t-test
         let se = (var1 / n1 + var2 / n2).sqrt();
         if se == 0.0 {
-            return zero_variance_t(mean1 - mean2);
+            return zero_variance_t(diff);
         }
-        let t = (mean1 - mean2) / se;
+        let t = diff / se;
 
         // Welch-Satterthwaite degrees of freedom
         let num = (var1 / n1 + var2 / n2).powi(2);
@@ -198,18 +206,45 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
         mean_of(&groups.concat())
     };
 
+    // A rounded mean has an error of up to half a unit in the last place. Far from 0 that error
+    // is as large as the differences between the groups. So each group also has the part of its
+    // mean that the rounding removed (#1705).
+    let rounded_away: Vec<f64> = groups
+        .iter()
+        .zip(&group_means)
+        .map(|(g, &m)| rounded_away(g, m))
+        .collect();
+
+    // The distance of each group mean from the grand mean
+    let offsets: Vec<f64> = group_means
+        .iter()
+        .zip(&rounded_away)
+        .map(|(&m, &r)| (m - grand_mean) + r)
+        .collect();
+    let center = if offsets.iter().all(|d| *d == offsets[0]) {
+        offsets[0]
+    } else {
+        // The weights are at most 1, so the sum does not overflow.
+        groups
+            .iter()
+            .zip(&offsets)
+            .map(|(g, &d)| g.len() as f64 / n * d)
+            .sum()
+    };
+
     // Between-group sum of squares
     let ss_between: f64 = groups
         .iter()
-        .zip(group_means.iter())
-        .map(|(g, &m)| g.len() as f64 * (m - grand_mean).powi(2))
+        .zip(&offsets)
+        .map(|(g, &d)| g.len() as f64 * (d - center).powi(2))
         .sum();
 
     // Within-group sum of squares
+    // `x - m` is exact for a value near the mean.
     let ss_within: f64 = groups
         .iter()
-        .zip(group_means.iter())
-        .flat_map(|(g, &m)| g.iter().map(move |&x| (x - m).powi(2)))
+        .zip(group_means.iter().zip(&rounded_away))
+        .flat_map(|(g, (&m, &r))| g.iter().map(move |&x| (x - m - r).powi(2)))
         .sum();
 
     let df_between = k - 1.0;
@@ -341,13 +376,16 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
 
     let n = x.len() as f64;
 
-    let mean_x = mean_of(x);
-    let mean_y = mean_of(y);
+    // The deviations from the exact means, as in `ttest_1samp`.
+    let (mean_x, rest_x) = mean_and_rest(x);
+    let (mean_y, rest_y) = mean_and_rest(y);
+    let dev_x = |v: f64| v - mean_x - rest_x;
+    let dev_y = |v: f64| v - mean_y - rest_y;
 
     // Divide the deviations by their largest absolute value, as SciPy does.
     // The squares then neither overflow nor underflow, and r does not change.
-    let scale_x = x.iter().fold(0.0_f64, |m, v| m.max((v - mean_x).abs()));
-    let scale_y = y.iter().fold(0.0_f64, |m, v| m.max((v - mean_y).abs()));
+    let scale_x = x.iter().fold(0.0_f64, |m, &v| m.max(dev_x(v).abs()));
+    let scale_y = y.iter().fold(0.0_f64, |m, &v| m.max(dev_y(v).abs()));
 
     // Handle zero variance case
     if scale_x == 0.0 || scale_y == 0.0 {
@@ -359,8 +397,8 @@ pub fn pearsonr(x: &[f64], y: &[f64]) -> TestResult {
     let mut var_y = 0.0;
 
     for (&xi, &yi) in x.iter().zip(y.iter()) {
-        let dx = (xi - mean_x) / scale_x;
-        let dy = (yi - mean_y) / scale_y;
+        let dx = dev_x(xi) / scale_x;
+        let dy = dev_y(yi) / scale_y;
         cov += dx * dy;
         var_x += dx * dx;
         var_y += dy * dy;
@@ -456,8 +494,9 @@ fn to_ranks(values: &[f64]) -> Vec<f64> {
 /// large: a true 0.05 gives 0.07 for 10,000 values.
 pub fn kstest_normal(x: &[f64]) -> TestResult {
     let n = x.len() as f64;
-    let mean = mean_of(x);
-    let std: f64 = (x.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    // The deviations from the exact mean, as in `ttest_1samp`.
+    let (mean, rest) = mean_and_rest(x);
+    let std: f64 = (x.iter().map(|&v| (v - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     // Fewer than 2 values, constant data, NaN and infinity have no valid z-scores.
     if !(std.is_finite() && std > 0.0) {
         return TestResult::new(f64::NAN, f64::NAN);
@@ -472,7 +511,7 @@ pub fn kstest_normal(x: &[f64]) -> TestResult {
     // Calculate D statistic
     let mut d = 0.0f64;
     for (i, &xi) in sorted.iter().enumerate() {
-        let z = (xi - mean) / std;
+        let z = (xi - mean - rest) / std;
         let fn_x = (i + 1) as f64 / n;
         let f_x = normal.cdf(z);
 
@@ -905,5 +944,100 @@ mod tests {
         // One-way ANOVA with a huge F ratio keeps a positive p-value.
         let r = f_oneway(&[&[1.0, 1.01, 0.99, 1.0], &[100.0, 100.01, 99.99, 100.0]]);
         assert!(r.pvalue > 0.0 && r.pvalue < 1e-12, "p = {}", r.pvalue);
+    }
+
+    /// The statistic is exact also when the values are far from 0 (#1705). The expected values
+    /// are those of rational arithmetic on the same floats.
+    #[test]
+    fn f_oneway_is_exact_far_from_zero() {
+        for t in [1e9, 1.7e12, -1.7e12] {
+            let check = |groups: &[&[f64]], want: f64| {
+                let f = f_oneway(groups).statistic;
+                assert!(
+                    ((f - want) / want).abs() < 1e-12,
+                    "t = {t}: {f}, expected {want}"
+                );
+            };
+            let at = |offsets: &[f64]| offsets.iter().map(|x| t + x).collect::<Vec<f64>>();
+            check(&[&at(&[0.0, 1.0, 3.0]), &at(&[1.0, 2.0, 3.0])], 0.4);
+            check(&[&at(&[0.0, 0.0, 1.0]), &at(&[0.0, 1.0, 1.0])], 0.5);
+            let (a, b) = (at(&[0.0, 0.01, 0.03]), at(&[0.01, 0.02, 0.03]));
+            check(&[&a, &b], exact_two_groups(t, &a, &b));
+            let (a, b) = (at(&[0.0, 0.01]), at(&[0.02, 0.05, 0.04]));
+            let c = at(&[0.01, 0.01, 0.02, 0.0]);
+            let zeroed = |g: &[f64]| g.iter().map(|x| x - t).collect::<Vec<f64>>();
+            let near_zero = f_oneway(&[&zeroed(&a), &zeroed(&b), &zeroed(&c)]).statistic;
+            check(&[&a, &b, &c], near_zero);
+        }
+    }
+
+    /// Far from 0 the mean is rounded by up to half a step of 256. The deviations and the
+    /// difference of the means take back the part that the rounding removed (#1713). The
+    /// expected values come from rational arithmetic on the same floats.
+    #[test]
+    fn t_tests_and_pearsonr_keep_the_rounded_part_of_the_mean() {
+        let x = 1.7e18;
+        let a = [x, x + 256.0, x + 256.0];
+        let b = [x, x, x + 256.0];
+        close_rel(
+            ttest_ind(&a, &b, true).statistic,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
+        close_rel(
+            ttest_ind(&a, &b, false).statistic,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
+        close_rel(ttest_1samp(&a, x).statistic, 2.0);
+        close_rel(ttest_rel(&a, &[x; 3]).statistic, 2.0);
+        close_rel(pearsonr(&a, &b).statistic, 0.5);
+        let c = [0.0, 3.0, 3.0, 3.0, 7.0].map(|k| x + 256.0 * k);
+        close_rel(kstest_normal(&c).statistic, 0.332_009_392_677_000_86);
+    }
+
+    /// Equal values keep no variance, and NaN and infinity give the results that they gave
+    /// before #1713.
+    #[test]
+    fn the_rounded_part_of_the_mean_keeps_extreme_results() {
+        let x = 1.7e18;
+        let same = [x + 256.0; 3];
+        assert_eq!(ttest_1samp(&same, x).statistic, f64::INFINITY);
+        assert!(ttest_1samp(&same, x + 256.0).statistic.is_nan());
+        assert_eq!(ttest_ind(&same, &[x; 3], true).statistic, f64::INFINITY);
+        assert!(pearsonr(&same, &[1.0, 2.0, 3.0]).statistic.is_nan());
+        assert!(kstest_normal(&same).statistic.is_nan());
+        for bad in [f64::NAN, f64::INFINITY] {
+            let data = [1.0, 2.0, bad];
+            assert!(ttest_1samp(&data, 0.0).statistic.is_nan(), "{bad}");
+            assert!(
+                ttest_ind(&data, &[1.0, 2.0], true).statistic.is_nan(),
+                "{bad}"
+            );
+            assert!(
+                pearsonr(&data, &[1.0, 2.0, 4.0]).statistic.is_nan(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// The statistic of two groups near `t`. `x - t` has no rounding error for them.
+    fn exact_two_groups(t: f64, a: &[f64], b: &[f64]) -> f64 {
+        let zeroed = |g: &[f64]| g.iter().map(|x| x - t).collect::<Vec<f64>>();
+        f_oneway(&[&zeroed(a), &zeroed(b)]).statistic
+    }
+
+    /// Extreme input keeps the results that it had before #1705.
+    #[test]
+    fn f_oneway_of_extreme_input() {
+        let big = 1.7e308;
+        let f = |a: &[f64], b: &[f64]| f_oneway(&[a, b]).statistic;
+        assert_eq!(f(&[1.0, 3.0], &[2.0, 2.0]), 0.0);
+        assert!(f(&[2.0, 2.0], &[2.0, 2.0]).is_nan());
+        assert_eq!(f(&[1.0, 1.0], &[2.0, 2.0]), f64::INFINITY);
+        assert!(f(&[1.0, f64::NAN], &[2.0, 3.0]).is_nan());
+        assert!(f(&[1.0, f64::INFINITY], &[2.0, 3.0]).is_nan());
+        assert!(f(&[1.0, f64::NEG_INFINITY], &[2.0, f64::INFINITY]).is_nan());
+        // The sum of the first group overflows.
+        assert!(f(&[big, big, -big], &[0.0, 1.0]).is_nan());
+        assert_eq!(f(&[big, -big], &[0.0, 1.0]), 0.0);
     }
 }

@@ -149,16 +149,34 @@ impl TickInfo {
     /// The label of a tick of this axis: [`format_tick`], or the whole value when
     /// that text is too short for the step. Without this, each tick of an axis
     /// from 2 000 000 to 2 050 000 has the label `2.0e6` (#1659).
+    ///
+    /// All labels of one axis have the same form. The whole value is used for
+    /// each tick when one short text is too short, or when only some of the
+    /// ticks have an exponent (#1707).
     pub(crate) fn label(&self, tick: f64) -> String {
-        let short = format_tick(tick);
-        let shown: f64 = short.parse().unwrap_or(tick);
-        if (shown - tick).abs() <= self.step.abs() * 0.01 {
-            short
+        if self.has_short_labels() {
+            format_tick(tick)
+        } else if tick == 0.0 {
+            "0".to_string()
         } else if (1e-5..1e15).contains(&tick.abs()) {
             tick.to_string()
         } else {
             format!("{tick:e}")
         }
+    }
+
+    /// True when [`format_tick`] gives a good label for each tick.
+    fn has_short_labels(&self) -> bool {
+        let (mut plain, mut exponent) = (false, false);
+        self.ticks.iter().all(|&tick| {
+            let short = format_tick(tick);
+            if tick != 0.0 {
+                exponent |= short.contains('e');
+                plain |= !short.contains('e');
+            }
+            let shown: f64 = short.parse().unwrap_or(tick);
+            (shown - tick).abs() <= self.step.abs() * 0.01
+        }) && !(plain && exponent)
     }
 }
 

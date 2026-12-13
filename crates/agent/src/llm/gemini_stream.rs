@@ -29,6 +29,8 @@ struct GeminiSseParser {
     sse: SseFramer,
     /// Number of function calls so far, for unique ids over the whole stream.
     call_count: usize,
+    /// Function calls that wait for the finish reason, which can block the reply.
+    calls: Vec<ToolCall>,
     /// Set after the final chunk, an error event or a blocked candidate.
     finished: bool,
 }
@@ -38,6 +40,7 @@ impl GeminiSseParser {
         Self {
             sse: SseFramer::new(MAX_SSE_EVENT_BYTES),
             call_count: 0,
+            calls: Vec::new(),
             finished: false,
         }
     }
@@ -132,17 +135,12 @@ impl GeminiSseParser {
                     // Gemini sends a whole function call in one part.
                     let id = format!("call_{}", self.call_count);
                     self.call_count += 1;
-                    out.push(Ok(StreamChunk {
-                        content: String::new(),
-                        tool_calls: Some(vec![ToolCall {
-                            id,
-                            name: function_call.name,
-                            arguments: function_call.args,
-                            thought_signature,
-                        }]),
-                        finish_reason: None,
-                        is_final: false,
-                    }));
+                    self.calls.push(ToolCall {
+                        id,
+                        name: function_call.name,
+                        arguments: function_call.args,
+                        thought_signature,
+                    });
                 }
                 _ => {}
             }
@@ -154,6 +152,14 @@ impl GeminiSseParser {
                 "MAX_TOKENS" => "length",
                 _ => "unknown",
             };
+            out.extend(self.calls.drain(..).map(|call| {
+                Ok(StreamChunk {
+                    content: String::new(),
+                    tool_calls: Some(vec![call]),
+                    finish_reason: None,
+                    is_final: false,
+                })
+            }));
             out.push(Ok(StreamChunk {
                 content: String::new(),
                 tool_calls: None,
@@ -280,8 +286,9 @@ mod tests {
     #[test]
     fn gemini_sse_function_call_keeps_its_thought_signature() {
         let mut parser = GeminiSseParser::new();
+        // The call waits for the finish reason (#1710).
         let out = parser.push(
-            sse(r#"{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"a","args":{}},"thoughtSignature":"sig"}]}}]}"#)
+            sse(r#"{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"a","args":{}},"thoughtSignature":"sig"}]},"finishReason":"STOP"}]}"#)
                 .as_bytes(),
         );
         let chunks: Vec<StreamChunk> = out.into_iter().map(|c| c.unwrap()).collect();
@@ -502,18 +509,14 @@ mod tests {
             r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}"#;
         let first = parser.push(sse(call).as_bytes());
         let second = parser.push(sse(call).as_bytes());
+        // The calls wait for the finish reason (#1710).
+        let last = parser.push(sse(r#"{"candidates":[{"finishReason":"STOP"}]}"#).as_bytes());
         let ids: Vec<String> = first
             .iter()
             .chain(second.iter())
-            .map(|c| {
-                let calls = c
-                    .as_ref()
-                    .expect("chunk is Ok")
-                    .tool_calls
-                    .as_ref()
-                    .expect("a tool call chunk");
-                calls[0].id.clone()
-            })
+            .chain(last.iter())
+            .filter_map(|c| c.as_ref().expect("chunk is Ok").tool_calls.as_ref())
+            .map(|calls| calls[0].id.clone())
             .collect();
         assert_eq!(ids, vec!["call_0".to_string(), "call_1".to_string()]);
     }

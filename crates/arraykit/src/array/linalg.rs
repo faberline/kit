@@ -26,8 +26,14 @@ fn dot_of<T: NumericOps>(a: &[T], b: &[T]) -> T {
 impl<T: LinalgOps> NdArray<T> {
     /// Matrix multiplication for 2D arrays.
     ///
-    /// The rounding error of a cell does not grow with the number of products, also for `f32`.
-    /// This is true for [`dot`](Self::dot) too.
+    /// The products of one cell are added in blocks of 128. The sum of a block is a plain sum.
+    /// Only the additions of the block sums keep the part that they round away. So the rounding
+    /// error of a cell is like that of a plain sum of at most 128 products, and it does not grow
+    /// with more products, also for `f32`.
+    ///
+    /// A 1-D [`dot`](Self::dot) keeps the part that each addition rounds away, so the two can
+    /// differ. For 1e16, then 98 ones, then -1e16, each times 1, `dot` gives 98 and `matmul`
+    /// gives 0.
     ///
     /// # Example
     /// ```
@@ -105,6 +111,10 @@ impl<T: LinalgOps> NdArray<T> {
     }
 
     /// Dot product for 1D arrays, matrix multiplication for 2D.
+    ///
+    /// For two 1-D arrays, and for a matrix times a vector, the sum keeps the part that each
+    /// addition rounds away, so the rounding error does not grow with the number of products.
+    /// Two matrices go to [`matmul`](Self::matmul), which adds less exactly.
     pub fn dot(&self, other: &NdArray<T>) -> Result<NdArray<T>> {
         match (self.ndim(), other.ndim()) {
             (1, 1) => {
@@ -239,7 +249,16 @@ impl NdArray<f64> {
         }
 
         if n == 2 {
-            return Ok(self.data[0] * self.data[3] - self.data[1] * self.data[2]);
+            let [a, b, c, d] = [self.data[0], self.data[1], self.data[2], self.data[3]];
+            // `mul_add` keeps the rounding error of each product, so two close
+            // products do not cancel to noise (#1708).
+            let bc = b * c;
+            let det = a.mul_add(d, -bc) + (-b).mul_add(c, bc);
+            // A product of finite values can overflow. Then the LU form gives
+            // the result, as for larger matrices.
+            if det.is_finite() || !self.data.iter().all(|x| x.is_finite()) {
+                return Ok(det);
+            }
         }
 
         // LU decomposition for larger matrices. Only an exactly zero pivot gives

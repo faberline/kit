@@ -317,8 +317,10 @@ fn variance(data: &[f64]) -> f64 {
     if data.len() < 2 {
         return 0.0;
     }
-    let mean = crate::mean::mean_of(data);
-    data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / data.len() as f64
+    // The deviations are from the exact mean (#1713).
+    let (mean, rest) = crate::mean::mean_and_rest(data);
+    let squares = data.iter().map(|x| (x - mean - rest).powi(2));
+    squares.sum::<f64>() / data.len() as f64
 }
 
 #[cfg(test)]
@@ -525,6 +527,15 @@ mod tests {
         let result = decompose(&[0.0; 4], 2, DecomposeModel::Multiplicative);
         assert_eq!(result.trend_strength(), 0.0);
         assert_eq!(result.seasonal_strength(), 0.0);
+    }
+
+    /// The variance is that of the exact mean, also for values far from 0 (#1713).
+    #[test]
+    fn variance_of_values_far_from_zero_is_exact() {
+        let x = 1.7e18;
+        let got = variance(&[x, x + 256.0, x + 256.0]);
+        let want = 2.0 / 9.0 * 256.0 * 256.0;
+        assert!(((got - want) / want).abs() < 1e-12, "{got}");
     }
 
     #[test]

@@ -150,7 +150,21 @@ impl HttpClient {
             let reqwest_builder =
                 request.build_reqwest(&self.inner.client, self.inner.config.base_url.as_deref())?;
 
-            let response = match self.send_reqwest(reqwest_builder).await {
+            // An error while the body arrives is retried as an error of the send is.
+            let received = match self.send_reqwest(reqwest_builder).await {
+                Ok(response) => {
+                    let latency_ms = start.elapsed().as_millis() as u64;
+                    from_reqwest_limited(
+                        response,
+                        latency_ms,
+                        self.inner.config.max_body_bytes,
+                        self.inner.config.truncate_body,
+                    )
+                    .await
+                }
+                Err(err) => Err(err),
+            };
+            let mut response = match received {
                 Ok(response) => response,
                 Err(err) => match self.error_retry_delay(&err, &request, retries_done) {
                     Some(delay) => {
@@ -171,14 +185,6 @@ impl HttpClient {
                     None => return Err(err),
                 },
             };
-            let latency_ms = start.elapsed().as_millis() as u64;
-            let mut response = from_reqwest_limited(
-                response,
-                latency_ms,
-                self.inner.config.max_body_bytes,
-                self.inner.config.truncate_body,
-            )
-            .await?;
             response.hide_url = request.has_path_values();
 
             if let Some(cfg) = &self.inner.config.retry {

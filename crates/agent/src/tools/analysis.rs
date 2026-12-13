@@ -805,25 +805,128 @@ fn remove_elements(html: &str, name: &str) -> String {
     out
 }
 
-/// Put a space in place of each tag. `<>` and a `<` with no `>` after it stay.
+/// Put a space in place of each tag and each comment, as a browser reads them
+/// (#1712).
+///
+/// - A tag starts only at `<` and an ASCII letter, `/`, `!` or `?`. Another `<`
+///   is text, as in `x < 10`.
+/// - A start or end tag ends at the first `>` outside a quoted attribute
+///   value. A quote starts a value only after `=`.
+/// - `<!--` starts a comment. It ends at `-->` or `--!>`; `<!-->` and `<!--->`
+///   are empty comments. Another `<!`, a `<?`, and a `</` without a letter end
+///   at the first `>`.
+/// - A comment or a quoted value with no end hides the rest of the page, as in
+///   a browser. A tag with no `>` stays as text, with the rest of the page.
+///
+/// Each character is read once or twice, so the time is linear.
 fn replace_tags(html: &str) -> String {
-    let next = |text: &str| {
-        let start = text.find('<')?;
-        Some((start, start + text[start..].find('>')?))
-    };
+    let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some((start, end)) = next(rest) {
-        if end == start + 1 {
-            out.push_str(&rest[..=end]);
+    let mut kept = 0;
+    let mut at = 0;
+    while let Some(found) = html[at..].find('<') {
+        let start = at + found;
+        let next = bytes.get(start + 1).copied().unwrap_or(b' ');
+        let end = if next.is_ascii_alphabetic()
+            || (next == b'/' && bytes.get(start + 2).is_some_and(u8::is_ascii_alphabetic))
+        {
+            tag_end(bytes, start + 1)
+        } else if html[start..].starts_with("<!--") {
+            Markup::Hidden(comment_end(html, start + 4))
+        } else if matches!(next, b'/' | b'!' | b'?') {
+            match html[start..].find('>') {
+                Some(close) => Markup::Ends(start + close + 1),
+                None => Markup::Open,
+            }
         } else {
-            out.push_str(&rest[..start]);
-            out.push(' ');
+            at = start + 1;
+            continue;
+        };
+        match end {
+            Markup::Hidden(None) => {
+                out.push_str(&html[kept..start]);
+                return out;
+            }
+            Markup::Ends(end) | Markup::Hidden(Some(end)) => {
+                out.push_str(&html[kept..start]);
+                out.push(' ');
+                kept = end;
+                at = end;
+            }
+            Markup::Open => break,
         }
-        rest = &rest[end + 1..];
     }
-    out.push_str(rest);
+    out.push_str(&html[kept..]);
     out
+}
+
+/// Where a tag or a comment ends.
+enum Markup {
+    /// After the byte before this position.
+    Ends(usize),
+    /// A comment ends after the byte before this position, or it has no end
+    /// (`None`) and hides the rest of the page.
+    Hidden(Option<usize>),
+    /// The page ends before the `>`: the tag stays as text, with the rest.
+    Open,
+}
+
+/// The end of a comment whose text starts at `from`.
+fn comment_end(html: &str, from: usize) -> Option<usize> {
+    for empty in [">", "->"] {
+        if html[from..].starts_with(empty) {
+            return Some(from + empty.len());
+        }
+    }
+    let mut at = from;
+    loop {
+        let dashes = at + html[at..].find("--")?;
+        let after = &html[dashes + 2..];
+        for close in [">", "!>"] {
+            if after.starts_with(close) {
+                return Some(dashes + 2 + close.len());
+            }
+        }
+        at = dashes + 1;
+    }
+}
+
+/// The end of a start or end tag whose name starts at `from`. It follows the
+/// states of the HTML tokenizer for the attributes.
+fn tag_end(bytes: &[u8], from: usize) -> Markup {
+    #[derive(Clone, Copy)]
+    enum State {
+        Name,
+        BeforeName,
+        AttributeName,
+        AfterName,
+        BeforeValue,
+        Quoted(u8),
+        Unquoted,
+    }
+    let mut state = State::Name;
+    for (at, &byte) in bytes.iter().enumerate().skip(from) {
+        let space = matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c');
+        state = match (state, byte) {
+            (State::Quoted(quote), _) if byte == quote => State::BeforeName,
+            (State::Quoted(quote), _) => State::Quoted(quote),
+            (_, b'>') => return Markup::Ends(at + 1),
+            (State::BeforeValue, b'"' | b'\'') => State::Quoted(byte),
+            (State::BeforeValue, _) if space => State::BeforeValue,
+            (State::BeforeValue | State::Unquoted, _) if !space => State::Unquoted,
+            (State::AttributeName | State::AfterName, b'=') => State::BeforeValue,
+            (State::AttributeName, _) if space => State::AfterName,
+            (State::AfterName, _) if space => State::AfterName,
+            (_, b'/') => State::BeforeName,
+            (State::Name | State::AttributeName, _) if !space => state,
+            (_, _) if space => State::BeforeName,
+            (_, _) => State::AttributeName,
+        };
+    }
+    match state {
+        State::Quoted(_) => Markup::Hidden(None),
+        _ => Markup::Open,
+    }
 }
 
 #[cfg(test)]
@@ -861,12 +964,14 @@ mod tests {
     }
 
     /// The scan gives the text that the regular expressions gave before (#1657).
+    /// A tag starts only at `<` and a letter, `/`, `!` or `?` (#1712). The parts
+    /// have no quote and no comment, so a tag ends at the first `>`.
     #[test]
     fn the_html_scan_agrees_with_regular_expressions() {
         let re = |p: &str| regex::Regex::new(p).unwrap();
         let script = re(r"(?is)<script[^>]*>.*?</script>");
         let style = re(r"(?is)<style[^>]*>.*?</style>");
-        let (tag, space) = (re(r"<[^>]+>"), re(r"\s+"));
+        let (tag, space) = (re(r"<[A-Za-z/!?][^>]*>"), re(r"\s+"));
         let parts = [
             "<script>",
             "</script>",
@@ -911,6 +1016,83 @@ mod tests {
         let start = std::time::Instant::now();
         for unit in ["<", "<script", "<script>", "<style>", "<>", "<p>"] {
             extract_text_from_html(&unit.repeat((1 << 20) / unit.len()));
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    /// Visible text with `<` and `>` stays. A tag starts only at `<` and a
+    /// letter, `/`, `!` or `?`; a quoted attribute value and a comment are one
+    /// unit each, also with a `>` inside (#1712).
+    #[test]
+    fn visible_text_with_angle_brackets_stays() {
+        for (html, want) in [
+            (
+                "<html><body><p>Use it if x < 10 and y > 3, then stop.</p><a title=\"a > b\">link</a><!-- old: <p> x --> end</body></html>",
+                "Use it if x < 10 and y > 3, then stop. link end",
+            ),
+            ("a < b > c", "a < b > c"),
+            ("1 <2> 3", "1 <2> 3"),
+            ("a <= b >= c", "a <= b >= c"),
+            ("a<-b->c", "a<-b->c"),
+            ("<<p>x", "< x"),
+            ("a <> b", "a <> b"),
+            ("<a title='x > y'>t</a>", "t"),
+            ("<a title = \"x > y\" b='>' c=d>t</a>", "t"),
+            ("<a title=don't>t</a> and 'more'", "t and 'more'"),
+            ("<a b\"c>t</a>", "t"),
+            ("<a =\">\">t\"", "\">t\""),
+            ("<a b=\"1\"c=\"2>\">t", "t"),
+            ("<a b='1'/>t", "t"),
+            ("<img src=x/>t", "t"),
+            ("<a b=>t", "t"),
+            ("x<!-- a > b -- c -->y", "x y"),
+            ("x<!-- a --!>y", "x y"),
+            ("x<!-->y", "x y"),
+            ("x<!--->y", "x y"),
+            ("x<!DOCTYPE html>y", "x y"),
+            ("x<?xml version=\"1.0\"?>y", "x y"),
+            ("x</ p>y", "x y"),
+            ("x</>y", "x y"),
+            ("x</3>y", "x y"),
+            ("a &lt; b", "a < b"),
+            // A comment or a quoted value with no end hides the rest, as in a browser.
+            ("x<!-- y > z", "x"),
+            ("x<a title=\"y > z", "x"),
+            ("x<a title='y > z", "x"),
+            // A tag with no `>` stays as text, with the rest.
+            ("x<p y", "x<p y"),
+            ("x<a b='1' c", "x<a b='1' c"),
+            ("x<!y", "x<!y"),
+            ("x</p", "x</p"),
+            ("x<a b=1 <c>y", "x y"),
+        ] {
+            assert_eq!(extract_text_from_html(html), want, "{html:?}");
+        }
+    }
+
+    /// Long runs of tags, quotes and comments with no end take linear time (#1712).
+    #[test]
+    fn quotes_and_comments_with_no_end_take_linear_time() {
+        let start = std::time::Instant::now();
+        for unit in [
+            "<a b=\"",
+            "<a b='",
+            "<a b=\"x\" ",
+            "<!--",
+            "<!-- -- ",
+            "<!",
+            "<?",
+            "</",
+            "< ",
+            "x < 1 ",
+            "<a ",
+            "<a b=",
+            "<a b=\"x>",
+        ] {
+            let html = unit.repeat((1 << 20) / unit.len());
+            extract_text_from_html(&html);
+            extract_text_from_html(&format!("{html}>"));
+            extract_text_from_html(&format!("<p>{html}\"'-->"));
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
     }

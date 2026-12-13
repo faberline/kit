@@ -627,9 +627,12 @@ fn first_choice(text: &str) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
 /// front when the first name of the pattern has no wildcard, or is `**`. A pattern with a wildcard
 /// never matches the root directory itself.
 ///
-/// The search root must pass `SecurityPolicy::check_path`. The walk skips
+/// The search root must pass `SecurityPolicy::check_path`. When the root is a
+/// symlink, the walk starts at its target, which must pass the check too; the
+/// result keeps the given name. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
+/// It does not follow a symlink below the root.
 /// The walk goes at most 32 levels down, visits at most 50000 entries and runs
 /// on a blocking thread. When a limit stops the walk, or when a directory cannot
 /// be read, the result has `truncated: true`.
@@ -683,7 +686,10 @@ impl GlobTool {
             require_literal_leading_dot: false,
         };
 
-        let root = self.policy.checked_path(Path::new(base_path))?;
+        let root = walk::root(
+            &self.policy,
+            self.policy.checked_path(Path::new(base_path))?,
+        )?;
         if !root.exists() {
             return Err(AgentError::FileNotFound(base_path.to_string()));
         }
@@ -802,9 +808,12 @@ const MAX_GREP_CONTEXT: usize = 20;
 
 /// Tool for searching file contents with regex.
 ///
-/// The search root must pass `SecurityPolicy::check_path`. The walk skips
+/// The search root must pass `SecurityPolicy::check_path`. When the root is a
+/// symlink, the walk starts at its target, which must pass the check too; the
+/// result keeps the given name. The walk skips
 /// each entry that the policy refuses, for example a symlink whose target is
 /// outside the allowed roots, and does not descend into a refused directory.
+/// It does not follow a symlink below the root.
 /// The walk goes at most 32 levels down, visits at most 50000 entries and runs
 /// on a blocking thread. When a limit stops the walk, or when a directory cannot
 /// be read, the result has `truncated: true`.
@@ -849,7 +858,10 @@ impl GrepTool {
         let regex =
             Regex::new(&args.pattern).map_err(|e| AgentError::PatternError(e.to_string()))?;
 
-        let root = self.policy.checked_path(Path::new(base_path))?;
+        let root = walk::root(
+            &self.policy,
+            self.policy.checked_path(Path::new(base_path))?,
+        )?;
         if !root.exists() {
             return Err(AgentError::FileNotFound(base_path.to_string()));
         }

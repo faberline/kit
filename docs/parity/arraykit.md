@@ -88,7 +88,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `quantile` | `numpy.quantile` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
 | `corrcoef` | `numpy.corrcoef` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
 | `cov` | `numpy.cov` | partial; `f64` only | crates/arraykit/src/array/stats.rs |
-| `histogram` | `numpy.histogram` | partial; `f64` only; skips NaN and counts an infinity in an end bin (NumPy raises an error); gives edges for large constant data, for which NumPy raises an error | crates/arraykit/src/array/stats.rs |
+| `histogram` | `numpy.histogram` | partial; `f64` only; skips NaN and counts an infinity in an end bin (NumPy raises an error); gives edges for large constant data, and for data whose range overflows `f64`, such as [-1e308, 1e308], for which NumPy raises an error | crates/arraykit/src/array/stats.rs |
 | `matmul` | `numpy.matmul` | partial; 2-D inputs only | crates/arraykit/src/array/linalg.rs |
 | `dot` | `numpy.dot` | partial; 1-D and 2-D only, no 1-D @ 2-D; a vector dot product gives shape `(1,)` (NumPy gives a scalar) | crates/arraykit/src/array/linalg.rs |
 | `outer` | `numpy.outer` | partial; 1-D inputs only (NumPy flattens) | crates/arraykit/src/array/linalg.rs |
@@ -153,7 +153,7 @@ Names marked `(SciPy)` are SciPy functions, not NumPy functions.
 | `roll` | `numpy.roll` | has | crates/arraykit/src/array/window.rs |
 | `pad` | `numpy.pad` | partial; 1-D only; zeros, same width on both sides | crates/arraykit/src/array/window.rs |
 | `diff` | `numpy.diff` | partial; `f64` only | crates/arraykit/src/array/window.rs |
-| `interp` | `numpy.interp` | partial; `f64` only | crates/arraykit/src/array/window.rs |
+| `interp` | `numpy.interp` | partial; `f64` only; at repeated knots the last copy counts, as in NumPy | crates/arraykit/src/array/window.rs |
 | `gradient` | `numpy.gradient` | partial; `f64` only | crates/arraykit/src/array/window.rs |
 | `rot90` | `numpy.rot90` | partial; 2-D only | crates/arraykit/src/array/window.rs |
 | `KitRng::new` | `numpy.random.Generator` (seed) | has | crates/arraykit/src/array/random.rs |

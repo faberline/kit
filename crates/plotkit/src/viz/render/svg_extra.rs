@@ -5,7 +5,7 @@ use crate::viz::series_data::clamp_hole_ratio;
 use crate::viz::style::ChartStyle;
 
 use super::svg::{viridis, SvgRenderer};
-use super::svg_series::{slice_values, FULL_TURN};
+use super::svg_series::{arc_commands, slice_values, FULL_TURN};
 
 impl SvgRenderer {
     /// Render a polar/radar chart.
@@ -149,7 +149,6 @@ impl SvgRenderer {
             if sweep <= 0.0 {
                 continue;
             }
-            let large_arc = if sweep > std::f64::consts::PI { 1 } else { 0 };
             let color = &palette[i % palette.len()];
 
             if sweep >= FULL_TURN - 1e-9 {
@@ -175,23 +174,19 @@ impl SvgRenderer {
                 break;
             }
 
-            // Outer arc start/end
+            // Outer arc start
             let ox1 = cx + outer_r * start_angle.cos();
             let oy1 = cy + outer_r * start_angle.sin();
-            let ox2 = cx + outer_r * end_angle.cos();
-            let oy2 = cy + outer_r * end_angle.sin();
 
-            // Inner arc start/end (reversed)
+            // Inner arc start (the inner arc runs back)
             let ix1 = cx + inner_r * end_angle.cos();
             let iy1 = cy + inner_r * end_angle.sin();
-            let ix2 = cx + inner_r * start_angle.cos();
-            let iy2 = cy + inner_r * start_angle.sin();
 
             // Path: outer arc forward, line to inner, inner arc backward, close
             self.elements.push(format!(
-                r##"<path d="M{:.1},{:.1} A{:.1},{:.1} 0 {} 1 {:.1},{:.1} L{:.1},{:.1} A{:.1},{:.1} 0 {} 0 {:.1},{:.1} Z" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
-                ox1, oy1, outer_r, outer_r, large_arc, ox2, oy2,
-                ix1, iy1, inner_r, inner_r, large_arc, ix2, iy2,
+                r##"<path d="M{:.1},{:.1} {} L{:.1},{:.1} {} Z" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
+                ox1, oy1, arc_commands((cx, cy), outer_r, start_angle, end_angle),
+                ix1, iy1, arc_commands((cx, cy), inner_r, end_angle, start_angle),
                 color.to_hex()
             ));
 

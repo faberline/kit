@@ -6,11 +6,12 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 ## arraykit
 
+- `eig` can give `Ok` with real values for a complex pair, not an error, when the entries of the matrix differ by a factor of about 1e16 or more. The small eigenvalues can then be wrong. An example is `[[1e16,1e8,0],[1e8,0,-1],[0,1,0]]`: the eigenvalues are 1e16 and about -0.5±0.866i, as NumPy gives, and the result is -0.5, -0.5 and 1e16. Change the units of the matrix first, so that its entries have a similar size (`crates/arraykit/src/array/linalg_decomp.rs`).
 - `pad`, `diff` and `gradient` accept only 1-D arrays. `rot90` accepts only 2-D arrays. Other input returns `ArrayError::InvalidOperation` (`crates/arraykit/src/array/window.rs`).
 - The rolling sum adds the values of each window again, so its time grows with the length times the window. The rolling mean does not (`crates/arraykit/src/array/window.rs`).
 - `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
 - `KitRng::binomial` takes constant time for any `n`. For `n` above 2^53 the draw is approximate, because an `f64` cannot hold `n` (`crates/arraykit/src/array/random.rs`).
-- `qr` and `inv` do not check for NaN: they can return `Ok` with NaN in the result. `svd` and `eigh` return an error for a NaN (`crates/arraykit/src/array/linalg.rs`, `crates/arraykit/src/array/linalg_decomp.rs`).
+- `qr`, `inv`, `solve` and `det` do not check for NaN: they can return `Ok` with NaN in the result. `svd` and `eigh` return an error for a NaN (`crates/arraykit/src/array/linalg.rs`, `crates/arraykit/src/array/linalg_decomp.rs`).
 - [reference-coverage.md](reference-coverage.md) lists where a result differs from NumPy, for example `norm` of a 2-D array and an index on every axis.
 
 ## frame
@@ -24,6 +25,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - JSON text in the form `Records` or `Values` has no column names when the table has no rows, so they are lost. The form `Columns` keeps them (`crates/frame/src/frame/io/json.rs`; test `a_table_without_rows_keeps_its_names_only_as_columns`).
 - `Series::corr` of a series with itself can give 0.9999999999999999 (`crates/frame/src/frame/series.rs`).
 - The workbook reader drops each blank line, also in a sheet with one column, where `read_csv` gives a null row. The workbook writer writes a Null as `null`, so a file that it makes loses no row (`crates/frame/src/frame/io/workbook.rs`; test `crlf_input_and_blank_lines_read_back`).
+- `write_csv_with_options` quotes a number or a boolean that holds the delimiter, such as a float with the delimiter `.`. `read_csv` reads a quoted field as text, so such a column comes back as text (`crates/frame/src/frame/io/csv.rs`; test `a_number_that_holds_the_delimiter_is_quoted`).
 
 ## scikit
 
@@ -32,9 +34,9 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The mean of floats in scikit, frame and arraykit has an error of at most about `eps * |mean| + eps^2 * sum(|x|)`, with `eps` about 2.2e-16. So values of about 1e35 that cancel can hide a mean near 1 (`crates/scikit/src/stats/descriptive.rs`; test `the_mean_is_not_exact_when_values_of_1e35_cancel`).
 - `Beta::pdf` and `FDistribution::pdf` can give 0, NaN or a wrong value for an `x` above 0 and below 2.2e-308 (`crates/scikit/src/stats/distributions.rs`; test `a_density_below_the_smallest_normal_number_can_be_wrong`).
 - `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
-- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
+- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first. `ydata` far from 0 can also give `success = true` with wrong parameters. An example is the same line through `y = 1.7e12 + 1000 * t` for `t` from 0 to 10, with `p0 = [0, 0]`: the slope is about 940, not 1000. Subtract a centre from `ydata` too, and add it to `b` (`crates/scikit/src/optimize/curve_fit.rs`).
 - `expanding_sum` adds the values one after the other, as `numpy.cumsum` does, so its rounding error grows with the length. One million values of 0.1 give a relative error of about 1.3e-11 (`crates/scikit/src/ts/ops.rs`).
-- `f_oneway` rounds each group mean to an `f64`. For values far from 0, such as times near 1.7e12, the statistic can be much less exact. With `t = 1.7e12`, the groups `t + [0, 1, 3]` and `t + [1, 2, 3]` have a relative error of about 2.4e-4, and `t + [0, 0, 1]` and `t + [0, 1, 1]` of about 1e-3. The error can be larger when the groups differ by less. Subtract one common value from all groups first (`crates/scikit/src/stats/hypothesis.rs`).
+- `expanding_std` rounds the running mean at each step, so its relative error is about `eps * |mean| / std`. Values near 1.7e9 (Unix times) with a standard deviation of 1 give about 4e-7, and values that differ only in their last digits give 100 % or more. `describe` computes the standard deviation in two passes, without this error (`crates/scikit/src/ts/ops.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit
@@ -56,6 +58,8 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `Agent::run` returns a text reply that the token limit cut as it is. `LLMProvider::complete` gives the reason in `finish_reason` (`crates/agent/src/agent.rs`).
 - `WriteFileTool` and `EditFileTool` write the file in place, so its mode and its links stay. When the write fails in the middle, for example on a full disk or at the file timeout, the tool returns an error and the file can hold only a part of the new text (`crates/agent/src/tools/file.rs`; test `write_and_edit_keep_the_mode_and_the_hard_links`).
 - The web fetch tool follows at most 3 redirects, and checks each one against the policy (`crates/agent/src/tools/analysis.rs`).
+- The web fetch tool reads tags and comments as a browser does, but keeps a tag with no `>` as text. A comment or a quoted attribute value with no end hides the rest of the page, as in a browser (`crates/agent/src/tools/analysis.rs`; test `visible_text_with_angle_brackets_stays`).
+- `StreamingBashTool` gives `on_output` all output that the pipes held when the shell exited, also after the time limit. A background process that writes without a pause, such as `yes &`, fills the pipes, so the call then gives about the size of the pipe and read buffers (64 KiB or more for each stream) to `on_output`. With 1 ms in `on_output` for each line, `yes y & seq 1 3000` gives about 41 000 lines and takes about 70 s (`crates/agent/src/tools/bash.rs`).
 - A stream gives no token usage: `StreamChunk` has no field for it, and `OpenAIProvider` does not ask for it. `LLMProvider::complete` gives the usage (`crates/agent/src/llm/provider.rs`).
 - `GeminiProvider` puts a field of `CompletionRequest::extras` at the top level of the body, except `response_mime_type` and `response_schema`. It sends no extra `model`, `messages` or `stream`. Gemini refuses a name that it does not know there, such as `max_tokens` or `temperature`. Use the fields of the request, or an extra `generationConfig` object (`crates/agent/src/llm/gemini.rs`).
 - `estimate_tokens` counts 3 tokens for each line. It does not read the text, so it does not see long lines or Chinese, Japanese and Korean text. In a directory it counts each file that the policy allows, also the files in `node_modules` and `target` (`crates/agent/src/tools/estimate_tokens.rs`).

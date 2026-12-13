@@ -324,7 +324,15 @@ impl SvgRenderer {
                 let color = viridis(fraction(val, vmin, vmax));
                 let cx = self.margin.left + j as f64 * cell_w;
                 let cy = self.margin.top + i as f64 * cell_h;
-                self.rect(cx, cy, cell_w, cell_h, &color.to_hex(), 1.0);
+                // A size below 0.05 rounds to 0.0, so a very small cell is 0.1.
+                self.rect(
+                    cx,
+                    cy,
+                    cell_w.max(0.1),
+                    cell_h.max(0.1),
+                    &color.to_hex(),
+                    1.0,
+                );
             }
         }
 
@@ -443,13 +451,11 @@ impl SvgRenderer {
 
             let x1 = cx + r * start_angle.cos();
             let y1 = cy + r * start_angle.sin();
-            let x2 = cx + r * end_angle.cos();
-            let y2 = cy + r * end_angle.sin();
-            let large_arc = if sweep > std::f64::consts::PI { 1 } else { 0 };
+            let arc = arc_commands((cx, cy), r, start_angle, end_angle);
 
             self.elements.push(format!(
-                r##"<path d="M{:.1},{:.1} L{:.1},{:.1} A{:.1},{:.1} 0 {} 1 {:.1},{:.1} Z" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
-                cx, cy, x1, y1, r, r, large_arc, x2, y2, color.to_hex()
+                r##"<path d="M{:.1},{:.1} L{:.1},{:.1} {} Z" fill="{}" stroke="#ffffff" stroke-width="1" />"##,
+                cx, cy, x1, y1, arc, color.to_hex()
             ));
 
             let mid = start_angle + sweep / 2.0;
@@ -480,20 +486,8 @@ impl SvgRenderer {
             return;
         }
 
-        // Compute max stack height
         let n = labels.len();
-        let mut max_total = 0.0_f64;
-        for i in 0..n {
-            let total: f64 = datasets
-                .iter()
-                .map(|(_, vals)| vals.get(i).copied().unwrap_or(0.0))
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .sum();
-            // A sum above the `f64` limit ends at the limit.
-            max_total = max_total.max(total.min(f64::MAX));
-        }
-
-        let y_ticks = nice_ticks(0.0, max_total, 5);
+        let y_ticks = stacked_y_ticks(n, datasets);
 
         // Draw y-axis ticks
         for &tick in &y_ticks.ticks {
@@ -563,28 +557,9 @@ impl SvgRenderer {
     ) {
         let groups = finite_groups(groups);
         let groups = groups.as_slice();
-        if groups.is_empty() {
+        let Some(y_ticks) = violin_y_ticks(groups) else {
             return;
-        }
-        if groups.iter().all(|g| g.is_empty()) {
-            return;
-        }
-
-        // Global y range
-        let mut all_min = f64::INFINITY;
-        let mut all_max = f64::NEG_INFINITY;
-        for g in groups {
-            for &v in g {
-                all_min = all_min.min(v);
-                all_max = all_max.max(v);
-            }
-        }
-        if is_constant_range(all_min, all_max) {
-            all_min -= 1.0;
-            all_max += 1.0;
-        }
-
-        let y_ticks = nice_ticks(all_min, all_max, 5);
+        };
 
         // Draw y-axis ticks
         for &tick in &y_ticks.ticks {
@@ -630,28 +605,31 @@ impl SvgRenderer {
             }
             let color = &palette[gi % palette.len()];
 
-            // Compute kernel density estimate at N evenly spaced points
-            // The estimate runs in parts of the axis, so no square overflows.
+            // The kernel density estimate runs over the range of the group, as in
+            // Matplotlib, so a narrow violin has all its points (#1707). It
+            // runs in parts of the axis, so no square overflows.
             let parts: Vec<f64> = group
                 .iter()
                 .map(|&v| fraction(v, y_ticks.min, y_ticks.max))
                 .collect();
-            let density = kernel_density(&parts, 0.0, 1.0, 50);
-            let max_density = density.iter().copied().fold(0.0_f64, f64::max);
-            if max_density == 0.0 {
+            let low = parts.iter().copied().fold(f64::INFINITY, f64::min);
+            let high = parts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if is_constant_range(low, high) {
                 // No spread: draw one horizontal line at the group value.
                 let mean = parts.iter().sum::<f64>() / parts.len() as f64;
                 let py = self.map_y(mean, 0.0, 1.0);
                 self.line(cx - half_w, py, cx + half_w, py, &color.to_hex(), 2.0);
             } else {
                 // Build mirrored path
+                let density = kernel_density(&parts, low, high, VIOLIN_POINTS);
+                let max_density = density.iter().copied().fold(0.0_f64, f64::max);
                 let n_pts = density.len();
                 let mut right_points = Vec::with_capacity(n_pts);
                 let mut left_points = Vec::with_capacity(n_pts);
 
                 for (i, &d) in density.iter().enumerate() {
                     let t = i as f64 / (n_pts - 1) as f64;
-                    let py = self.map_y(t, 0.0, 1.0);
+                    let py = self.map_y(low + t * (high - low), 0.0, 1.0);
                     let dx = d / max_density * half_w;
                     right_points.push((cx + dx, py));
                     left_points.push((cx - dx, py));
@@ -694,6 +672,9 @@ impl SvgRenderer {
     }
 }
 
+/// The number of points of the outline of a violin, as in Matplotlib.
+const VIOLIN_POINTS: usize = 100;
+
 /// Gaussian kernel density estimation at evenly spaced points.
 fn kernel_density(data: &[f64], min_val: f64, max_val: f64, n_points: usize) -> Vec<f64> {
     let n = data.len() as f64;
@@ -730,6 +711,37 @@ fn kernel_density(data: &[f64], min_val: f64, max_val: f64, n_points: usize) -> 
     density
 }
 
+/// A slice that leaves less than this angle of the circle, in radians, has its
+/// arcs drawn in two halves.
+const NARROW_GAP: f64 = 0.1;
+
+/// The arc commands of a path from `from` to `to`, on the circle of radius `r`.
+/// The angles are in radians, and `to` below `from` goes the other way.
+///
+/// The ends of an arc over almost the full circle round to points that are very
+/// close or equal, and then the arc is at a wrong place or draws nothing. So
+/// such an arc is two halves (#1707).
+pub(crate) fn arc_commands((cx, cy): (f64, f64), r: f64, from: f64, to: f64) -> String {
+    let sweep = (to - from).abs();
+    let clockwise = u8::from(to > from);
+    let arc = |angle: f64, large_arc: bool| {
+        format!(
+            "A{:.1},{:.1} 0 {} {} {:.1},{:.1}",
+            r,
+            r,
+            u8::from(large_arc),
+            clockwise,
+            cx + r * angle.cos(),
+            cy + r * angle.sin()
+        )
+    };
+    if sweep > FULL_TURN - NARROW_GAP {
+        format!("{} {}", arc((from + to) / 2.0, false), arc(to, false))
+    } else {
+        arc(to, sweep > std::f64::consts::PI)
+    }
+}
+
 /// One full turn in radians.
 pub(crate) const FULL_TURN: f64 = 2.0 * std::f64::consts::PI;
 
@@ -756,7 +768,7 @@ pub(crate) struct BarGroup {
     /// Number of bar series with a label.
     series: usize,
     /// Number of bar positions: the length of the longest label list.
-    positions: usize,
+    pub(crate) positions: usize,
     /// The label of each position, from the first series that has one.
     labels: Vec<String>,
 }
@@ -786,6 +798,40 @@ pub(crate) fn bar_group(series: &[DataSeries]) -> Option<BarGroup> {
         positions: names.len(),
         labels: names,
     })
+}
+
+/// Y ticks of a stacked bar chart with `n` stacks: from 0 to the highest stack.
+pub(crate) fn stacked_y_ticks(n: usize, datasets: &[(String, Vec<f64>)]) -> TickInfo {
+    let mut max_total = 0.0_f64;
+    for i in 0..n {
+        let total: f64 = datasets
+            .iter()
+            .map(|(_, vals)| vals.get(i).copied().unwrap_or(0.0))
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .sum();
+        // A sum above the `f64` limit ends at the limit.
+        max_total = max_total.max(total.min(f64::MAX));
+    }
+    nice_ticks(0.0, max_total, 5)
+}
+
+/// Y ticks of a violin plot over the finite values of all groups.
+/// Returns `None` when every group is empty.
+pub(crate) fn violin_y_ticks(groups: &[Vec<f64>]) -> Option<TickInfo> {
+    let mut all_min = f64::INFINITY;
+    let mut all_max = f64::NEG_INFINITY;
+    for &v in groups.iter().flatten() {
+        all_min = all_min.min(v);
+        all_max = all_max.max(v);
+    }
+    if all_min > all_max {
+        return None;
+    }
+    if is_constant_range(all_min, all_max) {
+        all_min -= 1.0;
+        all_max += 1.0;
+    }
+    Some(nice_ticks(all_min, all_max, 5))
 }
 
 /// The bins of one histogram.

@@ -76,7 +76,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | DataFrame::dropna_subset | DataFrame.dropna(subset=) | has | crates/frame/src/frame/dataframe.rs |
 | DataFrame::apply | DataFrame.apply | partial | crates/frame/src/frame/dataframe.rs; returns a map of results, not a DataFrame; no axis argument |
 | DataFrame::applymap | DataFrame.map | has | crates/frame/src/frame/dataframe.rs |
-| DataFrame::concat | pd.concat(axis=0) | partial | crates/frame/src/frame/dataframe.rs; vertical only; columns must match in order; the row labels are kept (string with string, int and range as int; a mix of string and int labels, or only range indexes, gives a new range); no ignore_index |
+| DataFrame::concat | pd.concat(axis=0) | partial | crates/frame/src/frame/dataframe.rs; vertical only; columns must match in order; the row labels are kept (string with string, int and range as int; a mix of string and int labels, or only range indexes, gives a new range; an input without rows has no effect on this); no ignore_index |
 | DataFrame::from_records | DataFrame.from_records | partial | crates/frame/src/frame/dataframe.rs; column names sorted; a missing value is Null; no index argument |
 | DataFrame::to_records | DataFrame.to_dict(orient='records') | partial | crates/frame/src/frame/dataframe.rs; returns maps, not ordered records |
 | DataFrame::to_dict | DataFrame.to_dict(orient='list') | has | crates/frame/src/frame/dataframe.rs |
@@ -187,7 +187,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::pct_change | Series.pct_change | partial | crates/frame/src/frame/series.rs; periods must be 0 or more; a zero previous value gives Null |
 | Series::nlargest | Series.nlargest | partial | crates/frame/src/frame/series.rs; never returns a Null; pandas fills up to n with NaN |
 | Series::nsmallest | Series.nsmallest | partial | crates/frame/src/frame/series.rs; never returns a Null; pandas fills up to n with NaN |
-| Series::clip | Series.clip | partial | crates/frame/src/frame/series.rs; numeric values only; other values and Null are kept |
+| Series::clip | Series.clip | partial | crates/frame/src/frame/series.rs; numeric values only; a bool, other values and Null are kept |
 | Series::std | Series.std | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
 | Series::var | Series.var | partial | crates/frame/src/frame/series.rs; returns an error below 2 values; pandas gives NaN |
 | Series::median | Series.median | partial | crates/frame/src/frame/series.rs; error on empty or all-Null input; pandas gives NaN |
@@ -206,7 +206,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 | Series::where_cond | Series.where | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::mask | Series.mask | partial | crates/frame/src/frame/series.rs; scalar other only; no callable |
 | Series::abs | Series.abs | has | crates/frame/src/frame/series.rs |
-| Series::round | Series.round | partial | crates/frame/src/frame/series.rs; rounds half away from zero; pandas rounds half to even |
+| Series::round | Series.round | partial | crates/frame/src/frame/series.rs; rounds half away from zero; pandas rounds half to even; a bool is kept |
 | &Series + &Series | Series + Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; the result is Float |
 | &Series - &Series | Series - Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; the result is Float |
 | &Series * &Series | Series * Series | partial | crates/frame/src/frame/series.rs; by position, pandas aligns the row labels; the result is Float |
@@ -251,7 +251,7 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| join | pd.merge(how=) | partial | crates/frame/src/frame/ops/join.rs; all non-key right columns get the suffix _right |
+| join | pd.merge(how=) | partial | crates/frame/src/frame/ops/join.rs; all non-key right columns get the suffix _right; a key of text only against a key of numbers or booleans is TypeMismatch |
 | DataFrame::join | DataFrame.join(how=) | partial | crates/frame/src/frame/ops/join.rs; on only; all non-key right columns get the suffix _right |
 | DataFrame::merge | DataFrame.merge(how='inner') | partial | crates/frame/src/frame/ops/join.rs; on only; all non-key right columns get the suffix _right |
 | DataFrame::left_join | DataFrame.merge(how='left') | partial | crates/frame/src/frame/ops/join.rs; on only; all non-key right columns get the suffix _right |
@@ -302,10 +302,10 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); a column of integers outside `i64` is text (pandas uses `uint64` when all values fit); no dtype, index_col or na_values argument; the words `NA`, `null` and `None` stay text; a quoted number stays text; a row shorter than the header is ShapeMismatch, not null padding |
+| read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; reads unquoted NaN text as Null in every column (a quoted "NaN" stays text); a column of integers outside `i64` is text (pandas uses `uint64` when all values fit); no dtype, index_col or na_values argument; the words `NA`, `null` and `None` stay text; a quoted number stays text; a row shorter than the header is ShapeMismatch, not null padding; an empty unquoted header name is `Unnamed: <position>`, a quoted empty one is "" |
 | read_csv_with_options | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header, quote and skip_blank_lines only; with skip_blank_lines false, a blank line in a file with more than one column gives ShapeMismatch |
 | write_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
-| write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; skip_blank_lines is a read option and write ignores it; no index |
+| write_csv_with_options | DataFrame.to_csv | partial | crates/frame/src/frame/io/csv.rs; options are delimiter, header and quote only; skip_blank_lines is a read option and write ignores it; no index; a number or a bool that holds the delimiter is quoted, and `read_csv` reads it back as text |
 | DataFrame::read_csv | pd.read_csv | partial | crates/frame/src/frame/io/csv.rs; no dtype, index_col or na_values argument |
 | DataFrame::to_csv | DataFrame.to_csv(index=False) | partial | crates/frame/src/frame/io/csv.rs; no index column is written |
 
@@ -313,12 +313,12 @@ A pandas name of `none` means a kit helper with no pandas name; its state is `ha
 
 | Function | pandas name | State | Evidence |
 |---|---|---|---|
-| read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
-| read_json_str | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
+| read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
+| read_json_str | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
 | write_json_str | DataFrame.to_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 | save_json | DataFrame.to_json (file) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
-| DataFrame::read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
-| DataFrame::from_json | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot |
+| DataFrame::read_json | pd.read_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
+| DataFrame::from_json | pd.read_json (string) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; nested objects flatten with a dot; orient columns is an object of lists, `{"a":[1,2]}`, and the pandas form `{"a":{"0":1,"1":2}}` is an error |
 | DataFrame::to_json | DataFrame.to_json | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 | DataFrame::save_json | DataFrame.to_json (file) | partial, feature io-extra | crates/frame/src/frame/io/json.rs; orient records, columns or values; no index argument |
 

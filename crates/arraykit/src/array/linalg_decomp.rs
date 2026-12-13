@@ -230,9 +230,10 @@ impl NdArray<f64> {
         // form `t` with shifted QR steps. `q` holds the product of all steps.
         let factor = unit_factor(&self.data);
         let mut t: Vec<f64> = self.data.iter().map(|x| x * factor).collect();
-        let (order, scale, noise) = balance(&mut t, n);
-        let mut q = hessenberg(&mut t, n);
-        triangular_schur(&mut t, &mut q, n, noise, 50 * n)?;
+        let (order, scale, cap) = balance(&mut t, n);
+        let mut noise = Noise::new(n, cap);
+        let mut q = hessenberg(&mut t, n, &mut noise);
+        triangular_schur(&mut t, &mut q, n, &mut noise, 50 * n)?;
         let mut ranks: Vec<usize> = (0..n).collect();
         ranks.sort_by(|&i, &j| t[i * n + i].total_cmp(&t[j * n + j]));
         let mut values: Vec<f64> = ranks.iter().map(|&i| t[i * n + i]).collect();
@@ -241,7 +242,7 @@ impl NdArray<f64> {
         for (column, &k) in ranks.iter().enumerate() {
             // `v` is a vector of `t`, `q v` one of the balanced matrix, and
             // `d q v` in the old order one of the matrix.
-            let v = triangular_eigenvector(&t, n, k, noise);
+            let v = triangular_eigenvector(&t, n, k, &noise);
             let mut col = vec![0.0; n];
             for (row, &i) in order.iter().enumerate() {
                 let x: f64 = q[row * n..][..=k].iter().zip(&v).map(|(a, b)| a * b).sum();
@@ -641,10 +642,42 @@ fn scale_index(a: &mut [f64], n: usize, i: usize, f: f64) {
     }
 }
 
+/// The rounding error in each row and column of the matrix of `eig`. It starts
+/// at 0, and each step raises it for the rows that the step mixes. So a small
+/// block next to a large entry keeps a small error, and a test for a complex
+/// pair in that block stays exact (#1708). The error is never above `cap`, the
+/// rounding error of the largest entry of the matrix.
+struct Noise {
+    rows: Vec<f64>,
+    cap: f64,
+}
+
+impl Noise {
+    fn new(n: usize, cap: f64) -> Self {
+        Noise {
+            rows: vec![0.0; n],
+            cap,
+        }
+    }
+
+    /// The error of the row `i`.
+    fn at(&self, i: usize) -> f64 {
+        self.rows[i]
+    }
+
+    /// Raises the error of each row in `rows` to `error`.
+    fn raise(&mut self, rows: impl IntoIterator<Item = usize>, error: f64) {
+        let error = error.min(self.cap);
+        for i in rows {
+            self.rows[i] = self.rows[i].max(error);
+        }
+    }
+}
+
 /// Reduces the n x n row-major matrix `a` to upper Hessenberg form with
 /// Householder reflections. A reflection is a similarity transform, so the
-/// eigenvalues do not change.
-fn hessenberg(a: &mut [f64], n: usize) -> Vec<f64> {
+/// eigenvalues do not change. Each reflection raises `noise` of the rows it mixes.
+fn hessenberg(a: &mut [f64], n: usize, noise: &mut Noise) -> Vec<f64> {
     let mut q = vec![0.0; n * n];
     for i in 0..n {
         q[i * n + i] = 1.0;
@@ -665,6 +698,17 @@ fn hessenberg(a: &mut [f64], n: usize) -> Vec<f64> {
             *vi = a[i * n + k];
         }
         v[k + 1] -= alpha;
+        // The reflection mixes the rows and the columns where `v` is not 0. Their
+        // entries from `k` on get an error of the size of the largest one.
+        let mut size = 0.0_f64;
+        for i in k..n {
+            for (j, x) in a[i * n..(i + 1) * n].iter().enumerate().skip(k) {
+                if v[i] != 0.0 || v[j] != 0.0 {
+                    size = size.max(x.abs());
+                }
+            }
+        }
+        noise.raise((k + 1..n).filter(|&i| v[i] != 0.0), f64::EPSILON * size);
         // `norm` is not zero, so `v[k + 1]` has a size of at least `norm`: `vv` is not zero.
         let vv: f64 = v.iter().map(|x| x * x).sum();
         // A = H A: the rows k+1.. of every column
@@ -693,11 +737,17 @@ fn hessenberg(a: &mut [f64], n: usize) -> Vec<f64> {
 }
 
 /// True when the sub-diagonal entry `a[i][i-1]` (i >= 1) of the n x n row-major
-/// matrix `a` is negligible: small next to its neighbours, or not above `noise`,
-/// the rounding error of the matrix.
-fn negligible_sub(a: &[f64], n: usize, i: usize, noise: f64) -> bool {
+/// matrix `a` is small next to its two neighbours on the diagonal.
+fn small_sub(a: &[f64], n: usize, i: usize) -> bool {
     let sub = a[i * n + i - 1].abs();
-    sub <= noise || sub <= f64::EPSILON * (a[i * n + i].abs() + a[(i - 1) * n + i - 1].abs())
+    sub <= f64::EPSILON * (a[i * n + i].abs() + a[(i - 1) * n + i - 1].abs())
+}
+
+/// True when the sub-diagonal entry `a[i][i-1]` (i >= 1) of the n x n row-major
+/// matrix `a` is negligible: small next to its neighbours, or not above the
+/// rounding error `noise` of its row or of the row before.
+fn negligible_sub(a: &[f64], n: usize, i: usize, noise: &Noise) -> bool {
+    a[i * n + i - 1].abs() <= noise.at(i).max(noise.at(i - 1)) || small_sub(a, n, i)
 }
 
 /// Reduces the n x n row-major upper Hessenberg matrix `a` to upper triangular
@@ -706,13 +756,14 @@ fn negligible_sub(a: &[f64], n: usize, i: usize, noise: f64) -> bool {
 /// entries, and each unreduced block is iterated until it is 1x1 or 2x2. A 2x2
 /// block with two real roots is rotated to triangular form, and a complex 2x2
 /// block is an error. A block that is complex only by the rounding error gives
-/// two equal roots. A matrix of low rank has many such blocks near 0. It is an error
-/// when `max_iter` steps are not enough for one block.
+/// two equal roots. A matrix of low rank has many such blocks near 0. Each step
+/// raises `noise` of the rows of its block. It is an error when `max_iter` steps
+/// are not enough for one block.
 fn triangular_schur(
     a: &mut [f64],
     q: &mut [f64],
     n: usize,
-    noise: f64,
+    noise: &mut Noise,
     max_iter: usize,
 ) -> Result<()> {
     let mut hi = n - 1;
@@ -724,6 +775,13 @@ fn triangular_schur(
             lo -= 1;
         }
         if lo > 0 {
+            // An entry that is only below the noise couples the two blocks by
+            // that noise, so both blocks get it. A small block keeps its own
+            // noise when the entry is small next to its neighbours (#1708).
+            if !small_sub(a, n, lo) {
+                let shared = noise.at(lo).max(noise.at(lo - 1));
+                noise.raise([lo - 1, lo], shared);
+            }
             a[lo * n + lo - 1] = 0.0;
         }
         if lo + 1 == hi {
@@ -733,15 +791,19 @@ fn triangular_schur(
                 a[hi * n + lo],
                 a[hi * n + hi],
             );
-            let disc = ((p - s) / 2.0).powi(2) + u * r;
+            let half = (p - s) / 2.0;
+            let disc = half.powi(2) + u * r;
             // A change of `r` or `u` by `-disc / max(|u|, |r|)` makes the roots real.
-            if disc < -(n as f64 * noise * u.abs().max(r.abs())) {
+            // The steps can change them by the noise of the two rows. A change of
+            // each entry by its own rounding error changes `disc` by the second term.
+            let error = noise.at(lo).max(noise.at(hi)) * u.abs().max(r.abs())
+                + f64::EPSILON * (half.abs() * (p.abs() + s.abs()) + 2.0 * (u * r).abs());
+            if disc < -(n as f64 * error) {
                 return Err(ArrayError::InvalidOperation(
                     "matrix has complex eigenvalues".into(),
                 ));
             }
             // `(half + distance, r)` is a vector of the root that is farther from `s`.
-            let half = (p - s) / 2.0;
             let distance = disc.max(0.0).sqrt().copysign(half);
             rotate_pair(a, q, n, lo, (half + distance, r));
             a[hi * n + lo] = 0.0;
@@ -752,6 +814,16 @@ fn triangular_schur(
                 return Err(ArrayError::InvalidOperation("eig did not converge".into()));
             }
             iter += 1;
+            if iter == 1 {
+                // The steps on the block keep its Frobenius norm, so the norm is
+                // larger than each entry of the block until it is triangular.
+                let size = (lo..=hi)
+                    .flat_map(|i| &a[i * n + lo..=i * n + hi])
+                    .map(|x| x * x)
+                    .sum::<f64>()
+                    .sqrt();
+                noise.raise(lo..=hi, f64::EPSILON * size);
+            }
             qr_step(a, q, n, lo, hi, iter);
             continue;
         }
@@ -800,10 +872,10 @@ fn rotate_row_entries(row: &mut [f64], k: usize, (c, s): (f64, f64)) {
 /// by back substitution. Returns the first `k + 1` entries; the others are 0.
 ///
 /// For a repeated eigenvalue a pivot is 0 or only `noise`, the rounding error of
-/// the matrix. A pivot of that size takes the place of it. So a defective matrix
-/// gives a vector near the one that it has, and any other matrix gives
-/// independent vectors.
-fn triangular_eigenvector(t: &[f64], n: usize, k: usize, noise: f64) -> Vec<f64> {
+/// its row or of the row `k`. A pivot of that size takes the place of it. So a
+/// defective matrix gives a vector near the one that it has, and any other matrix
+/// gives independent vectors.
+fn triangular_eigenvector(t: &[f64], n: usize, k: usize, noise: &Noise) -> Vec<f64> {
     let lambda = t[k * n + k];
     let largest = t.iter().fold(f64::MIN_POSITIVE, |m, x| m.max(x.abs()));
     let mut v = vec![0.0; k + 1];
@@ -816,7 +888,7 @@ fn triangular_eigenvector(t: &[f64], n: usize, k: usize, noise: f64) -> Vec<f64>
             .map(|(a, b)| a * b)
             .sum();
         let local = f64::EPSILON * row[i].abs().max(lambda.abs());
-        let small = match local.max(n as f64 * noise) {
+        let small = match local.max(n as f64 * noise.at(i).max(noise.at(k))) {
             0.0 => f64::EPSILON * largest,
             x => x,
         };
@@ -890,6 +962,14 @@ fn jacobi_settled(off: f64, before: f64, total: f64) -> bool {
     off == 0.0 || off < 1e-30 * total || (off < 1e-24 * total && off > 0.25 * before)
 }
 
+/// True when a Jacobi rotation for the entry `apq` changes no eigenvalue by more
+/// than the rounding error. The test is relative to the two diagonal entries, so
+/// a small block next to a large entry is also made diagonal (#1708). The two
+/// roots do not underflow.
+fn jacobi_negligible(apq: f64, app: f64, aqq: f64) -> bool {
+    apq.abs() <= f64::EPSILON * app.abs().sqrt() * aqq.abs().sqrt()
+}
+
 /// A power of two that brings the largest entry of `data` near 1 when it is
 /// below 1e-100 or above 1e100. Otherwise the factor is 1. The eigenvalue
 /// methods square the entries, and a square of a value out of this range can
@@ -939,18 +1019,15 @@ fn jacobi_sweeps(a: &mut [f64], v: &mut [f64], n: usize, max_sweeps: usize) -> R
     let mut converged = false;
     let mut before = f64::INFINITY;
     for _ in 0..max_sweeps {
-        let off = off_sq(a);
-        if jacobi_settled(off, before, total) {
-            converged = true;
-            break;
-        }
-        before = off;
+        before = off_sq(a);
+        let mut rotated = false;
         for p in 0..n {
             for q in (p + 1)..n {
                 let apq = a[p * n + q];
-                if apq == 0.0 {
+                if jacobi_negligible(apq, a[p * n + p], a[q * n + q]) {
                     continue;
                 }
+                rotated = true;
                 let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
                 let t = if theta == 0.0 {
                     1.0
@@ -960,15 +1037,20 @@ fn jacobi_sweeps(a: &mut [f64], v: &mut [f64], n: usize, max_sweeps: usize) -> R
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
 
-                for k in 0..n {
+                // The rotation makes `apq` 0 and moves `t * apq` between the two
+                // diagonal entries. This form keeps the relative accuracy of a
+                // small diagonal entry next to a large one (#1708).
+                a[p * n + p] -= t * apq;
+                a[q * n + q] += t * apq;
+                a[p * n + q] = 0.0;
+                a[q * n + p] = 0.0;
+                for k in (0..n).filter(|&k| k != p && k != q) {
                     let (akp, akq) = (a[k * n + p], a[k * n + q]);
-                    a[k * n + p] = c * akp - s * akq;
-                    a[k * n + q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p * n + k], a[q * n + k]);
-                    a[p * n + k] = c * apk - s * aqk;
-                    a[q * n + k] = s * apk + c * aqk;
+                    let (new_p, new_q) = (c * akp - s * akq, s * akp + c * akq);
+                    a[k * n + p] = new_p;
+                    a[k * n + q] = new_q;
+                    a[p * n + k] = new_p;
+                    a[q * n + k] = new_q;
                 }
                 for k in 0..n {
                     let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
@@ -976,6 +1058,10 @@ fn jacobi_sweeps(a: &mut [f64], v: &mut [f64], n: usize, max_sweeps: usize) -> R
                     v[k * n + q] = s * vkp + c * vkq;
                 }
             }
+        }
+        if !rotated {
+            converged = true;
+            break;
         }
     }
     if !(converged || jacobi_settled(off_sq(a), before, total)) {
@@ -1031,6 +1117,11 @@ fn svd_tall(
         v[i * n + i] = 1.0;
     }
     let frob2: f64 = w.iter().map(|x| x * x).sum();
+    // A column with a square norm below `floor` is zero: its norm is below
+    // eps^2 * ||A||_F, far below the rounding error of A. A column above it
+    // takes part in the rotations, also when it is small next to the others,
+    // so a small block next to a large entry keeps its values (#1708).
+    let floor = f64::EPSILON.powi(4) * frob2;
 
     // The rounding error of the product of two columns grows with their length.
     let tol = (f64::EPSILON * (m as f64).sqrt()).max(1e-15);
@@ -1047,12 +1138,10 @@ fn svd_tall(
                     beta += wq * wq;
                     gamma += wp * wq;
                 }
-                // Skip a pair that is orthogonal already. Skip also a column
-                // that is zero within rounding: its norm is below
-                // 1e-15 * ||A||_F, so a relative test alone never settles it.
+                // Skip a pair that is orthogonal already, and a zero column.
                 if gamma == 0.0
                     || gamma.abs() <= tol * (alpha * beta).sqrt()
-                    || alpha.min(beta) <= 1e-30 * frob2
+                    || alpha.min(beta) <= floor
                 {
                     continue;
                 }
@@ -1090,13 +1179,14 @@ fn svd_tall(
         .collect();
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| norms[b].total_cmp(&norms[a]));
-    let s0 = order.first().map_or(0.0, |&j| norms[j]);
 
+    // A column above the floor is orthogonal to the others within `tol`, so it
+    // gives a column of U. A zero column gets one from `complete_basis`.
     let mut u = vec![0.0; m * n];
     let mut v_sorted = vec![0.0; n * n];
     for (new_j, &old_j) in order.iter().enumerate() {
         let sj = norms[old_j];
-        if s0 > 0.0 && sj > 1e-14 * s0 {
+        if sj * sj > floor {
             for i in 0..m {
                 u[i * n + new_j] = w[old_j * m + i] / sj;
             }
@@ -1462,8 +1552,9 @@ mod tests {
 
         let schur = |limit| {
             let mut t = matrix.clone();
-            let mut q = hessenberg(&mut t, 3);
-            triangular_schur(&mut t, &mut q, 3, 0.0, limit)
+            let mut noise = Noise::new(3, 0.0);
+            let mut q = hessenberg(&mut t, 3, &mut noise);
+            triangular_schur(&mut t, &mut q, 3, &mut noise, limit)
         };
         assert_eq!(schur(0), error("eig"));
         assert_eq!(schur(1), error("eig"));

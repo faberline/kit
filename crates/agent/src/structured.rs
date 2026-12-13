@@ -120,7 +120,21 @@ fn extract_message(
     }
 }
 
+/// The error text for structured output that the token limit cut.
+pub(crate) const CUT_REPLY: &str = "the token limit cut the structured reply";
+
+/// True when `value` can be a part of the answer that looks whole. The limit
+/// cuts the input of the schema tool of Claude, or the digits of a bare number.
+/// A cut JSON object, array or string does not parse.
+pub(crate) fn is_cut(value: &Value, finish_reason: &str, from_tool: bool) -> bool {
+    finish_reason == "length" && (from_tool || value.is_number())
+}
+
 /// Complete with structured output, with auto-retry on validation failure
+///
+/// A reply that the token limit cut gives
+/// [`AgentError::MalformedLLMResponse`], with no retry, when its value comes
+/// from the schema tool of Claude or is a bare number.
 pub async fn complete_structured(
     provider: &dyn LLMProvider,
     request: CompletionRequest,
@@ -136,8 +150,13 @@ pub async fn complete_structured(
     for attempt in 0..=max_retries {
         let response = provider.complete(current_request.clone()).await?;
         // Extract, then validate against the schema; either failure is sent back.
-        let checked = extract_message(&response, use_tool_extraction)
-            .and_then(|value| validate_message(&value, schema).map(|()| value));
+        let extracted = extract_message(&response, use_tool_extraction);
+        let mut calls = response.tool_calls.iter().flatten();
+        let from_tool = use_tool_extraction && calls.any(|call| call.name == "__structured_output");
+        if matches!(&extracted, Ok(value) if is_cut(value, &response.finish_reason, from_tool)) {
+            return Err(AgentError::MalformedLLMResponse(CUT_REPLY.into()));
+        }
+        let checked = extracted.and_then(|value| validate_message(&value, schema).map(|()| value));
 
         match checked {
             Ok(value) => {

@@ -10,7 +10,7 @@ use self::validation::validate_json_schema_value;
 use crate::redact::{Params, Size};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The size of a JSON text, for `Debug`. The text itself can hold a secret.
 fn json_size(text: &Option<String>) -> Option<Size> {
@@ -417,6 +417,12 @@ impl Router {
     pub fn endpoint_count(&self) -> usize {
         self.endpoints.len()
     }
+
+    /// [`Router::full_path`] of an endpoint. Its public `path` can be a text that is not
+    /// normalized.
+    fn endpoint_path(&self, endpoint: &Endpoint) -> String {
+        join_paths(&self.prefix, &normalize_path(&endpoint.path))
+    }
 }
 
 /// A route registry: metadata, a router, middleware and static mounts.
@@ -444,7 +450,8 @@ impl Router {
 pub struct App {
     /// Free-form metadata. The OpenAPI output reads `title` and `version`.
     pub metadata: HashMap<String, String>,
-    /// The router that holds the routes and endpoints. It has no prefix.
+    /// The router that holds the routes and endpoints. [`App::new`] gives it no prefix. The
+    /// OpenAPI document and the preflight check put its prefix before each path.
     pub router: Router,
     /// Middleware entries, in order.
     pub middleware: Vec<Middleware>,
@@ -515,8 +522,9 @@ impl App {
     ///
     /// The `title` and `version` metadata keys fill the `info` object. The
     /// defaults are `Kit API` and `0.1.0`. Each endpoint becomes an operation under
-    /// its path and lower-case method. Request and response models become
-    /// components, with the stored schema or an empty object schema. Each `{name}` in a path
+    /// its full path, with the router prefix, and lower-case method. Request and response models
+    /// become components, with the first stored schema that is JSON, else an empty object
+    /// schema. Each `{name}` in a path
     /// becomes a path parameter. Of endpoints with the same method and path, the document has the
     /// first one, which preflight uses too.
     ///
@@ -645,7 +653,7 @@ impl App {
         let normalized_path = normalize_path(path);
         let Some(endpoint) = self.endpoints().iter().find(|endpoint| {
             normalize_method(&endpoint.method) == normalized_method
-                && normalize_path(&endpoint.path) == normalized_path
+                && self.router.endpoint_path(endpoint) == normalized_path
         }) else {
             return json!({
                 "matched": false,
@@ -717,9 +725,10 @@ impl App {
 
         let mut paths = Map::new();
         let mut schemas = Map::new();
+        let mut stubs = HashSet::new();
 
         for endpoint in self.endpoints() {
-            let path = normalize_path(&endpoint.path);
+            let path = self.router.endpoint_path(endpoint);
             let method = normalize_method(&endpoint.method).to_ascii_lowercase();
             // Preflight uses the first endpoint with a method and a path, so the document does too.
             if paths
@@ -744,7 +753,8 @@ impl App {
                 operation.insert("parameters".to_string(), Value::Array(parameters));
             }
             if let Some(model) = &endpoint.request_model {
-                insert_schema_component(&mut schemas, model, endpoint.request_schema.as_deref());
+                let schema = endpoint.request_schema.as_deref();
+                insert_schema_component(&mut schemas, &mut stubs, model, schema);
                 operation.insert(
                     "requestBody".to_string(),
                     json!({
@@ -768,7 +778,8 @@ impl App {
                 }),
             );
             if let Some(model) = &endpoint.response_model {
-                insert_schema_component(&mut schemas, model, endpoint.response_schema.as_deref());
+                let schema = endpoint.response_schema.as_deref();
+                insert_schema_component(&mut schemas, &mut stubs, model, schema);
                 response.insert(
                     "content".to_string(),
                     json!({
@@ -1369,18 +1380,26 @@ fn lookup_header(headers: &HashMap<String, String>, name: &str) -> Option<String
     })
 }
 
+/// Adds the component of a model. The first schema that is JSON stays. A model without one has a
+/// stub, which `stubs` names, until a schema comes.
 fn insert_schema_component(
     schemas: &mut Map<String, Value>,
+    stubs: &mut HashSet<String>,
     name: &str,
     schema_json: Option<&str>,
 ) {
-    if schemas.contains_key(name) {
-        return;
+    let schema = schema_json.and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let is_new = !schemas.contains_key(name);
+    match schema {
+        Some(schema) if stubs.remove(name) || is_new => {
+            schemas.insert(name.to_string(), schema);
+        }
+        None if is_new => {
+            stubs.insert(name.to_string());
+            schemas.insert(name.to_string(), json!({ "title": name, "type": "object" }));
+        }
+        _ => {}
     }
-    let schema = schema_json
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or_else(|| json!({ "title": name, "type": "object" }));
-    schemas.insert(name.to_string(), schema);
 }
 
 fn join_paths(prefix: &str, path: &str) -> String {

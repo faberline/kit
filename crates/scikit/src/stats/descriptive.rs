@@ -2,7 +2,7 @@
 //!
 //! Implements advanced statistical measures: skewness, kurtosis, z-scores, moments.
 
-use crate::mean::mean_of;
+use crate::mean::{mean_and_rest, mean_of};
 
 /// The value at the part `t` (above 0, below 1) of the way from `a` to `b`, as NumPy computes it.
 /// It is never outside of `a` and `b`, and the value of two equal numbers is that number.
@@ -41,9 +41,9 @@ pub fn skew(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let mean = mean_of(data);
-    let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
-    let m3: f64 = data.iter().map(|&x| (x - mean).powi(3)).sum::<f64>() / n;
+    let (mean, rest) = mean_and_rest(data);
+    let m2: f64 = data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / n;
+    let m3: f64 = data.iter().map(|&x| (x - mean - rest).powi(3)).sum::<f64>() / n;
 
     if is_constant(m2, mean) {
         return f64::NAN;
@@ -71,9 +71,9 @@ pub fn kurtosis(data: &[f64]) -> f64 {
         return f64::NAN;
     }
 
-    let mean = mean_of(data);
-    let m2: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n;
-    let m4: f64 = data.iter().map(|&x| (x - mean).powi(4)).sum::<f64>() / n;
+    let (mean, rest) = mean_and_rest(data);
+    let m2: f64 = data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / n;
+    let m4: f64 = data.iter().map(|&x| (x - mean - rest).powi(4)).sum::<f64>() / n;
 
     if is_constant(m2, mean) {
         return f64::NAN;
@@ -98,15 +98,15 @@ pub fn zscore(data: &[f64]) -> Vec<f64> {
         return vec![f64::NAN; data.len()];
     }
 
-    let mean = mean_of(data);
-    let ss: f64 = data.iter().map(|&x| (x - mean).powi(2)).sum();
+    let (mean, rest) = mean_and_rest(data);
+    let ss: f64 = data.iter().map(|&x| (x - mean - rest).powi(2)).sum();
     let std = (ss / (n - 1.0)).sqrt();
 
     if is_constant(ss / n, mean) {
         return vec![f64::NAN; data.len()];
     }
 
-    data.iter().map(|&x| (x - mean) / std).collect()
+    data.iter().map(|&x| (x - mean - rest) / std).collect()
 }
 
 /// Calculate the nth central moment.
@@ -117,8 +117,8 @@ pub fn moment(data: &[f64], n: i32) -> f64 {
         return f64::NAN;
     }
 
-    let mean = mean_of(data);
-    data.iter().map(|&x| (x - mean).powi(n)).sum::<f64>() / data.len() as f64
+    let (mean, rest) = mean_and_rest(data);
+    data.iter().map(|&x| (x - mean - rest).powi(n)).sum::<f64>() / data.len() as f64
 }
 
 /// Calculate the nth raw moment.
@@ -292,8 +292,8 @@ pub fn sem(data: &[f64]) -> f64 {
     }
 
     let n = data.len() as f64;
-    let mean = mean_of(data);
-    let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let (mean, rest) = mean_and_rest(data);
+    let std = (data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     std / n.sqrt()
 }
 
@@ -306,13 +306,13 @@ pub fn variation(data: &[f64]) -> f64 {
     }
 
     let n = data.len() as f64;
-    let mean = mean_of(data);
+    let (mean, rest) = mean_and_rest(data);
 
     if mean == 0.0 {
         return f64::NAN;
     }
 
-    let std = (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let std = (data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     std / mean.abs()
 }
 
@@ -375,10 +375,10 @@ pub struct DescribeResult {
 pub fn describe(data: &[f64]) -> DescribeResult {
     let n = data.len() as f64;
 
-    let mean = mean_of(data);
+    let (mean, rest) = mean_and_rest(data);
 
     let std = if n > 1.0 {
-        (data.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
+        (data.iter().map(|&x| (x - mean - rest).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
     } else {
         f64::NAN
     };
@@ -668,6 +668,60 @@ mod tests {
         assert_eq!(mean_of(&[f64::MAX, f64::MAX, 3.0]), f64::INFINITY);
         assert!(mean_of(&[f64::INFINITY, f64::NEG_INFINITY]).is_nan());
         assert!(mean_of(&[]).is_nan());
+    }
+
+    /// Far from 0 the mean is rounded by up to half a step of 256. The deviations take back the
+    /// part that the rounding removed (#1713). The expected values come from rational
+    /// arithmetic on the same floats.
+    #[test]
+    fn deviations_from_a_rounded_mean_keep_the_rounded_part() {
+        let at = |steps: &[f64]| -> Vec<f64> { steps.iter().map(|k| 1.7e18 + 256.0 * k).collect() };
+        let close = |got: f64, want: f64| {
+            assert!(
+                ((got - want) / want).abs() < 1e-12,
+                "{got}, expected {want}"
+            );
+        };
+        close(sem(&at(&[0.0, 1.0, 1.0])), 256.0 / 3.0);
+        let data = at(&[0.0, 3.0, 3.0, 3.0, 7.0]);
+        close(skew(&data), 0.595_936_921_443_789_5);
+        close(kurtosis(&data), 2.190_426_638_917_793_8);
+        let want = [
+            -1.285_150_926_243_998_4,
+            -0.080_321_932_890_249_9,
+            1.526_116_724_914_747_8,
+        ];
+        for (got, want) in zscore(&data)
+            .into_iter()
+            .zip([0, 1, 1, 1, 2].map(|i| want[i]))
+        {
+            close(got, want);
+        }
+        assert!(moment(&data, 1).abs() < 1e-9, "{}", moment(&data, 1));
+        close(moment(&data, 2), 325_058.56);
+        close(moment(&data, 3), 74_088_185.856);
+        close(variation(&data), 3.749_616_820_100_134e-16);
+        close(describe(&data).std, 637.434_859_417_023_1);
+    }
+
+    /// The correction keeps equal values without variance, and NaN, infinity and an overflow give
+    /// the results that they gave before #1713.
+    #[test]
+    fn the_rounded_part_of_the_mean_keeps_extreme_results() {
+        let far = [1.7e18 + 256.0; 5];
+        assert_eq!(sem(&far), 0.0);
+        assert_eq!(moment(&far, 2), 0.0);
+        assert!(skew(&far).is_nan() && kurtosis(&far).is_nan());
+        assert!(zscore(&far).iter().all(|z| z.is_nan()));
+        for bad in [f64::NAN, f64::INFINITY] {
+            let data = [1.0, 2.0, bad, 4.0];
+            assert!(sem(&data).is_nan() && moment(&data, 2).is_nan(), "{bad}");
+            assert!(skew(&data).is_nan() && kurtosis(&data).is_nan(), "{bad}");
+        }
+        // The sum overflows: the mean is infinite, as before.
+        let big = [f64::MAX, f64::MAX, -f64::MAX, 1.0];
+        assert_eq!(sem(&big), f64::INFINITY);
+        assert_eq!(moment(&[f64::MAX, f64::MAX, 0.0], 1), f64::NEG_INFINITY);
     }
 
     /// `docs/limits.md` states this limit. The exact mean is 0.2.

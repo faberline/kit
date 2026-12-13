@@ -141,6 +141,10 @@ pub(crate) fn clamp_hole_ratio(hole_ratio: f64) -> f64 {
 impl DataSeries {
     /// Create a line series from x and y vectors.
     ///
+    /// `x` and `y` must have the same length, as for a scatter or area series.
+    /// If they do not, the chart does not render: `to_svg` returns
+    /// `VizError::InvalidParameter`.
+    ///
     /// # Examples
     ///
     /// ```

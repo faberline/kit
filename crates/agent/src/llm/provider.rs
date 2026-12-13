@@ -124,7 +124,9 @@ pub struct StreamChunk {
     /// Text of this chunk.
     pub content: String,
 
-    /// Tool calls in this chunk. `None` when the chunk has none.
+    /// Tool calls in this chunk. `None` when the chunk has none. The built-in providers
+    /// give a call only after they read why the reply stopped, so a reply that was
+    /// refused or blocked gives no call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
 
