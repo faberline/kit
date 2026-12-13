@@ -2,7 +2,8 @@
 """Compile each crate alone: without features, with the default features, and with each feature.
 
 `cargo check --workspace` joins the features of all crates, so it does not show a crate that needs
-a feature which it does not name. Run it from the root of the repo:
+a feature which it does not name. It checks only the library of each crate, and only one feature
+at a time. Run it from the root of the repo:
 
     python3 tools/features/check.py
 """

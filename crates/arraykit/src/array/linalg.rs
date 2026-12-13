@@ -6,6 +6,7 @@ use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::{try_zeros_vec, NdArray};
 use super::ops::NumericOps;
+use super::stats::{add_exact, exact_sum, settle, sum_of, sum_of_blocks, SUM_BLOCK};
 use std::ops::{Add, Mul};
 
 /// Trait for types that support linear algebra operations.
@@ -16,8 +17,17 @@ impl LinalgOps for f64 {}
 impl LinalgOps for i32 {}
 impl LinalgOps for i64 {}
 
+/// The dot product of two slices of the same length.
+fn dot_of<T: NumericOps>(a: &[T], b: &[T]) -> T {
+    let blocks = a.chunks(SUM_BLOCK).zip(b.chunks(SUM_BLOCK));
+    sum_of_blocks(blocks.map(|(a, b)| a.iter().zip(b).map(|(&x, &y)| x.elem_mul(y))))
+}
+
 impl<T: LinalgOps> NdArray<T> {
     /// Matrix multiplication for 2D arrays.
+    ///
+    /// The rounding error of a cell does not grow with the number of products, also for `f32`.
+    /// This is true for [`dot`](Self::dot) too.
     ///
     /// # Example
     /// ```
@@ -50,14 +60,27 @@ impl<T: LinalgOps> NdArray<T> {
         let mut result = try_zeros_vec::<T>(&[m, n])?;
 
         // Go over `other` row by row, so the memory access is sequential. The products of
-        // one cell are added in the same order as in the definition.
+        // one cell are added in the order of the definition. Each block is a plain sum, and the
+        // sum of the blocks keeps the part that each addition rounds away (#1697).
+        let is_long = k > SUM_BLOCK;
+        let mut totals = vec![(T::zero(), T::zero()); if is_long { n } else { 0 }];
         for i in 0..m {
             let out = &mut result[i * n..(i + 1) * n];
+            totals.fill((T::zero(), T::zero()));
             for l in 0..k {
                 let a = self.data[i * k + l];
                 for (sum, &b) in out.iter_mut().zip(&other.data[l * n..(l + 1) * n]) {
                     *sum = sum.elem_add(a.elem_mul(b));
                 }
+                if is_long && (l + 1) % SUM_BLOCK == 0 {
+                    for (sum, total) in out.iter_mut().zip(&mut totals) {
+                        let block = std::mem::replace(sum, T::zero());
+                        *total = settle(add_exact(*total, block));
+                    }
+                }
+            }
+            for (sum, total) in out.iter_mut().zip(&totals) {
+                *sum = exact_sum(add_exact(*total, *sum));
             }
         }
 
@@ -75,12 +98,7 @@ impl<T: LinalgOps> NdArray<T> {
                         got: other.dims().to_vec(),
                     });
                 }
-                let sum = self
-                    .data
-                    .iter()
-                    .zip(other.data.iter())
-                    .fold(T::zero(), |acc, (&a, &b)| acc.elem_add(a.elem_mul(b)));
-                NdArray::new(vec![sum], vec![1])
+                NdArray::new(vec![dot_of(&self.data, &other.data)], vec![1])
             }
             (2, 2) => self.matmul(other),
             (2, 1) => {
@@ -94,11 +112,7 @@ impl<T: LinalgOps> NdArray<T> {
                 }
                 let mut result = try_zeros_vec::<T>(&[m])?;
                 for (i, out) in result.iter_mut().enumerate() {
-                    let mut sum = T::zero();
-                    for j in 0..k {
-                        sum = sum.elem_add(self.data[i * k + j].elem_mul(other.data[j]));
-                    }
-                    *out = sum;
+                    *out = dot_of(&self.data[i * k..(i + 1) * k], &other.data);
                 }
                 NdArray::new(result, vec![m])
             }
@@ -159,11 +173,8 @@ impl<T: LinalgOps> NdArray<T> {
 
         let (m, n) = (self.dims()[0], self.dims()[1]);
         let min_dim = m.min(n);
-        let mut sum = T::zero();
-        for i in 0..min_dim {
-            sum = sum.elem_add(self.data[i * n + i]);
-        }
-        Ok(sum)
+        let diagonal: Vec<T> = (0..min_dim).map(|i| self.data[i * n + i]).collect();
+        Ok(sum_of(&diagonal, |x| x))
     }
 }
 

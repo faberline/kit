@@ -577,7 +577,8 @@ impl Tool for ListGitLabIssuesTool {
             },
             ToolParameter {
                 name: "limit".to_string(),
-                description: "Maximum number of issues to return".to_string(),
+                description: "Maximum number of issues to return, at most 100. The default is 20"
+                    .to_string(),
                 required: false,
                 parameter_type: "integer".to_string(),
             },

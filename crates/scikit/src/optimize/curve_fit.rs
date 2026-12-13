@@ -41,6 +41,11 @@ pub struct CurveFitResult {
 /// Returns `OptimizeError::InvalidInput` when a residual is not finite (NaN or
 /// infinite) at the current parameters, for example at `p0`. A step is taken only
 /// when it lowers the cost, so a step that gives a NaN residual is dropped.
+///
+/// Subtract a centre from `xdata` that are far from 0 for their spread, such as Unix times. Else
+/// the columns of the Jacobian are almost equal: the fit can end with `success = false`, or with
+/// `success = true` and wrong parameters, as `scipy.optimize.curve_fit` does for Unix times in
+/// milliseconds.
 pub fn curve_fit<F>(
     model: F,
     xdata: &[f64],

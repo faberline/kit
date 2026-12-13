@@ -259,9 +259,16 @@ impl GitHubIntegration {
                 return Ok(issues);
             }
         }
+        let limit = MAX_COMMENT_PAGES * 100;
+        let next = format!("per_page=1&page={}", limit + 1);
+        let rest: Vec<GitHubIssue> = self.get(&url(Some(next))).await?;
+        if rest.is_empty() {
+            return Ok(issues);
+        }
         Err(AgentError::ApiError(format!(
-            "the first {} items of the list are almost only pull requests: use a filter",
-            MAX_COMMENT_PAGES * 100
+            "the first {limit} items of the list are almost only pull requests and hold only {} \
+             of {want} issues: use a filter or a lower limit",
+            issues.len()
         )))
     }
 }
@@ -656,7 +663,8 @@ impl Tool for ListGitHubIssuesTool {
             },
             ToolParameter {
                 name: "limit".to_string(),
-                description: "Maximum number of issues to return".to_string(),
+                description: "Maximum number of issues to return, at most 100. The default is 30"
+                    .to_string(),
                 required: false,
                 parameter_type: "integer".to_string(),
             },
@@ -1077,7 +1085,13 @@ Connection: close
         let (port, log) = serve_list(1_000_000, |_| false);
         let err = gh(port).list_issues(&IssueFilter::new()).await.unwrap_err();
         assert!(err.to_string().contains("10000"), "{err}");
-        assert_eq!(request_lines(&log).len(), 101);
+        assert!(err.to_string().contains(" 0 of 30 issues"), "{err}");
+        assert_eq!(request_lines(&log).len(), 102);
+
+        // A list of exactly that length is complete.
+        let (port, _log) = serve_list(10_000, |n| n == 9_999);
+        let issues = gh(port).list_issues(&IssueFilter::new()).await.unwrap();
+        assert_eq!(issues.len(), 1);
     }
 
     /// Before, only the first page was read (#1652).

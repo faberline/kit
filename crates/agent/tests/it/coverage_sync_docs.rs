@@ -102,6 +102,26 @@ async fn confluence_push_spec_posts_page_and_returns_page_url() {
     assert!(body.contains("<p>a&lt;b &amp; c</p><p>two</p>"));
 }
 
+/// A control character is not XML, so Confluence refuses the page (#1697).
+#[tokio::test]
+async fn confluence_push_spec_sends_no_control_character_and_no_empty_title() {
+    let (port, log) = serve(200, r#"{"id":"555","results":[{"id":"77"}]}"#);
+    let adapter = confluence(port);
+
+    for id in ["", "docs/", "docs/-_"] {
+        let result = adapter.push_spec(&SpecProtocol::new(id, "p.md", "x")).await;
+        assert!(
+            matches!(&result, Err(AgentError::InvalidArguments(m)) if m.contains("page title")),
+            "{id:?}"
+        );
+    }
+    assert!(log.lock().unwrap().is_empty());
+
+    let text = "a\0b\u{b}c\td\u{7f}é";
+    adapter.push_spec(&spec(text)).await.unwrap();
+    assert!(raw(&log).contains(r"<p>abc\tdé</p>"), "{}", raw(&log));
+}
+
 #[tokio::test]
 async fn confluence_push_spec_without_links_has_a_page_url() {
     let (port, _log) = serve(200, r#"{"id":"555","results":[{"id":"77"}]}"#);

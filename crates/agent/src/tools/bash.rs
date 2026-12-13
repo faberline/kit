@@ -527,7 +527,8 @@ impl StreamingBashTool {
     ///
     /// Returns the exit code of the shell, or -1 when a signal ended the process.
     /// `timeout_ms` overrides the default time limit. The limit is never more than
-    /// `shell_timeout` of the [`SecurityPolicy`].
+    /// `shell_timeout` of the [`SecurityPolicy`]. It is the limit of the shell: when the shell ends
+    /// in time, `on_output` still gets all its output, so the call can take longer.
     ///
     /// # Errors
     ///
@@ -1415,10 +1416,9 @@ mod tests {
         assert_eq!(short, b"abc");
     }
 
-    /// Run `command` with a streaming tool that keeps `max` bytes of a line.
-    #[cfg(unix)]
     /// The lines that waited in the pipe were lost when `on_output` needed more time than
     /// `EXIT_DRAIN`, with exit code 0.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_slow_reader_gets_each_line_of_a_shell_that_ended() {
         for (command, background) in [("", ""), (" >&2", ""), ("", "; sleep 30 &")] {
@@ -1438,6 +1438,7 @@ mod tests {
     }
 
     /// The text after the last newline was lost when a background process held the pipes.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_last_text_without_a_newline_is_not_lost() {
         let command = "printf 'a\\nb'; printf c >&2; sleep 30 &";
@@ -1451,6 +1452,8 @@ mod tests {
         );
     }
 
+    /// Run `command` with a streaming tool that keeps `max` bytes of a line.
+    #[cfg(unix)]
     async fn stream_with_max(command: &str, max: usize) -> (i32, Vec<StreamOutput>) {
         let tool = StreamingBashTool {
             inner: BashTool::new()

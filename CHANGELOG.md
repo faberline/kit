@@ -4,6 +4,14 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- agent: `glob` takes the case of a pattern into account again, and a `*` is never the search root or an empty directory name (#1697).
+- arraykit: the sum, the variance and the matrix products of many `f32` values have no large rounding error. Before, the sum of 1,000,000 values of 0.1 was 1 % too large (#1697).
+- agent: the issue list of GitHub gives no error for a complete list of exactly 10,000 items, and the error says how many issues it found (#1697).
+- agent: an error of `GDocsSyncAdapter` names a document that exists without its text. `ConfluenceSyncAdapter` sends no control characters and no empty title (#1697).
+- agent-tools: `McpClient` reads while it sends. Before, a large request could hang after a dropped call with a large response (#1697).
+- kit-core, kit-http: the redaction of error texts takes the value of a command line option such as `--password X` (#1697).
+- docs: limits of `curve_fit`, `f_oneway`, the issue lists and the time limit of `StreamingBashTool` (#1697).
+- docs: a NaN in a rolling window of arraykit, and `DataFrame::corr` of a column with equal values (#1697).
 - agent: `StreamingBashTool` gives each line of the output, also when `on_output` is slow. Before, the lines that the shell had written before it exited could be lost, with exit code 0 (#1695).
 - agent: `StreamingBashTool` gives the text after the last newline when a background process holds the pipe (#1695).
 - scikit: `convex_hull_area` is correct for points far from 0, such as Unix times (#1695).

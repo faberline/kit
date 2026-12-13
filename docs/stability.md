@@ -38,6 +38,9 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- arraykit: `sum`, `sum_axis`, `checked_sum`, `cumsum`, `trace`, `dot`, `matmul`, `var`, `std` and the rolling sum of floats keep the rounding error of each addition (#1697). The last digits can differ from NumPy, and an `f32` result of many values is much nearer to the exact one.
+- agent: `glob` takes the case of a pattern into account (#1697). A pattern that starts with a wildcard, except `**`, does not match the path with the search root in front.
+- agent: `GDocsSyncAdapter::push_spec` returns `AgentError::ApiError` with the document ID when the document exists and its text failed (#1697). `ConfluenceSyncAdapter::push_spec` returns `AgentError::InvalidArguments` for an id without a title.
 - agent: `parse_clarification_response` counts each selected checkbox of the comment, also when a line of the template is not there (#1688). `format_clarification_comment` writes a backslash before a line of the question that looks like a checkbox or a line of the template. A selected checkbox in the question of a comment that an older version wrote counts now.
 - agent: `web_fetch` decodes a page with the encoding that the page names (#1688). Its result has the new fields `charset` and `has_replacement_characters`. Bytes that are not text give U+FFFD, not an error. An image, a PDF file or another body that is not text gives an error, also when it is truncated.
 - agent, agent-graph: a save or a delete of `FileStorage` or `FileCheckpoint` that the caller cancels is done fully or not at all, and never changes what a later call did (#1688). Before, it could leave a temporary file, or undo a later save.
@@ -49,7 +52,8 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: `StreamingBashTool` gives all output that the shell wrote before it exited, also to a slow `on_output`, and the text after the last newline (#1695).
 - agent: `GitHubIntegration::list_issues` reads more pages when pull requests take the place of issues, and returns an error when 10 000 items do not hold enough issues (#1695). Before, the list was shorter.
 - agent: `JiraIntegration` puts quotes around the project key in JQL (#1695).
-- scikit: `convex_hull_area`, `LinearRegression` and `Ridge` do not depend on the place of the points or of the columns, so the last digits can differ (#1695).
+- scikit: `convex_hull_area`, `LinearRegression` and `Ridge` do not depend on the place of the points or of the columns, so the last digits can differ (#1695). With no more rows than columns, the coefficients of columns far from 0 can be very different: they are now the smallest ones. `Ridge` with `alpha` 0 returns an error for a singular matrix at each place of the columns.
+- agent: the issue list tools of GitHub, GitLab and Jira send no filter for an empty label (#1695).
 - kit-http: the `Debug` output of `http::Request` and of the schema `Request` hides the value of each path parameter also in the path of a server request (#1695).
 - agent: `GeminiProvider` does not send the extra fields `model`, `messages` and `stream` (#1692).
 - agent: `format_clarification_comment` writes no mark behind an empty label (#1692), and `parse_clarification_response` gives no option for such a line of an older kit (#1695).

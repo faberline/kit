@@ -97,8 +97,48 @@ impl StatOps for i64 {
     }
 }
 
+/// The number of values that a sum adds before [`settle`].
+pub(super) const SUM_BLOCK: usize = 128;
+
+/// The sum of the values in the blocks of at most [`SUM_BLOCK`] values.
+///
+/// It keeps the part that each addition rounds away, so the error does not grow with the number
+/// of values (#1697). Integers wrap.
+pub(super) fn sum_of_blocks<T, B>(blocks: impl Iterator<Item = B>) -> T
+where
+    T: NumericOps,
+    B: Iterator<Item = T>,
+{
+    let zero = (T::zero(), T::zero());
+    exact_sum(blocks.fold(zero, |sum, block| settle(block.fold(sum, add_exact))))
+}
+
+/// The sum of the term of each value.
+pub(super) fn sum_of<T: NumericOps>(data: &[T], term: impl Fn(T) -> T) -> T {
+    let blocks = data.chunks(SUM_BLOCK);
+    sum_of_blocks(blocks.map(|block| block.iter().map(|&x| term(x))))
+}
+
+/// Moves the lost part into the sum, as far as it fits. The lost part is itself a plain sum, so
+/// over many `f32` values it would get a rounding error that counts.
+pub(super) fn settle<T: NumericOps>((sum, lost): (T, T)) -> (T, T) {
+    let next = exact_sum((sum, lost));
+    (next, lost.elem_sub(next.elem_sub(sum)))
+}
+
+/// The sum with the part that the additions rounded away.
+pub(super) fn exact_sum<T: NumericOps>((sum, lost): (T, T)) -> T {
+    let exact = sum.elem_add(lost);
+    // The lost part of an infinite sum is NaN.
+    if exact.elem_sub(exact) == T::zero() {
+        exact
+    } else {
+        sum
+    }
+}
+
 /// Adds `x` to a sum and to the part that the additions before it rounded away.
-pub(super) fn add_exact<T: StatOps>((sum, lost): (T, T), x: T) -> (T, T) {
+pub(super) fn add_exact<T: NumericOps>((sum, lost): (T, T), x: T) -> (T, T) {
     let next = sum.elem_add(x);
     let added = next.elem_sub(sum);
     let error = (sum.elem_sub(next.elem_sub(added))).elem_add(x.elem_sub(added));
@@ -106,11 +146,8 @@ pub(super) fn add_exact<T: StatOps>((sum, lost): (T, T), x: T) -> (T, T) {
 }
 
 /// The mean of `n` values with this sum and this lost part.
-pub(super) fn mean_of_sum<T: StatOps + Div<Output = T>>((sum, lost): (T, T), n: usize) -> T {
-    let exact = sum.elem_add(lost);
-    // The lost part of an infinite sum is NaN.
-    let exact = Some(exact).filter(|&s| !is_nan_like(s.elem_sub(s)));
-    exact.unwrap_or(sum) / T::from_usize(n)
+pub(super) fn mean_of_sum<T: StatOps + Div<Output = T>>(sum: (T, T), n: usize) -> T {
+    exact_sum(sum) / T::from_usize(n)
 }
 
 /// The mean of `data`; the empty value of the type for no data.
@@ -126,10 +163,7 @@ pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
     match data {
         [] => T::empty_value(),
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
-        _ => {
-            let sum = data.iter().copied().fold((T::zero(), T::zero()), add_exact);
-            mean_of_sum(sum, data.len())
-        }
+        _ => sum_of(data, |x| x) / T::from_usize(data.len()),
     }
 }
 
@@ -199,7 +233,8 @@ impl<T: StatOps> NdArray<T> {
     /// Sum of all elements.
     ///
     /// Integer sums wrap on overflow in every build. Use `checked_sum` to get an
-    /// error.
+    /// error. The rounding error of a float sum does not grow with the number of elements, also
+    /// for `f32`.
     ///
     /// # Example
     /// ```
@@ -212,7 +247,7 @@ impl<T: StatOps> NdArray<T> {
     /// assert_eq!(big.sum(), i32::MIN);
     /// ```
     pub fn sum(&self) -> T {
-        self.data.iter().fold(T::zero(), |acc, &x| acc.elem_add(x))
+        sum_of(&self.data, |x| x)
     }
 
     /// Sum of all elements, with an error on integer overflow.
@@ -235,7 +270,8 @@ impl<T: StatOps> NdArray<T> {
                 }
             };
         }
-        Ok(acc)
+        // Without an overflow this is the same integer. For floats it has a smaller error.
+        Ok(self.sum())
     }
 
     /// Sum along a specific axis, returning an array with that axis removed.
@@ -250,9 +286,7 @@ impl<T: StatOps> NdArray<T> {
     /// assert_eq!(col_sums.data(), &[4, 6]);
     /// ```
     pub fn sum_axis(&self, axis: usize) -> Result<NdArray<T>> {
-        self.reduce_axis(axis, |slice| {
-            slice.iter().fold(T::zero(), |acc, &x| acc.elem_add(x))
-        })
+        self.reduce_axis(axis, |slice| sum_of(slice, |x| x))
     }
 
     /// Mean of all elements as `f64`, exact for integer element types.
@@ -460,10 +494,7 @@ impl<T: VarOps> NdArray<T> {
         }
 
         let mean = self.mean();
-        let sum_sq: T = self
-            .data
-            .iter()
-            .fold(T::zero(), |acc, &x| acc + (x - mean) * (x - mean));
+        let sum_sq = sum_of(&self.data, |x| (x - mean) * (x - mean));
 
         sum_sq / T::from_usize(self.size() - 1)
     }
@@ -475,10 +506,7 @@ impl<T: VarOps> NdArray<T> {
         }
 
         let mean = self.mean();
-        let sum_sq: T = self
-            .data
-            .iter()
-            .fold(T::zero(), |acc, &x| acc + (x - mean) * (x - mean));
+        let sum_sq = sum_of(&self.data, |x| (x - mean) * (x - mean));
 
         sum_sq / T::from_usize(self.size())
     }
@@ -511,9 +539,7 @@ impl<T: VarOps> NdArray<T> {
                 return T::empty_value();
             }
             let mean = mean_of(slice);
-            let sum_sq: T = slice
-                .iter()
-                .fold(T::zero(), |acc, &x| acc + (x - mean) * (x - mean));
+            let sum_sq = sum_of(slice, |x| (x - mean) * (x - mean));
             sum_sq / T::from_usize(slice.len() - 1)
         })
     }
@@ -570,12 +596,18 @@ impl<T: StatOps> NdArray<T> {
     }
 
     /// Cumulative sum along the flattened array.
+    ///
+    /// Each place keeps the part that the additions before it rounded away, as pandas does.
+    /// `numpy.cumsum` adds the values one after the other, so its error grows with the length.
     pub fn cumsum(&self) -> NdArray<T> {
         let mut result = Vec::with_capacity(self.size());
-        let mut acc = T::zero();
-        for &x in &self.data {
-            acc = acc.elem_add(x);
-            result.push(acc);
+        let mut acc = (T::zero(), T::zero());
+        for block in self.data.chunks(SUM_BLOCK) {
+            for &x in block {
+                acc = add_exact(acc, x);
+                result.push(exact_sum(acc));
+            }
+            acc = settle(acc);
         }
         NdArray {
             data: result,
@@ -1225,5 +1257,85 @@ mod equal_values_tests {
         assert_eq!(mean_of(&[1e8_f32, -1e8, 1.0, 0.5]), 0.375);
         // An infinite mean stays infinite.
         assert_eq!(mean_of(&[1.0, f64::INFINITY]), f64::INFINITY);
+    }
+
+    /// The plain sum of a million `0.1_f32` is 100958.34 (#1697).
+    #[test]
+    fn a_sum_of_many_f32_has_no_large_error() {
+        let n = 1_000_000;
+        let tenth = NdArray::new(vec![0.1_f32; n], vec![n]).unwrap();
+        let one = NdArray::new(vec![1.0_f32; n], vec![n]).unwrap();
+        let (row, column) = (
+            tenth.reshape(vec![1, n]).unwrap(),
+            one.reshape(vec![n, 1]).unwrap(),
+        );
+        let want = 100_000.0_f32;
+        assert_eq!(tenth.sum(), want);
+        // The mean of values that are not all equal, and a window that is not the whole array.
+        let mut other = vec![0.1_f32; n];
+        other[0] = 0.2;
+        assert!((mean_of(&other) - 0.1).abs() <= 2e-7);
+        let other = NdArray::new(other, vec![n]).unwrap();
+        let means = other.rolling(n - 1).unwrap().mean();
+        for mean in &means.data()[n - 2..] {
+            assert!((mean - 0.1).abs() <= 2e-7, "{mean}");
+        }
+        assert_eq!(tenth.checked_sum().unwrap(), want);
+        assert_eq!(tenth.cumsum().data()[n - 1], want);
+        assert_eq!(tenth.rolling(n).unwrap().sum().data()[n - 1], want);
+        assert_eq!(row.sum_axis(1).unwrap().data(), &[want]);
+        assert_eq!(tenth.dot(&one).unwrap().data(), &[want]);
+        assert_eq!(row.dot(&one).unwrap().data(), &[want]);
+        // Each block of a matrix product is a plain sum.
+        let product = row.matmul(&column).unwrap().data()[0];
+        assert!((product - want).abs() <= 0.2, "{product}");
+
+        // Each value is 0.1 from the mean.
+        let data: Vec<f32> = (0..n).map(|i| [0.0, 0.2][i % 2]).collect();
+        let spread = NdArray::new(data, vec![1, n]).unwrap();
+        let axis = spread.var_axis(1).unwrap();
+        for var in [spread.var(), spread.var_pop(), axis.data()[0]] {
+            assert!((var - 0.01).abs() <= 2e-8, "{var}");
+        }
+    }
+
+    /// One type goes through each path of `matmul`: errors, a short and a long inner length.
+    #[test]
+    fn matmul_checks_the_shapes_and_adds_in_blocks() {
+        let ones = |shape: Vec<usize>| {
+            let size = shape.iter().product();
+            NdArray::new(vec![1.0_f64; size], shape).unwrap()
+        };
+        assert!(ones(vec![3]).matmul(&ones(vec![3, 1])).is_err());
+        assert!(ones(vec![2, 3]).matmul(&ones(vec![2, 3])).is_err());
+        let huge = 1 << 40;
+        assert!(ones(vec![huge, 0]).matmul(&ones(vec![0, huge])).is_err());
+        for k in [1, 127, 128, 129, 256, 300] {
+            let product = ones(vec![2, k]).matmul(&ones(vec![k, 3])).unwrap();
+            assert_eq!(product.data(), &[k as f64; 6]);
+        }
+    }
+
+    /// The lost part of an infinite sum is NaN, and must not get into the result (#1697).
+    #[test]
+    fn an_infinite_sum_stays_infinite_and_integers_wrap() {
+        let mut data = vec![1.0_f64; 300];
+        data[7] = f64::INFINITY;
+        let a = NdArray::new(data, vec![300]).unwrap();
+        let (row, column) = (
+            a.reshape(vec![1, 300]).unwrap(),
+            a.reshape(vec![300, 1]).unwrap(),
+        );
+        assert_eq!(a.sum(), f64::INFINITY);
+        assert_eq!(a.cumsum().data()[6..9], [7.0, f64::INFINITY, f64::INFINITY]);
+        assert_eq!(row.matmul(&column).unwrap().data(), &[f64::INFINITY]);
+
+        let big = NdArray::new(vec![i32::MAX; 300], vec![300]).unwrap();
+        let (row, column) = (
+            big.reshape(vec![1, 300]).unwrap(),
+            big.reshape(vec![300, 1]).unwrap(),
+        );
+        assert_eq!(big.sum(), -300);
+        assert_eq!(row.matmul(&column).unwrap().data(), &[300]);
     }
 }
