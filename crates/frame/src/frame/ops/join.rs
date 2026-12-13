@@ -295,6 +295,19 @@ mod tests {
     }
 
     #[test]
+    fn a_text_key_and_a_number_key_do_not_join() {
+        let numbers = DataFrame::from_columns(vec![("key", Series::new(vec![1, 2]))]).unwrap();
+        let error = create_left_df()
+            .join(&numbers, &["key"], JoinType::Inner)
+            .unwrap_err();
+        assert!(matches!(error, FrameError::TypeMismatch(_)), "{error}");
+        // A key column without a value has no kind, so it joins with both.
+        let nulls = DataFrame::from_columns(vec![("key", Series::new(vec![Value::Null]))]).unwrap();
+        let result = create_left_df().left_join(&nulls, &["key"]).unwrap();
+        assert_eq!(result.nrows(), 3);
+    }
+
+    #[test]
     fn test_inner_join() {
         let left = create_left_df();
         let right = create_right_df();

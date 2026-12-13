@@ -126,6 +126,12 @@ async fn an_agent_refuses_a_cut_bare_number() {
 }
 
 #[tokio::test]
+async fn an_agent_with_text_output_refuses_a_cut_bare_number() {
+    let agent: Agent<(), String> = agent_for(Fixed::cut("google", "12"), Schema::integer());
+    assert_cut(agent.run("count").await);
+}
+
+#[tokio::test]
 async fn a_whole_object_in_a_cut_reply_stays() {
     let provider = Fixed::cut("google", "{\"a\":1}");
     let schema = json!({"type": "object"});

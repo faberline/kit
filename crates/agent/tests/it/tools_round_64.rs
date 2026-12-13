@@ -278,6 +278,23 @@ async fn the_target_of_a_linked_root_gets_its_own_check() {
 }
 
 #[tokio::test]
+async fn glob_refuses_an_absolute_pattern_below_a_relative_root_and_a_missing_root() {
+    let glob = GlobTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+    let result = glob.execute(json!({"pattern": "/x/*"})).await;
+    assert!(
+        matches!(result, Err(AgentError::InvalidArguments(_))),
+        "{result:?}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("none");
+    let result = glob.execute(json!({"pattern": "*", "path": path})).await;
+    assert!(
+        matches!(result, Err(AgentError::FileNotFound(_))),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_dangling_linked_root_is_not_found() {
     let project = project();
     let policy = open_policy(&project);
@@ -314,6 +331,20 @@ async fn stream_slowly(
         })
         .await;
     (code, lines)
+}
+
+#[tokio::test]
+async fn a_streaming_call_gives_stderr_and_reports_a_shell_that_does_not_start() {
+    let (code, lines) = stream_slowly("echo err >&2", 20_000, Duration::ZERO).await;
+    assert_eq!(code.unwrap(), 0);
+    assert_eq!(lines, ["err"]);
+    // No process can get an argument with a NUL byte.
+    let (code, lines) = stream_slowly("echo a\0b", 20_000, Duration::ZERO).await;
+    assert!(
+        matches!(code, Err(AgentError::CommandFailed(_))),
+        "{code:?}"
+    );
+    assert!(lines.is_empty());
 }
 
 /// A shell that ends in time is not a timeout, also when `on_output` needs

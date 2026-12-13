@@ -345,6 +345,24 @@ mod tests {
         assert!((r.fun + 1e-11).abs() < 1e-20, "{}", r.fun);
     }
 
+    /// After one step the reduced cost of the first column is a rounding error below 0,
+    /// which does not start a new step.
+    #[test]
+    fn a_rounding_error_is_no_negative_cost() {
+        let r = linprog(&[-0.2, -0.6], &[0.3, 0.9], &[10.0]).unwrap();
+        assert!(r.success, "{}", r.message);
+        assert_eq!(r.nit, 1);
+        assert!((r.fun + 20.0 / 3.0).abs() < 1e-12, "{}", r.fun);
+    }
+
+    /// The column of the entering variable has no nonzero entry.
+    #[test]
+    fn a_zero_column_with_a_negative_cost_is_unbounded() {
+        let r = linprog(&[-1.0], &[0.0], &[1.0]).unwrap();
+        assert!(!r.success);
+        assert_eq!(r.fun, f64::NEG_INFINITY);
+    }
+
     /// A large cost of one column made the cost of another column look like 0 (#1713).
     #[test]
     fn a_small_cost_next_to_a_large_one_is_optimised() {

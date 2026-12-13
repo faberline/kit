@@ -458,6 +458,23 @@ impl ContextStats {
 mod tests {
     use super::*;
 
+    /// System messages are never removed, and one between a call and its result stays in
+    /// the chunk of the call.
+    #[test]
+    fn fifo_stops_at_system_messages_and_counts_one_inside_a_chunk() {
+        let mut ctx = ContextManager::new(10);
+        ctx.add_message(Message::system("word ".repeat(100)));
+        assert_eq!(ctx.message_count(), 1);
+
+        let call = crate::types::ToolCall::new("t", "read", serde_json::json!({}));
+        ctx.messages = vec![
+            Message::assistant("").with_tool_calls(vec![call]),
+            Message::system("rules"),
+            Message::tool("t", "r"),
+        ];
+        assert_eq!(ctx.paired_remove_count(0), 3);
+    }
+
     /// Many large results of one parallel call: the call stays with its results (#1659).
     #[test]
     fn fifo_keeps_the_call_of_the_recent_results() {
