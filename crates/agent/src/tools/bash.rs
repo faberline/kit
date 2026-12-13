@@ -1347,6 +1347,51 @@ mod tests {
         );
     }
 
+    /// The limit can end after the shell exited, while `on_output` holds the
+    /// loop. Only an exit status is then no timeout.
+    #[cfg(unix)]
+    #[test]
+    fn only_an_exit_status_at_the_limit_is_in_time() {
+        use std::os::unix::process::ExitStatusExt;
+        let done = std::process::ExitStatus::from_raw(3 << 8);
+        let in_time = super::exited_in_time(Ok(Some(done))).unwrap();
+        assert_eq!(in_time.unwrap().code(), Some(3));
+        assert!(super::exited_in_time(Ok(None)).is_none());
+        assert!(super::exited_in_time(Err(std::io::Error::other("boom"))).is_none());
+    }
+
+    /// Each path of the streaming loop, in one instance of `execute_streaming`
+    /// and in an order that does not depend on the speed of the machine.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_path_of_the_streaming_loop_ends_as_it_must() {
+        let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let run = |command, limit_ms| tool.execute_streaming(command, limit_ms, ignore_output);
+
+        // Both streams end with the shell.
+        assert_eq!(run("echo out; echo err >&2", None).await.unwrap(), 0);
+        // Only the drain time ends the call: a process holds the pipes.
+        let held = "echo out; echo err >&2; sleep 30 &";
+        assert_eq!(run(held, None).await.unwrap(), 0);
+        // Only the limit ends the call: the streams end and the shell runs on.
+        let closed = run("exec >&- 2>&-; sleep 30", Some(5000)).await;
+        assert!(
+            matches!(closed, Err(AgentError::CommandTimeout(5))),
+            "{closed:?}"
+        );
+        // The shell does not start.
+        let tool = StreamingBashTool {
+            inner: BashTool::new()
+                .with_working_dir("/nonexistent-aw-test-dir")
+                .with_policy(Arc::new(SecurityPolicy::permissive())),
+        };
+        let failed = tool.execute_streaming("true", None, ignore_output).await;
+        assert!(
+            matches!(failed, Err(AgentError::CommandFailed(_))),
+            "{failed:?}"
+        );
+    }
+
     /// A read error (a line that is not UTF-8) ends that stream. The command
     /// still runs to its end.
     #[cfg(unix)]
