@@ -584,13 +584,18 @@ impl StreamingBashTool {
         // True when the drain deadline ended the loop: a process of the
         // command still holds a pipe open.
         let mut drained = false;
+        // True when the time limit ended before the shell did.
+        let mut timed_out = false;
         let mut stdout_done = false;
         let mut stderr_done = false;
         // One deadline, set when the shell exits: new output must not
         // reset it, or a background writer keeps the call open. Only output that is not read
         // yet moves it.
         let mut drain_end = tokio::time::Instant::now();
-        while !(stdout_done && stderr_done && status.is_some()) {
+        // The arms of the `select!` set flags and do not leave the loop. Which arm
+        // runs first depends on the machine, and a jump in an arm would leave lines
+        // that only some runs reach.
+        while !(drained || timed_out || (stdout_done && stderr_done && status.is_some())) {
             let exited = status.is_some();
             let mut exit = None;
             tokio::select! {
@@ -611,23 +616,17 @@ impl StreamingBashTool {
                 _ = &mut limit, if !exited => {
                     // The shell can have exited before the limit, while the
                     // loop gave its output to a slow `on_output`.
-                    match child.try_wait() {
-                        Ok(Some(done)) => exit = Some(Ok(done)),
-                        _ => break,
-                    }
+                    exit = exited_in_time(child.try_wait());
+                    timed_out = exit.is_none();
                 }
                 _ = tokio::time::sleep_until(drain_end), if exited => {
                     // `next_line` reads the text after the last newline and goes on to
                     // wait, so only this place sees that all is read. The bytes that the
                     // pipes held at the exit are limited, so a background writer does not
                     // move the deadline without an end.
-                    let is_read = (stdout_done || stdout_reader.left == 0)
+                    drained = (stdout_done || stdout_reader.left == 0)
                         && (stderr_done || stderr_reader.left == 0);
                     drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
-                    if is_read {
-                        drained = true;
-                        break;
-                    }
                 }
             }
             if let Some(result) = exit {
@@ -674,6 +673,14 @@ pub enum StreamOutput {
     Stdout(String),
     /// A line from stderr.
     Stderr(String),
+}
+
+/// The status of a shell that exited before its time limit ended, from the
+/// result of `try_wait` at the limit. `None` is a timeout.
+fn exited_in_time(
+    poll: std::io::Result<Option<std::process::ExitStatus>>,
+) -> Option<std::io::Result<std::process::ExitStatus>> {
+    poll.ok().flatten().map(Ok)
 }
 
 /// The error for a command whose exit status cannot be read.
