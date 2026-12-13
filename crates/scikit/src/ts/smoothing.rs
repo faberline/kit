@@ -5,6 +5,7 @@
 //! - Triple Exponential Smoothing (Holt-Winters, additive & multiplicative)
 
 use super::error::{Result, TsError};
+use crate::stats::mean_of;
 
 // ============================================================================
 // Simple Exponential Smoothing
@@ -283,8 +284,8 @@ fn hw_additive(data: &[f64], params: &HoltWintersParams) -> Result<HoltWintersRe
     let (alpha, beta, gamma) = (params.alpha, params.beta, params.gamma);
 
     // Initialize level and trend from first two periods
-    let first_season_avg: f64 = data[..m].iter().sum::<f64>() / m as f64;
-    let second_season_avg: f64 = data[m..2 * m].iter().sum::<f64>() / m as f64;
+    let first_season_avg = mean_of(&data[..m]);
+    let second_season_avg = mean_of(&data[m..2 * m]);
     let mut level = first_season_avg;
     let mut trend = (second_season_avg - first_season_avg) / m as f64;
 
@@ -326,8 +327,8 @@ fn hw_multiplicative(data: &[f64], params: &HoltWintersParams) -> Result<HoltWin
         ));
     }
 
-    let first_season_avg: f64 = data[..m].iter().sum::<f64>() / m as f64;
-    let second_season_avg: f64 = data[m..2 * m].iter().sum::<f64>() / m as f64;
+    let first_season_avg = mean_of(&data[..m]);
+    let second_season_avg = mean_of(&data[m..2 * m]);
     let mut level = first_season_avg;
     let mut trend = (second_season_avg - first_season_avg) / m as f64;
 

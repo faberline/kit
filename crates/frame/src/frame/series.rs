@@ -6,8 +6,8 @@ use super::column::Column;
 use super::error::{FrameError, Result};
 use super::index::Index;
 use super::value::{
-    add_values, cmp_nulls_last, mean_f64, median_f64, min_value, sort_f64, sub_values, var_f64,
-    Value,
+    add_values, between, cmp_nulls_last, mean_f64, median_f64, min_value, sort_f64, sub_values,
+    var_f64, Value,
 };
 
 mod null_ops;
@@ -575,8 +575,7 @@ impl Series {
         if lower == upper {
             Ok(vals[lower])
         } else {
-            let frac = idx - lower as f64;
-            Ok(vals[lower] * (1.0 - frac) + vals[upper] * frac)
+            Ok(between(vals[lower], vals[upper], idx - lower as f64))
         }
     }
 

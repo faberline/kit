@@ -15,7 +15,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum JsonOrient {
-    /// `[{"col1": val1, "col2": val2}, ...]`
+    /// `[{"col1": val1, "col2": val2}, ...]`. The column names of a table without rows are lost.
     #[default]
     Records,
     /// `{"col1": [val1, ...], "col2": [val2, ...]}`
@@ -621,6 +621,20 @@ mod tests {
             pretty: false,
         };
         assert_eq!(df.to_json(&opts).unwrap(), r#"{"a":[1,2]}"#);
+    }
+
+    /// `docs/limits.md` states this limit.
+    #[test]
+    fn a_table_without_rows_keeps_its_names_only_as_columns() {
+        let df = DataFrame::from_columns(vec![("a", Series::new(Vec::<f64>::new()))]).unwrap();
+        for (orient, names) in [
+            (JsonOrient::Records, 0),
+            (JsonOrient::Values, 0),
+            (JsonOrient::Columns, 1),
+        ] {
+            let json = df.to_json(&JsonOptions::new().with_orient(orient)).unwrap();
+            assert_eq!(read_json_str(&json).unwrap().columns().len(), names);
+        }
     }
 
     /// `docs/limits.md` states this limit.

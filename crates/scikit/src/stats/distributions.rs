@@ -1881,6 +1881,29 @@ mod tests {
         assert_eq!(FDistribution::new(1.0, 2.0).cdf(f64::INFINITY), 1.0);
     }
 
+    /// `docs/limits.md` states this limit.
+    #[test]
+    fn a_density_below_the_smallest_normal_number_can_be_wrong() {
+        // The values of SciPy 1.17 at 3e-308, where the result is correct.
+        let got = Beta::new(0.5, 2.0).pdf(3e-308);
+        assert!(
+            (got / 4.330_127_018_922_192_5e153 - 1.0).abs() < 1e-9,
+            "{got}"
+        );
+        let got = FDistribution::new(1.0, 5.0).pdf(3e-308);
+        assert!(
+            (got / 2.191_660_245_552_014_2e153 - 1.0).abs() < 1e-9,
+            "{got}"
+        );
+        // SciPy gives 1.7e161 for the second one, and an error for the first one.
+        for got in [
+            Beta::new(0.5, 2.0).pdf(5e-324),
+            FDistribution::new(1.0, 5.0).pdf(5e-324),
+        ] {
+            assert!(got.is_nan() || got < 1e161, "{got}");
+        }
+    }
+
     #[test]
     fn pdf_of_a_large_parameter_is_finite() {
         // Reference: exp of the log density, evaluated with math.lgamma in

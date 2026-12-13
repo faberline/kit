@@ -1,7 +1,7 @@
 //! Window functions: expanding and exponentially weighted moving (EWM).
 
 use crate::frame::series::Series;
-use crate::frame::value::Value;
+use crate::frame::value::{add_exact, mean_of_sum, Value};
 
 /// Expanding window: accumulates all data from the start up to each point.
 pub struct Expanding<'a> {
@@ -40,16 +40,16 @@ impl<'a> Expanding<'a> {
         // The mean of equal values is that value, without the rounding error of their sum.
         self.scan(
             true,
-            (0.0, None),
+            ((0.0, 0.0), None),
             |(sum, equal), x, n| {
                 let equal = if n == 1 {
                     Some(x)
                 } else {
                     equal.filter(|e| *e == x)
                 };
-                (sum + x, equal)
+                (add_exact(sum, x), equal)
             },
-            |(sum, equal), n| equal.unwrap_or(sum / n as f64),
+            |(sum, equal), n| equal.unwrap_or_else(|| mean_of_sum(sum, n)),
         )
     }
 

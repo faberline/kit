@@ -118,8 +118,10 @@ pub(super) fn mean_of_sum<T: StatOps + Div<Output = T>>((sum, lost): (T, T), n: 
 /// The mean of equal values is that value. Their sum has a rounding error, so without this rule
 /// data without variance would get a small one.
 ///
-/// The sum keeps the part that each addition rounds away, so the result is as good as the sum of the
-/// exact values, also when large values cancel (#1690) and for values far from 0, such as Unix times.
+/// The sum keeps the part that each addition rounds away. The error is at most about
+/// `eps * |mean| + eps^2 * sum(|x|)`. So it is small also when large values cancel (#1690) and for
+/// values far from 0, such as Unix times. It is not small when values more than about 1e30 times
+/// the mean cancel.
 pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
     match data {
         [] => T::empty_value(),
@@ -128,6 +130,21 @@ pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
             let sum = data.iter().copied().fold((T::zero(), T::zero()), add_exact);
             mean_of_sum(sum, data.len())
         }
+    }
+}
+
+/// The value at the part `t` (above 0, below 1) of the way from `a` to `b`, as NumPy computes it.
+/// It is never outside of `a` and `b`, and the value of two equal numbers is that number.
+fn between(a: f64, b: f64, t: f64) -> f64 {
+    let step = b - a;
+    if a == b {
+        a
+    } else if !step.is_finite() {
+        a * (1.0 - t) + b * t
+    } else if t < 0.5 {
+        a + step * t
+    } else {
+        b - step * (1.0 - t)
     }
 }
 
@@ -141,7 +158,7 @@ fn is_constant(data: &[f64], m2: f64, mean: f64) -> bool {
 
 /// `true` for a NaN. Works for any `PartialOrd` type, where `x != x` only holds for NaN.
 #[allow(clippy::eq_op)]
-fn is_nan_like<T: PartialOrd + Copy>(x: T) -> bool {
+pub(super) fn is_nan_like<T: PartialOrd + Copy>(x: T) -> bool {
     x != x
 }
 
@@ -872,8 +889,7 @@ impl NdArray<f64> {
         if lower == upper {
             Some(sorted[lower])
         } else {
-            let frac = idx - lower as f64;
-            Some(sorted[lower] * (1.0 - frac) + sorted[upper] * frac)
+            Some(between(sorted[lower], sorted[upper], idx - lower as f64))
         }
     }
 
@@ -1132,6 +1148,34 @@ mod equal_values_tests {
             assert_eq!(rolling.var().data()[n - 1], 0.0);
             assert_eq!(rolling.std().data()[n - 1], 0.0);
         }
+    }
+
+    /// The value between two equal numbers was one step above them (#1692).
+    #[test]
+    fn a_value_between_two_numbers_is_not_outside_of_them() {
+        assert_eq!(between(0.1, 0.1, 0.18), 0.1);
+        assert_eq!(between(1.0, 2.0, 0.25), 1.25);
+        assert_eq!(between(1.0, 2.0, 0.75), 1.75);
+        // The distance of the two numbers is above the largest f64.
+        assert_eq!(between(-f64::MAX, f64::MAX, 0.5), 0.0);
+        assert_eq!(between(f64::INFINITY, f64::INFINITY, 0.5), f64::INFINITY);
+        for i in 1..1000 {
+            let (b, t) = (0.1 + f64::from(i) * 1e-17, f64::from(i) / 1000.0);
+            assert!((0.1..=b).contains(&between(0.1, b, t)), "{i}");
+        }
+    }
+
+    /// The sum of a part of the window is infinite, and the sum of the window is not (#1692).
+    #[test]
+    fn the_rolling_mean_does_not_overflow_before_the_window_does() {
+        let data = vec![0.0, 0.0, -1.7e308, 0.0, 1.7e308, 1.7e308, 0.0, 0.0];
+        let array = NdArray::new(data, vec![8]).unwrap();
+        let got = array.rolling(4).unwrap().min_periods(1).unwrap().mean();
+        assert_eq!(got.data()[5], 4.25e307);
+        assert_eq!(got.data()[6], f64::INFINITY);
+        assert_eq!(array.percentile(50.0), Some(0.0));
+        let equal = NdArray::new(vec![0.1, 0.1], vec![2]).unwrap();
+        assert_eq!(equal.percentile(18.0), Some(0.1));
     }
 
     /// The rolling mean does not go over each window, but it gives the mean of the window.

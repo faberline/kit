@@ -18,12 +18,17 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - JSON I/O needs the feature `io-extra`.
 - A JSON integer outside the `i64` range reads as `f64`, so digits after about the 16th can change. Write such a number as a JSON string to keep it (`crates/frame/src/frame/io/json.rs`; test `an_integer_outside_i64_reads_as_a_float`).
 - The JSON reader uses the last value when one object has the same name twice, as pandas does (`crates/frame/src/frame/io/json.rs`; test `the_last_of_two_values_with_one_name_counts`).
+- JSON text in the form `Records` or `Values` has no column names when the table has no rows, so they are lost. The form `Columns` keeps them (`crates/frame/src/frame/io/json.rs`; test `a_table_without_rows_keeps_its_names_only_as_columns`).
+- `Series::corr` of a series with itself can give 0.9999999999999999 (`crates/frame/src/frame/series.rs`).
 - The workbook reader drops each blank line, also in a sheet with one column, where `read_csv` gives a null row. The workbook writer writes a Null as `null`, so a file that it makes loses no row (`crates/frame/src/frame/io/workbook.rs`; test `crlf_input_and_blank_lines_read_back`).
 
 ## scikit
 
 - Some functions panic on input that SciPy rejects with an exception, for example `interp1d` with fewer than two points, `pdist` and `cdist` with an unknown metric, and `filtfilt` with a short signal. The `# Panics` section of each function says when. Run `grep -rn "# Panics" crates/scikit/src` for the list.
 - `median`, `percentile`, `mode` and `describe` return NaN when the data holds a NaN. `trim_mean` and the arraykit `median`, `percentile`, `quantile` and `iqr` do the same.
+- The mean of floats in scikit, frame and arraykit has an error of at most about `eps * |mean| + eps^2 * sum(|x|)`, with `eps` about 2.2e-16. So values of about 1e35 that cancel can hide a mean near 1 (`crates/scikit/src/stats/descriptive.rs`; test `the_mean_is_not_exact_when_values_of_1e35_cancel`).
+- `Beta::pdf` and `FDistribution::pdf` can give 0, NaN or a wrong value for an `x` above 0 and below 2.2e-308 (`crates/scikit/src/stats/distributions.rs`; test `a_density_below_the_smallest_normal_number_can_be_wrong`).
+- `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit

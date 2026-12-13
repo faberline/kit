@@ -4,7 +4,7 @@ use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
 use super::shape::Shape;
-use super::stats::{add_exact, mean_of, mean_of_sum, StatOps};
+use super::stats::{add_exact, is_nan_like, mean_of, mean_of_sum, StatOps};
 use std::ops::Div;
 
 /// Rolling window over a 1D array.
@@ -119,7 +119,14 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
         let mut result = Vec::with_capacity(data.len());
         // The number of equal values up to this place.
         let mut equal = 0;
+        // The place after the last NaN and after the last infinite value.
+        let (mut after_nan, mut after_infinite) = (0, 0);
         for (i, &x) in data.iter().enumerate() {
+            if is_nan_like(x) {
+                after_nan = i + 1;
+            } else if is_nan_like(x.elem_sub(x)) {
+                after_infinite = i + 1;
+            }
             if i % window == 0 {
                 sum = zero;
             }
@@ -138,8 +145,19 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
             } else if i < window || i % window == window - 1 {
                 mean_of_sum(sum, count)
             } else {
-                let (total, lost) = add_exact(ends[i + 1 - window], sum.0);
-                mean_of_sum((total, lost.elem_add(sum.1)), count)
+                let start = i + 1 - window;
+                let (total, lost) = add_exact(ends[start], sum.0);
+                let mean = mean_of_sum((total, lost.elem_add(sum.1)), count);
+                // The sum of a part of the window can be infinite when the sum of the window is
+                // not. Such a window is added in its own order.
+                let overflow = is_nan_like(mean.elem_sub(mean))
+                    && after_nan <= start
+                    && (is_nan_like(mean) || after_infinite <= start);
+                if overflow {
+                    mean_of(&data[start..=i])
+                } else {
+                    mean
+                }
             });
         }
 

@@ -8,6 +8,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - kit-http: the OpenAPI document of `App` has the path parameters and the types of default values (#1692).
 - agent: Claude gets the extra `tool_choice` and `max_tokens` in each kind of call, and a last user message without text is an error (#1692).
 - agent: `edit_file` finds a text with each line break in a file that has both (#1692).
+- frame, arraykit: the rolling mean of values near the largest f64 is finite when the mean of the window is (#1692).
+- frame: the expanding mean has no rounding error of the sum (#1692).
+- frame, scikit, arraykit: a quantile is never outside of its two neighbour values (#1692).
 - agent: `edit_file` works in files with the line breaks of Windows, and keeps them (#1690).
 - agent: `glob` reads braces such as `*.{ts,tsx}`, and a `*` stays in one directory (#1690).
 - agent: the labels of a clarification come back unchanged, and an open code block of the question does not hide the options (#1690).
