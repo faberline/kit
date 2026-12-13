@@ -432,6 +432,18 @@ impl Middleware for RetryMiddleware {
 }
 
 /// Middleware that adds authentication headers
+///
+/// It adds its credential to each request that goes through its [`MiddlewareChain`]. It does
+/// not check the scheme, the host or the port of the URL, and the `base_url` of the client does
+/// not limit them.
+///
+/// Do not send an absolute URL that comes from an untrusted source, for example a next-page
+/// link or a `Location` header from a server response. The credential goes to that host. Over
+/// `http`, it goes without encryption. Compare the scheme, host and port with the expected ones
+/// first, or use a chain without this middleware.
+///
+/// The same is true without this middleware: the auth and the headers of a request go to the
+/// absolute URL that the caller gives.
 #[derive(Clone)]
 pub struct AuthMiddleware {
     /// Authorization header value
