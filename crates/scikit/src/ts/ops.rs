@@ -3,6 +3,7 @@
 //! Many basic ops (shift, diff, pct_change, rolling) already live in
 //! `Series`. This module adds EWMA and expanding-window aggregations.
 
+use crate::stats::{add_exact, mean_of_sum};
 use frame::frame::Series;
 use frame::frame::Value;
 
@@ -112,13 +113,13 @@ pub fn ewma_halflife(data: &[f64], halflife: f64) -> Vec<f64> {
 /// A NaN is skipped, as in pandas. The result is NaN until the first non-NaN value.
 pub fn expanding_mean(data: &[f64]) -> Vec<f64> {
     let mut result = Vec::with_capacity(data.len());
-    let mut sum = 0.0;
+    let mut sum = (0.0, 0.0);
     let mut count = 0usize;
     // The mean of equal values is that value, without the rounding error of their sum.
     let mut equal = None;
     for &x in data {
         if !x.is_nan() {
-            sum += x;
+            sum = add_exact(sum, x);
             count += 1;
             equal = if count == 1 {
                 Some(x)
@@ -127,7 +128,7 @@ pub fn expanding_mean(data: &[f64]) -> Vec<f64> {
             };
         }
         // NaN before the first value.
-        result.push(equal.unwrap_or(sum / count as f64));
+        result.push(equal.unwrap_or_else(|| mean_of_sum(sum, count)));
     }
     result
 }

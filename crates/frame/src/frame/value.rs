@@ -272,27 +272,31 @@ pub(crate) fn sum_f64(vals: &[f64]) -> f64 {
     }
 }
 
+/// Adds `x` to a sum and to the part that the additions before it rounded away.
+pub(crate) fn add_exact((sum, lost): (f64, f64), x: f64) -> (f64, f64) {
+    let next = sum + x;
+    let added = next - sum;
+    (next, lost + ((sum - (next - added)) + (x - added)))
+}
+
+/// The mean of `n` values with this sum and this lost part.
+pub(crate) fn mean_of_sum((sum, lost): (f64, f64), n: usize) -> f64 {
+    // The lost part of an infinite sum is NaN.
+    let exact = Some(sum + lost).filter(|s| s.is_finite());
+    exact.unwrap_or(sum) / n as f64
+}
+
 /// The mean of `vals`, NaN for no values.
 ///
 /// The mean of equal values is that value. Their sum has a rounding error, so without this rule
 /// a window or a group without variance would get a small one.
 ///
-/// The mean of the deviations corrects the rounding error of the sum. Without this, the variance
-/// of values far from 0, such as Unix times, has a large error (#1688).
+/// The sum keeps the part that each addition rounds away, so the result is as good as the sum of the
+/// exact values, also when large values cancel (#1690) and for values far from 0, such as Unix times.
 pub(crate) fn mean_f64(vals: &[f64]) -> f64 {
-    let n = vals.len() as f64;
     match vals {
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
-        _ => {
-            let mean = vals.iter().sum::<f64>() / n;
-            let better = mean + vals.iter().map(|x| x - mean).sum::<f64>() / n;
-            // The correction of an infinite mean is NaN.
-            if better.is_finite() {
-                better
-            } else {
-                mean
-            }
-        }
+        _ => mean_of_sum(vals.iter().copied().fold((0.0, 0.0), add_exact), vals.len()),
     }
 }
 
@@ -428,6 +432,46 @@ mod hash_tests {
         assert_ne!(h(&Value::String("a".into())), h(&Value::String("b".into())));
     }
 
+    /// The rolling mean does not go over each window, but it gives the mean of the window.
+    #[test]
+    fn the_rolling_mean_is_the_mean_of_each_window() {
+        let mut state = 9_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (1_u64 << 31) as f64
+        };
+        for case in 0..300 {
+            let values: Vec<Value> = (0..40)
+                .map(|_| match (next() * 12.0) as u32 {
+                    0 => Value::Null,
+                    1 => Value::Float(f64::NAN),
+                    2 => Value::Float((next() - 0.5) * 1e20),
+                    3 if case % 5 == 0 => Value::Float(f64::INFINITY),
+                    4..=7 => Value::Float(0.1),
+                    _ => Value::Float(next()),
+                })
+                .collect();
+            let window = 1 + (next() * 45.0) as usize;
+            let least = (next() * (window + 1) as f64) as usize;
+            let series = crate::Series::new(values.clone());
+            let got = series.rolling(window).min_periods(least).mean();
+            for (i, got) in got.values().iter().enumerate() {
+                let cut = &values[(i + 1).saturating_sub(window)..=i];
+                let vals: Vec<f64> = cut.iter().filter_map(|v| v.as_float()).collect();
+                let vals: Vec<f64> = vals.into_iter().filter(|x| !x.is_nan()).collect();
+                if vals.is_empty() || vals.len() < least {
+                    assert_eq!(got, &Value::Null, "{case} {i}");
+                    continue;
+                }
+                let (got, want) = (got.as_float().unwrap(), mean_f64(&vals));
+                let near = (got - want).abs() <= 4.0 * f64::EPSILON * want.abs();
+                assert!(got == want || near, "{case} {i}: {got} {want}");
+            }
+        }
+    }
+
     #[test]
     fn float_nan_is_unchanged() {
         assert_eq!(Value::Float(f64::NAN), Value::Float(f64::NAN));
@@ -442,6 +486,8 @@ mod hash_tests {
         let offsets: Vec<f64> = data.iter().map(|x| x - base).collect();
         let want = base + offsets.iter().sum::<f64>() / 20_000.0;
         assert!((mean_f64(&data) - want).abs() <= 2.4e-7);
+        // Large values that cancel (#1690).
+        assert_eq!(mean_f64(&[1e16, -1e16, 1.0, 0.5]), 0.375);
         // An infinite mean stays infinite.
         assert_eq!(mean_f64(&[1.0, f64::INFINITY]), f64::INFINITY);
     }

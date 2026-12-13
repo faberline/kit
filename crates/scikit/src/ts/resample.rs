@@ -101,7 +101,7 @@ pub fn upsample(data: &[f64], factor: usize, method: InterpMethod) -> Result<Vec
 
 fn aggregate(chunk: &[f64], method: AggMethod) -> f64 {
     match method {
-        AggMethod::Mean => chunk.iter().sum::<f64>() / chunk.len() as f64,
+        AggMethod::Mean => crate::stats::mean_of(chunk),
         AggMethod::Sum => chunk.iter().sum(),
         AggMethod::Min => chunk.iter().copied().fold(f64::NAN, f64::min),
         AggMethod::Max => chunk.iter().copied().fold(f64::NAN, f64::max),

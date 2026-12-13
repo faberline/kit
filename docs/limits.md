@@ -185,6 +185,15 @@ Test: `crates/frame/src/frame/series/tests.rs::windows_and_cumulative_functions_
 
 Test: `crates/scikit/src/integrate/quad.rs::a_peak_between_the_samples_is_not_seen`
 
+### scikit quad needs a finite integrand
+
+- Item: `quad` (`crates/scikit/src/integrate/quad.rs`).
+- Input: an integrand that is infinite at an end of the interval, such as `1 / sqrt(x)` or `ln(x)` from 0.
+- Behaviour: the value and the error are NaN or infinity. SciPy gives the integral.
+- Reason: Simpson's rule evaluates the ends. Change the variable, for example `x = t * t`.
+
+Test: `crates/scikit/src/integrate/quad.rs::an_infinite_end_needs_another_variable`
+
 ### MCP client and many messages during one request
 
 - Item: `McpClient` (`crates/agent-tools/src/mcp_client.rs`).

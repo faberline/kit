@@ -41,6 +41,11 @@ const MAX_DEPTH: usize = 43;
 /// A subinterval also stops when its estimate changes by no more than
 /// rounding error, so `tol = 0.0` ends.
 ///
+/// `f` must be finite on the whole interval, also at `a` and `b`. An integrand such as
+/// `1 / x.sqrt()` from 0 gives NaN or infinity, not its integral. Change the variable first: with
+/// `x = t * t` the integrand is `f(t * t) * 2.0 * t`, which is finite and has no peak at 0.
+/// Evaluate it from a small `t` above 0, for example 1e-9, where the rest of the area is tiny.
+///
 /// `error` is the sum of the local estimates `|S2 - S1| / 15` of the
 /// accepted subintervals. The call stops the recursion after 200 000
 /// evaluations of `f`. The subintervals that still wait on the recursion
@@ -327,6 +332,20 @@ mod tests {
         assert!(quad(f, 0.0, 1.0, 1e-9).value < 1e-9);
         let split = quad(f, 0.29, 0.31, 1e-9).value;
         assert!((split - 0.001 * PI.sqrt()).abs() < 1e-9, "{split}");
+    }
+
+    /// `docs/limits.md` states this limit and the way around it.
+    #[test]
+    fn an_infinite_end_needs_another_variable() {
+        for (f, area) in [
+            ((|x| 1.0 / x.sqrt()) as fn(f64) -> f64, 2.0),
+            (f64::ln as fn(f64) -> f64, -1.0),
+        ] {
+            let direct = quad(f, 0.0, 1.0, 1e-9);
+            assert!(!direct.value.is_finite() && !direct.error.is_finite());
+            let changed = quad(|t| f(t * t) * 2.0 * t, 1e-9, 1.0, 1e-9).value;
+            assert!((changed - area).abs() < 1e-7, "{changed}");
+        }
     }
 
     #[test]

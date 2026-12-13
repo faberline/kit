@@ -4,7 +4,7 @@ use super::dtype::ArrayElement;
 use super::error::{ArrayError, Result};
 use super::ndarray::NdArray;
 use super::shape::Shape;
-use super::stats::{mean_of, StatOps};
+use super::stats::{add_exact, mean_of, mean_of_sum, StatOps};
 use std::ops::Div;
 
 /// Rolling window over a 1D array.
@@ -99,19 +99,48 @@ impl<'a, T: StatOps + Div<Output = T>> Rolling<'a, T> {
     /// Rolling mean.
     ///
     /// A place before `min_periods` holds zero, as for `sum`. The division truncates for an
-    /// integer type.
+    /// integer type. The time grows with the length of the array, not with the window.
     pub fn mean(&self) -> NdArray<T> {
-        let n = self.array.size();
-        let mut result = Vec::with_capacity(n);
-
-        for i in 0..n {
-            if i + 1 < self.min_periods {
-                result.push(T::zero());
-            } else {
-                let start = i.saturating_sub(self.window - 1);
-                let slice = &self.array.data[start..=i];
-                result.push(mean_of(slice));
+        let data = &self.array.data;
+        let window = self.window;
+        // The array is cut into blocks of one window. A window is the end of one block and the
+        // start of the next one, so no value has to be taken out of a sum.
+        let zero = (T::zero(), T::zero());
+        let mut ends = vec![zero; data.len()];
+        let mut sum = zero;
+        for (i, &x) in data.iter().enumerate().rev() {
+            if i % window == window - 1 {
+                sum = zero;
             }
+            sum = add_exact(sum, x);
+            ends[i] = sum;
+        }
+
+        let mut result = Vec::with_capacity(data.len());
+        // The number of equal values up to this place.
+        let mut equal = 0;
+        for (i, &x) in data.iter().enumerate() {
+            if i % window == 0 {
+                sum = zero;
+            }
+            sum = add_exact(sum, x);
+            equal = if i > 0 && x == data[i - 1] {
+                equal + 1
+            } else {
+                1
+            };
+            let count = window.min(i + 1);
+            result.push(if count < self.min_periods {
+                T::zero()
+            } else if equal >= count {
+                // The mean of equal values is that value, without the rounding error of the sum.
+                x
+            } else if i < window || i % window == window - 1 {
+                mean_of_sum(sum, count)
+            } else {
+                let (total, lost) = add_exact(ends[i + 1 - window], sum.0);
+                mean_of_sum((total, lost.elem_add(sum.1)), count)
+            });
         }
 
         NdArray {

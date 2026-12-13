@@ -282,6 +282,9 @@ impl ContinuousDistribution for Beta {
         if x == 1.0 {
             return at_zero(b, a);
         }
+        if a >= 1.0 && x < SMALL {
+            return binomial_raw(a - 1.0, b, x, 1.0 - x) * b / (1.0 - x);
+        }
         binomial_raw(a, b, x, 1.0 - x) * (a / x) * (b / (1.0 - x)) / (a + b)
     }
 
@@ -440,6 +443,9 @@ impl ContinuousDistribution for FDistribution {
             1.0 / (1.0 + 1.0 / ratio)
         };
         let q = 1.0 / (1.0 + ratio);
+        if a >= 1.0 && p < SMALL {
+            return binomial_raw(a - 1.0, b, p, q) * a * q;
+        }
         binomial_raw(a, b, p, q) * (a / x) * (b / (a + b))
     }
 
@@ -1165,6 +1171,10 @@ fn bd0(x: f64, np: f64) -> f64 {
     s
 }
 
+/// Below this `p`, the density of Beta and F comes from `p^(a - 1)`: `p^a` can be too small for
+/// an `f64` when the density is not.
+const SMALL: f64 = 1e-10;
+
 /// `C(x + y, x) p^x q^y` for real `x, y >= 0` and `q = 1 - p`, with `0 < p < 1`.
 ///
 /// This is the saddle-point form of Loader. The log gamma terms of the plain form cancel,
@@ -1515,6 +1525,28 @@ mod tests {
     #[test]
     fn beta_pdf_nan_is_nan() {
         assert!(Beta::new(2.0, 3.0).pdf(f64::NAN).is_nan());
+    }
+
+    /// `x^a` is too small for an `f64` here, and the density is not (#1690).
+    #[test]
+    fn the_density_of_beta_and_f_at_a_tiny_x_is_not_zero() {
+        for (a, b, x, want) in [
+            (2.0, 3.0, 1e-200, 1.2e-199),
+            (1.0, 3.0, 1e-200, 3.0),
+            (3.5, 2.0, 1e-100, 1.575e-249),
+            (2.0, 3.0, 1e-11, 1.199_999_999_976e-10),
+        ] {
+            let got = Beta::new(a, b).pdf(x);
+            assert!((got / want - 1.0).abs() < 1e-12, "{a} {b} {x}: {got}");
+        }
+        for (d1, d2, x, want) in [
+            (4.0, 6.0, 1e-200, 16.0 / 3.0 * 1e-200),
+            (2.0, 6.0, 1e-200, 1.0),
+            (4.0, 6.0, 1e-12, 5.333_333_333_315_556e-12),
+        ] {
+            let got = FDistribution::new(d1, d2).pdf(x);
+            assert!((got / want - 1.0).abs() < 1e-12, "{d1} {d2} {x}: {got}");
+        }
     }
 
     #[test]

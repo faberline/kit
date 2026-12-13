@@ -51,6 +51,10 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: in a pattern of `glob`, `*` and `?` do not match a `/`, and `{a,b}` matches `a` or `b` (#1690). Before, `src/*.rs` also gave the files in the directories below `src`, and a pattern with braces gave an empty result. An absolute pattern without an absolute `path` is an error, not an empty result.
 - agent: `file_type` of `grep` knows more names, such as `markdown`, `csharp` and `yaml`, and accepts `.rs` and `*.rs` (#1690).
 - agent: `read_manifest` reads a `package.json` with a byte order mark (#1690).
+- arraykit, frame, scikit: the mean uses a compensated sum (#1690). The mean of values that cancel, such as `[1e16, -1e16, 1.0, 0.5]`, is correct again: since #1688 it was not. The time of a rolling mean no longer grows with the window.
+- frame: `read_json` and `read_json_str` read a list of lists, as `JsonOrient::Values` writes it (#1690). Before, they gave an error.
+- plotkit: `nice_ticks` does not panic for fewer than 2 ticks and a range near the largest `f64` (#1690).
+- scikit: `Beta` and `FDistribution` have a density above 0 for a tiny `x`, where `x^a` is too small for an `f64` (#1690).
 - frame: `read_json` and `read_json_str` accept a byte order mark at the start (#1690). Before, they gave an error.
 - agent-tools: `McpClient` skips up to 100,000 notifications while it waits for one response (#1688). Before, 100 of them were an error.
 - agent: `ClaudeProvider` leaves out an assistant text that is only white space (#1688), because Claude refuses it.
