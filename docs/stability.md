@@ -38,6 +38,7 @@ Change the item, make the public API block again in the same pull request, and a
 
 ## Breaking changes after 1.0.0-rc.5
 
+- kit-http: `App::openapi_json` and `App::preflight_request_json` put the prefix of `App::router` before each path (#1711). Preflight does not match the path without the prefix. A relative request of `HttpClient` through a base URL with a query puts the path before that query, and does not use the fragment of the base (#1711).
 - agent: the streams of `ClaudeProvider` and `GeminiProvider` give the tool calls when the reason that the reply stopped arrives, not as each call is complete (#1710). A refused or blocked reply gives no call, also with `OpenAIProvider`. A stream that is cut before the reason gives no call.
 - agent: a structured reply that the token limit cut returns `AgentError::MalformedLLMResponse`, when it comes from the schema tool of Claude or is a bare number (#1710). This holds for `ClaudeProvider::complete`, `complete_structured` and `Agent::run`.
 - agent: `ContextManager` keeps each `Role::System` message, also when it compacts the history (#1710). The history can then stay above the limit.
