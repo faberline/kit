@@ -1,5 +1,6 @@
 use super::provider::{
-    CompletionRequest, CompletionResponse, LLMProvider, StreamChunk, StreamResponse, ToolDefinition,
+    add_extras, CompletionRequest, CompletionResponse, LLMProvider, StreamChunk, StreamResponse,
+    ToolDefinition,
 };
 use super::sse::{parse_sse_stream, EventParser, SseFramer, MAX_SSE_EVENT_BYTES};
 use crate::error::{AgentError, AgentResult};
@@ -92,12 +93,15 @@ impl ClaudeProvider {
             Role::System => Err(AgentError::InvalidRequest(
                 "System messages should be passed as system parameter".to_string(),
             )),
-            Role::User => Ok(ClaudeMessage {
-                role: "user".to_string(),
-                content: vec![ClaudeContent::Text {
-                    text: msg.content.clone(),
-                }],
-            }),
+            Role::User => {
+                let text = msg.content.clone();
+                let has_text = !text.trim().is_empty();
+                let content = has_text.then_some(ClaudeContent::Text { text });
+                Ok(ClaudeMessage {
+                    role: "user".to_string(),
+                    content: content.into_iter().collect(),
+                })
+            }
             Role::Assistant => {
                 let mut content = vec![];
 
@@ -154,8 +158,9 @@ impl ClaudeProvider {
 
     /// Split `messages` into the system text and the Claude messages.
     ///
-    /// The results of parallel tool calls go into one user message. An assistant message that is
-    /// empty or only white space is left out, because Claude refuses such content.
+    /// The results of parallel tool calls go into one user message. A message that is empty or only
+    /// white space is left out, because Claude refuses such content. It is an error when no message
+    /// is left.
     fn convert_messages(&self, messages: &[Message]) -> AgentResult<(String, Vec<ClaudeMessage>)> {
         let mut system = String::new();
         let mut out: Vec<ClaudeMessage> = Vec::new();
@@ -178,6 +183,11 @@ impl ClaudeProvider {
                 _ => out.push(converted),
             }
             after_tool = is_tool;
+        }
+        if out.is_empty() && !messages.is_empty() {
+            return Err(AgentError::InvalidRequest(
+                "no user or assistant message has text".to_string(),
+            ));
         }
         Ok((system, out))
     }
@@ -227,6 +237,11 @@ impl ClaudeProvider {
             body["temperature"] = serde_json::json!(temp);
         }
         apply_sampling_options(&mut body, request);
+        add_extras(
+            &mut body,
+            request,
+            &["tools", "tool_choice", "system", "stream"],
+        );
 
         if !all_tools.is_empty() {
             body["tools"] = serde_json::json!(all_tools);
@@ -349,6 +364,7 @@ impl LLMProvider for ClaudeProvider {
             body["temperature"] = serde_json::json!(temp);
         }
         apply_sampling_options(&mut body, &request);
+        add_extras(&mut body, &request, &["tools", "system"]);
 
         if let Some(tools) = tools {
             body["tools"] = serde_json::json!(tools);
@@ -525,6 +541,8 @@ struct SseParser {
     tools: std::collections::BTreeMap<usize, (String, String, String)>,
     /// The first stop reason from `message_delta`.
     stop_reason: Option<String>,
+    /// Set after an error event: later events are ignored.
+    failed: bool,
 }
 
 impl SseParser {
@@ -533,10 +551,14 @@ impl SseParser {
             sse: SseFramer::new(MAX_SSE_EVENT_BYTES),
             tools: std::collections::BTreeMap::new(),
             stop_reason: None,
+            failed: false,
         }
     }
 
     fn on_event(&mut self, event: &str) -> Vec<AgentResult<StreamChunk>> {
+        if self.failed {
+            return Vec::new();
+        }
         let mut name = None;
         let mut data = None;
         for line in event.lines() {
@@ -634,6 +656,7 @@ impl SseParser {
                 })]
             }
             "error" => {
+                self.failed = true;
                 let message = json["error"]["message"].as_str().unwrap_or("unknown error");
                 vec![Err(AgentError::StreamingError(format!(
                     "Claude stream error: {message}"
@@ -1157,6 +1180,45 @@ mod tests {
             ]})
         );
         assert_eq!(out[3]["content"][0]["text"], "again");
+    }
+
+    /// Claude refuses a user message without text too.
+    #[test]
+    fn a_user_message_without_text_is_left_out() {
+        let provider = ClaudeProvider::new("test-key").unwrap();
+        let messages = [Message::user(""), Message::user(" \n"), Message::user("a")];
+        let (_, out) = provider.convert_messages(&messages).unwrap();
+        assert_eq!(out.len(), 1);
+
+        let messages = [Message::system("s"), Message::user(" ")];
+        let error = provider.convert_messages(&messages).unwrap_err();
+        assert!(matches!(error, AgentError::InvalidRequest(_)), "{error}");
+    }
+
+    #[test]
+    fn an_extra_field_goes_into_the_body() {
+        let provider = ClaudeProvider::new("test-key").unwrap();
+        let effort = serde_json::json!({"effort": "low"});
+        let request = CompletionRequest::new(vec![Message::user("hi")], TEST_MODEL)
+            .with_extra("output_config", effort.clone())
+            .with_extra("model", "other".into())
+            .with_extra("system", "other".into());
+        let (body, _) = provider
+            .build_completion_body(&request, TEST_MODEL)
+            .unwrap();
+        assert_eq!(body["output_config"], effort);
+        assert_eq!(body["model"], TEST_MODEL);
+        assert!(body.get("system").is_none());
+    }
+
+    #[test]
+    fn no_chunk_comes_after_an_error_event() {
+        let mut parser = SseParser::new();
+        let out = parser.push(
+            b"event: error\ndata: {\"error\":{\"message\":\"m\"}}\n\nevent: message_stop\ndata: {}\n\n",
+        );
+        assert_eq!(out.len(), 1);
+        assert!(out[0].is_err());
     }
 
     /// A refusal has no useful text, so it is an error and not an empty reply (#1636).

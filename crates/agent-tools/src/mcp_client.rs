@@ -153,6 +153,9 @@ impl McpToolCallResult {
 }
 
 /// MCP client over a pluggable transport.
+///
+/// No call has a time limit: it waits until the server answers or the transport fails. Put a call
+/// in `tokio::time::timeout` when the server can hang. A dropped call does not break the client.
 pub struct McpClient {
     transport: Box<dyn McpTransport>,
     next_id: Mutex<u64>,
@@ -218,6 +221,12 @@ impl McpClient {
                 };
                 self.transport.send(reply).await?;
             }
+            // The server could not read the id of the request. One request is open at a time, so
+            // this is its answer.
+            let has = |name: &str| msg.get(name).is_some_and(|value| !value.is_null());
+            if !has("method") && !has("id") && has("error") {
+                break msg;
+            }
             let unrelated =
                 msg.get("method").is_some() || msg.get("id").and_then(Value::as_u64) != Some(id);
             if !unrelated {
@@ -269,6 +278,8 @@ impl McpClient {
     ///
     /// Returns the protocol version the server selected (typically
     /// `MCP_PROTOCOL_VERSION`, but a polite server may downgrade).
+    /// The client does not check it, because `tools/list` and `tools/call` are equal in all
+    /// versions so far. Compare it yourself when you need one version.
     pub async fn initialize(&self) -> AgentResult<String> {
         let params = json!({
             "protocolVersion": MCP_PROTOCOL_VERSION,

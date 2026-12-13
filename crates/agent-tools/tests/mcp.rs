@@ -448,3 +448,49 @@ async fn client_answers_server_requests_while_it_waits() {
     assert_eq!(sent[2]["id"], json!("s2"));
     assert_eq!(sent[2]["error"]["code"], json!(-32601));
 }
+
+/// A server that cannot read the id of a request answers with `id: null`.
+#[tokio::test]
+async fn client_returns_an_error_reply_without_an_id() {
+    for id in [json!({"id": null}), json!({})] {
+        let mut reply = json!({
+            "jsonrpc": JSONRPC_VERSION,
+            "error": {"code": -32700, "message": "Parse error"},
+        });
+        reply
+            .as_object_mut()
+            .unwrap()
+            .extend(id.as_object().unwrap().clone());
+        let (transport, _) = fake(vec![Ok(reply)], false);
+        let error = McpClient::new(transport).list_tools().await.unwrap_err();
+        assert!(error.to_string().contains("-32700"), "{error}");
+    }
+}
+
+/// A panic of a handler is an error reply, before and after its first wait.
+#[tokio::test]
+async fn server_goes_on_after_a_handler_panics() {
+    struct Panics;
+    impl agentkit_tools::McpToolHandler for Panics {
+        fn invoke(&self, _: Value) -> agentkit_tools::McpHandlerFuture {
+            panic!("before the future")
+        }
+    }
+    let mut server = echo_server();
+    server.register(McpTool::new("now", json!({})), Panics);
+    server.register_fn(McpTool::new("later", json!({})), |args: Value| async move {
+        tokio::task::yield_now().await;
+        assert!(args.is_null(), "a secret");
+        Ok(McpToolCallResult::new(vec![]))
+    });
+    for name in ["now", "later"] {
+        let reply = server
+            .handle_request(req(1, "tools/call", json!({"name": name})))
+            .await;
+        assert_eq!(reply["error"]["code"], ERR_INTERNAL);
+        assert_eq!(error_message(&reply), "internal error");
+    }
+    let params = json!({"name": "echo", "arguments": {"msg": "hi"}});
+    let reply = server.handle_request(req(2, "tools/call", params)).await;
+    assert_eq!(reply["result"]["content"][0]["text"], "hi");
+}

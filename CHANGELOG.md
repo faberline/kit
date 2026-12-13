@@ -6,6 +6,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - agent: `edit_file` works in files with the line breaks of Windows, and keeps them (#1690).
 - agent: `glob` reads braces such as `*.{ts,tsx}`, and a `*` stays in one directory (#1690).
+- agent: the labels of a clarification come back unchanged, and an open code block of the question does not hide the options (#1690).
+- kit-http: the client uses `path_param` (#1690).
+- agent: `CompletionRequest::extras` works for each provider, a Gemini error event without a message is an error, and the token estimate of Chinese, Japanese and Korean text is higher (#1690).
+- agent: the command check accepts a script in a project directory named `dev` (#1690).
+- agent-tools: the MCP client returns an error reply without an id, and the server goes on after a handler panics (#1690).
 - arraykit, frame, scikit: the mean is correct when large values cancel, and the rolling mean is faster (#1690).
 - frame: `read_json` reads the layout of `JsonOrient::Values` (#1690).
 - plotkit, scikit: `nice_ticks` near the largest `f64`, and the density of Beta and F at a tiny `x` (#1690).

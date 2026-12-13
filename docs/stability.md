@@ -51,6 +51,18 @@ Change the item, make the public API block again in the same pull request, and a
 - agent: in a pattern of `glob`, `*` and `?` do not match a `/`, and `{a,b}` matches `a` or `b` (#1690). Before, `src/*.rs` also gave the files in the directories below `src`, and a pattern with braces gave an empty result. An absolute pattern without an absolute `path` is an error, not an empty result.
 - agent: `file_type` of `grep` knows more names, such as `markdown`, `csharp` and `yaml`, and accepts `.rs` and `*.rs` (#1690).
 - agent: `read_manifest` reads a `package.json` with a byte order mark (#1690).
+- agent: `parse_clarification_response` gives each label as `format_clarification_comment` got it (#1690). Before, it removed `(Recommended)`, `(推薦)`, `⭐ Recommended` and `⭐ 推薦` from the end of a label. Now it removes only the mark that the template adds.
+- agent: `format_clarification_comment` closes a code block that the question leaves open, so the options stay outside of it (#1690).
+- kit-http: the client puts each `Request::path_param` in the place of `{name}` in the URL, and percent-encodes it (#1690). Before, it sent the text `{name}`. A parameter without a place in the URL, or with the value `.`, `..` or no text, is `HttpError::InvalidRequest`.
+- agent: the built-in providers add each field of `CompletionRequest::extras` to the request body (#1690). Before, Claude ignored all of them, and OpenAI and Gemini all but two. A field that the provider sets itself does not change, but an extra object adds its other inner fields.
+- agent: an interpreter runs a script in a directory of the project with the name `dev`, `proc` or `fd`, and `bun run dev` passes (#1690). A script named `stdin` or with a name of digits only is refused.
+- agent: each error event of a Gemini stream is an error, also without a message (#1690), and no chunk comes after an error event of a provider. The error text has the message of the event (#1688).
+- agent: `ClaudeProvider` leaves out a user message that is empty or only white space, as it does for an assistant message (#1690). When no message is left, the request is `AgentError::InvalidRequest`.
+- agent: `EstimateTokenizer`, which counts for Claude and Gemini, counts 1.5 tokens for a character of 3 or 4 bytes (#1690). Before, a Chinese character was 0.75, so the context was compacted too late.
+- agent-tools: `McpClient` returns an error reply that has no id (#1690). Before, it waited for another message. `StdioTransport::send` fails after a line above the limit.
+- agent-tools: a handler of `McpServer` that panics gives a `-32603` reply (#1690). Before, it ended the server.
+- agent: an error body for a platform integration or a sync adapter that is not UTF-8 text gives its text with U+FFFD (#1688).
+- agent-derive: `#[derive(AgentSchema)]` accepts `char`, `i128` and `u128` fields (#1688).
 - arraykit, frame, scikit: the mean uses a compensated sum (#1690). The mean of values that cancel, such as `[1e16, -1e16, 1.0, 0.5]`, is correct again: since #1688 it was not. The time of a rolling mean no longer grows with the window.
 - frame: `read_json` and `read_json_str` read a list of lists, as `JsonOrient::Values` writes it (#1690). Before, they gave an error.
 - plotkit: `nice_ticks` does not panic for fewer than 2 ticks and a range near the largest `f64` (#1690).

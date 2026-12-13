@@ -330,3 +330,35 @@ fn from_request_huge_timeout_saturates() {
     );
     assert_eq!(wrapped.timeout_ms, Some(u64::MAX));
 }
+
+#[test]
+fn build_reqwest_puts_each_path_parameter_in_the_url() {
+    let request = Request::get("/p/{id}/{name}?of={id}")
+        .path_param("id", "a/b c?{name}")
+        .path_param("name", "é..-_~");
+    let req = build(&ExtractedRequest::from(request), Some("http://127.0.0.1:1"));
+    assert_eq!(
+        req.url().as_str(),
+        "http://127.0.0.1:1/p/a%2Fb%20c%3F%7Bname%7D/%C3%A9..-_~?of=a%2Fb%20c%3F%7Bname%7D"
+    );
+}
+
+#[test]
+fn build_reqwest_refuses_a_path_parameter_without_a_valid_place() {
+    for (url, value, text) in [
+        ("/p/7", "7", "the URL has no {id}"),
+        ("/p/{ids}", "7", "the URL has no {id}"),
+        ("/p/{id}", "", "is empty"),
+        ("/p/{id}", ".", "is empty"),
+        ("/p/{id}/x", "..", "is empty"),
+    ] {
+        let extracted = ExtractedRequest::from(Request::get(url).path_param("id", value));
+        let error = extracted
+            .build_reqwest(&reqwest::Client::new(), Some("http://127.0.0.1:1"))
+            .unwrap_err();
+        assert!(
+            matches!(&error, HttpError::InvalidRequest(m) if m.contains(text)),
+            "{url} {value}: {error}"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 use super::openai_stream;
 use super::provider::{
-    CompletionRequest, CompletionResponse, LLMProvider, StreamResponse, ToolDefinition,
+    add_extras, CompletionRequest, CompletionResponse, LLMProvider, StreamResponse, ToolDefinition,
 };
 use crate::error::{AgentError, AgentResult};
 use crate::types::{Message, Role, TokenUsage, ToolCall};
@@ -202,6 +202,7 @@ impl OpenAIProvider {
         } else if let Some(rf) = request.extras.get("response_format") {
             body["response_format"] = rf.clone();
         }
+        add_extras(&mut body, request, &["tools", "stream"]);
 
         Ok(body)
     }

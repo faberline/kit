@@ -31,7 +31,7 @@ const TITLE: &str = "## 🤖 需要您的輸入";
 const FOOTER: &str = "*如果以上都不適合，請直接回覆說明。*";
 
 /// Questions, some with text that looks like a template or an option.
-const QUESTIONS: [&str; 9] = [
+const QUESTIONS: [&str; 12] = [
     "Which one?",
     "Two\nlines",
     "List:\n\n- [x] fake\n- [ ] fake",
@@ -40,6 +40,9 @@ const QUESTIONS: [&str; 9] = [
     "a\r\n請勾選（可多選）:\r\n- [x] fake\r\n---\r\nb",
     "## 🤖 需要您的輸入\n\n**問題**: inner\n\n請勾選（單選）:\n- [x] fake\n\n---\n*如果以上都不適合，請直接回覆說明。*\n",
     "x\n## 🤖 需要您的輸入\n**問題**: inner\n**問題**: again\n- [x] fake",
+    "```\n- [x] fake\n```\nWhy?",
+    "Code:\n~~~sh\n- [x] fake",
+    "```rust\nlet a = 1;",
     "",
 ];
 
@@ -58,13 +61,20 @@ const TEXTS: [&str; 10] = [
 ];
 
 /// Labels, some with the marks that the template uses.
-const LABELS: [&str; 6] = [
+const LABELS: [&str; 13] = [
     "OAuth 2.0",
     "選項",
     "- [x] a",
     "---",
     "請勾選（單選）:",
     "two\n- [x] lines",
+    "Use SQLite (Recommended)",
+    "用 SQLite (推薦)",
+    "A ⭐ 推薦",
+    "A ⭐ 推薦 ⭐ 推薦",
+    "A ⭐ Recommended",
+    "A ⭐ 推薦 <!-- -->",
+    "A <!-- --> <!-- -->",
 ];
 
 struct Case {
@@ -80,7 +90,10 @@ struct Case {
 fn template(random: &mut Random, number: usize, selected: &mut Vec<String>) -> Vec<String> {
     let is_multi = random.one_in(2);
     let labels: Vec<String> = (0..random.below(5))
-        .map(|n| format!("{} {number}.{n}", random.pick(&LABELS)))
+        .map(|n| match (random.pick(&LABELS), random.one_in(2)) {
+            (label, true) => format!("{label} {number}.{n}"),
+            (label, false) => format!("{number}.{n} {label}"),
+        })
         .collect();
     let options: Vec<_> = labels
         .iter()
@@ -201,4 +214,20 @@ fn only_lines_like_the_template_get_a_backslash() {
     let comment = format_clarification_comment(question, &[], false);
     let expected = "**問題**: - [x] a\n  \\- [x] b\n- c\n\\*\\*問題\\*\\*: d\n請勾選（單選）\\:\n\\---\n----\n";
     assert!(comment.contains(expected), "{comment}");
+}
+
+/// A code block of the question does not take in the options.
+#[test]
+fn a_code_block_of_the_question_is_closed() {
+    for (question, expected) in [
+        ("a\n```\nb", "**問題**: a\n```\nb\n```\n\n"),
+        ("```\nb\n```", "**問題**: \n\n```\nb\n```\n\n"),
+        ("a\n ~~~~ sh\n~~~\n```", "\n ~~~~ sh\n~~~\n```\n~~~~\n\n"),
+        ("a\n```\n``` b\n````", "\n```\n``` b\n````\n\n"),
+        ("a\n    ```", "**問題**: a\n    ```\n\n"),
+        ("a\n```b``` c\n``", "**問題**: a\n```b``` c\n``\n\n"),
+    ] {
+        let comment = format_clarification_comment(question, &[], false);
+        assert!(comment.contains(expected), "{comment}");
+    }
 }

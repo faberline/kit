@@ -36,7 +36,8 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - Unless the policy allows all commands, `check_command` checks the command that a listed command runs (#1587):
   - `command`, `builtin`, `exec`, `env`, `time` and `nohup` run the next word. The check skips their known options, and the command that they run must pass the same check. An option that the check does not know is refused, because it can take the next word as its value (`exec -a ls touch x` runs `touch`).
   - These names are refused also when they are in the list: `eval`, `source`, `.`, `xargs`, `trap`, `alias`, `hash`, `enable`, `fc`, `compgen`, `complete`, `bind`, `coproc`, `busybox`, `toybox`, the shells (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `csh`, ...), `awk` and `sed`, the shell reserved words (`if`, `while`, `for`, `case`, `function`, ...), and programs that run a program from their arguments (`sudo`, `nice`, `timeout`, `ssh`, `setsid`, `strace`, ...). A shell is refused in every form, so `sh -c`, `bash file` and a pipe to a shell are refused. The names are compared without case, so `SH` is refused too.
-  - An interpreter (`python`, `perl`, `ruby`, `node`, `php`, `lua`, `osascript`, ...) is refused with an option or `eval` as its first word (`-c`, `-e`, `--eval`), with no script file (its input, for example a pipe, is the script), and with a script under `dev`, `proc` or `fd` (`/dev/stdin`).
+  - An interpreter (`python`, `perl`, `ruby`, `node`, `php`, `lua`, `osascript`, ...) is refused with an option or `eval` as its first word (`-c`, `-e`, `--eval`), with no script file (its input, for example a pipe, is the script), and with a script that can be the input (`/dev/stdin`, each path below `/dev` and `/proc`). A directory of the project with the name `dev` passes (#1690).
+  - `deno` and `bun` get a check of their subcommand too (#1688). Only the subcommands and the options that the check knows pass, and the script must be a file, not a URL or a package. `inspect` as the first word of an interpreter (`node inspect`) is refused.
   - `find` is refused with `-exec`, `-execdir`, `-ok` or `-okdir`.
   - The `declare` family (`declare`, `typeset`, `local`, `export`, `readonly`) and `env` are refused with a `$` in a name or value, and with an assignment to a name that can change the program that runs: `IFS`, `PS4`, a name that has `PATH`, `ENV`, `OPT`, `COMMAND`, `PAGER`, `EDITOR`, `SHELL`, `PRELOAD`, `LIBRAR` or `STARTUP`, and a name that starts with `LD_`, `DYLD_`, `BASH`, `GIT_`, `PROMPT`, `PYTHON`, `PERL`, `NODE_`, `RUBY` or `LESS`.
   - `getopts` and `wait -p` are refused, because they set a variable by name, and a subscript in the name is evaluated as arithmetic.
@@ -54,7 +55,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ### Gaps
 
-- The check knows a fixed set of programs that run another program. Other programs can do it through an option, a configuration file or a project file, for example `git` (aliases, hooks, `core.pager`), `make`, `cargo` (build scripts), `npm` (scripts), `rg --pre` and `tar --to-command`. An interpreter that is in the list runs any script file, also one that the agent wrote with a file tool. Allow only commands that cannot run another program, or keep `write_file` and `edit_file` behind an approver.
+- The check knows a fixed set of programs that run another program. Other programs can do it through an option, a configuration file or a project file, for example `git` (aliases, hooks, `core.pager`), `make`, `cargo` (build scripts), `npm` (scripts), `rg --pre` and `tar --to-command`. An interpreter that is in the list runs any script file, also one that the agent wrote with a file tool. The check reads the path of a script and not the file system, so it does not follow a link. `bun run NAME` and `deno task NAME` run a script of the project file. Allow only commands that cannot run another program, or keep `write_file` and `edit_file` behind an approver.
 - The list of variable names that the `declare` family and `env` refuse is not complete. An allowed program can read another variable to find a program or a configuration file, for example `HOME` or `XDG_CONFIG_HOME`.
 - When the inherited `PATH` has `.` or an empty entry, a file in the working directory can take the name of an allowed command. When the shell gets no `PATH` from the host, the tool sets `PATH` to `/usr/bin:/bin` (#1624): the default `PATH` of some shell builds ends with `.`.
 - With `allow_all_commands`, the blocked list is the only control. It is a deny list of text patterns: quoting (`rm -rf "/"`) or a variable avoids it. Use `allow_all_commands` only in a sandbox.
@@ -164,6 +165,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ### Gaps
 
+- The error sanitizer reads text, not JSON or a URL grammar. The user info of a URL goes to the last `@` before white space, so in JSON without spaces it can take other fields with it. A value without quotes ends at white space, also in the user info of a URL, so the text after the space stays. Encode a password in a URL, and do not depend on the sanitizer alone.
 - The whole stream has no size limit, and the arguments of one streamed tool call can grow over many events. The idle timeout of each provider ends a silent stream, but not a slow one. A caller that needs a total bound must count the chunks.
 - `kit_http::protocol::ProtocolLimits::max_body_bytes` is for the server and is only the source of the default.
 - No issue for these gaps: a stream is open-ended by design.
@@ -192,6 +194,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 - `McpClient` refuses one message larger than `MAX_MCP_MESSAGE_BYTES` (4 MiB) with a `ToolError`.
 - The stdio transport (`crates/agent-tools/src/stdio.rs`) reads at most `MAX_MCP_MESSAGE_BYTES` of one line (`with_max_line_bytes` changes it). A longer line is an error before the rest is read, and every later `recv` gives the same error (issue #519).
 - `McpServer` in `crates/agent-tools/src/mcp_server.rs` sends a fixed message for each handler error. `InvalidArguments`, `ValidationFailed` and `InvalidRequest` give `-32602` with `invalid params`. `ToolNotFound` gives `-32601` with the tool name of the request. Every other error gives `-32603` with `INTERNAL_ERROR_MESSAGE`. The error text of the handler stays on the server (#599, #785). A notification gets no reply.
+- An error reply without an id ends the open request of `McpClient` with that error. A handler of `McpServer` that panics gives `-32603`, and the server goes on. After a line above the limit, `StdioTransport::send` gives the same error as `recv` (#1690).
 - `McpClient` holds one lock from the send of a request to its response, so two tasks that share a client do not read each other's response (#599).
 - `StdioTransport::send` and `recv` are cancel safe: a cancelled `recv` keeps the bytes it read, and the next `send` first writes the rest of a cancelled line. The line limit uses `saturating_add`. `serve_stdio` answers a line that is not JSON or not UTF-8 with a `-32700` error and goes on (#599).
 - `McpBridgeTool` cuts a tool or parameter description to `MAX_BRIDGE_DESCRIPTION_BYTES` (4 KiB). A call output above `MAX_BRIDGE_OUTPUT_BYTES` (256 KiB) is a `ToolError`, and a longer error text is cut (#599).
@@ -202,6 +205,7 @@ This page covers the agent tools, the HTTP client, the MCP code and secret handl
 
 ### Gaps
 
+- A call of `McpClient` has no time limit. Use `tokio::time::timeout` for a server that can hang. The client does not check the protocol version that the server selects.
 - A transport that the caller supplies must bound its own reads. `McpClient` checks the size only after `recv` returns.
 - The protocol layer has no authentication. `McpServer` runs any registered tool for any caller.
 - `register` replaces an existing tool with the same name, without a warning.

@@ -34,6 +34,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 ## agent
 
 - A provider base URL must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `::1` (`crates/agent/src/llm/base_url.rs`).
+- The stream parsers read `\n` and `\r\n` as a line break, as the providers send them. A stream with `\r` alone ends with the error that the reply is not complete (`crates/agent/src/llm/sse.rs`).
 - One server-sent event may hold at most 16 MiB. A longer event ends the stream with an error (`crates/agent/src/llm/sse.rs`).
 - `ClaudeProvider` does not keep the thinking blocks of a reply, so a model does not see its earlier reasoning in the next turn of a tool loop. The API accepts such a history (`crates/agent/src/llm/claude.rs`).
 - The current Claude models refuse `temperature` and `top_p`. `ClaudeProvider` sends them when the request sets them, and returns the error of the API (`crates/agent/src/llm/claude.rs`).
@@ -46,7 +47,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `GDocsSyncAdapter` does not use its `folder_id` argument: it is not used yet. A created doc is made in the Drive root (`crates/agent/src/sync_adapter/gdocs.rs`).
 - `SyncAdapter::push_issue` and `SyncAdapter::push_spec` always create a new resource. They do not use `IssueProtocol::id` or `SpecProtocol::id` to find an existing one, and they return only `SyncAction::Created`. A second push of the same issue makes a duplicate (`crates/agent/src/sync_adapter/`).
 - Some sync adapter calls are not supported. They return `AgentError::NotSupported` (`crates/agent/src/sync_adapter/`).
-- The token counter uses the OpenAI BPE vocabularies (tiktoken). Counts for other providers are estimates.
+- The token counter uses the OpenAI BPE vocabularies (tiktoken). Counts for other providers are estimates: 4 bytes are one token, and a character of 3 or 4 bytes, such as a Chinese one, is 1.5 tokens.
 - `#[derive(AgentSchema)]` accepts only structs with named fields. A field can be a string, an integer, `f32`, `f64`, `bool`, `Vec<T>`, `Option<T>` or a type that also derives `AgentSchema`. A struct cannot hold a field of its own type (also inside `Vec` or `Option`), because the schema has no `$ref`; this gives a compile error when the field type is `Name`, `self::Name` or `Self`. A path with `crate::` or `super::` to the same struct, and indirect recursion (A holds B, B holds A), are not detected and are not supported: `schema()` overflows the stack. Maps, tuples, references and other generic types give a compile error (`crates/agent-derive/src/lib.rs`).
 - `#[derive(AgentSchema)]` uses `#[serde(rename = "...")]` on a field and `#[serde(rename_all = "...")]` on the struct for the property names. These serde attributes give a compile error, because the schema cannot show the JSON shape they give: `flatten`, `skip`, `skip_deserializing`, `with` and `deserialize_with` on a field; `tag`, `content`, `untagged`, `transparent`, `from` and `try_from` on the struct; and the form `rename(serialize = "...", deserialize = "...")` (`crates/agent-derive/src/lib.rs`).
 
@@ -55,6 +56,7 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The MCP client and server have a stdio transport only.
 - One MCP message may hold at most 4 MiB (`MAX_MCP_MESSAGE_BYTES`, `crates/agent-tools/src/mcp_client.rs`).
 - `HttpClient` reads at most `max_body_bytes` of a response body. The default is 16 MiB (`crates/kit-http/src/client/config.rs`).
+- The `App` preflight finds an endpoint only by its exact path. A path with parameters, such as `/items/{id}`, does not match `/items/7` (`crates/kit-http/src/app`).
 - The `App` preflight checks a body against a subset of JSON Schema (`crates/kit-http/src/app/validation.rs`). It reads `anyOf`, a `type` that is one string, `properties`, `required`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf`. It ignores `enum`, `const`, `allOf`, `oneOf`, `not`, `$ref`, `additionalProperties`, a `type` that is an array, and `properties` in a schema with no `type`. A body that breaks an ignored keyword passes. A size such as `minLength` that is not an integer of 0 or more gives an error for each body; `minimum`, `maximum` and `multipleOf` with a value that is not a number have no effect. Preflight does not check a parameter value against its `schema_json`.
 
 ## agent-graph

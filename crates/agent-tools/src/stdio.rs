@@ -26,7 +26,8 @@ type Writer = Box<dyn AsyncWrite + Unpin + Send>;
 /// [`McpTransport::recv`] reads at most `max_line_bytes` bytes of one line
 /// (default [`MAX_MCP_MESSAGE_BYTES`]), not counting the newline. A longer
 /// line is an error, and the transport then refuses every later `recv`,
-/// because the rest of that line is still unread.
+/// because the rest of that line is still unread. `send` gives the same error,
+/// because the server can wait for a reader and then reads no request.
 ///
 /// `send` and `recv` are cancel safe (#599). When a call is dropped before it
 /// ends, `recv` keeps the bytes that it read for the next call, and the next
@@ -87,6 +88,9 @@ const INVALID_UTF8: &str = "MCP stdio: stream did not contain valid UTF-8";
 #[async_trait]
 impl McpTransport for StdioTransport {
     async fn send(&self, message: Value) -> AgentResult<()> {
+        if self.overflowed.load(Ordering::SeqCst) {
+            return Err(self.too_long());
+        }
         let mut guard = self.writer.lock().await;
         let (writer, pending) = &mut *guard;
         pending.extend_from_slice(message.to_string().as_bytes());
@@ -323,6 +327,21 @@ mod tests {
         let t = StdioTransport::new(r, sink_w);
         let v = t.recv().await.unwrap();
         assert_eq!(v, json!({ "a": 1 }));
+    }
+
+    /// After a line above the limit, a request that does not fit in the pipe does not wait.
+    #[tokio::test(flavor = "current_thread")]
+    async fn send_fails_after_a_line_above_the_limit() {
+        let (mut w, r) = tokio::io::duplex(64);
+        let (client_w, _server_r) = tokio::io::duplex(8);
+        w.write_all(b"0123456789").await.unwrap();
+        let transport = StdioTransport::new(r, client_w).with_max_line_bytes(4);
+        assert!(transport.recv().await.is_err());
+        let error = transport.send(json!({"a": "long text"})).await.unwrap_err();
+        assert!(
+            error.to_string().contains("line exceeds 4 bytes"),
+            "{error}"
+        );
     }
 
     /// A line above the limit is an error before the rest of the input is

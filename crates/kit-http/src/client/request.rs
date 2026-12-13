@@ -11,6 +11,7 @@ pub use kit_core::http::HttpMethod;
 
 use super::error::{HttpError, HttpResult};
 use crate::http::Cookie;
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// Back-compat alias for the user-facing builder. New code should prefer
@@ -50,6 +51,8 @@ pub struct ExtractedRequest {
     /// The cookies of the `Request`. The conversion joins them into the `cookie` header, so
     /// `build_reqwest` keeps them to check each one with `check_cookie`.
     cookies: Vec<Cookie>,
+    /// Why a path parameter of the `Request` cannot go into the URL. `build_reqwest` returns it.
+    path_error: Option<String>,
 }
 
 /// Prints all fields. The body prints as its kind and its size. The authentication secret, the
@@ -199,8 +202,39 @@ pub fn check_cookie(cookie: &Cookie) -> Result<(), HttpError> {
     }
 }
 
+/// Puts each path parameter in the place of its `{name}` in `url`. The value is percent-encoded, so
+/// it stays in its segment. The second value says which parameter has no valid place.
+fn fill_path(mut url: String, params: &HashMap<String, String>) -> (String, Option<String>) {
+    let mut error = None;
+    for (name, value) in params {
+        let place = format!("{{{name}}}");
+        if matches!(value.as_str(), "" | "." | "..") {
+            error = Some(format!("path parameter {name:?} is empty, '.' or '..'"));
+        } else if !url.contains(&place) {
+            error = Some(format!("the URL has no {place} for the path parameter"));
+        } else {
+            url = url.replace(&place, &encode_segment(value));
+        }
+    }
+    (url, error)
+}
+
+/// Percent-encodes each byte that is not a letter, a digit, `-`, `.`, `_` or `~`.
+fn encode_segment(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 impl From<Request> for ExtractedRequest {
     fn from(req: Request) -> Self {
+        let (url, path_error) = fill_path(req.url, &req.path_params);
         let mut headers: Vec<(String, String)> = req.headers.into_iter().collect();
 
         // Serialize cookies into a single Cookie header on the client side
@@ -223,7 +257,7 @@ impl From<Request> for ExtractedRequest {
 
         Self {
             method: req.method,
-            url: req.url,
+            url,
             headers,
             query_params: req.query_params.into_iter().collect(),
             body: match req.body {
@@ -243,6 +277,7 @@ impl From<Request> for ExtractedRequest {
                 .timeout
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
             cookies: req.cookies,
+            path_error,
         }
     }
 }
@@ -260,6 +295,7 @@ impl ExtractedRequest {
             auth: ExtractedAuth::None,
             timeout_ms: None,
             cookies: Vec::new(),
+            path_error: None,
         }
     }
 
@@ -303,7 +339,7 @@ impl ExtractedRequest {
     ///
     /// Returns [`HttpError::InvalidRequest`] when a multipart field has an
     /// invalid MIME type, or when the [`Request`] that this value comes from
-    /// has a cookie that [`check_cookie`] refuses.
+    /// has a cookie that [`check_cookie`] refuses or a path parameter without a valid place.
     pub(crate) fn build_reqwest(
         &self,
         client: &reqwest::Client,
@@ -311,6 +347,9 @@ impl ExtractedRequest {
     ) -> HttpResult<reqwest::RequestBuilder> {
         for cookie in &self.cookies {
             check_cookie(cookie)?;
+        }
+        if let Some(error) = &self.path_error {
+            return Err(HttpError::InvalidRequest(error.clone()));
         }
         let full_url = if let Some(base) = base_url {
             if self.url.starts_with("http://") || self.url.starts_with("https://") {

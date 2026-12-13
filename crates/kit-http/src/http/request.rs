@@ -54,7 +54,8 @@ pub struct Request {
     pub cookies: Vec<Cookie>,
     /// Request body.
     pub body: RequestBody,
-    /// Populated by the router on the server side; empty on the client side.
+    /// Populated by the router on the server side. On the client side each value goes into the
+    /// URL, see [`Request::path_param`].
     pub path_params: HashMap<String, String>,
     /// Client-side only; ignored on the server side.
     pub auth: Auth,
@@ -169,6 +170,21 @@ impl Request {
     }
 
     /// Adds one path parameter. An existing parameter with the same name is replaced.
+    ///
+    /// The client puts the value in the place of `{name}` in the URL. It percent-encodes the
+    /// value, so a `/` or a `?` in it does not change the path. The client returns
+    /// [`HttpError::InvalidRequest`] when the URL has no `{name}`, or when the value is empty,
+    /// `.` or `..`, because such a value gives another path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kit_http::client::request::ExtractedRequest;
+    /// use kit_http::http::Request;
+    ///
+    /// let request = Request::get("/users/{id}/posts").path_param("id", "a/b c");
+    /// assert_eq!(ExtractedRequest::from(request).url, "/users/a%2Fb%20c/posts");
+    /// ```
     pub fn path_param(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.path_params.insert(name.into(), value.into());
         self
