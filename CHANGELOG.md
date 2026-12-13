@@ -4,6 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- kit-http, agent-tools: a real schema replaces the empty schema of a model; the OpenAPI document and the preflight check have the router prefix; a path goes before the query of the base URL; `HttpClient` retries a timeout while it reads the body; an absolute URL can have an upper-case scheme; a bridged tool error has the text of an embedded resource (#1711).
 - **Breaking**, plotkit: a line, scatter, area, bar or polar series with inputs of different lengths is an error, as are too many stacked bar values or too many pie, donut or heatmap labels. Before, the chart dropped values without an error. A pie with one very large slice draws, annotations on category charts use category positions, a narrow violin has its own range, long y tick labels are not cut off, very small heatmap cells have a size, and the tick labels of one axis have one form (#1707).
 - docs: the rounding error of `matmul` and `dot`, NaN in `solve` and `det`, `curve_fit` with `ydata` far from 0, parity rows for `interp1d`, `acf`, `ljung_box`, `read_json`, `histogram` and `solve_ivp`, and `nice_ticks` with a reversed range (#1705).
 - scikit: `f_oneway` is as accurate as SciPy for values far from 0, such as times near 1.7e12. Before, the statistic could be wrong by more than a factor of 2 for close groups (#1705).
