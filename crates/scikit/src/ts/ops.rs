@@ -3,7 +3,7 @@
 //! Many basic ops (shift, diff, pct_change, rolling) already live in
 //! `Series`. This module adds EWMA and expanding-window aggregations.
 
-use crate::stats::{add_exact, mean_of_sum};
+use crate::mean::{add_exact, mean_of_sum};
 use frame::frame::Series;
 use frame::frame::Value;
 

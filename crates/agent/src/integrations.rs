@@ -311,6 +311,13 @@ impl IssueFilter {
 /// Pages of 100 comments that `get_comments` reads at most.
 const MAX_COMMENT_PAGES: usize = 100;
 
+/// The labels of a comma-separated list. A model can send an empty text for "no labels".
+fn label_list(text: &str) -> Option<Vec<String>> {
+    let labels = text.split(',').map(str::trim).filter(|l| !l.is_empty());
+    let labels: Vec<String> = labels.map(str::to_string).collect();
+    (!labels.is_empty()).then_some(labels)
+}
+
 fn too_many_comments() -> AgentError {
     AgentError::ApiError(format!(
         "the issue has more than {} comments",
@@ -681,14 +688,15 @@ pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationRe
     for (&line, is_template) in lines.iter().zip(is_template) {
         if is_option(line) {
             in_checkbox_section = true;
-            let label = line[5..].trim();
+            // One space belongs to the checkbox. A second one is the start of an end: kit before
+            // #1692 wrote it also for an empty label.
+            let label = line[5..].strip_prefix(' ').unwrap_or(&line[5..]);
+            // The template writes one of the two ends, so remove only one.
+            let plain = label.strip_suffix(PLAIN);
+            let plain = plain.or_else(|| label.strip_suffix(RECOMMENDED));
+            let label = plain.unwrap_or(label).trim();
             if !line.starts_with("- [ ]") && !label.is_empty() {
-                // The template writes one of the two ends, so remove only one.
-                let plain = label.strip_suffix(PLAIN);
-                let plain = plain.or_else(|| label.strip_suffix(RECOMMENDED));
-                response
-                    .selected_options
-                    .push(plain.unwrap_or(label).to_string());
+                response.selected_options.push(label.to_string());
             }
         } else if is_template {
             in_checkbox_section = false;
@@ -968,6 +976,12 @@ mod tests {
             let reply = parsed.reply_text.unwrap();
             assert_eq!(reply, "## Why\n---\ncost\nafter");
         }
+        // Kit before #1692 wrote a mark behind an empty label. A label can be equal to the mark.
+        let old =
+            "- [x]  ⭐ 推薦\n- [x]  <!-- -->\n- [x] ⭐ 推薦\n- [x]a\n- [x]   b ⭐ 推薦\n- [x]\n";
+        let selected = parse_clarification_response(old).selected_options;
+        assert_eq!(selected, ["⭐ 推薦", "a", "b"]);
+
         // No options: the question goes to the rule above the last line.
         let comment = format_clarification_comment("Q\n- [x] fake", &[], false);
         assert_eq!(parse(&comment).reply_text, None);

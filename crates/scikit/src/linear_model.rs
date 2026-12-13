@@ -1,6 +1,6 @@
 //! Linear models: ordinary least squares and ridge regression.
 
-use crate::stats::mean_of;
+use crate::mean::mean_of;
 use arraykit::NdArray;
 use thiserror::Error;
 
@@ -79,30 +79,30 @@ fn check_xy(x: &NdArray<f64>, y: &NdArray<f64>) -> Result<(usize, usize)> {
 /// Centred `x`, centred `y`, column means of `x` and mean of `y`.
 type Centred = (NdArray<f64>, NdArray<f64>, Vec<f64>, f64);
 
+/// The values less their mean, and the mean.
+/// The mean of values such as Unix times has a rounding error. The second step takes it out of
+/// the result, so the solver does not see it as a direction of its own.
+fn centre_values(v: &[f64]) -> (Vec<f64>, f64) {
+    let mean = mean_of(v);
+    let first: Vec<f64> = v.iter().map(|x| x - mean).collect();
+    let rest = mean_of(&first);
+    (first.iter().map(|x| x - rest).collect(), mean + rest)
+}
+
 /// Centres `x` by its column means and `y` by its mean.
 /// Returns `(x_centred, y_centred, x_mean, y_mean)`.
 fn centre(x: &NdArray<f64>, y: &NdArray<f64>, n: usize, p: usize) -> Result<Centred> {
-    let xd = x.data();
-    let yd = y.data();
     let mut x_mean = vec![0.0; p];
-    for i in 0..n {
-        for j in 0..p {
-            x_mean[j] += xd[i * p + j];
-        }
-    }
+    let mut xc = vec![0.0; n * p];
     for (j, m) in x_mean.iter_mut().enumerate() {
-        // The sum of equal values has a rounding error. Their mean is the value.
-        let equal = (0..n).all(|i| xd[i * p + j] == xd[j]);
-        *m = if equal { xd[j] } else { *m / n as f64 };
-    }
-    let y_mean = mean_of(yd);
-    let mut xc = Vec::with_capacity(n * p);
-    for i in 0..n {
-        for j in 0..p {
-            xc.push(xd[i * p + j] - x_mean[j]);
+        let column: Vec<f64> = x.data()[j..].iter().step_by(p).copied().collect();
+        let (centred, mean) = centre_values(&column);
+        *m = mean;
+        for (i, v) in centred.into_iter().enumerate() {
+            xc[i * p + j] = v;
         }
     }
-    let yc: Vec<f64> = yd.iter().map(|v| v - y_mean).collect();
+    let (yc, y_mean) = centre_values(y.data());
     let xc = NdArray::new(xc, vec![n, p]).map_err(linalg)?;
     let yc = NdArray::new(yc, vec![n]).map_err(linalg)?;
     Ok((xc, yc, x_mean, y_mean))
@@ -327,6 +327,30 @@ impl Ridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no more rows than columns, the rounding error of the column means was a direction of
+    /// its own, so the fit was not the one with the smallest coefficients.
+    #[test]
+    fn a_fit_with_few_rows_does_not_depend_on_the_place_of_the_columns() {
+        let rows = [[-1.0, -0.25], [0.25, -0.5]];
+        let fit = |base: f64| {
+            let x = rows.concat().iter().map(|v| v + base).collect();
+            let x = NdArray::new(x, vec![2, 2]).unwrap();
+            let y = NdArray::new(vec![0.75, 3.5], vec![2]).unwrap();
+            let mut model = LinearRegression::new();
+            model.fit(&x, &y).unwrap();
+            let at = NdArray::new(vec![base + 1.0, base - 1.0], vec![1, 2]).unwrap();
+            (model.coef().to_vec(), model.predict(&at).unwrap().data()[0])
+        };
+        let (want, value) = fit(0.0);
+        for base in [1e6 + 0.1, 1.7e9 + 0.3] {
+            let (coef, moved) = fit(base);
+            for (a, b) in coef.iter().zip(&want) {
+                assert!((a - b).abs() < 1e-5, "{base}: {coef:?} {want:?}");
+            }
+            assert!((moved - value).abs() < 1e-4, "{base}: {moved} {value}");
+        }
+    }
 
     /// The units of the columns do not change the prediction (#1648).
     #[test]

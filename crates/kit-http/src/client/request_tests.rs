@@ -366,6 +366,19 @@ fn build_reqwest_refuses_a_path_parameter_without_a_valid_place() {
     }
 }
 
+/// A router fills `path_params` and leaves the path as it came (#1695).
+#[test]
+fn the_debug_output_hides_the_path_parameters_of_a_server_request() {
+    for (url, shown) in [
+        ("/v7/bot/s1?k=v", "/v7/bot/[REDACTED]?k=[REDACTED]"),
+        ("/v7/bot/{id}", "/v7/bot/{id}"),
+        ("/v7/bot/x-s1", "[REDACTED]"),
+    ] {
+        let text = format!("{:?}", Request::get(url).path_param("id", "s1"));
+        assert!(text.contains(&format!("url: {shown:?}")), "{text}");
+    }
+}
+
 #[test]
 fn the_debug_output_hides_each_path_parameter() {
     let shown = |url: &str, change: fn(&mut String)| {

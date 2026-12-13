@@ -7,7 +7,7 @@ use serde::Deserialize;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::debug;
@@ -203,24 +203,34 @@ impl BashTool {
             let mut stdout_done = false;
             let mut stderr_done = false;
             let mut exited = false;
+            // The bytes that the pipes held when the shell exited and that are not read yet.
+            let (mut out_left, mut err_left) = (0usize, 0usize);
             // One deadline, set when the shell exits: new output must not
             // reset it, or a background writer keeps the call open.
             let mut drain_end = tokio::time::Instant::now();
             while !(stdout_done && stderr_done) {
+                let is_read = (stdout_done || out_left == 0) && (stderr_done || err_left == 0);
                 tokio::select! {
                     read = stdout_pipe.read(&mut out_chunk), if !stdout_done => match read {
-                        Ok(n) if n > 0 => keep_bounded(&mut stdout_bytes, &out_chunk[..n], keep),
+                        Ok(n) if n > 0 => {
+                            out_left = out_left.saturating_sub(n);
+                            keep_bounded(&mut stdout_bytes, &out_chunk[..n], keep);
+                        }
                         _ => stdout_done = true,
                     },
                     read = stderr_pipe.read(&mut err_chunk), if !stderr_done => match read {
-                        Ok(n) if n > 0 => keep_bounded(&mut stderr_bytes, &err_chunk[..n], keep),
+                        Ok(n) if n > 0 => {
+                            err_left = err_left.saturating_sub(n);
+                            keep_bounded(&mut stderr_bytes, &err_chunk[..n], keep);
+                        }
                         _ => stderr_done = true,
                     },
                     _ = child.wait(), if !exited => {
                         exited = true;
+                        (out_left, err_left) = (held(&stdout_pipe), held(&stderr_pipe));
                         drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
                     }
-                    _ = tokio::time::sleep_until(drain_end), if exited => {
+                    _ = tokio::time::sleep_until(drain_end), if exited && is_read => {
                         drained = true;
                         break;
                     }
@@ -335,6 +345,25 @@ impl Default for BashTool {
 /// The size of one read from a pipe of `BashTool`.
 const DRAIN_CHUNK: usize = 8192;
 
+#[cfg(unix)]
+use std::os::fd::AsFd as Pipe;
+#[cfg(not(unix))]
+trait Pipe {}
+#[cfg(not(unix))]
+impl<T> Pipe for T {}
+
+/// The number of bytes that `pipe` holds now. It is 0 on a system without this call.
+fn held(pipe: &impl Pipe) -> usize {
+    #[cfg(unix)]
+    let bytes = rustix::io::ioctl_fionread(pipe).unwrap_or(0);
+    #[cfg(not(unix))]
+    let bytes = {
+        let _ = pipe;
+        0u64
+    };
+    bytes as usize
+}
+
 /// Append `chunk` to `kept`, but keep at most `limit` bytes in all.
 fn keep_bounded(kept: &mut Vec<u8>, chunk: &[u8], limit: usize) {
     let room = limit.saturating_sub(kept.len());
@@ -351,6 +380,15 @@ struct BoundedLines<R> {
     max: usize,
     line: Vec<u8>,
     cut: bool,
+    /// The bytes that the pipe held when the shell exited and that are not read yet.
+    left: usize,
+}
+
+impl<R: AsyncRead + Pipe> BoundedLines<BufReader<R>> {
+    /// Note the bytes that wait now. The shell exited, so they hold all of its output.
+    fn note_held(&mut self) {
+        self.left = self.reader.buffer().len() + held(self.reader.get_ref());
+    }
 }
 
 impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
@@ -360,6 +398,7 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
             max,
             line: Vec::new(),
             cut: false,
+            left: 0,
         }
     }
 
@@ -370,10 +409,7 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
         loop {
             let available = self.reader.fill_buf().await?;
             if available.is_empty() {
-                if self.line.is_empty() && !self.cut {
-                    return Ok(None);
-                }
-                return Ok(Some(self.take_line()));
+                return Ok(self.rest());
             }
             let newline = available.iter().position(|&b| b == b'\n');
             let end = newline.unwrap_or(available.len());
@@ -383,14 +419,18 @@ impl<R: AsyncBufRead + Unpin> BoundedLines<R> {
             self.cut |= keep < end;
             // No await between the copy and the consume: the state stays
             // correct when the caller drops this future.
-            match newline {
-                Some(i) => {
-                    self.reader.consume(i + 1);
-                    return Ok(Some(self.take_line()));
-                }
-                None => self.reader.consume(end),
+            let used = end + usize::from(newline.is_some());
+            self.reader.consume(used);
+            self.left = self.left.saturating_sub(used);
+            if newline.is_some() {
+                return Ok(Some(self.take_line()));
             }
         }
+    }
+
+    /// The text after the last newline, if there is some.
+    fn rest(&mut self) -> Option<String> {
+        (!self.line.is_empty() || self.cut).then(|| self.take_line())
     }
 
     fn take_line(&mut self) -> String {
@@ -524,7 +564,7 @@ impl StreamingBashTool {
 
         // Read both streams and wait for the shell at the same time. The loop
         // ends at EOF on both streams, or `EXIT_DRAIN` after the shell exits
-        // with no new line. A background process of the command, or a process
+        // when all of its output is read, also with a slow `on_output`. A background process of the command, or a process
         // that inherited a pipe, can hold the write end open after the shell
         // exits, so EOF alone is not enough (#623).
         // True when the drain deadline ended the loop: a process of the
@@ -538,6 +578,8 @@ impl StreamingBashTool {
             // reset it, or a background writer keeps the call open.
             let mut drain_end = tokio::time::Instant::now();
             while !(stdout_done && stderr_done) {
+                let is_read = (stdout_done || stdout_reader.left == 0)
+                    && (stderr_done || stderr_reader.left == 0);
                 tokio::select! {
                     result = stdout_reader.next_line(), if !stdout_done => {
                         match result {
@@ -554,14 +596,21 @@ impl StreamingBashTool {
                     }
                     _ = child.wait(), if !exited => {
                         exited = true;
+                        stdout_reader.note_held();
+                        stderr_reader.note_held();
                         drain_end = tokio::time::Instant::now() + EXIT_DRAIN;
                     }
-                    _ = tokio::time::sleep_until(drain_end), if exited => {
+                    _ = tokio::time::sleep_until(drain_end), if exited && is_read => {
                         drained = true;
                         break;
                     }
                 }
             }
+            // Without an EOF, the text after the last newline is still in the readers.
+            let rest = stdout_reader.rest().map(StreamOutput::Stdout);
+            let rest = rest.into_iter();
+            rest.chain(stderr_reader.rest().map(StreamOutput::Stderr))
+                .for_each(&mut on_output);
             // `wait` gives the same status again after the shell exits.
             child.wait().await
         };
@@ -1368,6 +1417,40 @@ mod tests {
 
     /// Run `command` with a streaming tool that keeps `max` bytes of a line.
     #[cfg(unix)]
+    /// The lines that waited in the pipe were lost when `on_output` needed more time than
+    /// `EXIT_DRAIN`, with exit code 0.
+    #[tokio::test]
+    async fn a_slow_reader_gets_each_line_of_a_shell_that_ended() {
+        for (command, background) in [("", ""), (" >&2", ""), ("", "; sleep 30 &")] {
+            let command = format!("seq 1 3000{command}{background}");
+            let tool = StreamingBashTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+            let mut lines = Vec::new();
+            let on_output = |output| {
+                let (StreamOutput::Stdout(line) | StreamOutput::Stderr(line)) = output;
+                lines.push(line);
+                std::thread::sleep(Duration::from_micros(100));
+            };
+            let code = tool.execute_streaming(&command, None, on_output).await;
+            assert_eq!(code.unwrap(), 0, "{command}");
+            assert_eq!(lines.len(), 3000, "{command}");
+            assert_eq!(lines[2999], "3000", "{command}");
+        }
+    }
+
+    /// The text after the last newline was lost when a background process held the pipes.
+    #[tokio::test]
+    async fn the_last_text_without_a_newline_is_not_lost() {
+        let command = "printf 'a\\nb'; printf c >&2; sleep 30 &";
+        let (code, output) = stream_with_max(command, 100).await;
+        let mut shown: Vec<String> = output.iter().map(|o| format!("{o:?}")).collect();
+        shown.sort();
+        assert_eq!(code, 0);
+        assert_eq!(
+            shown,
+            [r#"Stderr("c")"#, r#"Stdout("a")"#, r#"Stdout("b")"#]
+        );
+    }
+
     async fn stream_with_max(command: &str, max: usize) -> (i32, Vec<StreamOutput>) {
         let tool = StreamingBashTool {
             inner: BashTool::new()

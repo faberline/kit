@@ -317,7 +317,7 @@ fn variance(data: &[f64]) -> f64 {
     if data.len() < 2 {
         return 0.0;
     }
-    let mean = crate::stats::mean_of(data);
+    let mean = crate::mean::mean_of(data);
     data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / data.len() as f64
 }
 

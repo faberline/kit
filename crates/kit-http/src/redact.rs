@@ -155,11 +155,16 @@ pub(crate) fn path_without<'a>(
             shown.push(segment);
         }
     }
-    let all = [head.to_string(), decoded(head)];
     let is_elsewhere = |value: &&String| {
+        // In a decoded path, a value with a `?` or a `#` goes past the end of `head`.
+        let all = if value.contains(['?', '#']) {
+            path
+        } else {
+            head
+        };
         !value.is_empty()
             && !found.contains(value)
-            && all.iter().any(|text| text.contains(value.as_str()))
+            && (all.contains(value.as_str()) || decoded(all).contains(value.as_str()))
     };
     match values.clone().find(is_elsewhere) {
         Some(_) => REDACTED.to_string(),
@@ -295,6 +300,14 @@ mod tests {
             ("/f/a/b", vec!["a/b"], REDACTED),
             ("/f/x-s1", vec!["s1"], REDACTED),
             ("/f/b", vec!["", "z"], "/f/b"),
+            ("/f/s1?s2", vec!["s1?s2"], REDACTED),
+            ("/f/s1#s2/b", vec!["s1#s2"], REDACTED),
+            ("/f/s1%3Fs2", vec!["s1?s2"], "/f/[REDACTED]"),
+            (
+                "/f/b?page=1",
+                vec!["1", "b"],
+                "/f/[REDACTED]?page=[REDACTED]",
+            ),
             (
                 "https://u:p@h.test/s1",
                 vec!["s1"],

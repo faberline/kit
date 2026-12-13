@@ -5,7 +5,7 @@
 //! - Triple Exponential Smoothing (Holt-Winters, additive & multiplicative)
 
 use super::error::{Result, TsError};
-use crate::stats::mean_of;
+use crate::mean::mean_of;
 
 // ============================================================================
 // Simple Exponential Smoothing

@@ -66,12 +66,17 @@ pub struct Request {
 /// Prints all fields. The body prints as its kind and its size. Cookie values, the
 /// authentication secret, the values of the query and of the path parameters, the user info and
 /// fragment of the URL, and the value of each header that is not a plain one such as
-/// `Content-Type` print as `[REDACTED]`.
+/// `Content-Type` print as `[REDACTED]`. A path that a router matched prints without the values of
+/// its parameters.
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // On the client side the URL has `{name}`, not the value.
+        let is_filled = |name: &str| !self.url.contains(&format!("{{{name}}}"));
+        let values = self.path_params.iter().filter(|(name, _)| is_filled(name));
+        let url = crate::redact::path_without(&self.url, values.map(|(_, value)| value));
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field("url", &crate::redact::url(&self.url))
+            .field("url", &url)
             .field(
                 "headers",
                 &crate::redact::Headers::of(

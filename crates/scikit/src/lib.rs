@@ -20,6 +20,9 @@ pub(crate) fn cmp_nan_last(a: f64, b: f64) -> std::cmp::Ordering {
     }
 }
 
+#[cfg(any(feature = "stats", feature = "linear_model"))]
+mod mean;
+
 #[cfg(feature = "stats")]
 pub mod stats;
 

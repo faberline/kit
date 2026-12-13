@@ -1,8 +1,8 @@
 //! GitLab integration for issue tracking.
 
 use super::{
-    too_many_comments, CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest, Issue,
-    IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
+    label_list, too_many_comments, CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest,
+    Issue, IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
     PullRequestParams, MAX_COMMENT_PAGES,
 };
 use crate::error::{AgentError, AgentResult};
@@ -599,9 +599,7 @@ impl Tool for ListGitLabIssuesTool {
         let mut filter = IssueFilter::new();
         let state = args.state.as_deref().map(parse_state_arg).transpose()?;
 
-        if let Some(labels) = args.labels {
-            filter = filter.with_labels(labels.split(',').map(|s| s.trim().to_string()).collect());
-        }
+        filter.labels = args.labels.as_deref().and_then(label_list);
 
         if let Some(assignee) = args.assignee {
             filter = filter.with_assignee(assignee);

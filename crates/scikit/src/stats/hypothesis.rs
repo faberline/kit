@@ -2,8 +2,8 @@
 //!
 //! Implements t-tests, ANOVA, chi-square tests, and correlation tests.
 
-use super::descriptive::mean_of;
 use super::distributions::{chi2_sf, f_sf, student_t_two_sided_p, ContinuousDistribution, Normal};
+use crate::mean::mean_of;
 use std::cmp::Ordering;
 
 /// Result of a statistical test.

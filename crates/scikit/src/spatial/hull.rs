@@ -69,15 +69,11 @@ pub fn convex_hull_area(points: &[(f64, f64)]) -> f64 {
     shoelace_area(&hull_pts)
 }
 
-/// Shoelace formula for polygon area.
+/// The area of a polygon with three or more points: the sum of the triangles at its first point.
+/// The products of the coordinates themselves lose the area when the polygon is far from 0.
 fn shoelace_area(polygon: &[(f64, f64)]) -> f64 {
-    let n = polygon.len();
-    let mut area = 0.0;
-    for i in 0..n {
-        let j = (i + 1) % n;
-        area += polygon[i].0 * polygon[j].1;
-        area -= polygon[j].0 * polygon[i].1;
-    }
+    let triangles = polygon[1..].windows(2);
+    let area: f64 = triangles.map(|p| cross(polygon[0], p[0], p[1])).sum();
     area.abs() / 2.0
 }
 
@@ -123,6 +119,23 @@ mod tests {
         let points = vec![(0.0, 0.0), (4.0, 0.0), (2.0, 3.0)];
         let hull = convex_hull(&points);
         assert_eq!(hull.len(), 3);
+    }
+
+    /// The area was 0 for coordinates such as Unix times.
+    #[test]
+    fn the_area_does_not_depend_on_the_place() {
+        let base = 1.7e9;
+        let points = [
+            (0.0, 0.0),
+            (0.5, 0.0),
+            (0.75, 0.5),
+            (0.0, 0.25),
+            (0.25, 0.125),
+        ];
+        let want = convex_hull_area(&points);
+        assert_eq!(want, 0.21875);
+        let moved = points.map(|(x, y)| (x + base, y - base));
+        assert_eq!(convex_hull_area(&moved), want);
     }
 
     #[test]

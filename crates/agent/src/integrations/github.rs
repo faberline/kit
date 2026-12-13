@@ -1,8 +1,8 @@
 //! GitHub integration for issue tracking.
 
 use super::{
-    too_many_comments, CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest, Issue,
-    IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
+    label_list, too_many_comments, CommitFile, CreatedBranch, CreatedCommit, CreatedPullRequest,
+    Issue, IssueComment, IssueFilter, IssueState, IssueSummary, PlatformIntegration, PostedComment,
     PullRequestParams, MAX_COMMENT_PAGES,
 };
 use crate::error::{AgentError, AgentResult};
@@ -38,6 +38,26 @@ fn state_query(state: &IssueState) -> AgentResult<&'static str> {
             "the issue list filters only open and closed issues".to_string(),
         )),
     }
+}
+
+/// The number of items that GitHub gives without `per_page`.
+const DEFAULT_PAGE: usize = 30;
+
+fn without_pull_requests(items: Vec<GitHubIssue>) -> Vec<IssueSummary> {
+    let issues = items.into_iter().filter(|i| i.pull_request.is_none());
+    let summary = |i: GitHubIssue| IssueSummary {
+        id: i.number.to_string(),
+        title: i.title,
+        state: match i.state.as_str() {
+            "open" => IssueState::Open,
+            "closed" => IssueState::Closed,
+            _ => IssueState::Open,
+        },
+        labels: i.labels.into_iter().map(|l| l.name).collect(),
+        created_at: i.created_at,
+        url: i.html_url,
+    };
+    issues.map(summary).collect()
 }
 
 /// GitHub integration for fetching issues and pull requests.
@@ -175,8 +195,10 @@ impl GitHubIntegration {
     }
 
     /// List issues with a `state` query value. The issue list endpoint has no
-    /// text query, so a filter with a query returns `NotSupported`. Pull
-    /// requests are left out, so a page can hold fewer items than `limit`.
+    /// text query, so a filter with a query returns `NotSupported`.
+    ///
+    /// GitHub gives pull requests in the same list. They are left out, and when issues are
+    /// missing for that reason, the next pages are read.
     async fn list_issues_in(
         &self,
         state: Option<&str>,
@@ -187,7 +209,7 @@ impl GitHubIntegration {
                 "the issue list does not support a text query".to_string(),
             ));
         }
-        let mut url = self.api_url("issues");
+        let base = self.api_url("issues");
         let mut params = vec![];
 
         if let Some(state) = state {
@@ -209,32 +231,38 @@ impl GitHubIntegration {
             params.push(format!("assignee={}", urlencoding::encode(assignee)));
         }
 
-        if let Some(limit) = filter.limit {
-            params.push(format!("per_page={}", limit.min(100)));
+        let url = |size: Option<String>| {
+            let params: Vec<String> = params.iter().cloned().chain(size).collect();
+            let mark = if params.is_empty() { "" } else { "?" };
+            format!("{base}{mark}{}", params.join("&"))
+        };
+
+        let want = filter.limit.unwrap_or(DEFAULT_PAGE).min(100);
+        let size = filter.limit.map(|_| format!("per_page={want}"));
+        let first: Vec<GitHubIssue> = self.get(&url(size)).await?;
+        let is_last = first.len() < want;
+        let mut issues = without_pull_requests(first);
+        issues.truncate(want);
+        if is_last || issues.len() == want {
+            return Ok(issues);
         }
 
-        if !params.is_empty() {
-            url = format!("{}?{}", url, params.join("&"));
+        // Pull requests took the place of issues. Start again with large pages.
+        issues.clear();
+        for page in 1..=MAX_COMMENT_PAGES {
+            let size = format!("per_page=100&page={page}");
+            let items: Vec<GitHubIssue> = self.get(&url(Some(size))).await?;
+            let is_last = items.len() < 100;
+            issues.extend(without_pull_requests(items));
+            issues.truncate(want);
+            if is_last || issues.len() == want {
+                return Ok(issues);
+            }
         }
-
-        let issues: Vec<GitHubIssue> = self.get(&url).await?;
-
-        Ok(issues
-            .into_iter()
-            .filter(|i| i.pull_request.is_none())
-            .map(|i| IssueSummary {
-                id: i.number.to_string(),
-                title: i.title,
-                state: match i.state.as_str() {
-                    "open" => IssueState::Open,
-                    "closed" => IssueState::Closed,
-                    _ => IssueState::Open,
-                },
-                labels: i.labels.into_iter().map(|l| l.name).collect(),
-                created_at: i.created_at,
-                url: i.html_url,
-            })
-            .collect())
+        Err(AgentError::ApiError(format!(
+            "the first {} items of the list are almost only pull requests: use a filter",
+            MAX_COMMENT_PAGES * 100
+        )))
     }
 }
 
@@ -649,9 +677,7 @@ impl Tool for ListGitHubIssuesTool {
         let mut filter = IssueFilter::new();
         let state = args.state.as_deref().map(parse_state_arg).transpose()?;
 
-        if let Some(labels) = args.labels {
-            filter = filter.with_labels(labels.split(',').map(|s| s.trim().to_string()).collect());
-        }
+        filter.labels = args.labels.as_deref().and_then(label_list);
 
         if let Some(assignee) = args.assignee {
             filter = filter.with_assignee(assignee);
@@ -980,6 +1006,80 @@ mod coverage_tests {
         (port, log)
     }
 
+    /// Serves a list of `total` items as GitHub does, with `per_page` and `page`.
+    fn serve_list(total: u64, is_issue: fn(u64) -> bool) -> (u16, Log) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let log_thread = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let request = String::from_utf8_lossy(&read_request(&mut stream)).to_string();
+                let number = |name: &str, default: u64| {
+                    let rest = request.split_once(name).map(|(_, rest)| rest);
+                    let text = rest.and_then(|rest| rest.split(['&', ' ']).next());
+                    text.map_or(default, |text| text.parse().unwrap())
+                };
+                let (size, page) = (number("per_page=", 30), number("&page=", 1));
+                log_thread.lock().unwrap().push(request.clone());
+                let item = |n: u64| {
+                    let mut item = issue_json(n, "open");
+                    if !is_issue(n) {
+                        item["pull_request"] = json!({});
+                    }
+                    item
+                };
+                let items = (page - 1) * size + 1..(page * size).min(total) + 1;
+                let body = json!(items.map(item).collect::<Vec<_>>()).to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK
+Content-Length: {}
+Connection: close
+
+{body}",
+                    body.len()
+                );
+            }
+        });
+        (port, log)
+    }
+
+    /// Before, the list was short or empty when the newest items were pull requests.
+    #[tokio::test]
+    async fn list_issues_reads_past_pull_requests() {
+        let is_issue = |n: u64| n == 90 || n.is_multiple_of(100);
+        for (limit, want, requests) in [
+            (Some(0), vec![], 1),
+            (Some(2), vec!["90", "100"], 2),
+            (Some(3), vec!["90", "100", "200"], 3),
+            (None, vec!["90", "100", "200"], 4),
+        ] {
+            let (port, log) = serve_list(250, is_issue);
+            let mut filter = IssueFilter::new().with_state(IssueState::Open);
+            filter.limit = limit;
+            let issues = gh(port).list_issues(&filter).await.unwrap();
+            let ids: Vec<&str> = issues.iter().map(|i| i.id.as_str()).collect();
+            assert_eq!(ids, want, "{limit:?}");
+            let lines = request_lines(&log);
+            assert_eq!(lines.len(), requests, "{lines:?}");
+            for (n, line) in lines.iter().enumerate().skip(1) {
+                let query = format!("?state=open&per_page=100&page={n} ");
+                assert!(line.contains(&query), "{line}");
+            }
+        }
+    }
+
+    /// The list does not read without an end, and does not look complete when it is not.
+    #[tokio::test]
+    async fn list_issues_with_too_many_pull_requests_is_an_error() {
+        let (port, log) = serve_list(1_000_000, |_| false);
+        let err = gh(port).list_issues(&IssueFilter::new()).await.unwrap_err();
+        assert!(err.to_string().contains("10000"), "{err}");
+        assert_eq!(request_lines(&log).len(), 101);
+    }
+
     /// Before, only the first page was read (#1652).
     #[tokio::test]
     async fn get_comments_reads_each_page() {
@@ -1205,6 +1305,18 @@ mod coverage_tests {
         assert!(lines[1].contains("?state=all"), "{}", lines[1]);
         assert!(lines[2].contains("?state=open"), "{}", lines[2]);
         assert_eq!(lines[3], "GET /repos/o/r/issues HTTP/1.1");
+    }
+
+    /// Before, an empty text was sent as one label with no name.
+    #[tokio::test]
+    async fn tool_list_issues_leaves_out_empty_labels() {
+        let (port, log) = serve(vec![("GET /repos/o/r/issues", 200, "[]".to_string())]);
+        let tools = Box::new(gh(port)).into_tools();
+        for labels in ["", " , ", "a,,b,"] {
+            tools[1].execute(json!({ "labels": labels })).await.unwrap();
+        }
+        let want = ["", "", "?labels=a,b"].map(|q| format!("GET /repos/o/r/issues{q} HTTP/1.1"));
+        assert_eq!(request_lines(&log), want);
     }
 
     #[tokio::test]
