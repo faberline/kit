@@ -906,4 +906,51 @@ mod tests {
         let r = f_oneway(&[&[1.0, 1.01, 0.99, 1.0], &[100.0, 100.01, 99.99, 100.0]]);
         assert!(r.pvalue > 0.0 && r.pvalue < 1e-12, "p = {}", r.pvalue);
     }
+
+    /// The statistic is exact also when the values are far from 0 (#1705). The expected values
+    /// are those of rational arithmetic on the same floats.
+    #[test]
+    fn f_oneway_is_exact_far_from_zero() {
+        for t in [1e9, 1.7e12, -1.7e12] {
+            let check = |groups: &[&[f64]], want: f64| {
+                let f = f_oneway(groups).statistic;
+                assert!(
+                    ((f - want) / want).abs() < 1e-12,
+                    "t = {t}: {f}, expected {want}"
+                );
+            };
+            let at = |offsets: &[f64]| offsets.iter().map(|x| t + x).collect::<Vec<f64>>();
+            check(&[&at(&[0.0, 1.0, 3.0]), &at(&[1.0, 2.0, 3.0])], 0.4);
+            check(&[&at(&[0.0, 0.0, 1.0]), &at(&[0.0, 1.0, 1.0])], 0.5);
+            let (a, b) = (at(&[0.0, 0.01, 0.03]), at(&[0.01, 0.02, 0.03]));
+            check(&[&a, &b], exact_two_groups(t, &a, &b));
+            let (a, b) = (at(&[0.0, 0.01]), at(&[0.02, 0.05, 0.04]));
+            let c = at(&[0.01, 0.01, 0.02, 0.0]);
+            let zeroed = |g: &[f64]| g.iter().map(|x| x - t).collect::<Vec<f64>>();
+            let near_zero = f_oneway(&[&zeroed(&a), &zeroed(&b), &zeroed(&c)]).statistic;
+            check(&[&a, &b, &c], near_zero);
+        }
+    }
+
+    /// The statistic of two groups near `t`. `x - t` has no rounding error for them.
+    fn exact_two_groups(t: f64, a: &[f64], b: &[f64]) -> f64 {
+        let zeroed = |g: &[f64]| g.iter().map(|x| x - t).collect::<Vec<f64>>();
+        f_oneway(&[&zeroed(a), &zeroed(b)]).statistic
+    }
+
+    /// Extreme input keeps the results that it had before #1705.
+    #[test]
+    fn f_oneway_of_extreme_input() {
+        let big = 1.7e308;
+        let f = |a: &[f64], b: &[f64]| f_oneway(&[a, b]).statistic;
+        assert_eq!(f(&[1.0, 3.0], &[2.0, 2.0]), 0.0);
+        assert!(f(&[2.0, 2.0], &[2.0, 2.0]).is_nan());
+        assert_eq!(f(&[1.0, 1.0], &[2.0, 2.0]), f64::INFINITY);
+        assert!(f(&[1.0, f64::NAN], &[2.0, 3.0]).is_nan());
+        assert!(f(&[1.0, f64::INFINITY], &[2.0, 3.0]).is_nan());
+        assert!(f(&[1.0, f64::NEG_INFINITY], &[2.0, f64::INFINITY]).is_nan());
+        // The sum of the first group overflows.
+        assert!(f(&[big, big, -big], &[0.0, 1.0]).is_nan());
+        assert_eq!(f(&[big, -big], &[0.0, 1.0]), 0.0);
+    }
 }
