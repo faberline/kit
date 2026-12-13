@@ -249,7 +249,16 @@ impl NdArray<f64> {
         }
 
         if n == 2 {
-            return Ok(self.data[0] * self.data[3] - self.data[1] * self.data[2]);
+            let [a, b, c, d] = [self.data[0], self.data[1], self.data[2], self.data[3]];
+            // `mul_add` keeps the rounding error of each product, so two close
+            // products do not cancel to noise (#1708).
+            let bc = b * c;
+            let det = a.mul_add(d, -bc) + (-b).mul_add(c, bc);
+            // A product of finite values can overflow. Then the LU form gives
+            // the result, as for larger matrices.
+            if det.is_finite() || !self.data.iter().all(|x| x.is_finite()) {
+                return Ok(det);
+            }
         }
 
         // LU decomposition for larger matrices. Only an exactly zero pivot gives
