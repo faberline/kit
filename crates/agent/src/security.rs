@@ -274,10 +274,14 @@ impl SecurityPolicy {
 
     /// Check if a shell command is allowed.
     ///
-    /// A blocked pattern refuses the command in every case. The match ignores
-    /// case, and each run of whitespace counts as one space. It is done on the
-    /// text as written and on the text without quotes and backslashes, which
-    /// the shell removes (#1705).
+    /// A command whose text has a blocked pattern is refused, also when
+    /// `allow_all_commands` is set. The match ignores case, and each run of
+    /// whitespace counts as one space. It is done on the text as written and
+    /// on the text without quotes and backslashes, which the shell removes
+    /// (#1705). It is a match of the text: the shell can still build a
+    /// blocked pattern at run time from a variable, brace expansion or a glob
+    /// (`m${E}kfs`, `m{k,}fs`). So a blocked pattern is not a security
+    /// boundary; the allow-list is.
     ///
     /// When `allow_all_commands` is set, the check is off and every other
     /// command is allowed. Otherwise the check is an allow-list: only the
@@ -285,6 +289,9 @@ impl SecurityPolicy {
     /// checked. When the check cannot parse a construct with certainty, it
     /// refuses it (fail closed):
     ///
+    /// - A command longer than 65,536 bytes, or with more than 32 wrapper
+    ///   commands nested in each other (`command command ... ls`), is
+    ///   refused, so the check ends soon and uses little stack (#1705).
     /// - A command that has a character that is not printable ASCII is
     ///   refused. Only space, tab and newline are allowed as other
     ///   characters. This refuses Unicode whitespace (for example U+00A0),
@@ -330,18 +337,45 @@ impl SecurityPolicy {
     ///   `set -k` makes an argument `NAME=VALUE` an assignment, and history
     ///   expansion replaces a `!` word with words of an earlier line.
     /// - `jobs` is refused with `-x`, which runs its arguments as a command.
+    /// - `history` is refused with an option that reads or writes a file
+    ///   (`-a`, `-n`, `-r`, `-w`), with an option letter other than `c`, `d`,
+    ///   `p` and `s`, and with a word whose text the shell can change, because
+    ///   it can become such an option (`history $X`) (#1705).
     /// - The builtins that evaluate the value of a variable as arithmetic are
     ///   refused (#1557): `let`, `read`, `mapfile`, `readarray`, `unset`,
     ///   `getopts`, the `declare` family with `-i`, `-a`, `-A` or `-n`,
-    ///   `printf -v`, `wait -p`, and `test` with `-v` or a numeric operator.
-    ///   `printf` and `wait` are refused also when the shell can make an option
-    ///   or their first operand into an option after the check, and `test`
-    ///   when it can make any word into an operator: brace expansion, a glob, a
-    ///   tilde or a `$` with no text or only `-` or `+` in front of it
-    ///   (`printf {-v,x}`, `printf ?v`, `wait -$X`, `test {-v,x}`) (#1705).
-    /// - A backslash followed by `x`, `u`, `U` or a digit is refused, in the
-    ///   text as written and in the text without quotes (`'\'044`), because
-    ///   `printf` and `echo -e` build a `$` or `(` from it at run time.
+    ///   `printf -v`, `wait -p`, and `test` with `-v`, `-R`, a numeric
+    ///   operator, `-a` or `-o`. `printf` and `wait` are refused also when the
+    ///   shell can make an option or their first operand into an option after
+    ///   the check: brace expansion, a glob, a tilde or a `$` with no text or
+    ///   only `-` or `+` in front of it (`printf {-v,x}`, `printf ?v`,
+    ///   `wait -$X`) (#1705).
+    /// - `test` is refused when the shell can make a word into one of these
+    ///   operators at a place where `test` reads an operator (#1705). The
+    ///   check follows the rules of bash for 2, 3 and 4 words, also after
+    ///   `!`: a word after a unary operator or around a binary operator is an
+    ///   operand, so `test -d ~`, `test -f "$file"` and `test "$a" = "$b"`
+    ///   pass, and `test ! x "$op" y` is refused. With 4 words that are not
+    ///   `! a b c` or `( a b )`, and with 5 or more words, test reads an
+    ///   expression, where each word is at an operator place. An unquoted variable, a glob or brace
+    ///   expansion can change the number of words, so then each word is at an
+    ///   operator place too: `test -d $dir` is refused, `test -d "$dir"`
+    ///   passes.
+    /// - The check reads each word as the shell does: quotes, backslashes,
+    ///   variables, globs, a tilde and brace expansion (#1705). A backslash in
+    ///   a word is refused before `x`, `u`, `U` or a digit, and before an
+    ///   expansion, because the check does not know the text of the expansion
+    ///   (`'\'${E}044`, `'\'*`, `{\\,a}044`). `printf` and `echo -e` build a
+    ///   `$` or `(` from such an escape at run time. The text as written is
+    ///   checked too, also in a comment. A backslash that quotes a quote is
+    ///   not in the word, so `git commit -m "bump to \"1.0\""` passes. The
+    ///   check does not see the value of a variable or the names that a glob
+    ///   finds: an escape that is fully inside them is not refused. The rules
+    ///   for the builtins that evaluate a variable keep such a `$(` from
+    ///   running.
+    /// - Brace expansion of a sequence of letters that passes the characters
+    ///   between `Z` and `a` (`{Z..a}`) is refused: it gives a backslash and a
+    ///   backtick without quotes (#1705).
     /// - Command substitution (`$(` and a backtick) and redirection (`<`, `>`,
     ///   also process substitution) are refused.
     /// - Parentheses (`(` and `)`) are refused. They can define a shell
@@ -352,10 +386,12 @@ impl SecurityPolicy {
     ///   here-documents are refused by the rules above, so a command inside
     ///   them never runs.
     ///
-    /// The check does not parse quotes. A control character inside quotes
-    /// also splits the command, so such a command can be refused although
-    /// the shell would run only allowed commands. It is never allowed by
-    /// mistake for that reason.
+    /// The split into commands for the allow-list does not parse quotes. A
+    /// control character inside quotes also splits the command, so such a
+    /// command can be refused although the shell would run only allowed
+    /// commands. It is never allowed by mistake for that reason. The checks
+    /// of escapes, `test` and `history` read the words as the shell does, and
+    /// also each part of that split.
     pub fn check_command(&self, command: &str) -> AgentResult<()> {
         let normalized = collapse_whitespace(&command.to_lowercase());
         // The shell removes quotes and backslashes, so they do not hide a pattern.
@@ -373,6 +409,13 @@ impl SecurityPolicy {
 
         if self.allow_all_commands {
             return Ok(());
+        }
+
+        if command.len() > MAX_COMMAND_BYTES {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Command has {} bytes, more than the limit of {MAX_COMMAND_BYTES} bytes",
+                command.len()
+            )));
         }
 
         if command.contains("$(") || command.contains(['`', '<', '>']) {
@@ -406,25 +449,46 @@ impl SecurityPolicy {
             )));
         }
 
-        // A quote between the backslash and the letter or digit hides the
-        // escape from the raw text, and the shell removes the quote (#1705).
-        let without_quotes = command.replace(['\'', '"'], "");
-        if [command, without_quotes.as_str()].iter().any(|text| {
-            text.as_bytes()
-                .windows(2)
-                .any(|w| w[0] == b'\\' && matches!(w[1], b'x' | b'u' | b'U' | b'0'..=b'9'))
-        }) {
+        // The text as written, and the words that the shell gives: a quote
+        // between the backslash and the letter or digit hides the escape from
+        // the text, and the shell removes the quote (#1705).
+        let in_text = command
+            .as_bytes()
+            .windows(2)
+            .any(|w| w[0] == b'\\' && matches!(w[1], b'x' | b'u' | b'U' | b'0'..=b'9'));
+        if in_text || builds_an_escape(command) {
             return Err(AgentError::CommandNotAllowed(format!(
                 "A backslash escape that can build a shell metacharacter at run time is not allowed: '{}'",
                 command
             )));
         }
 
-        for part in command.split([';', '&', '|', '\n']) {
+        if sequence_gives_a_metacharacter(command) {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Brace expansion that gives a backslash or a backtick is not allowed: '{}'",
+                command
+            )));
+        }
+
+        let raw_parts = command.split([';', '&', '|', '\n']);
+        for part in raw_parts.clone() {
             if let Some(reason) = evaluates_variable(part) {
                 return Err(AgentError::CommandNotAllowed(format!(
                     "{} evaluates the value of a variable as arithmetic and can run a command: '{}'",
                     reason, command
+                )));
+            }
+        }
+
+        // The commands that the shell reads, and each part as written, because
+        // the check of the other rules reads the parts (#1705).
+        let commands = shell_words(command, true)
+            .into_iter()
+            .chain(raw_parts.flat_map(|part| shell_words(part, false)));
+        for words in commands {
+            if let Some(reason) = reads_a_file_or_an_operator(&words) {
+                return Err(AgentError::CommandNotAllowed(format!(
+                    "{reason} is not allowed: '{command}'"
                 )));
             }
         }
@@ -440,7 +504,7 @@ impl SecurityPolicy {
             ));
         }
         for words in &parts {
-            self.check_simple_command(words)?;
+            self.check_simple_command(words, 0)?;
         }
         Ok(())
     }
@@ -448,11 +512,17 @@ impl SecurityPolicy {
     /// Check one simple command. Its name must be a plain command name in
     /// `allowed_commands`, and it must not hide a command (see
     /// `inner_command`). The command that it runs, if any, must pass this
-    /// check too.
-    fn check_simple_command(&self, words: &[&str]) -> AgentResult<()> {
+    /// check too, one level deeper. More than `MAX_WRAPPER_DEPTH` levels are
+    /// refused (#1705).
+    fn check_simple_command(&self, words: &[&str], depth: usize) -> AgentResult<()> {
         let Some((&name, args)) = words.split_first() else {
             return Ok(());
         };
+        if depth > MAX_WRAPPER_DEPTH {
+            return Err(AgentError::CommandNotAllowed(format!(
+                "Command nests more than {MAX_WRAPPER_DEPTH} wrapper commands"
+            )));
+        }
         if !is_plain_command_name(name) {
             return Err(AgentError::CommandNotAllowed(format!(
                 "Command '{name}' is not a plain command name"
@@ -466,7 +536,7 @@ impl SecurityPolicy {
         let inner = inner_command(name, args).map_err(|reason| {
             AgentError::CommandNotAllowed(format!("Command '{name}' is not allowed: {reason}"))
         })?;
-        self.check_simple_command(inner)
+        self.check_simple_command(inner, depth + 1)
     }
 
     /// Check if a tool requires approval
@@ -573,7 +643,7 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
     let raw_args = &raw[at + 1..];
     // An option or the first operand that the shell can make into an option
     // after the check (#1705).
-    let made_option = || option_words(raw_args).any(|w| can_make_option(w, true));
+    let made_option = || option_words(raw_args).any(can_make_option);
     // The options of a builtin end at `--` or at the first other word.
     let options = || {
         args.iter()
@@ -594,20 +664,12 @@ fn evaluates_variable(part: &str) -> Option<&'static str> {
             (first_is_variable || options().any(|a| a.contains('v')) || made_option())
                 .then_some("printf -v")
         }
-        "test" | "[" | "[[" => {
-            let operator = |a: &String| {
-                matches!(
-                    a.as_str(),
-                    "-v" | "-R" | "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" | "-a" | "-o"
-                )
-            };
-            let variable_operator = (args.len() >= 2 && args[0].starts_with('$'))
-                || (args.len() >= 3 && args[1].starts_with('$'));
-            // Each word of `test` can be an operator.
-            let made_operator = raw_args.iter().any(|w| can_make_option(w, false));
-            (args.iter().any(operator) || variable_operator || made_operator)
-                .then_some("test -v or a numeric test")
-        }
+        // `reads_a_file_or_an_operator` checks the words that the shell can
+        // change at the places where `test` reads an operator (#1705).
+        "test" | "[" | "[[" => args
+            .iter()
+            .any(|a| TEST_REFUSED.contains(&a.as_str()))
+            .then_some("test -v or a numeric test"),
         _ => None,
     }
 }
@@ -624,15 +686,14 @@ fn option_words<'a>(args: &'a [&'a str]) -> impl Iterator<Item = &'a str> + 'a {
     })
 }
 
-/// True when the shell can change `word` after the check into an option
-/// (`-v`) or into more words. That is the case when brace expansion, a glob
-/// or a tilde has no literal text in front of it, or only text that starts
-/// with `-` or `+`: `{-v,x}`, `?v`, `-[v]`. A `$`, also inside double quotes,
-/// counts in the same way (`-$X`, `-"$X"`); with no text in front of it
-/// (`$X`), it counts only when `bare_variable` is set. A backslash and quotes
-/// make the next characters literal text. A word that a quote leaves open
-/// goes on after a space, so its text is not empty (#1705).
-fn can_make_option(word: &str, bare_variable: bool) -> bool {
+/// True when the shell can change `word` of `printf` or `wait` after the
+/// check into an option (`-v`) or into more words. That is the case when
+/// brace expansion, a glob, a tilde or a `$` (also inside double quotes) has
+/// no literal text in front of it, or only text that starts with `-` or `+`:
+/// `{-v,x}`, `?v`, `-[v]`, `$X`, `-"$X"`. A backslash and quotes make the
+/// next characters literal text. A word that a quote leaves open goes on
+/// after a space, so its text is not empty (#1705).
+fn can_make_option(word: &str) -> bool {
     let mut text = String::new();
     let mut quote = None;
     let mut chars = word.chars();
@@ -640,13 +701,7 @@ fn can_make_option(word: &str, bare_variable: bool) -> bool {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), _) if c == q => quote = None,
-            (Some('"') | None, '$') => {
-                return if text.is_empty() {
-                    bare_variable
-                } else {
-                    option_like(&text)
-                };
-            }
+            (Some('"') | None, '$') => return text.is_empty() || option_like(&text),
             (Some(_), _) => text.push(c),
             (None, '\'' | '"') => quote = Some(c),
             (None, '\\') => text.extend(chars.next()),
@@ -662,6 +717,350 @@ fn can_make_option(word: &str, bare_variable: bool) -> bool {
 fn is_plain_command_name(word: &str) -> bool {
     word.bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+}
+
+/// The longest command that the allow-list check reads, in bytes. A longer
+/// command is refused, so the check ends soon (#1705).
+const MAX_COMMAND_BYTES: usize = 65_536;
+
+/// The most wrapper commands (`command`, `env`, `time`, ...) that one
+/// command can nest. The check of a wrapper calls itself for the command
+/// that the wrapper runs, so a deeper chain is refused before it uses much
+/// stack (#1705).
+const MAX_WRAPPER_DEPTH: usize = 32;
+
+/// A piece of a word as the shell reads it (#1705).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    /// A character that the shell gives as it is, after quote removal.
+    Char(char),
+    /// An unquoted character that makes the shell expand the word: a glob
+    /// (`*`, `?`, `[`), a tilde, or a brace of brace expansion (`{`, and `,`
+    /// and `}` inside it). The check does not know the text that it gives.
+    Pattern(char),
+    /// A variable (`$NAME`, `${NAME}`, `$1`, ...). The check does not know
+    /// its value. Inside double quotes (`quoted`) the value stays in one
+    /// word; without them the shell can split it into more words or none.
+    Variable { quoted: bool },
+}
+
+/// The words of the simple commands that the shell is building.
+#[derive(Default)]
+struct Words {
+    commands: Vec<Vec<Vec<Piece>>>,
+    command: Vec<Vec<Piece>>,
+    word: Option<Vec<Piece>>,
+    braces: usize,
+}
+
+impl Words {
+    fn push(&mut self, piece: Piece) {
+        self.word.get_or_insert_with(Vec::new).push(piece);
+    }
+
+    fn end_word(&mut self) {
+        self.command.extend(self.word.take());
+        self.braces = 0;
+    }
+
+    fn end_command(&mut self) {
+        self.end_word();
+        if !self.command.is_empty() {
+            self.commands.push(std::mem::take(&mut self.command));
+        }
+    }
+}
+
+/// The index after the variable that starts after a `$` at `at`, or `None`
+/// when the `$` starts no variable.
+fn variable_end(chars: &[char], at: usize) -> Option<usize> {
+    let name = |c: &&char| c.is_ascii_alphanumeric() || **c == '_';
+    match chars.get(at)? {
+        '{' => Some(
+            chars[at..]
+                .iter()
+                .position(|&c| c == '}')
+                .map_or(chars.len(), |end| at + end + 1),
+        ),
+        c if c.is_ascii_alphabetic() || *c == '_' => {
+            Some(at + chars[at..].iter().take_while(name).count())
+        }
+        c if c.is_ascii_digit() || "@*#?$!-".contains(*c) => Some(at + 1),
+        _ => None,
+    }
+}
+
+/// Read `text` as the shell reads the words of its simple commands: quotes,
+/// backslashes, a backslash before a newline, variables, globs, a tilde and
+/// brace expansion (#1705). An unquoted `;`, `&`, `|` or newline ends a
+/// command. `(`, `)`, `<` and `>` end one too; the check refuses them
+/// before. With `comments`, an unquoted `#` at the start of a word starts a
+/// comment up to the newline, as in the shell; without it, `#` is a
+/// character, so the words of a comment count too. A quote that is not
+/// closed goes on to the end of the text.
+fn shell_words(text: &str, comments: bool) -> Vec<Vec<Vec<Piece>>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut words = Words::default();
+    let mut at = 0;
+    while let Some(&c) = chars.get(at) {
+        at += 1;
+        match c {
+            ' ' | '\t' => words.end_word(),
+            '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>' => words.end_command(),
+            '#' if comments && words.word.is_none() => {
+                while chars.get(at).is_some_and(|&c| c != '\n') {
+                    at += 1;
+                }
+            }
+            // A backslash before a newline, or at the end, gives nothing.
+            '\\' => {
+                if let Some(&next) = chars.get(at) {
+                    at += 1;
+                    if next != '\n' {
+                        words.push(Piece::Char(next));
+                    }
+                }
+            }
+            '\'' => {
+                words.word.get_or_insert_with(Vec::new);
+                while let Some(&inner) = chars.get(at).filter(|&&inner| inner != '\'') {
+                    words.push(Piece::Char(inner));
+                    at += 1;
+                }
+                at += 1;
+            }
+            '"' => {
+                words.word.get_or_insert_with(Vec::new);
+                while let Some(&inner) = chars.get(at).filter(|&&inner| inner != '"') {
+                    at += 1;
+                    match (inner, chars.get(at)) {
+                        ('\\', Some('\n')) => at += 1,
+                        ('\\', Some(&next)) if "$`\"\\".contains(next) => {
+                            words.push(Piece::Char(next));
+                            at += 1;
+                        }
+                        ('$', _) if variable_end(&chars, at).is_some() => {
+                            at = variable_end(&chars, at).unwrap_or(at);
+                            words.push(Piece::Variable { quoted: true });
+                        }
+                        _ => words.push(Piece::Char(inner)),
+                    }
+                }
+                at += 1;
+            }
+            '$' if variable_end(&chars, at).is_some() => {
+                at = variable_end(&chars, at).unwrap_or(at);
+                words.push(Piece::Variable { quoted: false });
+            }
+            '*' | '?' | '[' | '~' => words.push(Piece::Pattern(c)),
+            '{' => {
+                words.braces += 1;
+                words.push(Piece::Pattern(c));
+            }
+            '}' | ',' if words.braces > 0 => {
+                words.braces -= usize::from(c == '}');
+                words.push(Piece::Pattern(c));
+            }
+            _ => words.push(Piece::Char(c)),
+        }
+    }
+    words.end_command();
+    words.commands
+}
+
+/// True when a word that the shell gives has a backslash that `printf` and
+/// `echo -e` can read as an escape (#1557, #1705): a backslash before `x`,
+/// `u`, `U` or a digit, or before an expansion. The check does not know the
+/// text of an expansion, so it can start with such a letter or digit
+/// (`'\'${E}044`, `'\'*`, `{\\,a}044`). The words of a comment count too.
+fn builds_an_escape(command: &str) -> bool {
+    shell_words(command, false).iter().flatten().any(|word| {
+        word.windows(2).any(|pair| {
+            matches!(
+                pair,
+                [
+                    Piece::Char('\\'),
+                    Piece::Char('x' | 'u' | 'U' | '0'..='9')
+                        | Piece::Pattern(_)
+                        | Piece::Variable { .. }
+                ]
+            )
+        })
+    })
+}
+
+/// True when a word has brace expansion of a sequence of letters that
+/// passes the characters between `Z` and `a`: `[`, `\`, `]`, `^`, `_` and a
+/// backtick (`{Z..a}`, `{a..Z}`). The shell gives them without quotes, so
+/// they can build an escape or a command substitution that the check does
+/// not see in the text (#1705).
+fn sequence_gives_a_metacharacter(command: &str) -> bool {
+    shell_words(command, false).iter().flatten().any(|word| {
+        word.windows(5).any(|five| match five {
+            [Piece::Pattern('{'), Piece::Char(a), Piece::Char('.'), Piece::Char('.'), Piece::Char(b)] => {
+                a.is_ascii_alphabetic() && b.is_ascii_alphabetic() && a.min(b) <= &'Z' && a.max(b) >= &'a'
+            }
+            _ => false,
+        })
+    })
+}
+
+/// The text of `word` when the shell gives it as it is: each piece is a
+/// character.
+fn known(word: &[Piece]) -> Option<String> {
+    word.iter()
+        .map(|piece| match piece {
+            Piece::Char(c) => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Find a builtin in one simple command, after the wrappers, that the shell
+/// can make read or write a file or evaluate a variable from words that the
+/// check reads (#1705):
+///
+/// - `test` with an operator of `TEST_REFUSED` at a place where it reads an
+///   operator (see `test_reads_a_refused_operator`).
+/// - `history` with an option that reads or writes a file (see
+///   `history_uses_a_file`).
+fn reads_a_file_or_an_operator(words: &[Vec<Piece>]) -> Option<&'static str> {
+    let mut at = 0;
+    let text = |at: usize| words.get(at).and_then(|word| known(word));
+    while text(at).is_some_and(|w| WRAPPERS.contains(&w.as_str())) {
+        at += 1;
+        while text(at).is_some_and(|w| w.starts_with('-') || w.contains('=')) {
+            at += 1;
+        }
+    }
+    let args = words.get(at + 1..)?;
+    match text(at)?.as_str() {
+        "test" => test_reads_a_refused_operator(args)
+            .then_some("test with a word that the shell can make into -v or a numeric operator"),
+        "history" => history_uses_a_file(args)
+            .then_some("history with an option that reads or writes a file"),
+        _ => None,
+    }
+}
+
+/// The operators of `test` that the check refuses: `-v` and `-R` evaluate a
+/// subscript as arithmetic, and the numeric operators, `-a` and `-o` follow
+/// the same rule (#1557).
+const TEST_REFUSED: [&str; 10] = [
+    "-v", "-R", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-a", "-o",
+];
+
+/// True when the shell can give `word` as one of `texts`, or as more words
+/// of which one is in `texts`. A character must be equal. Other pieces can
+/// give any text: a quoted variable, a `*` or a `?`; brace expansion from
+/// the first brace to the last one; a bracket expression (`[-]v`) to the end
+/// of the word; a tilde up to the next `/` (`~user`). An unquoted variable
+/// can split into words with any text.
+fn may_give(word: &[Piece], texts: &[&str]) -> bool {
+    if word.contains(&Piece::Variable { quoted: false }) {
+        return true;
+    }
+    let close = word.iter().rposition(|p| *p == Piece::Pattern('}'));
+    let mut pattern: Vec<Option<char>> = Vec::new();
+    let mut at = 0;
+    while let Some(piece) = word.get(at) {
+        at = match piece {
+            Piece::Pattern('{') => close
+                .filter(|&close| close > at)
+                .map_or(word.len(), |close| close + 1),
+            Piece::Pattern('[') => word.len(),
+            Piece::Pattern('~') => {
+                at + 1
+                    + word[at + 1..]
+                        .iter()
+                        .take_while(|p| **p != Piece::Char('/'))
+                        .count()
+            }
+            _ => at + 1,
+        };
+        let next = match piece {
+            Piece::Char(c) => Some(*c),
+            _ => None,
+        };
+        if next.is_some() || pattern.last() != Some(&None) {
+            pattern.push(next);
+        }
+    }
+    texts.iter().any(|text| matches_pattern(&pattern, text))
+}
+
+/// True when `text` matches `pattern`, where `None` matches any text. Each
+/// `None` is alone (no two follow each other), and the search stops when
+/// `pattern` has more characters than `text`, so a long word ends soon.
+fn matches_pattern(pattern: &[Option<char>], text: &str) -> bool {
+    if pattern.iter().flatten().count() > text.len() {
+        return false;
+    }
+    match pattern.split_first() {
+        None => text.is_empty(),
+        Some((None, rest)) => (0..=text.len()).any(|at| matches_pattern(rest, &text[at..])),
+        Some((Some(c), rest)) => text
+            .strip_prefix(*c)
+            .is_some_and(|rest_text| matches_pattern(rest, rest_text)),
+    }
+}
+
+/// True when `test` with the words `args` can read an operator of
+/// `TEST_REFUSED` at a place where it reads an operator (#1705). The rules
+/// of bash for each number of words:
+///
+/// - 0 or 1 word: no operator.
+/// - 2 words: the first is `!` or a unary operator.
+/// - 3 words: the second is a binary operator, or the second is a unary
+///   operator after `!`. The first and the last are operands.
+/// - 4 words: after a first `!`, the third word is the operator of the 3
+///   words that follow; between `(` and `)`, the second word is. Otherwise
+///   test reads all 4 words as an expression.
+/// - 5 or more words: an expression, where each word can be an operator.
+///
+/// When the shell can change the number of words (an unquoted variable, a
+/// glob or brace expansion), each word can be at each place.
+fn test_reads_a_refused_operator(args: &[Vec<Piece>]) -> bool {
+    let refused = |word: &Vec<Piece>| may_give(word, &TEST_REFUSED);
+    let any_refused = || args.iter().any(refused);
+    let one_word = |word: &Vec<Piece>| {
+        word.iter().all(|piece| {
+            matches!(
+                piece,
+                Piece::Char(_) | Piece::Pattern('~') | Piece::Variable { quoted: true }
+            )
+        })
+    };
+    if !args.iter().all(one_word) {
+        return any_refused();
+    }
+    match args {
+        [] | [_] => false,
+        [first, _] => refused(first),
+        [_, second, _] => refused(second),
+        [first, second, third, fourth] => {
+            let is = |word: &Vec<Piece>, text: &str| known(word).as_deref() == Some(text);
+            let expression = !is(first, "!") && !(is(first, "(") && is(fourth, ")"));
+            (may_give(first, &["!"]) && refused(third))
+                || (may_give(first, &["("]) && may_give(fourth, &[")"]) && refused(second))
+                || (expression && any_refused())
+        }
+        _ => any_refused(),
+    }
+}
+
+/// True when `history` with the words `args` can read or write a file: an
+/// option with `a`, `n`, `r` or `w`, or a letter that the check does not
+/// know (#1705). Only `-c`, `-d`, `-p`, `-s` and `--` pass. A word whose
+/// text the check does not know is refused, because the shell can make it
+/// into such an option (`history $X`, `history -d 1 $X`).
+fn history_uses_a_file(args: &[Vec<Piece>]) -> bool {
+    args.iter().any(|word| match known(word) {
+        None => true,
+        Some(text) => text
+            .strip_prefix('-')
+            .is_some_and(|letters| letters != "-" && !letters.chars().all(|c| "cdps".contains(c))),
+    })
 }
 
 /// Commands that `check_command` refuses also when they are in
@@ -3215,13 +3614,12 @@ mod tests {
     /// removes them before the command runs (#1705).
     #[test]
     fn a_word_can_make_an_option_only_where_the_shell_changes_it() {
-        for word in ["{-v,x}", "?v", "-[v]", "-$X", "-\"$X\""] {
-            assert!(can_make_option(word, false), "{word}");
+        for word in ["{-v,x}", "?v", "-[v]", "-$X", "-\"$X\"", "$X", "\"$X\""] {
+            assert!(can_make_option(word), "{word}");
         }
-        for word in ["abc", "a{b}", "'{-v}'", "\\{-v,x}", "a$X", "$X"] {
-            assert!(!can_make_option(word, false), "{word}");
+        for word in ["abc", "a{b}", "'{-v}'", "\\{-v,x}", "a$X"] {
+            assert!(!can_make_option(word), "{word}");
         }
-        assert!(can_make_option("\"$X\"", true));
     }
 
     #[test]
@@ -3254,7 +3652,7 @@ mod tests {
         "time", "ls",
     ];
 
-    fn shell_words() -> SecurityPolicy {
+    fn word_policy() -> SecurityPolicy {
         SecurityPolicy::builder()
             .with_allowed_commands(SHELL_WORDS.iter().map(|c| c.to_string()).collect())
             .build()
@@ -3264,7 +3662,7 @@ mod tests {
     /// gives, so it cannot start an escape.
     #[test]
     fn check_command_allows_an_escaped_quote_before_a_letter_or_a_digit() {
-        let policy = shell_words();
+        let policy = word_policy();
         for command in [
             r#"git commit -m "bump to \"1.0\"""#,
             r#"echo "say \"x\" y""#,
@@ -3287,7 +3685,7 @@ mod tests {
     /// check does not know that value, so it refuses the backslash (#1705).
     #[test]
     fn check_command_refuses_a_backslash_before_an_expansion() {
-        let policy = shell_words();
+        let policy = word_policy();
         for command in [
             r#"printf '%b' '\'${E}044"#,
             r#"printf '%b' '\'"$E"044"#,
@@ -3325,7 +3723,7 @@ mod tests {
     /// backtick, which the check does not see in the text (#1705).
     #[test]
     fn check_command_refuses_a_brace_sequence_that_gives_a_backslash() {
-        let policy = shell_words();
+        let policy = word_policy();
         for command in [
             "echo {Z..a}touch{Z..a}",
             "printf '%b' {A..z}044",
@@ -3375,7 +3773,7 @@ mod tests {
     /// stays one operand (#1705).
     #[test]
     fn check_command_allows_a_test_operand_that_the_shell_changes() {
-        let policy = shell_words();
+        let policy = word_policy();
         for command in [
             "test -d ~",
             "test -e ~/x",
@@ -3416,7 +3814,7 @@ mod tests {
         ] {
             refused(SHELL_WORDS, command);
         }
-        let policy = shell_words();
+        let policy = word_policy();
         for command in [
             "history",
             "history 20",
@@ -3434,7 +3832,7 @@ mod tests {
     /// ends soon and uses little stack (#1705).
     #[test]
     fn check_command_refuses_a_command_above_the_limits() {
-        let policy = shell_words();
+        let policy = word_policy();
         let deep = format!("{}ls", "command ".repeat(100_000));
         let err = policy.check_command(&deep).unwrap_err();
         assert!(matches!(err, AgentError::CommandNotAllowed(_)), "{err:?}");
@@ -3456,5 +3854,260 @@ mod tests {
         assert!(policy
             .check_command(&format!("echo {}", "a".repeat(60_000)))
             .is_ok());
+    }
+
+    /// The words of `shell_words`, with `<c>` for a pattern, `<$>` for a
+    /// variable and `<"$>` for a quoted variable.
+    fn rendered(text: &str, comments: bool) -> Vec<Vec<String>> {
+        shell_words(text, comments)
+            .iter()
+            .map(|command| {
+                command
+                    .iter()
+                    .map(|word| {
+                        word.iter()
+                            .map(|piece| match piece {
+                                Piece::Char(c) => c.to_string(),
+                                Piece::Pattern(c) => format!("<{c}>"),
+                                Piece::Variable { quoted: false } => "<$>".to_string(),
+                                Piece::Variable { quoted: true } => "<\"$>".to_string(),
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shell_words_reads_quotes_and_expansions_as_the_shell_does() {
+        for (text, comments, words) in [
+            ("a  b\tc", true, vec![vec!["a", "b", "c"]]),
+            (
+                "a;b&c|d\ne(f)g<h>i",
+                true,
+                vec![
+                    vec!["a"],
+                    vec!["b"],
+                    vec!["c"],
+                    vec!["d"],
+                    vec!["e"],
+                    vec!["f"],
+                    vec!["g"],
+                    vec!["h"],
+                    vec!["i"],
+                ],
+            ),
+            (";; a ;", true, vec![vec!["a"]]),
+            (
+                "'a b' \"c d\" '' \"\"",
+                true,
+                vec![vec!["a b", "c d", "", ""]],
+            ),
+            ("a\\ b \\'c \\\\", true, vec![vec!["a b", "'c", "\\"]]),
+            ("a\\\nb c\\", true, vec![vec!["ab", "c"]]),
+            (
+                "\"\\$ \\` \\\" \\\\ \\x \\\n.\"",
+                true,
+                vec![vec!["$ ` \" \\ \\x ."]],
+            ),
+            (
+                "$X ${X} $1 $? \"$X\" \"${X}x\" $ \"$\" $'a' ${X",
+                true,
+                vec![vec![
+                    "<$>", "<$>", "<$>", "<$>", "<\"$>", "<\"$>x", "$", "$", "$a", "<$>",
+                ]],
+            ),
+            (
+                "* ? [a] ~ ~/x a~",
+                true,
+                vec![vec!["<*>", "<?>", "<[>a]", "<~>", "<~>/x", "a<~>"]],
+            ),
+            (
+                "{a,b} a,b } {a{b,c}} x",
+                true,
+                vec![vec!["<{>a<,>b<}>", "a,b", "}", "<{>a<{>b<,>c<}><}>", "x"]],
+            ),
+            ("a #b c\nd", true, vec![vec!["a"], vec!["d"]]),
+            ("a #b c\nd", false, vec![vec!["a", "#b", "c"], vec!["d"]]),
+            ("a#b ''#c", true, vec![vec!["a#b", "#c"]]),
+            ("'open", true, vec![vec!["open"]]),
+            ("\"open $X", true, vec![vec!["open <\"$>"]]),
+        ] {
+            let expected: Vec<Vec<String>> = words
+                .iter()
+                .map(|command| command.iter().map(|w| w.to_string()).collect())
+                .collect();
+            assert_eq!(rendered(text, comments), expected, "{text:?}");
+        }
+        assert!(shell_words("", true).is_empty());
+        assert!(shell_words("# only a comment", true).is_empty());
+    }
+
+    #[test]
+    fn variable_end_finds_the_end_of_each_form() {
+        let chars: Vec<char> = "${AB}c".chars().collect();
+        assert_eq!(variable_end(&chars, 1), Some(5));
+        let chars: Vec<char> = "$AB_1-".chars().collect();
+        assert_eq!(variable_end(&chars, 1), Some(5));
+        let chars: Vec<char> = "$12".chars().collect();
+        assert_eq!(variable_end(&chars, 1), Some(2));
+        let chars: Vec<char> = "${AB".chars().collect();
+        assert_eq!(variable_end(&chars, 1), Some(4));
+        for text in ["$", "$'", "$ ", "$\""] {
+            let chars: Vec<char> = text.chars().collect();
+            assert_eq!(variable_end(&chars, 1), None, "{text:?}");
+        }
+    }
+
+    fn word(text: &str) -> Vec<Piece> {
+        shell_words(&format!("x {text}"), true)[0][1].clone()
+    }
+
+    #[test]
+    fn may_give_matches_the_text_that_the_shell_can_give() {
+        for (text, gives) in [
+            ("-v", true),
+            ("x", false),
+            ("\"$X\"", true),
+            ("-\"$X\"", true),
+            ("a\"$X\"", false),
+            ("\"$X\"/x", false),
+            ("x$X", true),
+            ("*", true),
+            ("./*", false),
+            ("?v", true),
+            ("[-]v", true),
+            ("a[-]v", false),
+            ("~", true),
+            ("~-v", true),
+            ("~/x", false),
+            ("{-v,x}", true),
+            ("a{-v,x}", false),
+            ("{a,b}-v", true),
+            ("{a,b}x", false),
+            ("{x", true),
+            ("-\"$X\"\"$X\"v", true),
+            ("-\"$X\"\"$X\"q", false),
+        ] {
+            assert_eq!(may_give(&word(text), &["-v"]), gives, "{text}");
+        }
+        let long = "\"$X\"a".repeat(10_000);
+        assert!(!may_give(&word(&long), &["-v", "-eq"]));
+        assert!(matches_pattern(&[None, Some('q'), None], "-eq"));
+        assert!(!matches_pattern(&[Some('a')], ""));
+        assert!(!matches_pattern(&[Some('a'), Some('b')], "a"));
+        assert!(matches_pattern(&[], ""));
+        assert!(!matches_pattern(&[], "a"));
+    }
+
+    fn words(text: &str) -> Vec<Vec<Piece>> {
+        shell_words(text, true).remove(0)
+    }
+
+    #[test]
+    fn test_reads_an_operator_at_the_places_of_bash() {
+        for (args, reads) in [
+            ("", false),
+            ("\"$X\"", false),
+            ("-f \"$X\"", false),
+            ("\"$X\" x", true),
+            ("x \"$X\" y", true),
+            ("\"$X\" = ~", false),
+            ("! \"$X\" x", true),
+            ("! -f \"$X\"", false),
+            ("! x \"$X\" y", true),
+            ("! \"$X\" = y", false),
+            ("\"$X\" x y z", true),
+            ("x -f y z", false),
+            ("\"$X\" -f y \"$X\"", true),
+            ("-f x -a -f y", true),
+            ("-f x = -f y", false),
+            ("-d $X", true),
+            ("-f ./*", false),
+            ("* x", true),
+        ] {
+            let words = words(&format!("test {args}"));
+            assert_eq!(test_reads_a_refused_operator(&words[1..]), reads, "{args}");
+        }
+    }
+
+    #[test]
+    fn history_uses_a_file_with_the_options_that_read_or_write_one() {
+        for (args, uses) in [
+            ("", false),
+            ("-c", false),
+            ("-d 5", false),
+            ("-ps x y", false),
+            ("--", false),
+            ("-", false),
+            ("x -w", true),
+            ("-w", true),
+            ("-a", true),
+            ("-cn", true),
+            ("-r", true),
+            ("-x", true),
+            ("\"$X\"", true),
+            ("~", true),
+        ] {
+            let words = words(&format!("history {args}"));
+            assert_eq!(history_uses_a_file(&words[1..]), uses, "{args}");
+        }
+    }
+
+    #[test]
+    fn reads_a_file_or_an_operator_looks_past_the_wrappers() {
+        for (command, refused) in [
+            ("history -w", true),
+            ("command history -w", true),
+            ("env A=1 -i history -w", true),
+            ("time -p test ! x \"$X\" y", true),
+            ("command", false),
+            ("command -v", false),
+            ("ls -w", false),
+            ("\"$X\" -w", false),
+            ("test -f x", false),
+            ("history", false),
+        ] {
+            assert_eq!(
+                reads_a_file_or_an_operator(&words(command)).is_some(),
+                refused,
+                "{command}"
+            );
+        }
+        assert_eq!(known(&word("a'b'")), Some("ab".to_string()));
+        assert_eq!(known(&word("a*")), None);
+    }
+
+    #[test]
+    fn the_escape_and_sequence_checks_read_the_words() {
+        for (command, escape) in [
+            ("printf '\\'${E}0", true),
+            ("echo \\\\x", true),
+            ("echo '\\'*", true),
+            ("echo {\\\\,a}0", true),
+            ("echo \\\"0", false),
+            ("echo '\\'a$E", false),
+            ("echo x # '\\'1", true),
+        ] {
+            assert_eq!(builds_an_escape(command), escape, "{command}");
+        }
+        for (command, sequence) in [
+            ("echo {Z..a}", true),
+            ("echo {a..Z}", true),
+            ("echo {A..z}x", true),
+            ("echo {a..z}", false),
+            ("echo {A..Z}", false),
+            ("echo {1..9}", false),
+            ("echo {Z,a}", false),
+            ("echo {Z..1}", false),
+            ("echo {1..a}", false),
+        ] {
+            assert_eq!(
+                sequence_gives_a_metacharacter(command),
+                sequence,
+                "{command}"
+            );
+        }
     }
 }
