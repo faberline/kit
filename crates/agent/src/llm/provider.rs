@@ -46,6 +46,12 @@ pub struct CompletionRequest {
     pub response_schema: Option<serde_json::Value>,
 
     /// Provider-specific extra request fields, keyed by field name.
+    ///
+    /// The built-in providers add each one to the top level of the request body, for example
+    /// `output_config` for Claude, `seed` for OpenAI or `safetySettings` for Gemini. A field that
+    /// the provider makes from the other fields of this struct does not change, but an extra
+    /// object such as `generationConfig` adds its other inner fields. Gemini reads
+    /// `response_mime_type` and `response_schema` as a part of `generationConfig`.
     #[serde(default)]
     pub extras: HashMap<String, serde_json::Value>,
 }
@@ -78,6 +84,9 @@ pub struct CompletionResponse {
     /// `ClaudeProvider` gives `unknown` for a reason that it does not know and for `pause_turn`,
     /// and the reply has the text up to there. `GeminiProvider` returns an error for a reason that
     /// it does not know, because Gemini then sends no usable text.
+    ///
+    /// A reply with tool calls has `tool_calls` from Claude and OpenAI, but `stop` from Gemini, in
+    /// a stream too. Read `tool_calls` to know if the model calls a tool.
     pub finish_reason: String,
     /// Token counts for this call.
     pub usage: TokenUsage,
@@ -87,6 +96,25 @@ pub struct CompletionResponse {
     /// Provider-specific extra response fields, keyed by field name.
     #[serde(default)]
     pub metadata: HashMap<String, serde_json::Value>,
+}
+
+/// Adds the `extras` of the request to `body`. A field that `body` has, or a name in `own`, stays.
+/// When both are objects, the extra one adds the inner fields that `body` does not have.
+pub(super) fn add_extras(body: &mut serde_json::Value, request: &CompletionRequest, own: &[&str]) {
+    for (name, value) in &request.extras {
+        if own.contains(&name.as_str()) {
+            continue;
+        }
+        match (body.get_mut(name), value) {
+            (None, _) => body[name] = value.clone(),
+            (Some(serde_json::Value::Object(own)), serde_json::Value::Object(extra)) => {
+                for (name, value) in extra {
+                    own.entry(name).or_insert_with(|| value.clone());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Streaming chunk from LLM

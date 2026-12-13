@@ -100,8 +100,8 @@ pub fn nice_ticks(data_min: f64, data_max: f64, tick_count: usize) -> TickInfo {
     let nice_min = clean((data_min / nice_step).floor() * nice_step, nice_step);
     let nice_max = clean((data_max / nice_step).ceil() * nice_step, nice_step);
 
-    if !nice_step.is_finite() || nice_step <= 0.0 || !nice_min.is_finite() || !nice_max.is_finite()
-    {
+    // Infinite or NaN when a bound is, and when only the range is too large.
+    if !nice_step.is_finite() || nice_step <= 0.0 || !(nice_max - nice_min).is_finite() {
         if data_min.is_finite() && data_max.is_finite() {
             // The nice bounds overflow, so the axis ends at the data.
             return TickInfo {
@@ -357,6 +357,24 @@ mod tests {
         ] {
             let svg = crate::viz::Chart::new().add_series(s).to_svg().unwrap();
             assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+        }
+    }
+
+    /// The bounds are finite here, but not the range between them (#1690).
+    #[test]
+    fn few_ticks_near_the_f64_limit_do_not_panic() {
+        for count in 0..4 {
+            for (min, max) in [
+                (-1.0, 1e308),
+                (-1e308, 1.0),
+                (-1e308, 1e308),
+                (0.0, 1.7e308),
+            ] {
+                let info = nice_ticks(min, max, count);
+                assert!((2..=20).contains(&info.ticks.len()), "{info:?}");
+                assert!(info.ticks.iter().all(|t| t.is_finite()), "{info:?}");
+                assert!(info.min <= min && info.max >= max, "{info:?}");
+            }
         }
     }
 

@@ -6,8 +6,8 @@ mod descriptive;
 mod distributions;
 mod hypothesis;
 
-#[cfg(feature = "ts")]
-pub(crate) use descriptive::mean_of;
 pub use descriptive::*;
+#[cfg(feature = "ts")]
+pub(crate) use descriptive::{add_exact, mean_of, mean_of_sum};
 pub use distributions::*;
 pub use hypothesis::*;

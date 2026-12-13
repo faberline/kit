@@ -2,27 +2,31 @@
 //!
 //! Implements advanced statistical measures: skewness, kurtosis, z-scores, moments.
 
+/// Adds `x` to a sum and to the part that the additions before it rounded away.
+pub(crate) fn add_exact((sum, lost): (f64, f64), x: f64) -> (f64, f64) {
+    let next = sum + x;
+    let added = next - sum;
+    (next, lost + ((sum - (next - added)) + (x - added)))
+}
+
+/// The mean of `n` values with this sum and this lost part.
+pub(crate) fn mean_of_sum((sum, lost): (f64, f64), n: usize) -> f64 {
+    // The lost part of an infinite sum is NaN.
+    let exact = Some(sum + lost).filter(|s| s.is_finite());
+    exact.unwrap_or(sum) / n as f64
+}
+
 /// The mean of `data`, NaN for no data.
 ///
 /// The mean of equal values is that value. The sum of them has a rounding error, so without
 /// this rule data without variance would get a small one.
 ///
-/// The mean of the deviations corrects the rounding error of the sum. Without this, the moments
-/// of data far from 0, such as Unix times, have a large error (#1688).
+/// The sum keeps the part that each addition rounds away, so the result is as good as the sum of the
+/// exact values, also when large values cancel (#1690) and for values far from 0, such as Unix times.
 pub(crate) fn mean_of(data: &[f64]) -> f64 {
-    let n = data.len() as f64;
     match data {
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
-        _ => {
-            let mean = data.iter().sum::<f64>() / n;
-            let better = mean + data.iter().map(|x| x - mean).sum::<f64>() / n;
-            // The correction of an infinite mean is NaN.
-            if better.is_finite() {
-                better
-            } else {
-                mean
-            }
-        }
+        _ => mean_of_sum(data.iter().copied().fold((0.0, 0.0), add_exact), data.len()),
     }
 }
 
@@ -290,7 +294,7 @@ pub fn trim_mean(data: &[f64], proportiontocut: f64) -> f64 {
     }
 
     let trimmed = &sorted[k..n - k];
-    trimmed.iter().sum::<f64>() / trimmed.len() as f64
+    mean_of(trimmed)
 }
 
 /// Calculate the standard error of the mean.
@@ -623,5 +627,87 @@ mod tests {
         assert!((mean_of(&data) - want).abs() <= 2.4e-7);
         // An infinite mean stays infinite.
         assert_eq!(mean_of(&[1.0, f64::INFINITY]), f64::INFINITY);
+    }
+
+    /// The sum of `data` without a rounding error before the last step (Shewchuk), over the number.
+    #[cfg(feature = "ts")]
+    fn exact_mean(data: &[f64]) -> f64 {
+        let mut parts: Vec<f64> = Vec::new();
+        for &value in data {
+            let mut x = value;
+            let mut kept = Vec::new();
+            for &y in &parts {
+                let (big, small) = if x.abs() < y.abs() { (y, x) } else { (x, y) };
+                let high = big + small;
+                let low = small - (high - big);
+                if low != 0.0 {
+                    kept.push(low);
+                }
+                x = high;
+            }
+            kept.push(x);
+            parts = kept;
+        }
+        parts.iter().sum::<f64>() / data.len() as f64
+    }
+
+    /// The correction of round 57 gave 0.5625 for the first case (#1690).
+    #[test]
+    fn the_mean_is_exact_when_large_values_cancel() {
+        assert_eq!(mean_of(&[1e16, -1e16, 1.0, 0.5]), 0.375);
+        assert_eq!(mean_of(&[1e300, -1e300, 1.0, 2.0, 3.0]), 1.2);
+        assert_eq!(mean_of(&[f64::MAX, -f64::MAX, 3.0]), 1.0);
+        assert_eq!(mean_of(&[f64::MAX, f64::MAX, 3.0]), f64::INFINITY);
+        assert!(mean_of(&[f64::INFINITY, f64::NEG_INFINITY]).is_nan());
+        assert!(mean_of(&[]).is_nan());
+    }
+
+    /// Never worse than the plain sum, and the same bits in the three crates that have this mean.
+    #[cfg(feature = "ts")]
+    #[test]
+    fn the_mean_of_random_data_is_as_good_as_the_exact_sum() {
+        let mut state = 5_u64;
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+        };
+        for case in 0..2000 {
+            let n = 2 + case % 60;
+            let mut data: Vec<f64> = (0..n).map(|_| uniform()).collect();
+            match case % 6 {
+                // Large values that cancel.
+                0 => {
+                    for i in 0..n / 2 {
+                        let big = uniform() * 10f64.powi(12 + (case % 290) as i32);
+                        data.push(big);
+                        data.insert(i, -big);
+                    }
+                }
+                1 => data.iter_mut().for_each(|x| *x += 1.7e9),
+                2 => data.iter_mut().for_each(|x| *x *= 1e-310),
+                3 => data.iter_mut().for_each(|x| *x *= f64::MAX / n as f64),
+                4 => data.iter_mut().for_each(|x| *x = (*x * 1e6).round()),
+                _ => {}
+            }
+            let got = mean_of(&data);
+            let want = exact_mean(&data);
+            let plain = data.iter().sum::<f64>() / data.len() as f64;
+            let one_step = want.abs() * f64::EPSILON + f64::from_bits(1);
+            let limit = (plain - want).abs().max(one_step);
+            assert!((got - want).abs() <= limit, "{case}: {got} {want} {plain}");
+            // The known bound of a compensated sum. The plain sum has one factor epsilon only.
+            let size: f64 = data.iter().map(|x| x.abs() / data.len() as f64).sum();
+            let rest = data.len() as f64 * f64::EPSILON.powi(2) * size;
+            let error = (got - want).abs();
+            assert!(error <= one_step + rest, "{case}: {got} {want}");
+
+            let series = frame::Series::new(data.clone());
+            assert_eq!(series.mean().unwrap().to_bits(), got.to_bits(), "{case}");
+            let length = vec![data.len()];
+            let array = arraykit::NdArray::new(data, length).unwrap();
+            assert_eq!(array.mean_f64().to_bits(), got.to_bits(), "{case}");
+        }
     }
 }

@@ -530,6 +530,11 @@ const MULTI: &str = "請勾選（可多選）:";
 const RULE: &str = "---";
 /// The last line.
 const FOOTER: &str = "*如果以上都不適合，請直接回覆說明。*";
+/// The end of the line of a recommended option.
+const RECOMMENDED: &str = " ⭐ 推薦";
+/// The end of the line of an option whose own label ends like [`RECOMMENDED`] or like this text.
+/// Markdown does not show it.
+const PLAIN: &str = " <!-- -->";
 
 /// Format a clarification question as a markdown comment.
 ///
@@ -538,7 +543,9 @@ const FOOTER: &str = "*如果以上都不適合，請直接回覆說明。*";
 ///
 /// A line of the question that looks like a checkbox or like another line of this template gets a
 /// backslash, for example `\- [x] a`. Markdown shows it as plain text, so nobody can select it, and
-/// [`parse_clarification_response`] does not take it for an option.
+/// [`parse_clarification_response`] does not take it for an option. In a code block a reader sees
+/// the backslash. A code block that the question does not close gets its last line here, so the
+/// options stay outside of it.
 pub fn format_clarification_comment(
     question: &str,
     options: &[ClarificationQuestionOption],
@@ -552,11 +559,14 @@ pub fn format_clarification_comment(
 
         for opt in options {
             let label = one_line(&opt.label);
-            if opt.recommended {
-                comment.push_str(&format!("- [ ] {label} ⭐ 推薦\n"));
+            let end = if opt.recommended {
+                RECOMMENDED
+            } else if label.ends_with(RECOMMENDED) || label.ends_with(PLAIN) {
+                PLAIN
             } else {
-                comment.push_str(&format!("- [ ] {label}\n"));
-            }
+                ""
+            };
+            comment.push_str(&format!("- [ ] {label}{end}\n"));
         }
         comment.push('\n');
     }
@@ -568,11 +578,28 @@ pub fn format_clarification_comment(
 
 /// The question with a backslash in each line that looks like a line of the template. The first
 /// line is safe, because it is behind [`QUESTION`].
+///
+/// A code block at the start of the question gets its own line, and an open code block is closed.
 fn plain_lines(question: &str) -> String {
-    let mut lines = question.split('\n');
-    let mut text = lines.next().unwrap_or_default().to_string();
-    for line in lines {
-        text.push('\n');
+    let mut text = String::new();
+    let starts_with_fence = fence(question.lines().next().unwrap_or_default()).is_some();
+    if starts_with_fence {
+        text.push_str("\n\n");
+    }
+    // The mark and the length of the open code block.
+    let mut open: Option<(char, usize)> = None;
+    for (n, line) in question.split('\n').enumerate() {
+        if n > 0 {
+            text.push('\n');
+        } else if !starts_with_fence {
+            text.push_str(line);
+            continue;
+        }
+        open = match (open, fence(line)) {
+            (None, Some((mark, len, _))) => Some((mark, len)),
+            (Some((mark, len)), Some((m, l, ""))) if m == mark && l >= len => None,
+            (open, _) => open,
+        };
         let trimmed = line.trim();
         if trimmed.starts_with(QUESTION) {
             text.push_str(&line.replacen("**", "\\*\\*", 2));
@@ -587,7 +614,21 @@ fn plain_lines(question: &str) -> String {
             text.push_str(line);
         }
     }
+    if let Some((mark, len)) = open {
+        text.push('\n');
+        text.extend(std::iter::repeat_n(mark, len));
+    }
     text
+}
+
+/// The mark, its length and the text after it, when `line` starts or ends a code block of markdown.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let text = line.trim_start_matches(' ');
+    let mark = text.chars().next().filter(|c| "`~".contains(*c))?;
+    let rest = text.trim_start_matches(mark);
+    let len = text.len() - rest.len();
+    let is_fence = len >= 3 && line.len() - text.len() <= 3 && !(mark == '`' && rest.contains('`'));
+    is_fence.then(|| (mark, len, rest.trim()))
 }
 
 /// Parse a markdown comment to extract selected checkboxes and reply text.
@@ -599,7 +640,9 @@ fn plain_lines(question: &str) -> String {
 ///
 /// Each line that starts with `- [x]` or `- [X]` and has a label is a selected option. The result
 /// has all of them, in their order. It does not matter where the line is, or which lines of the
-/// template someone removed, so a selection is never lost. This has two effects:
+/// template someone removed, so a selection is never lost. The label is the one that
+/// [`format_clarification_comment`] got, with its lines in one line. It stays equal when it ends
+/// with a mark of its own, such as `(Recommended)`. This has two effects:
 ///
 /// - The result does not say which template an option belongs to. When two templates have an equal
 ///   label, parse their comments one by one.
@@ -637,15 +680,12 @@ pub fn parse_clarification_response(comment_body: &str) -> ParsedClarificationRe
             in_checkbox_section = true;
             let label = line[5..].trim();
             if !line.starts_with("- [ ]") && !label.is_empty() {
-                // Extract the label (remove the recommended marker, and trim)
-                let plain = label
-                    .trim_end_matches("⭐ 推薦")
-                    .trim_end_matches("⭐ Recommended")
-                    .trim_end_matches("(Recommended)")
-                    .trim_end_matches("(推薦)")
-                    .trim();
-                let label = if plain.is_empty() { label } else { plain };
-                response.selected_options.push(label.to_string());
+                // The template writes one of the two ends, so remove only one.
+                let plain = label.strip_suffix(PLAIN);
+                let plain = plain.or_else(|| label.strip_suffix(RECOMMENDED));
+                response
+                    .selected_options
+                    .push(plain.unwrap_or(label).to_string());
             }
         } else if is_template {
             in_checkbox_section = false;

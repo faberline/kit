@@ -306,7 +306,7 @@ impl SecurityPolicy {
     /// - An interpreter (`python`, `perl`, `ruby`, `node`, `php`, ...) is
     ///   refused with an inline script (an option or `eval` as its first
     ///   word), with no script file (its input, for example a pipe, is the
-    ///   script), and with a script under `dev`, `proc` or `fd`. For `deno` and
+    ///   script), and with a script that can be the input (`/dev/stdin`). For `deno` and
     ///   `bun` a first word without `.` and `/` is a subcommand: only the
     ///   subcommands and options that the check knows pass, and a script that
     ///   is a URL or a package is refused.
@@ -717,7 +717,7 @@ fn unquote(word: &str) -> String {
 /// - The names in `HIDERS`, `SHELLS`, `SCRIPT_TOOLS`, `RESERVED_WORDS` and
 ///   `RUNNERS` are refused.
 /// - An interpreter is refused with an option, `eval` or `inspect` as its first
-///   word, with no script file, and with a script under `dev`, `proc` or `fd`.
+///   word, with no script file, and with a script that can be the input.
 ///   `deno` and `bun` get a check of their subcommand too (see `runtime_script`).
 /// - `find` is refused with `-exec`, `-execdir`, `-ok`, `-okdir` or `$`.
 /// - The `declare` family is refused with `$` or with an assignment that can
@@ -1030,7 +1030,7 @@ fn changes_the_program(assignment: &str) -> Result<(), String> {
 /// Refuse an interpreter call whose script the check cannot see: an option
 /// or `eval` as the first word (`-c`, `-e`, `-p`, `--eval`), a `$` in it,
 /// no script file (the script comes from the input, for example a pipe),
-/// or a script under `dev`, `proc` or `fd` (`/dev/stdin`). Only `-V`,
+/// or a script that can be the input (see `script_is_a_file`). Only `-V`,
 /// `--version`, `-h` and `--help` alone are allowed as options.
 fn interpreter_script(args: &[&str]) -> Result<(), String> {
     let Some(first) = args.first().map(|a| unquote(a)) else {
@@ -1046,12 +1046,34 @@ fn interpreter_script(args: &[&str]) -> Result<(), String> {
     script_is_a_file(&first)
 }
 
-/// Refuse a script that is the input (`/dev/stdin`).
+/// Refuse a script that can be the input: each path below `/dev` and `/proc`, and a path with the
+/// names of the input there (`dev/fd`, `proc/self`, `stdin`, a number) at any place, because the
+/// check does not know the working directory or the links. A directory of the project with the name
+/// `dev` passes. The names are compared without case.
 fn script_is_a_file(script: &str) -> Result<(), String> {
-    if script
-        .split('/')
-        .any(|c| matches!(c, "dev" | "proc" | "fd"))
-    {
+    let lower = script.to_ascii_lowercase();
+    let parts = lower.split('/').filter(|c| !matches!(*c, "" | "."));
+    let parts: Vec<&str> = parts.collect();
+    // The path without `..`.
+    let mut plain = Vec::new();
+    for part in &parts {
+        if *part == ".." {
+            plain.pop();
+        } else {
+            plain.push(*part);
+        }
+    }
+    let is_number = |name: &str| name.bytes().all(|b| b.is_ascii_digit());
+    let is_input = |path: &[&str]| {
+        path.last().is_some_and(|c| *c == "stdin" || is_number(c))
+            || path.windows(2).any(|pair| match pair[0] {
+                "dev" => matches!(pair[1], "fd" | "pts" | "console" | "tty"),
+                "proc" => matches!(pair[1], "self" | "thread-self") || is_number(pair[1]),
+                _ => false,
+            })
+    };
+    let is_device = script.starts_with('/') && matches!(plain.first(), Some(&("dev" | "proc")));
+    if is_device || is_input(&parts) || is_input(&plain) {
         return Err(format!("the script {script} can be the input"));
     }
     Ok(())
@@ -2373,6 +2395,59 @@ mod tests {
             "perl -h",
             "node --help",
             "ruby tools/x.rb",
+        ] {
+            assert!(policy.check_command(command).is_ok(), "{command}");
+        }
+    }
+
+    /// Only a path that can be the input is refused, not each directory with the name `dev`.
+    #[test]
+    fn check_command_tells_a_device_from_a_directory_of_the_project() {
+        let policy = SecurityPolicy::builder()
+            .with_allowed_commands(["deno", "bun", "node"].map(String::from).to_vec())
+            .build();
+        for script in [
+            "/dev/stdin",
+            "//dev//stdin",
+            "/./dev/./stdin",
+            "/DEV/stdin",
+            "/Dev/FD/0",
+            "/usr/../dev/stdin",
+            "/dev/../dev/stdin",
+            "/dev/shm/x.js",
+            "/proc/self/fd/0",
+            "/proc/1/fd/0",
+            "/proc/thread-self/fd/0",
+            "/tmp/../proc/x",
+            "dev/stdin",
+            "./dev/fd/0",
+            "../../dev/fd/0",
+            "../../dev/stdin",
+            "../dev/shm/../stdin",
+            "bin/../dev/tty",
+            "../proc/self/fd/0",
+            "'/dev/stdin'",
+            "stdin",
+            "fd/0",
+            "0",
+        ] {
+            for command in ["node", "bun run", "deno run -A"] {
+                let command = format!("{command} {script}");
+                assert!(policy.check_command(&command).is_err(), "{command}");
+            }
+        }
+        for command in [
+            "bun run dev",
+            "deno task dev",
+            "node src/dev/server.js",
+            "node dev/server.js",
+            "node ../dev/server.js",
+            "node ./dev",
+            "node /home/me/dev/app.js",
+            "node src/proc/main.js",
+            "node src/fd/open.js",
+            "node src/dev/tty.js",
+            "node src/stdin.js",
         ] {
             assert!(policy.check_command(command).is_ok(), "{command}");
         }

@@ -139,19 +139,28 @@ impl Tokenizer for TiktokenTokenizer {
     }
 }
 
-/// Estimation-based tokenizer: one token for each 4 bytes of UTF-8 text.
+/// Estimation-based tokenizer: one token for each 4 bytes of UTF-8 text, and 1.5 tokens for a
+/// character of 3 or 4 bytes, such as a Chinese, Japanese or Korean one.
 /// Used for Claude/Gemini models that don't publish tokenizers
 pub struct EstimateTokenizer {
     chars_per_token: u32,
 }
 
 impl EstimateTokenizer {
-    /// Create an estimator that counts one token for each 4 bytes.
+    /// Create an estimator.
     pub fn new() -> Self {
         Self { chars_per_token: 4 }
     }
 
-    /// Count tokens for a text of `len` bytes. Saturates at `u32::MAX`.
+    /// The size of a character: its bytes, or 6 for a character of 3 or 4 bytes.
+    fn size(c: char) -> usize {
+        match c.len_utf8() {
+            n @ (1 | 2) => n,
+            _ => 6,
+        }
+    }
+
+    /// Count tokens for a text of the size `len`. Saturates at `u32::MAX`.
     fn count_len(&self, len: usize) -> u32 {
         u32::try_from(len / self.chars_per_token as usize)
             .unwrap_or(u32::MAX)
@@ -167,7 +176,7 @@ impl Default for EstimateTokenizer {
 
 impl Tokenizer for EstimateTokenizer {
     fn count(&self, text: &str) -> u32 {
-        self.count_len(text.len())
+        self.count_len(text.chars().map(Self::size).sum())
     }
 
     fn truncate(&self, text: &str, max_tokens: u32) -> String {
@@ -178,15 +187,15 @@ impl Tokenizer for EstimateTokenizer {
             return text.to_string();
         }
         // The longest prefix that `count` still counts as `max_tokens` tokens.
-        let max_chars = (max_tokens as usize + 1)
+        let max_size = (max_tokens as usize + 1)
             .saturating_mul(self.chars_per_token as usize)
             .saturating_sub(1);
-        // Truncate at char boundary
-        let mut end = max_chars.min(text.len());
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text[..end].to_string()
+        let mut size = 0;
+        let fits = |c: &char| {
+            size += Self::size(*c);
+            size <= max_size
+        };
+        text.chars().take_while(fits).collect()
     }
 }
 
@@ -422,6 +431,8 @@ mod tests {
         let t = EstimateTokenizer::new();
         assert_eq!(t.count("abcdefgh"), 2); // 8 chars / 4 = 2
         assert_eq!(t.count("ab"), 1); // max(0, 1) = 1
+        assert_eq!(t.count("日本語のテキスト"), 12); // 8 characters * 1.5
+        assert_eq!(t.truncate("日本語のテキスト", 3), "日本");
     }
 
     #[test]

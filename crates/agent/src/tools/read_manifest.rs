@@ -6,7 +6,7 @@
 
 use crate::error::{AgentError, AgentResult};
 use crate::security::SecurityPolicy;
-use crate::tools::file::read_regular_file;
+use crate::tools::file::{read_regular_file, without_bom};
 use crate::tools::tool::{Tool, ToolParameter};
 use crate::tools::walk::{self, Kind};
 use async_trait::async_trait;
@@ -110,7 +110,7 @@ impl Tool for ReadManifestTool {
             )
             .await
             {
-                Ok(content) => parse(&content)
+                Ok(content) => parse(without_bom(&content))
                     .unwrap_or_else(|e| serde_json::json!({ "file": file, "error": e })),
                 Err(e) => serde_json::json!({ "file": file, "error": e.to_string() }),
             };
@@ -251,6 +251,24 @@ fn parse_pyproject_toml(content: &str) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_manifest_can_start_with_a_byte_order_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("Cargo.toml", "\u{feff}[package]\r\nname = \"a\"\r\n"),
+            ("package.json", "\u{feff}{\"name\": \"a\"}"),
+            ("pyproject.toml", "\u{feff}[project]\r\nname = \"a\"\r\n"),
+        ] {
+            std::fs::write(dir.path().join(file), text).unwrap();
+        }
+        let tool = ReadManifestTool::new().with_policy(Arc::new(SecurityPolicy::permissive()));
+        let args = serde_json::json!({"path": dir.path()});
+        let found = tool.execute(args).await.unwrap();
+        for i in 0..3 {
+            assert_eq!(found["manifests"][i]["package_name"], "a", "{found}");
+        }
+    }
 
     #[test]
     fn test_parse_cargo_toml_workspace() {

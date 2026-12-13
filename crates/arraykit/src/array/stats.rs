@@ -97,29 +97,36 @@ impl StatOps for i64 {
     }
 }
 
+/// Adds `x` to a sum and to the part that the additions before it rounded away.
+pub(super) fn add_exact<T: StatOps>((sum, lost): (T, T), x: T) -> (T, T) {
+    let next = sum.elem_add(x);
+    let added = next.elem_sub(sum);
+    let error = (sum.elem_sub(next.elem_sub(added))).elem_add(x.elem_sub(added));
+    (next, lost.elem_add(error))
+}
+
+/// The mean of `n` values with this sum and this lost part.
+pub(super) fn mean_of_sum<T: StatOps + Div<Output = T>>((sum, lost): (T, T), n: usize) -> T {
+    let exact = sum.elem_add(lost);
+    // The lost part of an infinite sum is NaN.
+    let exact = Some(exact).filter(|&s| !is_nan_like(s.elem_sub(s)));
+    exact.unwrap_or(sum) / T::from_usize(n)
+}
+
 /// The mean of `data`; the empty value of the type for no data.
 ///
 /// The mean of equal values is that value. Their sum has a rounding error, so without this rule
 /// data without variance would get a small one.
 ///
-/// For floats, the mean of the deviations corrects the rounding error of the sum. Without this, the
-/// variance of data far from 0, such as Unix times, has a large error (#1688).
+/// The sum keeps the part that each addition rounds away, so the result is as good as the sum of the
+/// exact values, also when large values cancel (#1690) and for values far from 0, such as Unix times.
 pub(super) fn mean_of<T: StatOps + Div<Output = T>>(data: &[T]) -> T {
-    let mean_by = |value: &dyn Fn(T) -> T| {
-        data.iter()
-            .fold(T::zero(), |acc, &x| acc.elem_add(value(x)))
-            / T::from_usize(data.len())
-    };
     match data {
         [] => T::empty_value(),
         [first, rest @ ..] if rest.iter().all(|x| x == first) => *first,
         _ => {
-            let mean = mean_by(&|x| x);
-            let is_float = is_nan_like(T::empty_value());
-            let better = is_float.then(|| mean.elem_add(mean_by(&|x| x.elem_sub(mean))));
-            // The correction of an infinite mean is NaN.
-            let better = better.filter(|&m| !is_nan_like(m.elem_sub(m)));
-            better.unwrap_or(mean)
+            let sum = data.iter().copied().fold((T::zero(), T::zero()), add_exact);
+            mean_of_sum(sum, data.len())
         }
     }
 }
@@ -815,7 +822,7 @@ impl NdArray<f64> {
         }
 
         let trimmed = &sorted[k..n - k];
-        trimmed.iter().sum::<f64>() / trimmed.len() as f64
+        mean_of(trimmed)
     }
 
     /// Compute the standard error of the mean.
@@ -1127,6 +1134,40 @@ mod equal_values_tests {
         }
     }
 
+    /// The rolling mean does not go over each window, but it gives the mean of the window.
+    #[test]
+    fn the_rolling_mean_is_the_mean_of_each_window() {
+        // Large values that cancel, equal values, and values that are not finite.
+        let mut data: Vec<f64> = (0..50).map(|i| (i * i % 17) as f64 * 0.1).collect();
+        (data[5], data[6]) = (1e16, -1e16);
+        data[20..29].fill(0.1);
+        (data[35], data[42]) = (f64::INFINITY, f64::NAN);
+        let array = NdArray::new(data.clone(), vec![50]).unwrap();
+        let whole: Vec<i64> = (0..50).map(|i| i * i % 23 - 9).collect();
+        let integers = NdArray::new(whole.clone(), vec![50]).unwrap();
+        for window in [1, 2, 3, 7, 16, 49, 50, 51, usize::MAX] {
+            for least in [0, 1, window.min(5), window] {
+                let rolling = array.rolling(window).unwrap().min_periods(least).unwrap();
+                let got = rolling.mean();
+                let rolling = integers.rolling(window).unwrap();
+                let exact = rolling.min_periods(least).unwrap().mean();
+                for i in 0..50 {
+                    let start = (i + 1_usize).saturating_sub(window);
+                    let (mut want, mut want_exact) = (0.0, 0);
+                    if i + 1 >= least {
+                        want = mean_of(&data[start..=i]);
+                        want_exact = mean_of(&whole[start..=i]);
+                    }
+                    let got = got.data()[i];
+                    let near = (got - want).abs() <= 4.0 * f64::EPSILON * want.abs();
+                    let same = got == want || (got.is_nan() && want.is_nan());
+                    assert!(same || near, "{window} {least} {i}: {got} {want}");
+                    assert_eq!(exact.data()[i], want_exact, "{window} {least} {i}");
+                }
+            }
+        }
+    }
+
     /// The sum of many Unix times has a rounding error, and the mean must not get it (#1688).
     #[test]
     fn the_mean_of_large_values_has_no_error_of_the_sum() {
@@ -1135,6 +1176,9 @@ mod equal_values_tests {
         let offsets: Vec<f64> = data.iter().map(|x| x - base).collect();
         let want = base + offsets.iter().sum::<f64>() / 20_000.0;
         assert!((mean_of(&data) - want).abs() <= 2.4e-7);
+        // Large values that cancel (#1690).
+        assert_eq!(mean_of(&[1e16, -1e16, 1.0, 0.5]), 0.375);
+        assert_eq!(mean_of(&[1e8_f32, -1e8, 1.0, 0.5]), 0.375);
         // An infinite mean stays infinite.
         assert_eq!(mean_of(&[1.0, f64::INFINITY]), f64::INFINITY);
     }

@@ -20,7 +20,8 @@ pub enum JsonOrient {
     Records,
     /// `{"col1": [val1, ...], "col2": [val2, ...]}`
     Columns,
-    /// `[[val1, val2], [val3, val4]]`
+    /// `[[val1, val2], [val3, val4]]`. The column names are lost: [`read_json_str`] names the
+    /// columns `0`, `1` and so on.
     Values,
 }
 
@@ -137,16 +138,24 @@ pub fn read_json<P: AsRef<Path>>(path: P) -> Result<DataFrame> {
 /// an empty object give their JSON text, for example `[1,2]` and `{}`. When one object has the
 /// same name twice, the last value counts, as in pandas.
 ///
+/// A list of lists, as [`JsonOrient::Values`] writes it, gives the columns `0`, `1` and so on. A
+/// short row gets Null at its end.
+///
 /// # Errors
 ///
 /// Returns [`FrameError::InvalidOperation`] for text that is not JSON, for JSON that is not
-/// a list of records or an object of columns, and for a record in which a nested name and
+/// a list of records, a list of lists or an object of columns, and for a record in which a nested name and
 /// a name with a dot are the same, as in `{"a.b": 1, "a": {"b": 2}}`.
 pub fn read_json_str(json: &str) -> Result<DataFrame> {
+    // Editors on Windows write a byte order mark at the start of a file.
+    let json = json.strip_prefix('\u{FEFF}').unwrap_or(json);
     let parsed: serde_json::Value =
         serde_json::from_str(json).map_err(|e| FrameError::InvalidOperation(e.to_string()))?;
 
     match &parsed {
+        serde_json::Value::Array(arr) if arr.first().is_some_and(|row| row.is_array()) => {
+            parse_rows(arr)
+        }
         serde_json::Value::Array(arr) => parse_records_array(arr),
         serde_json::Value::Object(obj) => parse_columns_object(obj),
         _ => Err(FrameError::InvalidOperation(
@@ -199,6 +208,23 @@ fn parse_records_array(arr: &[serde_json::Value]) -> Result<DataFrame> {
         .collect();
 
     DataFrame::from_columns(columns)
+}
+
+/// A table from a list of rows without column names.
+fn parse_rows(arr: &[serde_json::Value]) -> Result<DataFrame> {
+    let rows: Option<Vec<&Vec<serde_json::Value>>> = arr.iter().map(|row| row.as_array()).collect();
+    let rows =
+        rows.ok_or_else(|| FrameError::InvalidOperation("expected a list in each row".into()))?;
+    let width = rows.iter().map(|row| row.len()).max().unwrap_or(0);
+    let names: Vec<String> = (0..width).map(|i| i.to_string()).collect();
+    let columns = names.iter().enumerate().map(|(i, name)| {
+        let cells = rows.iter().map(|row| row.get(i));
+        let data: Vec<Value> = cells
+            .map(|cell| cell.map_or(Value::Null, from_json_value))
+            .collect();
+        (name.as_str(), Series::new(data))
+    });
+    DataFrame::from_columns(columns.collect())
 }
 
 fn parse_columns_object(obj: &serde_json::Map<String, serde_json::Value>) -> Result<DataFrame> {
@@ -323,6 +349,38 @@ impl DataFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_values_layout_reads_back_without_the_names() {
+        let df = DataFrame::from_columns(vec![
+            ("a", Series::new(vec![1i64, 2])),
+            ("b", Series::new(vec!["x", "y"])),
+        ])
+        .unwrap();
+        let mut options = JsonOptions::new();
+        options.orient = JsonOrient::Values;
+        let back = read_json_str(&df.to_json(&options).unwrap()).unwrap();
+        assert_eq!(back.columns(), ["0", "1"]);
+        assert_eq!(
+            back.get("0").unwrap().values(),
+            &[Value::Int(1), Value::Int(2)]
+        );
+        assert_eq!(
+            back.get("1").unwrap().values(),
+            df.get("b").unwrap().values()
+        );
+
+        let short = read_json_str("[[1, 2], [3]]").unwrap();
+        let want = [Value::Int(2), Value::Null];
+        assert_eq!(short.get("1").unwrap().values(), &want);
+        assert!(read_json_str("[[1], {\"a\": 1}]").is_err());
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_a_part_of_the_json() {
+        let df = read_json_str("\u{FEFF}[{\"a\": 1}]").unwrap();
+        assert_eq!(df.get("a").unwrap().values(), &[Value::Int(1)]);
+    }
 
     /// The text of a float reads back as the same float (#1655).
     #[test]

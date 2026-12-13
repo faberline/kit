@@ -1,6 +1,6 @@
 use super::gemini_stream::parse_gemini_sse_stream;
 use super::provider::{
-    CompletionRequest, CompletionResponse, LLMProvider, StreamResponse, ToolDefinition,
+    add_extras, CompletionRequest, CompletionResponse, LLMProvider, StreamResponse, ToolDefinition,
 };
 use crate::error::{AgentError, AgentResult};
 use crate::types::{Message, Role, TokenUsage, ToolCall};
@@ -271,6 +271,14 @@ impl GeminiProvider {
         if let Some(tools) = request.tools.as_ref().filter(|tools| !tools.is_empty()) {
             body["tools"] = serde_json::to_value(self.convert_tools(tools))?;
         }
+        // The two schema names are fields of `generationConfig`, see above.
+        let own = [
+            "tools",
+            "systemInstruction",
+            "response_mime_type",
+            "response_schema",
+        ];
+        add_extras(&mut body, request, &own);
 
         Ok(body)
     }
@@ -624,6 +632,9 @@ pub(super) struct GeminiResponse {
     usage_metadata: Option<GeminiUsageMetadata>,
     #[serde(rename = "promptFeedback", default)]
     pub(super) prompt_feedback: Option<GeminiPromptFeedback>,
+    /// The error of a stream. A response without a stream has an HTTP status for it.
+    #[serde(default)]
+    pub(super) error: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -706,6 +717,17 @@ mod tests {
             .insert("response_schema".to_string(), schema.clone());
         let body = provider.build_body(&extra).unwrap();
         assert!(body.get("generationConfig").is_none());
+
+        // Another extra field goes into the body, and an object keeps what the request sets.
+        let config = serde_json::json!({"maxOutputTokens": 1, "seed": 7});
+        let more = CompletionRequest::new(vec![Message::user("hi")], "gemini-2.0-flash")
+            .with_max_tokens(5)
+            .with_extra("generationConfig", config)
+            .with_extra("safetySettings", serde_json::json!([]));
+        let body = provider.build_body(&more).unwrap();
+        let config = serde_json::json!({"maxOutputTokens": 5, "seed": 7});
+        assert_eq!(body["generationConfig"], config);
+        assert_eq!(body["safetySettings"], serde_json::json!([]));
 
         // Without tools the schema is still sent.
         let plain = CompletionRequest::new(vec![Message::user("hi")], "gemini-2.0-flash")

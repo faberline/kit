@@ -33,7 +33,7 @@ struct OpenAiSseParser {
     finish_reason: Option<String>,
     /// The text of a refusal, which the model sends in place of content.
     refusal: String,
-    /// Set after `[DONE]`: later events are ignored.
+    /// Set after `[DONE]` or an error event: later events are ignored.
     done: bool,
 }
 
@@ -75,6 +75,7 @@ impl OpenAiSseParser {
 
         // Some compatible servers send `"error": null` in each event.
         if json.get("error").is_some_and(|e| !e.is_null()) {
+            self.done = true;
             let message = json["error"]["message"].as_str().unwrap_or("unknown error");
             return vec![Err(AgentError::StreamingError(format!(
                 "OpenAI stream error: {message}"
@@ -630,5 +631,16 @@ mod tests {
     fn openai_stream_keeps_a_partial_event() {
         let mut p = OpenAiSseParser::new();
         assert!(p.push(b"data: x").is_empty());
+    }
+
+    #[test]
+    fn no_chunk_comes_after_an_error_event() {
+        let mut parser = OpenAiSseParser::new();
+        let out = parser.push(
+            b"data: {\"error\":{\"message\":\"m\"}}\n\ndata: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        );
+        assert_eq!(out.len(), 1);
+        assert!(out[0].is_err());
+        assert!(parser.at_end().is_empty());
     }
 }

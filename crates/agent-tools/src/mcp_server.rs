@@ -27,8 +27,10 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
 
 use agent::{AgentError, AgentResult};
 use serde_json::{json, Value};
@@ -60,7 +62,8 @@ pub type McpHandlerFuture =
 
 /// Server-side counterpart to a single MCP tool. The handler receives
 /// the JSON arguments passed in `tools/call` and returns either a
-/// successful [`McpToolCallResult`] or a typed [`AgentError`].
+/// successful [`McpToolCallResult`] or a typed [`AgentError`]. A handler that
+/// panics gives a `-32603` reply, and the server goes on.
 pub trait McpToolHandler: Send + Sync {
     /// Run the tool with the JSON `arguments` of a `tools/call` request.
     fn invoke(&self, arguments: Value) -> McpHandlerFuture;
@@ -238,9 +241,7 @@ impl McpServer {
 
         // The text of a handler error stays on the server. The client gets a
         // fixed message, or the tool name from its own request.
-        let result = registered
-            .handler
-            .invoke(arguments)
+        let result = catch_panic(registered.handler.as_ref(), arguments)
             .await
             .map_err(|e| match e {
                 AgentError::InvalidArguments(_)
@@ -255,6 +256,24 @@ impl McpServer {
             })?;
         Ok(json!({ "content": result.content, "isError": result.is_error }))
     }
+}
+
+/// Run the handler. A panic in it is an error, so one bad call does not end the server.
+async fn catch_panic(
+    handler: &dyn McpToolHandler,
+    arguments: Value,
+) -> AgentResult<McpToolCallResult> {
+    let panicked = |_| AgentError::ToolError("the handler panicked".into());
+    let call = catch_unwind(AssertUnwindSafe(|| handler.invoke(arguments)));
+    let mut call = call.map_err(panicked)?;
+    // The future is dropped after a panic and not polled again.
+    std::future::poll_fn(
+        |cx| match catch_unwind(AssertUnwindSafe(|| call.as_mut().poll(cx))) {
+            Ok(poll) => poll,
+            Err(panic) => Poll::Ready(Err(panicked(panic))),
+        },
+    )
+    .await
 }
 
 fn jsonrpc_error(id: Value, code: i64, message: &str) -> Value {

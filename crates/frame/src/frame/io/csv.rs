@@ -529,9 +529,11 @@ fn is_integer_text(s: &str) -> bool {
 
 /// Quote a text value. A text that would not read back as the same text
 /// is quoted too: an empty text, a padded text, and a text that looks like a
-/// number or a boolean.
+/// number or a boolean. So is each spelling of NaN, such as `NAN`: this reader takes it for text,
+/// but other readers do not.
 fn quote_text_field(s: &str, delimiter: char, quote: char) -> String {
-    if s.is_empty() || s != s.trim() || !matches!(parse_value(s), Value::String(_)) {
+    let is_nan = s.trim_start_matches(['+', '-']).eq_ignore_ascii_case("nan");
+    if s.is_empty() || s != s.trim() || is_nan || !matches!(parse_value(s), Value::String(_)) {
         return format!(
             "{}{}{}",
             quote,
@@ -944,6 +946,15 @@ mod tests {
             df.get("n").unwrap().values(),
             &[Value::Int(1), Value::Int(2)]
         );
+    }
+
+    /// This reader takes `Nan` for a name, but another reader can take it for a missing value.
+    #[test]
+    fn each_spelling_of_nan_as_text_is_quoted() {
+        for text in ["nan", "NaN", "NAN", "Nan", "+nan", "-NAN"] {
+            assert_eq!(quote_text_field(text, ',', '"'), format!("\"{text}\""));
+        }
+        assert_eq!(quote_text_field("Nancy", ',', '"'), "Nancy");
     }
 
     #[test]

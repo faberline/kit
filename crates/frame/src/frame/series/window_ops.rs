@@ -1,6 +1,6 @@
 //! Cumulative, shift, diff and rolling-window operations for Series.
 
-use super::super::value::{mean_f64, sub_values, var_f64, Value};
+use super::super::value::{add_exact, mean_of_sum, sub_values, var_f64, Value};
 use super::Series;
 
 impl Series {
@@ -207,7 +207,8 @@ impl Series {
 /// Rolling window for Series.
 ///
 /// Each window is computed from its own values, so a large value has no effect
-/// after it leaves the window. The time grows with the length times the window.
+/// after it leaves the window. The time grows with the length times the window, but the time of
+/// [`SeriesRolling::mean`] grows with the length only.
 pub struct SeriesRolling<'a> {
     series: &'a Series,
     window: usize,
@@ -238,7 +239,56 @@ impl<'a> SeriesRolling<'a> {
 
     /// Rolling mean.
     pub fn mean(&self) -> Series {
-        self.apply_with(true, mean_f64)
+        let vals = self.floats();
+        let window = self.window;
+        // The series is cut into blocks of one window. A window is the end of one block and the
+        // start of the next one, so no value has to be taken out of a sum.
+        let mut ends = vec![(0.0, 0.0); vals.len()];
+        let mut sum = (0.0, 0.0);
+        for (i, &x) in vals.iter().enumerate().rev() {
+            if i % window == window - 1 {
+                sum = (0.0, 0.0);
+            }
+            sum = add_exact(sum, if x.is_nan() { 0.0 } else { x });
+            ends[i] = sum;
+        }
+
+        let mut result = Vec::with_capacity(vals.len());
+        // The number of values in the window, and of equal values up to this place.
+        let (mut count, mut equal) = (0, 0);
+        let mut last = f64::NAN;
+        for (i, &x) in vals.iter().enumerate() {
+            if i % window == 0 {
+                sum = (0.0, 0.0);
+            }
+            if !x.is_nan() {
+                sum = add_exact(sum, x);
+                count += 1;
+                equal = if x == last { equal + 1 } else { 1 };
+                last = x;
+            }
+            if i >= window && !vals[i - window].is_nan() {
+                count -= 1;
+            }
+            result.push(if count == 0 || count < self.min_periods {
+                Value::Null
+            } else if equal >= count {
+                // The mean of equal values is that value, without the rounding error of the sum.
+                Value::Float(last)
+            } else if i < window || i % window == window - 1 {
+                Value::Float(mean_of_sum(sum, count))
+            } else {
+                let (total, lost) = add_exact(ends[i + 1 - window], sum.0);
+                Value::Float(mean_of_sum((total, lost + sum.1), count))
+            });
+        }
+        Series::from_parts(self.series.name.clone(), result, self.series.index.clone())
+    }
+
+    /// The values, with NaN for a null.
+    fn floats(&self) -> Vec<f64> {
+        let values = self.series.values().iter();
+        values.map(|v| v.as_float().unwrap_or(f64::NAN)).collect()
     }
 
     /// Rolling min.
@@ -279,13 +329,7 @@ impl<'a> SeriesRolling<'a> {
     where
         F: Fn(&[f64]) -> f64,
     {
-        let vals: Vec<f64> = self
-            .series
-            .values()
-            .iter()
-            .map(|v| v.as_float().unwrap_or(f64::NAN))
-            .collect();
-
+        let vals = self.floats();
         let n = vals.len();
         let mut result = Vec::with_capacity(n);
 

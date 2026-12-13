@@ -29,7 +29,7 @@ struct GeminiSseParser {
     sse: SseFramer,
     /// Number of function calls so far, for unique ids over the whole stream.
     call_count: usize,
-    /// Set after the final chunk or a blocked candidate.
+    /// Set after the final chunk, an error event or a blocked candidate.
     finished: bool,
 }
 
@@ -78,6 +78,16 @@ impl GeminiSseParser {
             }
         };
 
+        // The status of the response is 200, so an error can only come as an event.
+        if let Some(error) = response.error {
+            self.finished = true;
+            let text = error["message"].as_str().map(str::to_string);
+            let text = text.unwrap_or_else(|| error.to_string());
+            return vec![Err(AgentError::StreamingError(format!(
+                "Gemini stream error: {text}"
+            )))];
+        }
+
         let Some(candidate) = response.candidates.into_iter().next() else {
             return match response.prompt_feedback.and_then(|f| f.block_reason) {
                 Some(reason) => {
@@ -86,15 +96,7 @@ impl GeminiSseParser {
                         "Gemini blocked the prompt: blockReason={reason}"
                     )))]
                 }
-                None => {
-                    // The status of the response is 200, so an error can only come as an event.
-                    let json: serde_json::Value =
-                        serde_json::from_str(&payload).unwrap_or_default();
-                    let message = json["error"]["message"].as_str();
-                    let error =
-                        |text| AgentError::StreamingError(format!("Gemini stream error: {text}"));
-                    message.map(|text| Err(error(text))).into_iter().collect()
-                }
+                None => Vec::new(),
             };
         };
 
@@ -218,6 +220,29 @@ mod tests {
         assert_eq!(out.len(), 1, "{out:?}");
         let error = out[0].as_ref().unwrap_err().to_string();
         assert!(error.contains("overloaded, key [redacted]"), "{error}");
+    }
+
+    /// An error without a message is still an error, and no final chunk comes after it.
+    #[tokio::test]
+    async fn gemini_sse_error_event_ends_the_reply() {
+        let last = r#"{"candidates":[{"content":{"parts":[{"text":"x"}]},"finishReason":"STOP"}]}"#;
+        for (event, text) in [
+            (r#"{"error":{"code":500}}"#, r#"{"code":500}"#),
+            (r#"{"error":"broken"}"#, r#""broken""#),
+            (
+                r#"{"candidates":[{"finishReason":"STOP"}],"error":{"message":"m"}}"#,
+                "error: m",
+            ),
+        ] {
+            let events = [event, last].map(|json| Ok(bytes::Bytes::from(sse(json))));
+            let bytes = Box::pin(futures::stream::iter(events));
+            let out: Vec<_> = parse_gemini_sse_stream(bytes, "test-key".into(), IDLE)
+                .collect()
+                .await;
+            assert_eq!(out.len(), 1, "{out:?}");
+            let error = out[0].as_ref().unwrap_err().to_string();
+            assert!(error.ends_with(text), "{error}");
+        }
     }
 
     #[test]

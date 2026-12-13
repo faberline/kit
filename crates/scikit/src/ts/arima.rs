@@ -1204,6 +1204,25 @@ mod tests {
         assert_eq!(solve_spd(vec![0.0], vec![1.0]), None);
     }
 
+    /// With 12 start points in place of 40, the search ends in a local minimum here: the sum of
+    /// squares is 3.453 for (2, 2) and 3.535 for (3, 2) (#1690).
+    #[test]
+    fn many_start_points_find_the_better_minimum() {
+        let mut state = 11_u64;
+        let uniform = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
+        };
+        let data: Vec<f64> = std::iter::repeat_with(uniform).skip(20).take(51).collect();
+        for (p, q, most) in [(2, 2, 3.156), (3, 2, 3.164)] {
+            let css = ArmaCss { data: &data, p, q };
+            let sum = css.css(&css.fit().unwrap());
+            assert!(sum < most, "{p} {q}: {sum}");
+        }
+    }
+
     #[test]
     fn the_two_step_estimate_needs_enough_values() {
         assert_eq!(hannan_rissanen(&[1.0, -1.0, 1.0], 1, 1), None);

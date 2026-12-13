@@ -108,19 +108,15 @@ fn parse_capital_x_checkbox() {
 }
 
 #[test]
-fn parse_strips_each_recommended_suffix() {
-    for line in [
-        "- [x] Opt ⭐ 推薦",
-        "- [x] Opt ⭐ Recommended",
-        "- [x] Opt (Recommended)",
-        "- [x] Opt (推薦)",
+fn parse_strips_only_the_mark_of_the_template() {
+    for (line, label) in [
+        ("- [x] Opt ⭐ 推薦", "Opt"),
+        ("- [x] Opt ⭐ Recommended", "Opt ⭐ Recommended"),
+        ("- [x] Opt (Recommended)", "Opt (Recommended)"),
+        ("- [x] Opt (推薦)", "Opt (推薦)"),
     ] {
         let parsed = parse_clarification_response(line);
-        assert_eq!(
-            parsed.selected_options,
-            vec!["Opt".to_string()],
-            "line: {line}"
-        );
+        assert_eq!(parsed.selected_options, [label], "line: {line}");
     }
 }
 
