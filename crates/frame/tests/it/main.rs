@@ -1,3 +1,4 @@
+mod audit64;
 mod bench_smoke;
 mod config_builders;
 mod coverage_dataframe;
