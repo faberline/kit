@@ -7,12 +7,14 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 ## arraykit
 
 - `pad`, `diff` and `gradient` accept only 1-D arrays. `rot90` accepts only 2-D arrays. Other input returns `ArrayError::InvalidOperation` (`crates/arraykit/src/array/window.rs`).
+- The rolling sum adds the values of each window again, so its time grows with the length times the window. The rolling mean does not (`crates/arraykit/src/array/window.rs`).
 - `pad` pads with zeros only. `diff` needs `n` smaller than the array size. `gradient` needs two or more elements.
 - `KitRng::binomial` takes constant time for any `n`. For `n` above 2^53 the draw is approximate, because an `f64` cannot hold `n` (`crates/arraykit/src/array/random.rs`).
 - [reference-coverage.md](reference-coverage.md) lists where a result differs from NumPy, for example `norm` of a 2-D array and an index on every axis.
 
 ## frame
 
+- The result of `pivot`, `pivot_table`, `cross_tab` and `unstack` is a full table. Its memory grows with the number of row keys times the number of column keys: 3000 by 3000 takes about 670 MB (`crates/frame/src/frame/ops`).
 - A column holds one of four types: bool, i64, f64 or string (`crates/frame/src/frame/column.rs`).
 - The binary table format is for kit only. It is not Parquet.
 - JSON I/O needs the feature `io-extra`.
@@ -29,7 +31,8 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - The mean of floats in scikit, frame and arraykit has an error of at most about `eps * |mean| + eps^2 * sum(|x|)`, with `eps` about 2.2e-16. So values of about 1e35 that cancel can hide a mean near 1 (`crates/scikit/src/stats/descriptive.rs`; test `the_mean_is_not_exact_when_values_of_1e35_cancel`).
 - `Beta::pdf` and `FDistribution::pdf` can give 0, NaN or a wrong value for an `x` above 0 and below 2.2e-308 (`crates/scikit/src/stats/distributions.rs`; test `a_density_below_the_smallest_normal_number_can_be_wrong`).
 - `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
-- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
+- `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
+- `expanding_sum` adds the values one after the other, as `numpy.cumsum` does, so its rounding error grows with the length. One million values of 0.1 give a relative error of about 1.3e-11 (`crates/scikit/src/ts/ops.rs`).
 - `f_oneway` for values around 1.7e12 can have a relative error of about 3e-6 (`crates/scikit/src/stats/hypothesis.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
@@ -65,6 +68,12 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 
 ## agent-tools and kit-http
 
+- `McpServer` handles one request at a time (`crates/agent-tools/src/mcp_server.rs`).
+- An `Approver` has no time limit, and the timeout of a tool does not include it. A caller that needs one puts it in the `Approver` (`crates/agent/src/security.rs`).
+- `glob` compares the bytes of a name, so a name in NFC form does not match the same name in NFD form (`crates/agent/src/tools/file.rs`).
+- A dropped `Graph::run` sends no event for its end (`crates/agent-graph/src/graph.rs`).
+- `Score::value` can be set to a number outside 0 to 1 or to NaN. `Score::new` sets the range (`crates/agent/src/eval.rs`).
+- The schema of `#[derive(AgentSchema)]` gives no range for `u8` or `u128` (`crates/agent-derive/src/lib.rs`).
 - `McpBridgeTool` cuts an error text of an MCP server at 256 KiB (`MAX_BRIDGE_OUTPUT_BYTES`), without a mark (`crates/agent-tools/src/bridge.rs`).
 - The MCP client and server have a stdio transport only.
 - One MCP message may hold at most 4 MiB (`MAX_MCP_MESSAGE_BYTES`, `crates/agent-tools/src/mcp_client.rs`).
@@ -212,7 +221,7 @@ Test: `crates/scikit/src/integrate/quad.rs::an_infinite_end_needs_another_variab
 ### MCP client and many messages during one request
 
 - Item: `McpClient` (`crates/agent-tools/src/mcp_client.rs`).
-- Input: a server that sends 100 or more notifications, for example log messages, before it sends the response.
+- Input: a server that sends 100,000 or more notifications, for example log messages, or 100 or more other messages that nobody asked for, before it sends the response. The response to a call that the caller dropped does not count.
 - Behaviour: the request returns an error (`too many unrelated messages`).
 - Reason: a server must not keep the client in a loop. The client does not ask for progress messages. Set the log level of the server higher.
 

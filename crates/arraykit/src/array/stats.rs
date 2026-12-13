@@ -1314,6 +1314,19 @@ mod equal_values_tests {
             let product = ones(vec![2, k]).matmul(&ones(vec![k, 3])).unwrap();
             assert_eq!(product.data(), &[k as f64; 6]);
         }
+        // One block alone is infinite, and the whole sum is not (#1699).
+        let big = f64::MAX * 0.9;
+        let mut data = vec![0.0; 300];
+        for (i, x) in [(0, -big), (128, big), (129, big), (130, -big)] {
+            data[i] = x;
+        }
+        let row = NdArray::new(data, vec![1, 300]).unwrap();
+        let mut other = vec![1.0; 600];
+        other[1] = f64::NAN;
+        let other = NdArray::new(other, vec![300, 2]).unwrap();
+        let product = row.matmul(&other).unwrap();
+        assert_eq!(product.data()[0], 0.0);
+        assert!(product.data()[1].is_nan());
     }
 
     /// The lost part of an infinite sum is NaN, and must not get into the result (#1697).

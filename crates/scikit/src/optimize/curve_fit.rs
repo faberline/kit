@@ -44,8 +44,7 @@ pub struct CurveFitResult {
 ///
 /// Subtract a centre from `xdata` that are far from 0 for their spread, such as Unix times. Else
 /// the columns of the Jacobian are almost equal: the fit can end with `success = false`, or with
-/// `success = true` and wrong parameters, as `scipy.optimize.curve_fit` does for Unix times in
-/// milliseconds.
+/// `success = true` and wrong parameters, as with `scipy.optimize.curve_fit`.
 pub fn curve_fit<F>(
     model: F,
     xdata: &[f64],

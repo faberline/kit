@@ -24,7 +24,7 @@
 // requires a `jsonrpc-client` section type (planned alongside the
 // MCP server — both can share the same generator once it lands).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 
 use agent::{AgentError, AgentResult};
@@ -62,8 +62,8 @@ pub const MAX_MCP_TOOL_PAGES: usize = 100;
 /// its log and the progress of a long tool call as notifications.
 const MAX_MCP_NOTIFICATIONS: usize = 100_000;
 
-/// Most other messages that [`McpClient`] skips while it waits for one response, for example the
-/// responses to requests that the caller cancelled.
+/// Most other messages that [`McpClient`] skips while it waits for one response. The response to a
+/// request that the caller cancelled does not count.
 const MAX_MCP_UNRELATED: usize = 100;
 
 /// Transport for an MCP session.
@@ -161,6 +161,8 @@ impl McpToolCallResult {
 pub struct McpClient {
     transport: Box<dyn McpTransport>,
     next_id: Mutex<u64>,
+    /// The requests without a response so far: the open one, and those that a caller dropped.
+    unanswered: Mutex<HashSet<u64>>,
     /// Held from the send of a request to its response, so two tasks that
     /// share the client do not read each other's response (#599).
     exchange: tokio::sync::Mutex<()>,
@@ -174,6 +176,7 @@ impl McpClient {
         Self {
             transport: Box::new(transport),
             next_id: Mutex::new(1),
+            unanswered: Mutex::new(HashSet::new()),
             exchange: tokio::sync::Mutex::new(()),
         }
     }
@@ -185,9 +188,17 @@ impl McpClient {
         id
     }
 
+    /// True for the first response to this request.
+    fn is_answer(&self, id: u64) -> bool {
+        let mut unanswered = self.unanswered.lock().expect("unanswered mutex poisoned");
+        unanswered.remove(&id)
+    }
+
     async fn request(&self, method: &str, params: Value) -> AgentResult<Value> {
         let _exchange = self.exchange.lock().await;
         let id = self.next_request_id();
+        let unanswered = self.unanswered.lock();
+        unanswered.expect("unanswered mutex poisoned").insert(id);
         let envelope = json!({
             "jsonrpc": JSONRPC_VERSION,
             "id": id,
@@ -250,14 +261,15 @@ impl McpClient {
             if !has("method") && !has("id") && has("error") {
                 break msg;
             }
-            let unrelated =
-                msg.get("method").is_some() || msg.get("id").and_then(Value::as_u64) != Some(id);
-            if !unrelated {
+            let answered = msg.get("id").and_then(Value::as_u64);
+            let answered = answered.filter(|_| msg.get("method").is_none());
+            let is_answer = answered.is_some_and(|id| self.is_answer(id));
+            if answered == Some(id) {
                 break msg;
             }
             if msg.get("method").is_some() && msg.get("id").is_none() {
                 notifications += 1;
-            } else {
+            } else if !is_answer {
                 skipped += 1;
             }
             if skipped >= MAX_MCP_UNRELATED || notifications >= MAX_MCP_NOTIFICATIONS {

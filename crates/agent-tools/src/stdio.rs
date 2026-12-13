@@ -270,6 +270,34 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
+    /// The late responses to dropped calls do not count as unrelated messages (#1699).
+    #[tokio::test]
+    async fn a_call_after_many_dropped_calls_gets_its_response() {
+        let mut server = McpServer::new("s", "1");
+        let tool = McpTool::new("id", json!({ "type": "object" }));
+        server.register_fn(tool, |args| async move {
+            Ok(McpToolCallResult::new(vec![args]))
+        });
+        let (client, host) = tokio::io::duplex(1024 * 1024);
+        let (reader, writer) = tokio::io::split(host);
+        let served = tokio::spawn(async move { serve_stdio(&server, reader, writer).await });
+        let (reader, writer) = tokio::io::split(client);
+        let client = McpClient::new(StdioTransport::new(reader, writer));
+        for i in 0..300 {
+            // The first poll sends the request. Then the caller drops the call.
+            let mut call = Box::pin(client.call_tool("id", json!({ "i": i })));
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            let first = std::future::Future::poll(call.as_mut(), &mut context);
+            assert!(first.is_pending());
+        }
+        for i in 300..303 {
+            let result = client.call_tool("id", json!({ "i": i })).await.unwrap();
+            assert_eq!(result.content, [json!({ "i": i })]);
+        }
+        drop(client);
+        served.await.unwrap().unwrap();
+    }
+
     /// The server writes the large response to a dropped call, and the client sends a large
     /// request. Before, each side waited for the other one (#1697).
     #[tokio::test]
