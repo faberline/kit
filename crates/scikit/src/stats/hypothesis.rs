@@ -3,7 +3,7 @@
 //! Implements t-tests, ANOVA, chi-square tests, and correlation tests.
 
 use super::distributions::{chi2_sf, f_sf, student_t_two_sided_p, ContinuousDistribution, Normal};
-use crate::mean::mean_of;
+use crate::mean::{add_exact, mean_of};
 use std::cmp::Ordering;
 
 /// Result of a statistical test.
@@ -161,6 +161,19 @@ pub fn ttest_rel(a: &[f64], b: &[f64]) -> TestResult {
 // ANOVA
 // ============================================================================
 
+/// The exact mean of `data` minus its rounded mean `mean`. It is 0 for equal values, and when
+/// the sum overflows.
+fn rounded_away(data: &[f64], mean: f64) -> f64 {
+    if data.iter().all(|&x| x == mean) {
+        return 0.0;
+    }
+    let (sum, lost) = data.iter().copied().fold((0.0, 0.0), add_exact);
+    let n = data.len() as f64;
+    // `sum - n * mean` with one rounding
+    let rest = ((-n).mul_add(mean, sum) + lost) / n;
+    Some(rest).filter(|r| r.is_finite()).unwrap_or(0.0)
+}
+
 /// One-way ANOVA.
 ///
 /// Tests whether the means of multiple groups differ.
@@ -198,18 +211,45 @@ pub fn f_oneway(groups: &[&[f64]]) -> TestResult {
         mean_of(&groups.concat())
     };
 
+    // A rounded mean has an error of up to half a unit in the last place. Far from 0 that error
+    // is as large as the differences between the groups. So each group also has the part of its
+    // mean that the rounding removed (#1705).
+    let rounded_away: Vec<f64> = groups
+        .iter()
+        .zip(&group_means)
+        .map(|(g, &m)| rounded_away(g, m))
+        .collect();
+
+    // The distance of each group mean from the grand mean
+    let offsets: Vec<f64> = group_means
+        .iter()
+        .zip(&rounded_away)
+        .map(|(&m, &r)| (m - grand_mean) + r)
+        .collect();
+    let center = if offsets.iter().all(|d| *d == offsets[0]) {
+        offsets[0]
+    } else {
+        // The weights are at most 1, so the sum does not overflow.
+        groups
+            .iter()
+            .zip(&offsets)
+            .map(|(g, &d)| g.len() as f64 / n * d)
+            .sum()
+    };
+
     // Between-group sum of squares
     let ss_between: f64 = groups
         .iter()
-        .zip(group_means.iter())
-        .map(|(g, &m)| g.len() as f64 * (m - grand_mean).powi(2))
+        .zip(&offsets)
+        .map(|(g, &d)| g.len() as f64 * (d - center).powi(2))
         .sum();
 
     // Within-group sum of squares
+    // `x - m` is exact for a value near the mean.
     let ss_within: f64 = groups
         .iter()
-        .zip(group_means.iter())
-        .flat_map(|(g, &m)| g.iter().map(move |&x| (x - m).powi(2)))
+        .zip(group_means.iter().zip(&rounded_away))
+        .flat_map(|(g, (&m, &r))| g.iter().map(move |&x| (x - m - r).powi(2)))
         .sum();
 
     let df_between = k - 1.0;

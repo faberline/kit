@@ -34,7 +34,6 @@ The list of missing features is in the [Not there yet](../README.md#not-there-ye
 - `interp1d` with `CubicSpline` is a natural spline. The `cubic` of SciPy is a not-a-knot spline, and its values differ (`crates/scikit/src/interpolate/interp.rs`).
 - `curve_fit` with `xdata` far from 0 for their spread, such as Unix times, can end with `success = false`, or with `success = true` and wrong parameters. An example is the line `a * t + b` with ten values of `t` from 1.7e9 and `p0 = [0, 0]`. A start near the result can fail too. SciPy has the same limit. Subtract a centre from `xdata` first (`crates/scikit/src/optimize/curve_fit.rs`).
 - `expanding_sum` adds the values one after the other, as `numpy.cumsum` does, so its rounding error grows with the length. One million values of 0.1 give a relative error of about 1.3e-11 (`crates/scikit/src/ts/ops.rs`).
-- `f_oneway` rounds each group mean to an `f64`. For values far from 0, such as times near 1.7e12, the statistic can be much less exact. With `t = 1.7e12`, the groups `t + [0, 1, 3]` and `t + [1, 2, 3]` have a relative error of about 2.4e-4, and `t + [0, 0, 1]` and `t + [0, 1, 1]` of about 1e-3. The error can be larger when the groups differ by less. Subtract one common value from all groups first (`crates/scikit/src/stats/hypothesis.rs`).
 - Machine learning has only `LinearRegression` and `Ridge` (feature `linear_model`).
 
 ## plotkit
