@@ -527,6 +527,15 @@ mod tests {
         assert_eq!(result.seasonal_strength(), 0.0);
     }
 
+    /// The variance is that of the exact mean, also for values far from 0 (#1713).
+    #[test]
+    fn variance_of_values_far_from_zero_is_exact() {
+        let x = 1.7e18;
+        let got = variance(&[x, x + 256.0, x + 256.0]);
+        let want = 2.0 / 9.0 * 256.0 * 256.0;
+        assert!(((got - want) / want).abs() < 1e-12, "{got}");
+    }
+
     #[test]
     fn variance_of_fewer_than_two_values_is_zero() {
         assert_eq!(variance(&[]), 0.0);
