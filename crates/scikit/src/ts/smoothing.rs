@@ -396,6 +396,28 @@ mod tests {
     use super::*;
 
     #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn ses_forecast_of_a_huge_horizon_panics() {
+        let r = ses(&[1.0, 2.0, 3.0], 0.5).unwrap();
+        let _ = r.forecast(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn holt_forecast_of_a_huge_horizon_panics() {
+        let r = holt(&[1.0, 2.0, 3.0, 4.0], 0.5, 0.5).unwrap();
+        let _ = r.forecast(usize::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "capacity overflow")]
+    fn holt_winters_forecast_of_a_huge_horizon_panics() {
+        let params = HoltWintersParams::new(0.5, 0.5, 0.5, 2, HwSeasonal::Additive);
+        let r = holt_winters(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &params).unwrap();
+        let _ = r.forecast(usize::MAX);
+    }
+
+    #[test]
     fn holt_winters_returns_an_error_for_a_huge_period() {
         let data = vec![1.0; 10];
         for seasonal in [HwSeasonal::Additive, HwSeasonal::Multiplicative] {

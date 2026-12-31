@@ -472,6 +472,13 @@ fn compute_css(data: &[f64], ar: &[f64], ma: &[f64], start: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn forecast_returns_an_error_for_a_huge_horizon() {
+        let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
+        let model = super::ArimaModel::fit(&data, super::ArimaOrder::new(1, 0, 0)).unwrap();
+        assert!(model.forecast(&data, usize::MAX).is_err());
+    }
+
+    #[test]
     fn fit_returns_an_error_for_a_huge_order() {
         let data: Vec<f64> = (0..40).map(|i| (i as f64 * 0.7).sin()).collect();
         for order in [
